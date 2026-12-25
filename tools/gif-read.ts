@@ -52,6 +52,7 @@ export function readGif(bytes: Uint8Array): ReadGif {
   };
   const frames: Uint8Array[] = [];
   let localPalettes = 0;
+  const colours = (from: number, size: number) => Array.from({ length: size }, (_, i) => [bytes[from + i * 3]!, bytes[from + i * 3 + 1]!, bytes[from + i * 3 + 2]!] as [number, number, number]);
   for (;;) {
     const block = bytes[at++];
     if (block === 0x3b) break;
@@ -61,12 +62,13 @@ export function readGif(bytes: Uint8Array): ReadGif {
     if (!w || !h || x + w > width || y + h > height) throw new Error("GIF rectangle outside screen.");
     const image = bytes[at + 8]!;
     at += 9;
-    if (image & 0x80) { localPalettes++; at += (2 << (image & 7)) * 3; }
+    let shown = palette;
+    if (image & 0x80) { localPalettes++; shown = colours(at, 2 << (image & 7)); at += shown.length * 3; }
     const minSize = bytes[at++]!;
     const indices = decodeLzw(subBlocks(), minSize, w * h);
     // Our writer uses opaque frames with disposal 1 (keep previous canvas).
     const rgb = frames.at(-1)?.slice() ?? new Uint8Array(width * height * 3);
-    indices.forEach((index, i) => rgb.set(palette[index]!, ((y + Math.floor(i / w)) * width + x + i % w) * 3));
+    indices.forEach((index, i) => rgb.set(shown[index]!, ((y + Math.floor(i / w)) * width + x + i % w) * 3));
     frames.push(rgb);
   }
   return { width, height, palette, frames, localPalettes };

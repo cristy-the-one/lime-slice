@@ -15,6 +15,7 @@ import type { PrimitiveSpec } from "./model-primitive.ts";
 import { springCoilGap, springForce, springPitch, springRootAt, type SpringParams } from "./model-spring.ts";
 import { springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
+import { GLASS } from "./part-colour.ts";
 
 export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose" | "steps";
 
@@ -41,7 +42,7 @@ export interface PoseExportMember {
   pose: Affine;
   /** Optional `#rrggbb` sRGB colour. */
   color?: string;
-  /** See-through, at the same 0.28 opacity Pose draws. Absent is opaque. */
+  /** See-through, at the opacity Pose draws. Absent is opaque. */
   glass?: true;
 }
 
@@ -57,8 +58,8 @@ export interface GlbAnimationInput {
 }
 
 const DEFAULT_COLOR = "#b8c0cc";
-/** Pose draws a glass part at this opacity (`GLASS_OPACITY` in src/pose-view.ts). */
-const GLASS_ALPHA = 0.28;
+/** Pose draws a glass part at this opacity. */
+const GLASS_ALPHA = GLASS.opacity;
 const GLASS_ALPHA_HEX = Math.round(GLASS_ALPHA * 255).toString(16).padStart(2, "0").toUpperCase();
 
 // A member's colour is chosen by the caller in the order of docs/plan-kicad-parts.md D3 (`partColourOf`,

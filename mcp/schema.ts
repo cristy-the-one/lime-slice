@@ -2247,7 +2247,7 @@ export const TOOLS: ToolSpec[] = [
         frame: { enum: ["part", "model"], description: "Frame of later Model numbers. Default part for a member, else model." },
         joint: { oneOf: [{ type: "object" }, { enum: [null] }], description: "Joint or null. guide {kind:\"pose\"}." },
         angle: { type: "number", description: "Hinge angle in degrees." },
-        glass: { type: "boolean", description: "A part of glass: Pose draws it see-through. false: opaque. Drawing only." },
+        glass: { type: "boolean", description: "Glass: Pose and renders draw it see-through. false: opaque. Drawing only." },
         colour: { oneOf: [{ type: "string" }, { enum: [null] }], description: "The part's display colour #rrggbb: Pose, renders, frames and every export use it. null: none (the palette). Drawing only." },
         travel: { type: "number", description: "A slide's travel in mm (a rack's joint, docs/plan-gear-kinds.md): a rack and pinion move together." },
         reach: {

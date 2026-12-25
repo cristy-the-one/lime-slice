@@ -1,0 +1,71 @@
+{
+  "run": {},
+  "api": "1.32",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 10,
+        "dy": 8,
+        "dz": 4
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-5,-4,0],\"size\":[10,8,4],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 320,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "animation": {
+      "fps": 12,
+      "keys": [
+        {
+          "t": 0,
+          "line": 7,
+          "rest": false,
+          "set": {},
+          "colors": {
+            "Lamp": "#202020"
+          },
+          "ease": "linear",
+          "hold": 0
+        },
+        {
+          "t": 2,
+          "line": 8,
+          "rest": false,
+          "set": {},
+          "colors": {
+            "Lamp": "#ffd890",
+            "Moon": "#f0f0ff"
+          },
+          "ease": "inOut",
+          "hold": 1,
+          "background": "#0b1030",
+          "fade": true
+        },
+        {
+          "t": 4,
+          "line": 9,
+          "rest": false,
+          "set": {},
+          "colors": {},
+          "ease": "linear",
+          "hold": 0,
+          "background": "#a8d8ff"
+        }
+      ],
+      "colors": {
+        "Moon": "#404048"
+      },
+      "background": "#a8d8ff"
+    }
+  },
+  "log": []
+}

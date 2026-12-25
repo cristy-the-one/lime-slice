@@ -2,7 +2,7 @@ import { deflateSync } from "node:zlib";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
-import { colourRgb, paletteColour } from "../src/part-colour.ts";
+import { colourRgb, GLASS, glassRgb, paletteColour } from "../src/part-colour.ts";
 import { DIM_INK, drawDims, type DimRow, type DimSpec } from "./render-dims.ts";
 
 /** A small PNG of the mesh. The tool result is the file path, and the same pixels inline. */
@@ -111,6 +111,12 @@ export interface RenderOptions {
    * SPRING_CREASE_DEG, not at a part's angles, so the wire is not striped by its facets. Real edges stay.
    */
   smoothSpans?: { start: number; end: number }[];
+  /**
+   * Triangle ranges of the parts of glass, one a part (`PlateObject.glass`): drawn see-through over what is behind them,
+   * as Pose draws them (`GLASS`, src/part-colour.ts), with their outlines kept. With `section` they are drawn solid: a cut
+   * is there to show a wall.
+   */
+  glass?: { start: number; end: number }[];
   /** Triangle ranges in the joined mesh; unlike tint boxes these do not bleed between overlapping parts. */
   partTints?: { start: number; end: number; rgb: Vec; under?: boolean }[];
   /** Each triangle's face, as the solid's reply numbers them: a tint then takes whole faces, mostly inside its box. */
@@ -323,7 +329,8 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
   // Compute welded vertex IDs and facet normals once, shared by smooth shading and CAD edge ink.
   const triCount = Math.floor(positions.length / 9);
   const topo = buildMeshTopology(positions, triCount);
-  const smoothTri = smoothTriangles(options.smoothSpans, triCount);
+  const smoothTri = markedTriangles(options.smoothSpans, triCount);
+  const glassTri = options.section ? null : markedTriangles(options.glass, triCount);
   const corners = options.smooth === false ? null : cornerNormalsFrom(topo, triCount, smoothTri);
   const tints = options.tints ?? [];
   const partTints = options.partTints ?? [];
@@ -357,7 +364,31 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
   const spx = section ? section.point[0] : 0, spy = section ? section.point[1] : 0, spz = section ? section.point[2] : 0;
   const snx = section ? section.normal[0] : 0, sny = section ? section.normal[1] : 0, snz = section ? section.normal[2] : 0;
   const fNormals = topo.facetNormals;
+  /** What a triangle is coloured by: 0 for none, else 1 + the index in `tints`, then in `partTints`. */
+  const tintOf = (t: number): number => {
+    let tint = 0;
+    if (tints.length) {
+      // All three corners inside, a little padded: a long sliver of a floor that only crosses the box stays as it is,
+      // and a smooth curve that bulges past its points' box still takes the colour.
+      if (options.faces) tint = faceTint.get(options.faces[t]!) ?? 0;
+      else {
+        for (let b = 0; b < tints.length; b += 1) {
+          if (inBox(t * 9, b)) { tint = Math.min(b + 1, 254); break; }
+        }
+      }
+    }
+    if (partTints.length) {
+      // A part's own colour (`under`) yields to a label's colour or a highlight on its faces; a call's partColours do not.
+      for (let p = 0; p < partTints.length; p += 1) {
+        const span = partTints[p]!;
+        if (t >= span.start && t < span.end && !(span.under && tint !== 0)) { tint = tints.length + p + 1; break; }
+      }
+    }
+    return tint;
+  };
+  const tintRgb = (tint: number): Vec => (tint <= tints.length ? tints[tint - 1]!.rgb : partTints[tint - tints.length - 1]!.rgb);
   for (let t = 0; t < triCount; t += 1) {
+    if (glassTri?.[t]) continue;
     const i = t * 9;
     const ax = positions[i]!, ay = positions[i + 1]!, az = positions[i + 2]!;
     const bx = positions[i + 3]!, by = positions[i + 4]!, bz = positions[i + 5]!;
@@ -372,24 +403,7 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
     } else {
       sh0 = sh1 = sh2 = shade3(nx, ny, nz);
     }
-    let tint = 0;
-    if (tints.length) {
-      // All three corners inside, a little padded: a long sliver of a floor that only crosses the box stays as it is,
-      // and a smooth curve that bulges past its points' box still takes the colour.
-      if (options.faces) tint = faceTint.get(options.faces[t]!) ?? 0;
-      else {
-        for (let b = 0; b < tints.length; b += 1) {
-          if (inBox(i, b)) { tint = Math.min(b + 1, 254); break; }
-        }
-      }
-    }
-    if (partTints.length) {
-      // A part's own colour (`under`) yields to a label's colour or a highlight on its faces; a call's partColours do not.
-      for (let p = 0; p < partTints.length; p += 1) {
-        const span = partTints[p]!;
-        if (t >= span.start && t < span.end && !(span.under && tint !== 0)) { tint = tints.length + p + 1; break; }
-      }
-    }
+    let tint = tintOf(t);
     let sd0 = 0, sd1 = 0, sd2 = 0;
     if (section) {
       sd0 = (ax - spx) * snx + (ay - spy) * sny + (az - spz) * snz;
@@ -414,7 +428,41 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
       paintTri(ax, ay, az, bx, by, bz, cx, cy, cz, s, s, s, ghostDepth, ghostShade, false, 0, false, 0, 0, 0, -1);
     }
   }
-  const ink = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, options.faces ?? null, width, height, section, smoothTri);
+  const ink = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, options.faces ?? null, width, height, section, smoothTri, glassTri);
+  let glass: { through: Float32Array; rgb: Float32Array; ink: Uint8Array } | null = null;
+  if (glassTri && options.glass) {
+    const toPixel = (i: number): Vec => {
+      const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
+      return [(x * r0 + y * r1 + z * r2 - midX) * fit + halfW, halfH - (x * u0 + y * u1 + z * u2 - midY) * fit, x * e0 + y * e1 + z * e2];
+    };
+    const layers = glassLayers(depth, width, height);
+    // The far parts first, and in a part the faces that look away first, as Pose draws them.
+    const middle = ({ start, end }: { start: number; end: number }) => {
+      let sum = 0;
+      for (let i = start * 9; i < end * 9; i += 3) sum += positions[i]! * e0 + positions[i + 1]! * e1 + positions[i + 2]! * e2;
+      return sum / Math.max(1, (end - start) * 3);
+    };
+    const parts = options.glass.map((span) => ({ span, at: middle(span) })).sort((a, b) => a.at - b.at);
+    const hues = new Map<number, Vec>();
+    for (const { span } of parts) for (const back of [true, false]) {
+      for (let t = Math.max(0, span.start); t < Math.min(span.end, triCount); t += 1) {
+        const n = t * 3;
+        if ((fNormals[n]! * e0 + fNormals[n + 1]! * e1 + fNormals[n + 2]! * e2 < 0) !== back) continue;
+        // A face seen from behind is lit on the side that is seen.
+        const side = back ? -1 : 1, of = corners ?? fNormals;
+        const shade = (k: number) => { const at = corners ? t * 9 + k * 3 : n; return Math.min(1.15, shade3(side * of[at]!, side * of[at + 1]!, side * of[at + 2]!) / 200); };
+        const tint = tintOf(t);
+        let hue = hues.get(tint);
+        if (!hue) { hue = glassRgb(tint ? tintRgb(tint) : [200, 200, 208]); hues.set(tint, hue); }
+        layers.paint(toPixel(t * 9), toPixel(t * 9 + 3), toPixel(t * 9 + 6), [shade(0), shade(1), shade(2)], hue);
+      }
+    }
+    // Its outlines: over the glass where nothing nearer covers them, and seen through it where its own front does.
+    const under = new Uint8Array(pixels);
+    const over = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, null, width, height, null, smoothTri, glassTri, { near: layers.near, under });
+    for (let at = 0; at < pixels; at += 1) if (under[at]! > ink[at]!) ink[at] = under[at]!;
+    glass = { through: layers.through, rgb: layers.rgb, ink: over };
+  }
   let dimMask: Uint8Array | null = null;
   let dimRows: DimRow[] | undefined;
   if (options.dims) {
@@ -451,12 +499,13 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
       const shade = color[pixel]!;
       const gTint = ghostShade ? ghostShade[pixel]! : 0;
       const dim = dimMask ? dimMask[pixel]! : 0;
-      if (transparent && shade === 0 && gTint === 0 && dim === 0) continue;
+      const through = glass ? glass.through[pixel]! : 1;
+      if (transparent && shade === 0 && gTint === 0 && dim === 0 && through === 1) continue;
       const dark = 1 - 0.78 * ink[pixel]! / 255;
       let rVal: number, gVal: number, bVal: number;
       const tinted = shade ? tintAt[pixel]! : 0;
       if (tinted) {
-        const hue = tinted === 0xffffffff ? CUT : tinted <= tints.length ? tints[tinted - 1]!.rgb : partTints[tinted - tints.length - 1]!.rgb;
+        const hue = tinted === 0xffffffff ? CUT : tintRgb(tinted);
         const lit = tinted === 0xffffffff ? 0.85 : Math.min(1.15, shade / 200);
         rVal = Math.round(Math.min(255, hue[0] * lit) * dark);
         gVal = Math.round(Math.min(255, hue[1] * lit) * dark);
@@ -469,6 +518,12 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
         rVal = Math.round(bg0 * dark);
         gVal = Math.round(bg1 * dark);
         bVal = Math.round(bg2 * dark);
+      }
+      if (glass) {
+        const line = 1 - 0.78 * glass.ink[pixel]! / 255, g = pixel * 3;
+        rVal = Math.round((rVal * through + glass.rgb[g]!) * line);
+        gVal = Math.round((gVal * through + glass.rgb[g + 1]!) * line);
+        bVal = Math.round((bVal * through + glass.rgb[g + 2]!) * line);
       }
       if (gTint && ghostDepth) {
         // The tool shape shows through the part, fainter where the part is in front of it.
@@ -503,6 +558,51 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
     }
   }
   return { raw, width, height, transparent, rgbPixels, dimRows };
+}
+
+/**
+ * The parts of glass over a finished depth picture: every face nearer than `depth` is laid over what is behind it at
+ * GLASS.opacity. `through` is how much of the picture still shows at a pixel and `rgb` what the glass adds to it, so the
+ * picture can be coloured afterwards; `near` is the nearest glass. A pixel on the edge two triangles share belongs to one
+ * of them only: laid on twice, every triangle of a flat face would show.
+ */
+function glassLayers(depth: Float32Array, width: number, height: number) {
+  const through = new Float32Array(width * height).fill(1), near = new Float32Array(width * height).fill(-Infinity), rgb = new Float32Array(width * height * 3);
+  const { opacity } = GLASS;
+  /** Which side of the line p–q a pixel is on, the same number whichever triangle asks, and whether `p` came second. */
+  const side = (p: Vec, q: Vec) => {
+    const turned = p[0] > q[0] || (p[0] === q[0] && p[1] > q[1]), a = turned ? q : p, b = turned ? p : q;
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    return { turned, of: (x: number, y: number) => dx * (y - a[1]) - dy * (x - a[0]) };
+  };
+  return {
+    through, near, rgb,
+    /** Corners in pixels, z toward the camera in mm; how light each corner is; the glass's colour. */
+    paint(a: Vec, b: Vec, c: Vec, light: Vec, hue: Vec): void {
+      const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+      if (Math.abs(area) < 1e-6) return;
+      const x0 = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]))), x1 = Math.min(width - 1, Math.floor(Math.max(a[0], b[0], c[0])));
+      const y0 = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]))), y1 = Math.min(height - 1, Math.floor(Math.max(a[1], b[1], c[1])));
+      // Most triangles of a fine mesh lie between the pixels.
+      if (x0 > x1 || y0 > y1) return;
+      const edges = [side(b, c), side(c, a), side(a, b)] as const;
+      // Positive inside, whichever way round the corners go; on the line itself the triangle that sees it unturned has it.
+      const signs = edges.map((edge) => (edge.turned ? -1 : 1) * Math.sign(area)) as Vec;
+      const size = Math.abs(area);
+      for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) {
+        const wa = edges[0].of(x, y) * signs[0], wb = edges[1].of(x, y) * signs[1], wc = edges[2].of(x, y) * signs[2];
+        if (wa < 0 || wb < 0 || wc < 0) continue;
+        if ((wa === 0 && signs[0] < 0) || (wb === 0 && signs[1] < 0) || (wc === 0 && signs[2] < 0)) continue;
+        const at = y * width + x, z = (wa * a[2] + wb * b[2] + wc * c[2]) / size;
+        // Glass that lies on a solid face is that face.
+        if (z <= depth[at]! + 1e-3) continue;
+        if (z > near[at]!) near[at] = z;
+        const lit = (wa * light[0] + wb * light[1] + wc * light[2]) / size;
+        through[at] = through[at]! * (1 - opacity);
+        for (let k = 0; k < 3; k += 1) rgb[at * 3 + k] = rgb[at * 3 + k]! * (1 - opacity) + Math.min(255, hue[k]! * lit) * opacity;
+      }
+    },
+  };
 }
 
 /** Shared welded vertex topology and facet normals for smooth shading and CAD edge extraction. */
@@ -595,8 +695,8 @@ function buildMeshTopology(mesh: Float32Array, triCount: number): MeshTopology {
   return { vertId, uniqueVerts, vertHead, cornerTri, triNext, facetNormals, facetValid };
 }
 
-/** 1 for each triangle in a smooth span (`RenderOptions.smoothSpans`), or null when there is none. */
-function smoothTriangles(spans: RenderOptions["smoothSpans"], triCount: number): Uint8Array | null {
+/** 1 for each triangle in one of `spans` (`RenderOptions.smoothSpans`, `glass`), or null when there is none. */
+function markedTriangles(spans: { start: number; end: number }[] | undefined, triCount: number): Uint8Array | null {
   if (!spans?.length) return null;
   const out = new Uint8Array(triCount);
   for (const { start, end } of spans) out.fill(1, Math.max(0, start), Math.min(triCount, end));
@@ -654,6 +754,9 @@ const CREASE_DEG = 25;
  * nothing is clearly nearer (a couple of pixels' depth) and, with `faces`, the triangle in front is on one of its own
  * faces. --- 3.1 F5. The depth margin alone let an inner rib's edge through where it ends a wall's thickness behind a
  * rounded outer face seen edge-on.
+ *
+ * With parts of glass (`glassTri`) the edges are the solid parts' own. With `seen` they are the glass's: nothing of its
+ * own hides them, so its far edges are drawn too, those behind its nearest face (`near`) into `under`.
  */
 function edgeInk(
   mesh: Float32Array,
@@ -670,6 +773,8 @@ function edgeInk(
   height: number,
   section: { point: Vec; normal: Vec } | null = null,
   smoothTri: Uint8Array | null = null,
+  glassTri: Uint8Array | null = null,
+  seen: { near: Float32Array; under: Uint8Array } | null = null,
 ): Uint8Array {
   const spx = section ? section.point[0] : 0, spy = section ? section.point[1] : 0, spz = section ? section.point[2] : 0;
   const snx = section ? section.normal[0] : 0, sny = section ? section.normal[1] : 0, snz = section ? section.normal[2] : 0;
@@ -679,7 +784,7 @@ function edgeInk(
   const stride = Math.max(1, uniqueVerts);
   const edges = new Map<number, { a: number; b: number; t1: number; t2: number; extra?: number[] }>();
   for (let t = 0; t < triCount; t += 1) {
-    if (!facetValid[t]) continue;
+    if (!facetValid[t] || (glassTri !== null && (glassTri[t] === 1) !== (seen !== null))) continue;
     const base = t * 9;
     const vBase = t * 3;
     const c0 = base, c1 = base + 3, c2 = base + 6;
@@ -717,7 +822,7 @@ function edgeInk(
       const f1 = n1x * e0 + n1y * e1 + n1z * e2;
       const f2 = n2x * e0 + n2y * e1 + n2z * e2;
       if (f1 * f2 < 0) strength = 230;
-      else if (n1x * n2x + n1y * n2y + n1z * n2z < (smoothTri?.[t1] && smoothTri[t2] ? tubeCrease : crease) && (f1 > 0 || f2 > 0)) strength = 170;
+      else if (n1x * n2x + n1y * n2y + n1z * n2z < (smoothTri?.[t1] && smoothTri[t2] ? tubeCrease : crease) && (f1 > 0 || f2 > 0 || seen !== null)) strength = 170;
     }
     if (!strength) continue;
     const ax = mesh[a]!, ay = mesh[a + 1]!, az = mesh[a + 2]!;
@@ -750,6 +855,13 @@ function edgeInk(
       const y = Math.round(py + dpy * t);
       if (x < 0 || y < 0 || x >= width || y >= height) continue;
       const at = y * width + x;
+      if (seen) {
+        const z = pz + dpz * t;
+        if (z + bias / 2 < depth[at]!) continue;
+        const into = z + bias >= seen.near[at]! ? ink : seen.under;
+        if (strength > into[at]!) into[at] = strength;
+        continue;
+      }
       if (strength <= ink[at]!) continue;
       let hitExact = false;
       let hitFace = false;

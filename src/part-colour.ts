@@ -48,6 +48,27 @@ export function rgbColour(rgb: readonly [number, number, number]): string {
   return `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/**
+ * How a part of glass (`PlateObject.glass`) is drawn: each of its faces at `opacity` over what is behind it, in its own
+ * colour taken `mix` of the way to `tint`, a cool one. Pose, the renders, animation frames, build pictures and the glb
+ * share these numbers.
+ */
+export const GLASS = { opacity: 0.28, tint: "#a8d8ff", mix: 0.3 } as const;
+
+/** A colour as glass shows it, 0–255 channels: mixed in linear light, as three.js mixes it for Pose. */
+export function glassRgb(rgb: readonly [number, number, number]): [number, number, number] {
+  const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const shown = (v: number) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+  const tint = colourRgb(GLASS.tint);
+  return [0, 1, 2].map((k) => shown(linear(rgb[k]!) * (1 - GLASS.mix) + linear(tint[k]!) * GLASS.mix)) as [number, number, number];
+}
+
+/** The colour `share` of the way from `a` to `b`, each `#rrggbb`: channel by channel, so half way from black to white is #808080. */
+export function mixColours(a: string, b: string, share: number): string {
+  const from = colourRgb(a), to = colourRgb(b);
+  return rgbColour([0, 1, 2].map((k) => from[k]! + (to[k]! - from[k]!) * share) as [number, number, number]);
+}
+
 /** Where a drawn or written colour came from (D3): a call's own colours, a kept animation's, the part's, the palette. */
 export type ColourFrom = "call" | "animation" | "part" | "palette";
 

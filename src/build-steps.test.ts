@@ -96,4 +96,20 @@ for (const [label, built] of Object.entries({ ring, screws, caps, grub, locked }
   }
   assert.equal(r.frames.at(-1)!.hidden, undefined);
 }
+// The pictures: a part of glass shows what is behind it, in its place and on its way there; one that is not hides it.
+{
+  const { drawParts, drawStep } = await import("./build-pictures.ts");
+  const orange = ({ rgba }: { rgba: Uint8Array }) => { let n = 0; for (let i = 0; i < rgba.length; i += 4) if (rgba[i]! > rgba[i + 2]! + 24) n += 1; return n; };
+  const pieces = (glass: boolean) => new Map([
+    { id: "fish", positions: box([-8, -4, 3], [8, 4, 8]), pose: IDENTITY_POSE, rgb: [242, 142, 43] as [number, number, number] },
+    { id: "pond", positions: box([-20, -20, 0], [20, 20, 12]), pose: IDENTITY_POSE, rgb: [78, 121, 167] as [number, number, number], ...(glass ? { glass: true as const } : {}) },
+  ].map((part) => [part.id, part]));
+  const whole = (glass: boolean) => orange(drawParts([...pieces(glass).values()], 240, 180));
+  assert.equal(whole(false), 0, "a solid pond hides its fish");
+  assert.ok(whole(true) > 400, `${whole(true)} pixels of fish through the glass`);
+  // The fish going into a pond that stands: seen on its way, and not covered by the glass in front of it.
+  const step = (id: string, there: string) => ({ kind: "add", there: [there], text: "", moves: [{ parts: [id], direction: [0, 0, -1], travelMm: 20 }] }) as unknown as Parameters<typeof drawStep>[1];
+  assert.ok(orange(drawStep(pieces(true), step("fish", "pond"), 240, 180)) > 400);
+  assert.ok(orange(drawStep(pieces(true), step("pond", "fish"), 240, 180)) > 100, "the fish that is there, pale, under the pond coming down");
+}
 console.log("build-steps: ok");

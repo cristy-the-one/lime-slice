@@ -196,7 +196,7 @@ export interface PlateObject {
    * clears it only when no edge is left open. Saved with the project.
    */
   sheet?: true;
-  /** This part is glass: Pose draws it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
+  /** This part is glass: Pose, renders and animation frames draw it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
   glass?: true;
   /**
    * The part's display colour, `#rrggbb` sRGB (docs/plan-kicad-parts.md D1, D2): Pose, renders, animation frames and every

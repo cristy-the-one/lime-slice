@@ -93,6 +93,11 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   // A seated spring at its length is a smooth tube: no edge lines along its wire's facets.
   const smoothSpans = (spans ?? []).filter((span) => span.spring).map(({ start, end }) => ({ start, end }));
   if (smoothSpans.length) looks.options.smoothSpans = smoothSpans;
+  // A part of glass is see-through, as Pose draws it. The bed as it prints is drawn solid, as Prepare draws it.
+  if (input.view !== "print") {
+    const glass = (spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9 }]).filter((span) => span.end > span.start && this.find(span.id)?.glass === true);
+    if (glass.length) looks.options.glass = glass.map(({ start, end }) => ({ start, end }));
+  }
   const warnings = [...looks.warnings];
   const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
   const chosen = new Map<string, [number, number, number]>();

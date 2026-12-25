@@ -523,7 +523,10 @@ pub struct Part {
 /// 1.31: parts that come in one by one (docs/plan-build-wins.md, W5). `anim::Pose::apart` moves one member away from where
 /// its joints put it, in mm; `hide` takes members out of the picture and the crossing check until `show`. A key that uses
 /// none of them sends the call it always sent.
-pub const API: (u32, u32) = (1, 31);
+/// 1.32: colours that run. `anim::Pose::fade` has a key's colours run there from the last key's, as an angle does, in
+/// place of the cut a key makes; `anim::Pose::background` sets the frames' background at a key, a cut or a fade the same
+/// way. A key that uses neither sends the call it always sent.
+pub const API: (u32, u32) = (1, 32);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -7818,7 +7821,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 31));
+        assert_eq!(API, (1, 32));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
@@ -11679,14 +11682,14 @@ pub mod anim {
 
     /// A sparse pose: unmentioned joints keep the value interpolated by the host.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)>, apart: Vec<(String, [f64; 3])>, hide: Vec<String>, show: Vec<String> }
+    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)>, apart: Vec<(String, [f64; 3])>, hide: Vec<String>, show: Vec<String>, background: Option<String>, fade: bool }
     impl Default for Pose { fn default() -> Self { Self::new() } }
     impl Pose {
-        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new(), apart: Vec::new(), hide: Vec::new(), show: Vec::new() } }
+        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new(), apart: Vec::new(), hide: Vec::new(), show: Vec::new(), background: None, fade: false } }
         pub fn rest() -> Self { let mut pose = Pose::new(); pose.rest = true; pose }
         pub fn set(mut self, name: &str, aim: impl Into<Aim>) -> Self { self.set.push((name.to_string(), aim.into())); self }
         pub fn set_all(mut self, group: &Group, aim: Aim) -> Self { self.set.push((group.pattern.clone(), aim)); self }
-        /// A colour change at this key is a cut, not an interpolation.
+        /// A colour change at this key is a cut, unless the pose fades (`fade`).
         pub fn colour(mut self, name: &str, hex: &str) -> Self { self.colors.push((name.to_string(), hex.to_string())); self }
         /// How far a member stands from where its joints put it, in mm along x, y and z (API 1.31): that member only, not
         /// what sits on it. It needs no joint, and runs from key to key as an angle does.
@@ -11696,6 +11699,13 @@ pub mod anim {
         pub fn hide(mut self, name: &str) -> Self { self.hide.push(name.to_string()); self }
         /// A hidden member is there again from this key on (API 1.31).
         pub fn show(mut self, name: &str) -> Self { self.show.push(name.to_string()); self }
+        /// The frames' background from this key on, "#rrggbb" (API 1.32): a cut, unless the pose fades. A caller's own
+        /// choice overrides it, as it does `Animation::background`, which is the background before the first such key.
+        pub fn background(mut self, hex: &str) -> Self { self.background = Some(hex.to_string()); self }
+        /// This key's colours and background run from the last key's to their own over the time between, with the key's
+        /// ease, as an angle does (API 1.32). A member that had none runs from its own colour; a background needs one
+        /// to run from, `Animation::background` or an earlier key's.
+        pub fn fade(mut self) -> Self { self.fade = true; self }
         /// The pose a read of the rig is taken at (API 1.15): rest and the named aims, as a key at time 0 would pose them.
         pub(crate) fn read_json(&self) -> Json {
             let (set, _) = self.json();
@@ -11732,6 +11742,8 @@ pub mod anim {
             }
             if !self.pose.hide.is_empty() { out = out.set("hide", Json::arr(self.pose.hide.clone())); }
             if !self.pose.show.is_empty() { out = out.set("show", Json::arr(self.pose.show.clone())); }
+            if let Some(background) = &self.pose.background { out = out.set("background", background.as_str()); }
+            if self.pose.fade { out = out.set("fade", true); }
             out
         }
     }
@@ -11803,6 +11815,21 @@ mod animation_tests {
         assert_eq!(data.at("keys.1.apart.Lid").and_then(Json::as_f64s), Some(vec![0.0, 0.0, 40.0]));
         for name in ["apart", "hide", "show"] {
             assert!(data.at(&format!("keys.2.{name}")).is_none(), "a 1.30 key must send the same call as before");
+        }
+    }
+
+    #[test]
+    fn background_and_fade_are_sent_only_when_used() {
+        let mut anim = Animation::new(24);
+        anim.background("#a8d8ff");
+        anim.key(0.0, Pose::new().colour("Lamp", "#202020"));
+        anim.key(6.0, Pose::new().colour("Lamp", "#ffd890").background("#0b1030").fade()).ease(Ease::InOut);
+        let data = anim.to_json();
+        assert_eq!(data.at("keys.1.background").and_then(Json::as_str), Some("#0b1030"));
+        assert_eq!(data.at("keys.1.fade").and_then(Json::as_bool), Some(true));
+        assert_eq!(data.at("keys.1.colors.Lamp").and_then(Json::as_str), Some("#ffd890"));
+        for name in ["background", "fade"] {
+            assert!(data.at(&format!("keys.0.{name}")).is_none(), "a 1.31 key must send the same call as before");
         }
     }
 

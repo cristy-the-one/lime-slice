@@ -478,7 +478,7 @@ let animationRun = 0;
 const animationMembers = new Map<string, Record<string, string>>();
 /** The code the plugin library holds, by hash: an animation played from other code can be kept there. */
 let libraryShas = new Set<string>();
-export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[]; periods: ReadonlyMap<string, number> }; /** Build steps: what plays, and the frame a single step stops at. */ build?: Build & { until?: number } }
+export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; /** One background for every frame: the script's, or the one picked in Save animation. Absent where keys set it: each frame then has its own. */ background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[]; periods: ReadonlyMap<string, number> }; /** Build steps: what plays, and the frame a single step stops at. */ build?: Build & { until?: number } }
 let animation: PoseAnimationState | null = null;
 /** "Until contact" (docs/plan-contact-poses.md): the solve running, and what the last one said, for the part it ran on. */
 let contactBusy = false;
@@ -691,7 +691,7 @@ async function prepareAnimation(ticket: number, signal: AbortSignal, live: Assem
     if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
     const chordMm = contactChord(part);
     const spring = springOf(part.id);
-    return [{ object: part.id, name: part.name, positions, ...(chordMm ? { chordMm } : {}), ...(spring ? { spring } : {}) }];
+    return [{ object: part.id, name: part.name, positions, ...(chordMm ? { chordMm } : {}), ...(spring ? { spring } : {}), ...(part.color ? { colour: part.color } : {}) }];
   });
   const params = animationValues(file, live);
   try {
@@ -702,7 +702,7 @@ async function prepareAnimation(ticket: number, signal: AbortSignal, live: Assem
     if (stale) { message = `${stale} while the animation was building. Play it again.`; return; }
     if (!result.ok) { message = result.issues?.length ? result.issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") : result.reason; return; }
     preparing = null;
-    animation = { result: result.result, spec: result.spec, camera: result.camera, original: assemblySnapshot, poses, parts, clock: new PosePlayback(result.result.frames.length, result.result.fps, endsWhereItStarts(result.result.frames)), assembly: live.id, plugin: { sha, text: file.text, name: file.plugin, source: file.body, api: file.api, params }, used: result.used, colourOnly: result.colourOnly, ...(result.spec.background ? { background: result.spec.background.toLowerCase() } : {}) };
+    animation = { result: result.result, spec: result.spec, camera: result.camera, original: assemblySnapshot, poses, parts, clock: new PosePlayback(result.result.frames.length, result.result.fps, endsWhereItStarts(result.result.frames)), assembly: live.id, plugin: { sha, text: file.text, name: file.plugin, source: file.body, api: file.api, params }, used: result.used, colourOnly: result.colourOnly, ...(result.spec.background && !result.result.frames.some((one) => one.background) ? { background: result.spec.background.toLowerCase() } : {}) };
     message = result.result.warnings[0]?.reason ?? "";
     animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); renderPanel();
   } catch (error) {
@@ -1594,7 +1594,8 @@ export function syncPose(): void {
     }
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
-  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  const background = frame ? animation?.background ?? frame.background : undefined;
+  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -3331,7 +3332,7 @@ function panelClick(event: Event): void {
   }
   editAssembly(assembly);
 }
-/** The selected part's look: a part of glass is drawn see-through in this view. Drawing only; the slice never reads it. */
+/** The selected part's look: a part of glass is drawn see-through, here and in renders. Drawing only; the slice never reads it. */
 function glassCard(panel: HTMLElement): void {
   const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
   if (!part) return;
@@ -3339,7 +3340,7 @@ function glassCard(panel: HTMLElement): void {
   addText(label, "span", "Glass");
   const input = document.createElement("input"); input.type = "checkbox"; input.dataset.poseGlass = part.id; input.checked = part.glass === true;
   input.setAttribute("aria-label", `Glass: ${part.name}`);
-  label.dataset.tip = "Draw this part see-through here, as a part of glass looks. Its outline stays. The print is not changed.";
+  label.dataset.tip = "Draw this part see-through, here and in renders and animation frames, as a part of glass looks. Its outline stays. The print is not changed.";
   label.append(input); panel.append(label);
 }
 /**

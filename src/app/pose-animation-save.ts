@@ -2,7 +2,9 @@
 import { applyPose, type Affine } from "../model-space.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { PoseView } from "../pose-view.ts";
-import { hexToThree, themeColors } from "../theme.ts";
+import { colourRgb } from "../part-colour.ts";
+import type { AnimationFrame } from "../pose-anim.ts";
+import { themeColors } from "../theme.ts";
 import type { PoseAnimationState } from "./pose.ts";
 
 interface SaveContext {
@@ -33,8 +35,14 @@ export function showAnimationSave(context: SaveContext): void {
   camera.value = current.camera ? "script" : "view"; field("Camera", camera);
   // The view follows the swatch, so Play shows what Save writes. Leaving without saving puts the colour back.
   const background = document.createElement("input"); background.type = "color"; background.setAttribute("aria-label", "Animation background");
-  const startBackground = current.background;
-  background.value = startBackground ?? themeColors().stage; field("Background", background);
+  const startBackground = current.background, changing = startBackground === undefined && current.result.frames.some((frame) => frame.background);
+  // What a frame is drawn on: the colour picked, else its own, else the stage's.
+  const stage = themeColors().stage, shownBehind = (frame: AnimationFrame | undefined) => current.background ?? frame?.background ?? stage;
+  background.value = shownBehind(current.result.frames[0]); field("Background", background);
+  if (changing) {
+    const note = document.createElement("p"); note.className = "pose-animation-note";
+    note.textContent = "The animation changes its background as it plays. Pick a colour here to keep one all through."; dialog.append(note);
+  }
   const showBackground = (color: string | undefined) => { current.background = color; if (context.active() === current && context.isPose()) context.sync(); };
   background.addEventListener("input", () => showBackground(background.value));
   let saved = false;
@@ -88,13 +96,12 @@ export function showAnimationSave(context: SaveContext): void {
           if (bytes > 256 * 1024 * 1024) throw new Error("This export exceeds 256 MiB. Lower its size, duration or FPS.");
           if (kind !== "png") chunks.push(data);
         };
-        const count = kind !== "png" && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
+        const frames = current.background === undefined ? sampled.frames : sampled.frames.map(({ background: _own, ...frame }) => frame);
+        const count = kind !== "png" && endsWhereItStarts(frames) ? frames.length - 1 : frames.length;
         const gif = kind === "gif" ? await import("../animation-gif.ts") : null;
-        const encodeGif = gif?.gifFrames(px, px);
-        if (gif) {
-          const n = hexToThree(background.value);
-          retain(gif.gifHead(px, px, [(n >> 16) & 255, (n >> 8) & 255, n & 255]));
-        }
+        const behind = frames.map((frame) => colourRgb(shownBehind(frame)));
+        const encodeGif = gif?.gifFrames(px, px, behind[0]);
+        if (gif) retain(gif.gifHead(px, px, behind[0]));
         const encodePng = kind === "apng" ? (await import("../animation-png.ts")).apngFrames(px, px, count, rate) : null;
         const checkActive = () => {
           if (cancelled || context.active() !== current || !context.isPose()) throw new Error("Animation export cancelled.");
@@ -104,7 +111,7 @@ export function showAnimationSave(context: SaveContext): void {
           checkActive();
           current.clock.seek(i); context.sync();
           const frame = await capture.frame(kind === "png" ? "png" : "rgb");
-          if (encodeGif) retain(encodeGif({ rgb: frame, delayCs: Math.round((i + 1) * 100 / rate) - Math.round(i * 100 / rate) }));
+          if (encodeGif) retain(encodeGif({ rgb: frame, background: behind[i]!, delayCs: Math.round((i + 1) * 100 / rate) - Math.round(i * 100 / rate) }));
           else if (encodePng) {
             for (const part of await encodePng(frame)) retain(part);
           } else {

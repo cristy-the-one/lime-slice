@@ -88,7 +88,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
     const bearing = bearingParamsOfTree(row.tree);
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(row.color ? { colour: row.color } : {}) });
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(row.color ? { colour: row.color } : {}), ...(row.glass ? { glass: true as const } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;
@@ -122,6 +122,8 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   const out = input.out as { gif?: string; apng?: string; frames?: string } | undefined;
   // Checked already: the tool's by readBackground above, the script's by sampleAnimation.
   const scripted = result.background ? readBackground(result.background) : undefined;
+  // The call's background is every frame's, over any the keys set.
+  if (asked) for (const frame of sampled.frames) delete frame.background;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
   const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(sampled.fitsLeftOut ? { fitsLeftOut: sampled.fitsLeftOut } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
   // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
@@ -173,11 +175,11 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
  * Sampled frames drawn and written as pose_animate writes them (docs/plan-mcp-reliability.md): a GIF and/or numbered PNG
  * frames, each file under a .partial name until the last frame is done, a frame encoded and written as it is drawn, a
  * turn of the event loop before each frame so slice_cancel is heard, and every file removed on a cancel or a failure.
- * Shared by pose_animate and motion_run.
+ * Shared by pose_animate and motion_run. `background` is that of a frame with none of its own.
  */
 async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number] } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
   const out = options.out;
-  const background = options.background;
+  const backgroundOf = (frame: AnimationFrame) => (frame.background ? hexRgb(frame.background) : options.background);
   if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   if (!sampled.bounds) return refuse("no-mesh", "The assembly has no renderable geometry.");
   const read = readCamera(options.camera ?? "iso");
@@ -192,14 +194,16 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   if (apngPath && files.includes(apngPath)) return refuse("bad-argument", "Choose an Animated PNG path distinct from the numbered frames.");
   // Every file is written under a .partial name and takes its own name only when the last frame is done: a cancel, a
   // failure or a restart part way leaves no half-written GIF or a short run of frames under the names asked for. One
-  // frame is held at a time: the GIF's palette is fixed (3/3/2 with the background exact), so each frame is encoded and
+  // frame is held at a time: the GIF's palette is fixed (3/3/2 with that frame's background exact), so each frame is encoded and
   // written as it is drawn, and memory does not grow with the frame count.
   const partial = (path: string) => `${path}.partial`;
   // GIF and Animated PNG loop: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
   // hold that pose twice (endsWhereItStarts). The PNG frames keep every frame.
   const loopCount = (gifPath || apngPath) && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
   const encodePng = apngPath ? apngFrames(edge, edge, loopCount, sampled.fps) : undefined;
-  const encodeGif = gifFrames(edge, edge);
+  // The palette in the GIF's head holds the first frame's background exactly; a frame with another brings its own.
+  const headBackground = backgroundOf(sampled.frames[0]!);
+  const encodeGif = gifFrames(edge, edge, headBackground);
   const drawCount = files.length ? sampled.frames.length : loopCount;
   const written: string[] = [];
   let apng: number | undefined;
@@ -211,16 +215,16 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   };
   try {
     if (apngPath) { apng = openSync(partial(apngPath), "w"); written.push(partial(apngPath)); }
-    if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); writeSync(gif, gifHead(edge, edge, background)); }
+    if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); writeSync(gif, gifHead(edge, edge, headBackground)); }
     for (let i = 0; i < drawCount; i++) {
       // A turn of the event loop before each frame: the server answers other calls and hears slice_cancel meanwhile.
       await eventLoopTurn();
       if (meta?.signal?.aborted) { clean(); return refuse("cancelled", `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.`); }
-      const { meshes, tints, smoothSpans } = framePieces(parts, sampled.frames[i]!, options.partColours);
+      const { meshes, tints, smoothSpans, glass } = framePieces(parts, sampled.frames[i]!, options.partColours);
       const inGif = gif !== undefined && i < loopCount;
       const inPng = apng !== undefined && i < loopCount;
-      const positions = joinedPositions(meshes);
-      const renderOptions = { fit, partTints: tints, background, ...(smoothSpans.length ? { smoothSpans } : {}) };
+      const positions = joinedPositions(meshes), background = backgroundOf(sampled.frames[i]!);
+      const renderOptions = { fit, partTints: tints, background, ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
       let rgb: Uint8Array | undefined;
       if (files[i]) {
         const drawn = renderMesh(positions, read.camera, edge, undefined, { ...renderOptions, pixels: inGif || inPng });
@@ -231,7 +235,7 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
         rgb = renderRgb(positions, read.camera, edge, renderOptions);
       }
       // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
-      if (inGif) writeSync(gif!, encodeGif({ rgb: rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
+      if (inGif) writeSync(gif!, encodeGif({ rgb: rgb!, background, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
       if (inPng && encodePng) for (const chunk of await encodePng(rgb!)) writeSync(apng!, chunk);
       this.noteStage(`Rendering frame ${i + 1}/${drawCount}`, (i + 1) / drawCount);
     }
@@ -251,12 +255,13 @@ const hexRgb = (hex: string): [number, number, number] => { const n = parseInt(h
  * One frame's meshes in part order, each part's triangle span with its colour (the caller's partColours, else the
  * script's colour for this frame, else the part's palette colour), and the spans of the seated springs drawn at their
  * length there, which the renderer draws smooth (`RenderOptions.smoothSpans`), as render_view and Pose do: no facet
- * stripes along the wire (PR #980 review).
+ * stripes along the wire (PR #980 review). `glass` is the spans of the parts of glass, drawn see-through.
  */
-export function framePieces(parts: readonly AnimationPart[], frame: AnimationFrame, partColours?: ReadonlyMap<string, [number, number, number]>): { meshes: Float32Array[]; tints: { start: number; end: number; rgb: [number, number, number] }[]; smoothSpans: { start: number; end: number }[] } {
+export function framePieces(parts: readonly AnimationPart[], frame: AnimationFrame, partColours?: ReadonlyMap<string, [number, number, number]>): { meshes: Float32Array[]; tints: { start: number; end: number; rgb: [number, number, number] }[]; smoothSpans: { start: number; end: number }[]; glass: { start: number; end: number }[] } {
   let start = 0;
   const tints: { start: number; end: number; rgb: [number, number, number] }[] = [];
   const smoothSpans: { start: number; end: number }[] = [];
+  const glass: { start: number; end: number }[] = [];
   const meshes = parts.map((part, at) => {
     // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
     const length = frame.springs?.get(part.object)?.length;
@@ -270,10 +275,11 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
     const color = frame.colors.get(part.object) ?? part.colour;
     tints.push({ start, end, rgb: partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
     if (spring) smoothSpans.push({ start, end });
+    if (part.glass && end > start) glass.push({ start, end });
     start = end;
     return mesh;
   });
-  return { meshes, tints, smoothSpans };
+  return { meshes, tints, smoothSpans, glass };
 }
 
 /**

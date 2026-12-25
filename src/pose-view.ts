@@ -19,6 +19,7 @@ import { sharpEdges } from "./mesh-edges";
 import { creasedNormals } from "./mesh-crease";
 import { SPRING_CREASE_DEG } from "./model-spring";
 import type { Bounds } from "./mesh-place";
+import { GLASS } from "./part-colour";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
 import { orbitGlide } from "./orbit-glide";
@@ -139,10 +140,6 @@ const EDGE_ANGLE_DEG = 30;
 const CLICK_PX = 4;
 /** Frames drawn with nothing changing before the loop stops, as Model's frame loop does. */
 const STILL_FRAMES = 3;
-/** A glass part's opacity, and the cool tint laid over its own colour. */
-const GLASS_OPACITY = 0.28;
-const GLASS_TINT = 0xa8d8ff;
-const GLASS_TINT_MIX = 0.3;
 
 export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -191,14 +188,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   };
   /** A part's look as glass: its colour toward a cool tint, see-through, and no depth written so what is behind shows. */
   const paintGlass = (material: THREE.MeshStandardMaterial, color: string) => {
-    material.color.setHex(hexToThree(color)).lerp(new THREE.Color(GLASS_TINT), GLASS_TINT_MIX);
+    material.color.setHex(hexToThree(color)).lerp(new THREE.Color(GLASS.tint), GLASS.mix);
     material.emissive.copy(material.color);
   };
   const glassOf = (color: string, emissive = 0) => {
     const material = solid(color, emissive);
     paintGlass(material, color);
     material.transparent = true;
-    material.opacity = GLASS_OPACITY;
+    material.opacity = GLASS.opacity;
     material.depthWrite = false;
     return material;
   };
@@ -209,6 +206,15 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   };
   const animationMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const animationGlass = new Map<string, THREE.MeshStandardMaterial>();
+  /**
+   * The colours `held` has that this frame does not draw, out of it, each material free for a new colour: a fade has new
+   * colours on every frame, and a new material each time would have the card build its shader again.
+   */
+  const idle = (held: Map<string, THREE.MeshStandardMaterial>, wanted: ReadonlySet<string>): THREE.MeshStandardMaterial[] => [...held].flatMap(([color, material]) => {
+    if (wanted.has(color)) return [];
+    held.delete(color);
+    return [material];
+  });
   /** A part's own colour in a look: plain, or tinted toward the selection or the chain so the look still reads. */
   const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
   const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }>();
@@ -243,9 +249,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const bearingInstanced = new Map<string, THREE.InstancedMesh>();
   const partMatrixWorld = new Map<string, THREE.Matrix4>();
   const cageMaterial = new THREE.MeshStandardMaterial({ color: 0xc99c52, metalness: 0.45, roughness: 0.4 });
-  const cageGlassMaterial = new THREE.MeshStandardMaterial({ color: 0xc99c52, metalness: 0.2, roughness: 0.35, transparent: true, opacity: GLASS_OPACITY, depthWrite: false, side: THREE.DoubleSide });
+  const cageGlassMaterial = new THREE.MeshStandardMaterial({ color: 0xc99c52, metalness: 0.2, roughness: 0.35, transparent: true, opacity: GLASS.opacity, depthWrite: false, side: THREE.DoubleSide });
   const ballMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.25 });
-  const ballGlassMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.3, transparent: true, opacity: GLASS_OPACITY, depthWrite: false, side: THREE.DoubleSide });
+  const ballGlassMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.3, transparent: true, opacity: GLASS.opacity, depthWrite: false, side: THREE.DoubleSide });
   function bearingGeomOf(positions: Float32Array, withSpinBands = false): { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
     let entry = bearingHeld.get(positions);
     if (entry) return entry;
@@ -434,8 +440,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (background) canvas.dataset.animationBackground = background;
     else delete canvas.dataset.animationBackground;
     const colorsInFrame = new Set(next.colors?.values() ?? []);
-    for (const [color, material] of animationMaterials) if (!colorsInFrame.has(color)) { material.dispose(); animationMaterials.delete(color); }
-    for (const [color, material] of animationGlass) if (!colorsInFrame.has(color)) { material.dispose(); animationGlass.delete(color); }
+    const idleSolid = idle(animationMaterials, colorsInFrame), idleGlass = idle(animationGlass, colorsInFrame);
     const ownInScene = new Set(next.partColors?.values() ?? []);
     for (const [key, entry] of ownMaterials) if (!ownInScene.has(entry.color)) { entry.material.dispose(); ownMaterials.delete(key); }
     const drawnOwn: string[] = [];
@@ -467,7 +472,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       if (color) {
         const held = glass ? animationGlass : animationMaterials;
         let custom = held.get(color);
-        if (!custom) { custom = glass ? glassOf(color) : solid(color); held.set(color, custom); }
+        if (!custom) {
+          custom = (glass ? idleGlass : idleSolid).pop();
+          if (!custom) custom = glass ? glassOf(color) : solid(color);
+          else if (glass) paintGlass(custom, color);
+          else { custom.color.setHex(hexToThree(color)); custom.emissive.setHex(hexToThree(color)); }
+          held.set(color, custom);
+        }
         material = custom;
       } else if (own) {
         material = ownMaterial(own, look, glass);
@@ -540,6 +551,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       if (next.gizmo?.kind === "grab" && part.id === next.gizmo.key && one) grabBox = one;
       if (look !== "part") looks.push(`${part.id}:${look}`);
     }
+    for (const material of [...idleSolid, ...idleGlass]) material.dispose();
     // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
     for (const [k, oldInst] of bearingInstanced) {
       if (!elemBuckets.has(k)) { oldInst.dispose(); bearingInstanced.delete(k); }

@@ -63,3 +63,14 @@ for (const [i, frame] of moving.entries()) {
 const ramp = new Uint8Array(255 * 3);
 for (let i = 0; i < 255; i++) ramp.set([i & 224, (i & 28) << 3, (i & 3) << 6], i * 3);
 assert.equal(readGif(animatedGif(255, 1, [{ rgb: ramp, delayCs: 1 }])).frames.length, 1);
+
+// A background that changes: each frame holds its own exactly, with a palette of its own where it is not the head's; one
+// that comes again, and a part that moves on it, still decode to what was drawn.
+{
+  const skies: [number, number, number][] = [background, background, [0x40, 0x31, 0x22], [0x13, 0xac, 0x57], [0x13, 0xac, 0x57], background];
+  const film = skies.map((sky, i) => { const rgb = fill(sky); rgb.set([255, 0, 0], (500 + i) * 3); return { rgb, delayCs: 10, background: sky }; });
+  const shown = readGif(animatedGif(size, size, film, background));
+  assert.equal(shown.localPalettes, 3, "only the frames that are not on the head's colour bring a palette");
+  for (const [i, frame] of film.entries()) assert.deepEqual(shown.frames[i], frame.rgb, `frame ${i + 1}`);
+  assert.deepEqual(animatedGif(size, size, moving.map((frame) => ({ ...frame, background })), background), animatedGif(size, size, moving, background), "one background: the same file as before");
+}

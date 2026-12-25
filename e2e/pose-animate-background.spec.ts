@@ -6,7 +6,7 @@ import { readGif } from "../tools/gif-read";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
-type TestWindow = { __limePluginLibrary: unknown; __limeRecipeRunner: unknown; __background?: string; __swing?: boolean };
+type TestWindow = { __limePluginLibrary: unknown; __limeRecipeRunner: unknown; __background?: string; __swing?: boolean; __sunset?: boolean };
 
 /** The scripted recipe runner: one animation whose background is whatever the test last set. */
 async function scriptedAnimation(page: Page) {
@@ -27,7 +27,7 @@ async function scriptedAnimation(page: Page) {
           if (msg.v === 1) { say({ id: 1, call: "rig", args: {}, at: { line: 2 } }); return null; }
           if (step++ === 0) {
             const name = msg.result?.members?.find((m) => m.joint?.kind === "hinge")?.name ?? "missing";
-            say({ id: 2, call: "animate", args: { fps: 4, camera: { direction: [1, -1, 0.5] }, ...(win.__background ? { background: win.__background } : {}), keys: win.__swing ? [{ t: 0, rest: true }, { t: 0.5, set: { [name]: 60 } }, { t: 1, rest: true }] : [{ t: 0, rest: true }, { t: 1, set: { [name]: 60 } }] }, at: { line: 3 } });
+            say({ id: 2, call: "animate", args: { fps: 4, camera: { direction: [1, -1, 0.5] }, ...(win.__background ? { background: win.__background } : {}), keys: win.__sunset ? [{ t: 0, colors: { [name]: "#200000" } }, { t: 1, colors: { [name]: "#a00000" }, background: "#204060", fade: true }] : win.__swing ? [{ t: 0, rest: true }, { t: 0.5, set: { [name]: 60 } }, { t: 1, rest: true }] : [{ t: 0, rest: true }, { t: 1, set: { [name]: 60 } }] }, at: { line: 3 } });
             return null;
           }
           say({ done: { object: "", metrics: {} } }); return null;
@@ -160,6 +160,66 @@ test("Save animation's background defaults to the script's, follows the swatch i
   await page.locator("[data-pose-action='animation-play']").click();
   await expect(page.locator("#posePanel")).toContainText("#rrggbb");
   await expect(page.locator("[data-pose-animation-frame]")).toHaveCount(0);
+});
+
+// Recipe API 1.32: a key's colours and background run there from the last key's. Play and Save animation show the same film.
+test("a sunset fades in the view, and Save animation writes the same frames", async ({ page }) => {
+  const skies = ["#a0c0e0", "#80a0c0", "#6080a0", "#406080", "#204060"], reds = ["#200000", "#400000", "#600000", "#800000", "#a00000"];
+  await scriptedAnimation(page);
+  const pose = page.locator("#pose"), dialog = page.locator(".pose-animation-save"), slider = page.locator("[data-pose-animation-frame]");
+  await page.evaluate(() => { const win = window as unknown as TestWindow; win.__background = "#a0c0e0"; win.__sunset = true; });
+  await page.locator("[data-pose-action='animation-play']").click();
+  await page.locator("#pluginTrust [data-choice='run']").click();
+  await expect(slider).toBeVisible();
+  const child = (await page.locator("#posePanel [data-pose-glass]").getAttribute("data-pose-glass"))!;
+  const seek = (frame: number) => slider.evaluate((el: HTMLInputElement, value) => { el.value = String(value); el.dispatchEvent(new Event("input", { bubbles: true })); }, frame);
+  const played: number[][] = [];
+  for (const [i, sky] of skies.entries()) {
+    await seek(i);
+    await expect(pose).toHaveAttribute("data-animation-background", sky);
+    await expect(pose).toHaveAttribute("data-animation-colors", `${child}:${reds[i]}`);
+    await expect.poll(async () => firstPixel(page, await pose.screenshot())).toEqual(rgb(sky));
+    played.push(rgb(sky));
+  }
+
+  // The swatch starts at the first frame's and says that the script changes it. Untouched, every frame keeps its own.
+  await page.locator("[data-pose-action='animation-save']").click();
+  await expect(dialog.getByLabel("Animation background")).toHaveValue("#a0c0e0");
+  await expect(dialog.locator(".pose-animation-note")).toContainText("changes its background");
+  await dialog.getByLabel("Animation size").fill("320");
+  const save = () => dialog.getByRole("button", { name: "Save", exact: true }).click();
+  const [gifFile] = await Promise.all([page.waitForEvent("download"), save()]);
+  const gif = readGif(readFileSync((await gifFile.path())!));
+  expect(gif.frames.map((frame) => corners(frame, gif.width))).toEqual(played.map((sky) => [sky, sky, sky, sky]));
+  await expect(dialog).toHaveCount(0);
+  await seek(2);
+  await expect(pose).toHaveAttribute("data-animation-background", skies[2]!);
+
+  // PNG frames at twice the rate: the same film, with a frame between each two.
+  await page.locator("[data-pose-action='animation-save']").click();
+  await dialog.getByLabel("Animation format").selectOption("png");
+  await dialog.getByLabel("Animation size").fill("320");
+  await dialog.getByLabel("Animation FPS").fill("8");
+  const [zipFile] = await Promise.all([page.waitForEvent("download"), save()]);
+  const pngs = unzipSync(readFileSync((await zipFile.path())!));
+  expect(Object.keys(pngs)).toHaveLength(9);
+  for (const [i, sky] of skies.entries()) expect(await firstPixel(page, pngs[`frame-00${i * 2 + 1}.png`]!)).toEqual(rgb(sky));
+  expect(await firstPixel(page, pngs["frame-002.png"]!)).toEqual(rgb("#90b0d0"));
+  await expect(dialog).toHaveCount(0);
+
+  // A colour picked is used all through, in the view and the file; Cancel gives the script's back.
+  await page.locator("[data-pose-action='animation-save']").click();
+  await setSwatch(page, "#12ab56");
+  await expect(pose).toHaveAttribute("data-animation-background", "#12ab56");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(pose).toHaveAttribute("data-animation-background", skies[2]!);
+  await page.locator("[data-pose-action='animation-save']").click();
+  await setSwatch(page, "#12ab56");
+  await dialog.getByLabel("Animation size").fill("320");
+  const [oneFile] = await Promise.all([page.waitForEvent("download"), save()]);
+  const one = readGif(readFileSync((await oneFile.path())!));
+  expect(one.localPalettes).toBe(0);
+  for (const frame of one.frames) for (const corner of corners(frame, one.width)) expect(corner).toEqual(rgb("#12ab56"));
 });
 
 test("a large GIF starts rendering and can be cancelled before download", async ({ page }) => {
