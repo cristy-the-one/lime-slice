@@ -1183,10 +1183,7 @@ function reach(event: ReachEvent): boolean | void {
       const inModel = applyPose(inversePose(sceneShift), event.point);
       const poses = new Map(state.plate.objects.map((part) => [part.id, structuredClone(modelPoseOf(part))]));
       const centres = new Map<string, Vec3>();
-      for (const id of poseChain([row.assembly], event.object)) {
-        const joint = row.assembly.members.find((member) => member.object === id)?.joint;
-        if (joint?.kind === "ball" && joint.cone !== undefined) centres.set(id, centre(id));
-      }
+      for (const { object: id, joint } of row.assembly.members) if (joint?.kind === "ball" && joint.cone !== undefined) centres.set(id, centre(id));
       reachStart = { assembly: structuredClone(row.assembly), object: event.object, at: applyPose(inversePose(objectPose), inModel), poses, centres, shift: structuredClone(sceneShift) };
       const canvas = document.querySelector<HTMLCanvasElement>("#pose");
       if (canvas) { canvas.dataset.reachObject = event.object; canvas.dataset.reachLocal = JSON.stringify(reachStart.at); }

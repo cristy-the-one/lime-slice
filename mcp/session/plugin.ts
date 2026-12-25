@@ -480,7 +480,9 @@ async function pluginTool(this: Session, input: Record<string, unknown>): Promis
       source = input.source;
       name = typeof input.id === "string" ? input.id : undefined;
     } else return refuse("missing-argument", "Give from (a recipe name this session ran) or source.");
-    const saved = await this.pluginSave({ source, title: input.title, description: input.description, name, ...(typeof input.from !== "string" && typeof input.id === "string" ? { idAsked: input.id } : {}), objectHint, ingredients, ...(data ? { data } : {}), ...(animationOnly || input.members !== undefined ? { animation: { members: input.members } } : {}) });
+    // An id given with "from" names the plugin, as it does with "source": the run's own name is then only where the code comes from.
+    const idAsked = typeof input.id === "string" && (typeof input.from !== "string" || isSlug(input.id)) ? input.id : undefined;
+    const saved = await this.pluginSave({ source, title: input.title, description: input.description, name: idAsked ?? name, ...(idAsked !== undefined ? { idAsked } : {}), objectHint, ingredients, ...(data ? { data } : {}), ...(animationOnly || input.members !== undefined ? { animation: { members: input.members } } : {}) });
     if ("reason" in saved) return refuse("plugin-invalid", saved.reason);
     if (typeof input.from === "string") {
       const draft = this.latestDraft(input.from);

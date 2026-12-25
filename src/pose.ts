@@ -182,6 +182,39 @@ export function poseChain(assemblies: readonly Assembly[], selected: string | nu
   return result;
 }
 
+/** A grip's own pin is this much nearer to the hand than the hinge that carries it, or this near to the hand in mm. */
+const GRIP_SHARE = 0.25;
+const GRIP_MM = 0.5;
+
+/**
+ * The joints a pull on `object` at `at` (in its own frame) moves: `poseChain`, but for a grip. A knob that turns freely on its
+ * own pin on a crank goes with the crank when it is pulled: its pin is close under the hand, so turning on it takes the
+ * hand next to nowhere, and the hinge that carries the crank is what the hand is after. A joint with stops short of a full
+ * turn is an arm's, and one that is geared or in a loop does more than spin in place: neither is taken for a grip's.
+ */
+export function pullChain(assembly: Assembly, object: string, at: Vec3, poseOf: PoseOf): Set<string> {
+  const own = poseChain([assembly], object);
+  if (own.size !== 1) return own;
+  const [id] = own, member = assembly.members.find((row) => row.object === id);
+  if (member?.joint?.kind !== "hinge" || !member.parent) return own;
+  if ((member.joint.max ?? Infinity) - (member.joint.min ?? -Infinity) < 360) return own;
+  if (assembly.couplings?.some((row) => row.driver === id || row.driven === id) || assembly.closures?.some((row) => row.a.member === id || row.b.member === id)) return own;
+  const further = poseChain([assembly], member.parent);
+  const [next] = further, carrier = assembly.members.find((row) => row.object === next);
+  if (!carrier?.joint) return own;
+  const { poses } = solveAssembly(assembly, poseOf), pose = poses.get(object);
+  if (!pose) return own;
+  const hand = applyPose(pose, at);
+  const fromAxis = (row: Member): number => {
+    const joint = row.joint, stands = poses.get(row.object);
+    if (joint?.kind !== "hinge" || !stands) return Infinity;
+    const away = minus(hand, applyPose(stands, joint.pivot)), axis = turnDir(stands, joint.axis);
+    return length(cross(away, axis));
+  };
+  const near = fromAxis(member), far = fromAxis(carrier);
+  return near <= GRIP_MM || (Number.isFinite(far) && near <= GRIP_SHARE * far) ? further : own;
+}
+
 /** The members from `object` down to the first joint that carries it, that joint left out: they ride as one with it. */
 function riders(assembly: Assembly, object: string, first: string | undefined): string[] {
   const out: string[] = [];
@@ -241,7 +274,7 @@ function carryTrain(assembly: Assembly, id: string, delta: number): Assembly | {
 }
 
 /**
- * Cyclic coordinate descent from the grabbed member toward its first fixed ancestor. The point `at` is in the
+ * Cyclic coordinate descent from the grabbed member toward its first fixed ancestor; a grip pulls what it sits on (`pullChain`). The point `at` is in the
  * grabbed member's part frame; `target` is in model space. Inputs are never mutated, so a drag can solve from its
  * starting pose for every pointer event. Ball cone limits need each ball member's centre in its own part frame.
  * `stop` is omitted for today's climb. `stop.from` is the anchor and does not turn. `stop.locked` stays as it stands.
@@ -261,7 +294,7 @@ export function solvePose(
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
   if (!root || !poseOf(root.object)) return { reason: "The assembly needs a fixed root pose." };
-  let chain = [...poseChain([original], object)];
+  let chain = [...(stop?.from ? poseChain([original], object) : pullChain(original, object, at, poseOf))];
   /** Every member between the grabbed part and the anchor, the grabbed one first: their poses are carried through a turn. */
   const path = [...riders(original, object, chain[0]), ...chain];
   let anchor = chain.length ? original.members.find((member) => member.object === chain[chain.length - 1])?.parent : undefined;

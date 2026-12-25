@@ -3,7 +3,7 @@ import { jointAt, memberPose, readJoint, rotationQuaternion, solveAssembly, type
 import { boundsOf, type Bounds } from "./mesh-place.ts";
 import { applyPose, boxUnder, inversePose, thenPose, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-import { alignedHinge, poseChain, solvePose, turnBall, turnHinge } from "./pose.ts";
+import { alignedHinge, poseChain, pullChain, solvePose, turnBall, turnHinge } from "./pose.ts";
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
@@ -570,7 +570,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       }
       const fromId = value.from ? rig.find((row) => row.name === value.from)?.object : undefined;
       if (value.from && (!fromId || !poseChain([assembly], id).has(fromId))) return { issues: [{ reason: `${rig.find((row) => row.object === id)!.name}: Reach stops at a part of this chain.` }] };
-      const chain = [...poseChain([assembly], id)];
+      const chain = [...pullChain(assembly, id, value.at, poseOf)];
       const locks = locked.size > 0 && chain.some((joint) => locked.has(joint));
       const solved = fromId || locks
         ? solvePose(assembly, poseOf, id, value.at, target, centre, { ...(fromId ? { from: fromId } : {}), ...(locks ? { locked } : {}) }, rigName)
@@ -584,7 +584,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         driven.add(id);
         for (const other of trainOf(assembly, id)) driven.add(other);
       }
-      for (const reach of reaches) for (const id of poseChain([assembly], reach.id)) driven.add(id);
+      for (const reach of reaches) for (const id of pullChain(assembly, reach.id, reach.value.at, poseOf)) driven.add(id);
       const loopOptions = { poseOf, driven, names: rigName, centreOf: centre };
       let solved = solveLoops(assembly, loopOptions);
       // A step too long for one solve (a coarse frame rate, a key far from the last) is walked from the last closed pose
@@ -716,7 +716,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       key.distanceMm = Math.max(key.distanceMm ?? 0, distance);
       if (distance > 0.05) {
         const fromId = reach.from ? rig.find((row) => row.name === reach.from)?.object : undefined;
-        const clamped = [...poseChain([assembly], id)].flatMap((jointId, index, chain) => {
+        const clamped = [...(reach.from ? poseChain([assembly], id) : pullChain(assembly, id, reach.at, poseOf))].flatMap((jointId, index, chain) => {
           if (locked.has(jointId)) return [];
           if (fromId) { const stopAt = chain.indexOf(fromId); if (stopAt >= 0 && index >= stopAt) return []; }
           const joint = assembly.members.find((row) => row.object === jointId)?.joint;

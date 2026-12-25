@@ -398,6 +398,12 @@ check("the part built with it stays", (await volume(String(byId.object))) > 0);
   check("the title of the new version is the title given", ((await call("plugin", { action: "get", id: "base-flange" })).data as { title?: string }).title === "Heavier flange");
   const named = await call("nugget", { action: "save", kind: "plugin", source: flange(" + 4.0"), id: "my-own-flange", title: "Bolt-circle flange", description: "Named." });
   check("an id that is new becomes the plugin's id, not the title's slug", named.ok === true && named.id === "my-own-flange" && named.version === 1, named);
+  // The same from a run: `from` says where the code is, `id` which plugin it is.
+  const run = await call("recipe_run", { source: flange(" + 3.75"), name: "flange-try" });
+  check("a run to keep", run.ok === true, run);
+  const fromRun = await call("nugget", { action: "save", kind: "plugin", from: "flange-try", id: "base-flange", title: "Base flange, from a run", description: "Between." });
+  check("nugget save {from, id} is the next version of the id named, not a plugin beside it", fromRun.ok === true && fromRun.id === "base-flange" && fromRun.version === 3, fromRun);
+  await call("model_undo", {});
   const shipped = listShipped()[0]!.header.plugin;
   const taken = await call("nugget", { action: "save", kind: "plugin", source: flange(" + 5.0"), id: shipped, title: "Anything", description: "x" });
   check("a shipped plugin's id cannot be taken, with a sentence", taken.ok === false && String(taken.reason).includes("ships with Lime Slice"), taken);
