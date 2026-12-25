@@ -736,6 +736,14 @@ test("a run of hundreds of snapshots leaves the window to the person: it answers
   await page.locator("#placeX").press("Enter");
   await expect.poll(async () => (await context(page)).humanChanges.length).toBe(1);
 
+  // A message fades after some seconds, which a slow machine needs to draw 120 parts: each is noted as it comes.
+  await page.evaluate(() => {
+    const said: string[] = ((window as unknown as { __said: string[] }).__said = []);
+    new MutationObserver((changes) => {
+      for (const node of changes.flatMap((change) => [...change.addedNodes])) if (node instanceof HTMLElement) for (const toast of node.matches(".toast") ? [node] : node.querySelectorAll(".toast")) said.push(toast.textContent ?? "");
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
   // The run: 400 snapshots at once, each with one more change, up to 120 parts, the Mast redrawn along the way.
   const COUNT = 400;
   await page.evaluate(({ count, cube, post, meshes, history, first }) => {
@@ -765,8 +773,10 @@ test("a run of hundreds of snapshots leaves the window to the person: it answers
   await page.locator("#tabPrepare").click();
   await expect(page.locator("[data-plate-select]")).toHaveCount(120);
   await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
-  await expect(page.locator(".toast", { hasText: "Assistant:" })).toHaveCount(1);
-  await expect(page.locator(".toast", { hasText: "Assistant: recipe run" })).toBeVisible();
+  // One message for the whole run, whether it is still on screen or not.
+  const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said.filter((text) => text.includes("Assistant:")));
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("Assistant: recipe run");
 
   // One Ctrl+Z takes the run off the Mast; the parts it made stay. The next is the person's own move.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -834,9 +844,14 @@ test("an MCP travel over the person's own travel of the same part applies, is re
   await page.locator("#posePanel [data-pose-field='travel']").press("Enter");
   await page.locator("#posePanel [data-pose-field='travel']").blur();
   await expect.poll(lift).toBeCloseTo(27, 1);
+  // The field has the focus again, with nothing typed in it: it shows what MCP sets, and keeps the focus.
+  const travel = page.locator("#posePanel [data-pose-field='travel']");
+  await travel.click();
   // MCP slides it 5 mm: MCP's applies, and the receipt says what of the person's it replaced.
   await emit(page, { tool: "model_place", session: "s1", seq: 2, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 25), frame: "part" }], assemblies: valve(5) });
   const travelled = await receipt(page, 2);
+  await expect(travel).toHaveValue("5");
+  await expect(travel).toBeFocused();
   expect(travelled.outcome).toBe("applied");
   expect(travelled.replaced?.map((row) => row.kind)).toEqual(expect.arrayContaining(["human-edits"]));
   expect(travelled.replaced?.map((row) => row.object)).toEqual(expect.arrayContaining(["obj_2"]));

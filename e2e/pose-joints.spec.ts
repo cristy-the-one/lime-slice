@@ -585,3 +585,59 @@ for (const [how, press] of [
     await expect(page.locator("#posePanel")).toContainText("Drag a point on a jointed part.");
   });
 }
+
+// Pose builds its panel again whenever something changes, also by itself: a late library read, an assistant's part. The
+// Glass tick stands for those here: it is changed without touching the focus.
+test("a number being typed in the panel stays through a redraw, and only what is entered is applied", async ({ page }) => {
+  const { knee, tip } = await setup(page);
+  await page.locator(`#posePanel [data-object="${knee}"]`).click();
+  await page.locator("[data-pose-field='kind']").selectOption("slide");
+  const travel = page.locator("[data-pose-field='travel']");
+  await expect(travel).toHaveValue("0");
+  const redraw = async () => {
+    expect(await page.evaluate(() => {
+      const before = document.querySelector("#posePanel [data-pose-action='rest']"), glass = document.querySelector<HTMLInputElement>("[data-pose-glass]")!;
+      glass.checked = !glass.checked;
+      glass.dispatchEvent(new Event("change", { bubbles: true }));
+      return before !== document.querySelector("#posePanel [data-pose-action='rest']");
+    }), "the panel was built again").toBe(true);
+  };
+  // Between the click and the first key.
+  await travel.click();
+  await redraw();
+  await expect(travel).toBeFocused();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("7");
+  // And in the middle of the number: the 7 is not applied, and the rest still lands in the field.
+  const stood = await page.locator("#pose").getAttribute("data-posed");
+  await redraw();
+  await expect(travel).toHaveValue("7");
+  expect(await page.locator("#pose").getAttribute("data-posed"), "half a number moves nothing").toBe(stood);
+  await page.keyboard.type(".5");
+  await page.keyboard.press("Enter");
+  await expect(travel).toHaveValue("7.5");
+  await expect.poll(() => page.locator("#pose").getAttribute("data-posed")).not.toBe(stood);
+  await expect(page.locator("[data-pose-field='travel']"), "one field, not two").toHaveCount(1);
+  // A field deeper in the panel, in a box of its own.
+  await page.locator("[data-pose-field='kind']").selectOption("hinge");
+  const rpm = page.locator("[data-pose-spin-rpm]");
+  await rpm.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("12");
+  await redraw();
+  await page.keyboard.type("0");
+  await expect(rpm).toHaveValue("120");
+  // A click on another part enters the number for this one, and picks the other: neither gets lost, nor mixed up.
+  await page.locator(`#posePanel [data-object="${tip}"]`).click();
+  await page.locator("[data-pose-field='kind']").selectOption("hinge");
+  await page.locator(`#posePanel [data-object="${knee}"]`).click();
+  const angle = page.locator("[data-pose-field='angle']");
+  await angle.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("33");
+  await page.locator(`#posePanel [data-object="${tip}"]`).click();
+  await expect(page.locator("#pose")).toHaveAttribute("data-selected", tip);
+  await expect(angle).toHaveValue("0");
+  await page.locator(`#posePanel [data-object="${knee}"]`).click();
+  await expect(angle).toHaveValue("33");
+});

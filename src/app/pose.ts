@@ -30,12 +30,13 @@ import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
 import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
+import { heldField, putBack, watchTyping } from "./panel-hold.ts";
 import { createCollisionReview } from "./pose-collision-review.ts";
 import { createTogetherCheck } from "./pose-together.ts";
 import { posePartsList, showSelectedPart } from "./pose-parts.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
-import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
+import { alignMove, appendMoveCard, highlightAlign, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
 import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
@@ -1329,7 +1330,12 @@ function mount(): PoseView | null {
   // The tool rail and the view buttons are heard in wire.ts (pickPoseTool, pickPoseView): they are on screen before
   // this module has loaded.
   document.querySelector("#posePanel")?.addEventListener("click", panelClick);
-  document.querySelector("#posePanel")?.addEventListener("change", panelChange);
+  const panel = document.querySelector<HTMLElement>("#posePanel");
+  if (panel) watchTyping(panel);
+  panel?.addEventListener("change", (event) => {
+    entered = event.target;
+    try { panelChange(event); } finally { entered = null; }
+  });
   document.querySelector("#posePanel")?.addEventListener("focusin", (event) => {
     const input = event.target;
     if (input instanceof HTMLSelectElement && input.id === "poseAlignTo" && input.value) highlightAlign(input.value);
@@ -1639,6 +1645,10 @@ function publishFromContactFacts(): void {
   const joint = row ? contactBody(row.assembly, row.member)?.joint : undefined;
   setFromContactFacts({ reason: state.stage === "pose" ? fromContactBlock(joint) : "From contact is in Pose." });
 }
+/** The selected part the panel was last drawn for. */
+let drawnFor: string | null = null;
+/** The field whose value the person just entered, while it is taken over. */
+let entered: EventTarget | null = null;
 function renderPanel(): void {
   if (animation && controls?.clock !== animation.clock && state.stage === "pose") {
     controls?.remove();
@@ -1650,12 +1660,16 @@ function renderPanel(): void {
   publishAnimationFacts();
   const panel = document.querySelector<HTMLElement>("#posePanel");
   if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); publishFromContactFacts(); return; }
-  // A Move field being typed in stays where it is: a rebuild that lands mid-typing (a late library read) keeps the number.
-  const held = heldMoveCard(panel);
+  // A field being typed in stays where it is, as long as it is the same part's: a rebuild that lands mid-typing (a late
+  // library read, an assistant's part) keeps the number. Once it is entered the field lets go, so the keys are Pose's
+  // again; a Move field keeps the focus for the next number.
+  const field = heldField(panel);
+  const held = field && drawnFor === state.plate.selectedId && (field.field !== entered || field.field.id.startsWith("poseMove")) ? field : null;
   // So does the list of parts, always: it updates itself in place (pose-parts.ts).
-  for (const node of [...panel.childNodes]) if (node !== held && !(node instanceof HTMLElement && node.classList.contains("pose-parts"))) node.remove();
+  for (const node of [...panel.childNodes]) if (node !== held?.branch && !(node instanceof HTMLElement && node.classList.contains("pose-parts"))) node.remove();
   fillPanel(panel);
-  if (held) keepMoveCard(held);
+  if (held && !held.branch.classList.contains("pose-parts")) putBack(panel, held);
+  drawnFor = state.plate.selectedId;
   publishLoopFacts();
   publishPlantFacts();
   publishFromContactFacts();
