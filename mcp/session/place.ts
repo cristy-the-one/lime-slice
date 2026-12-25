@@ -10,7 +10,7 @@ import { frameWhere, placeNumbers } from "../../src/modeling/placing.ts";
 import { posedBounds, relativePose, seatLift, thenPose, type Affine } from "../../src/model-space.ts";
 import { boundsOf } from "../../src/mesh-place.ts";
 import { linkEdit, placeEdit, placeManyEdit, type AssemblyEdit, type AssemblyPart, type AssemblyRefusal, type AssemblyWorld } from "../../src/assembly-edit.ts";
-import { memberFields, readAssemblies, rootOf, samePose, solveAssembly, turnsOnPlate, withCouplings, type Assembly, type Member, type MemberExprs } from "../../src/assembly.ts";
+import { freshRows, memberFields, readAssemblies, rootOf, samePose, solveAssembly, turnsOnPlate, withBearings, withClosures, withCouplings, withFits, withSprings, type Assembly, type Member, type MemberExprs } from "../../src/assembly.ts";
 import { type PlateObject, resolvePartRef, shownName } from "./shared.ts";
 import { seatedSpringLength, springParamsOfTree } from "../../src/pose-springs.ts";
 import { seatedSpringMeshAt as springMeshAt } from "./model.ts";
@@ -91,7 +91,9 @@ function assemblyMerge(this: Session, input: Record<string, unknown>): Record<st
   const targetPart = targetRoot && this.find(targetRoot.object);
   if (!sourceRoot || !targetRoot || !sourcePart || !targetPart) return refuse("bad-assembly", "Both assemblies need a root on the plate.");
   const attached: Member = { object: sourceRoot.object, parent: targetRoot.object, ...memberFields(relativePose(targetPart.modelPose, sourcePart.modelPose)) };
-  const merged: Assembly = withCouplings({ ...target, members: [...target.members, ...source.members.map((member) => member.object === sourceRoot.object ? attached : member)] }, [...(target.couplings ?? []), ...(source.couplings ?? [])]);
+  const joined = withCouplings({ ...target, members: [...target.members, ...source.members.map((member) => member.object === sourceRoot.object ? attached : member)] }, [...(target.couplings ?? []), ...(source.couplings ?? [])]);
+  const looped = withClosures(joined, freshRows(target.closures, source.closures));
+  const merged: Assembly = withFits(withBearings(withSprings(looped, freshRows(target.springs, source.springs)), freshRows(target.bearings, source.bearings)), [...(target.fits ?? []), ...(source.fits ?? [])]);
   this.assemblies = assemblies.filter((row) => row.id !== source.id).map((row) => row.id === target.id ? merged : row);
   return { ok: true, assembly: target.name, merged: source.name, objects: source.members.length, note: "Both assemblies keep their current poses and the destination assembly's name." };
 }

@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeFitChanges, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { parkClear } from "./plate.ts";
 
@@ -353,6 +353,19 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   const untouched = bridgeMergeAssemblies([linkedHere], [theirs, { id: "asm_9", name: "Other", members: [member("m3", null)] } as typeof theirs], base, owned);
   check("one MCP did not change keeps the person's edit to it", json(untouched.assemblies.find((row) => row.id === "asm_1")) === json(linkedHere) && untouched.replaced.length === 0);
   const dropped = bridgeMergeAssemblies([theirs, first.assemblies[1]!], [], base, owned);
+  // Pairs the person marked as meant to be tight (docs/plan-build-wins.md, W4) stay marked when MCP changes the assembly.
+  {
+    const marked = { ...theirs, fits: [{ a: "m1", b: "m2", kind: "pressed" }] } as typeof theirs;
+    const kept = bridgeMergeAssemblies([marked], [moved], base, owned);
+    check("a fit the person set stays in MCP's changed assembly, and is no lost edit", json(kept.assemblies) === json([{ ...moved, fits: marked.fits }]) && kept.replaced.length === 0, json(kept));
+    check("it is still theirs to report", json(bridgeFitChanges(kept.assemblies, new Map([[moved.id, json(moved)]]))) === json([{ a: "m1", b: "m2", kind: "pressed", was: null }]));
+    const glued = { ...moved, fits: [{ a: "m2", b: "m1", kind: "glued" }] } as typeof theirs;
+    check("where MCP says another kind of the same pair, MCP's stands", json(bridgeMergeAssemblies([marked], [glued], base, owned).assemblies) === json([glued]));
+    const sent = new Map([[marked.id, json(marked)]]);
+    check("one the person took off stays off", json(bridgeMergeAssemblies([theirs], [{ ...moved, fits: marked.fits }], sent, owned).assemblies) === json([moved]));
+    check("and is reported as taken off", json(bridgeFitChanges([theirs], sent)) === json([{ a: "m1", b: "m2", kind: null, was: "pressed" }]));
+    check("nothing marked, nothing reported", bridgeFitChanges([theirs, mine], base).length === 0);
+  }
   check("MCP's removal of its own assembly drops it, and the person's stays", dropped.assemblies.length === 1 && json(dropped.assemblies[0]!.members) === json(mine.members));
 }
 

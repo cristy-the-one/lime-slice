@@ -1,6 +1,7 @@
 import * as THREE from "three";
 /** Pose stage: select, link and edit joints without changing the print layout. */
-import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFound, withMember, type Assembly, type DeclaredKind, type Joint, type Member } from "../assembly.ts";
+import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFit, withFound, withMember, type Assembly, type DeclaredKind, type Joint, type Member, type FitKind } from "../assembly.ts";
+import { FIT_LABEL, FIT_TITLES, fitSentence, fitsOfPart } from "../fits.ts";
 import { gearsInTree, type WorldGear } from "../gear-pair.ts";
 import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Turned } from "../gear-train.ts";
 import { modelTrees } from "./model-trees.ts";
@@ -40,7 +41,7 @@ import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { clearPlateSelection, exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
+import { setFitReason, setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
 import { transport } from "./pose-transport.ts";
@@ -427,7 +428,8 @@ let reachStopped: string | null = null;
 /** Plants are view state on Reach: not saved, and not a history step. Leaving Reach drops them. */
 let plants: Plant[] = [];
 let plantArmed = false;
-const collisions = createCollisionReview(syncPose, (parts) => view?.outlineParts(parts));
+const collisions = createCollisionReview(syncPose, (parts) => view?.outlineParts(parts), setFit);
+setFitReason(() => (animation ? "Stop the animation to check the assembled pose." : collisions.fitReason()));
 const together = createTogetherCheck(() => { if (state.stage === "pose") renderPanel(); }, (parts) => view?.outlineParts(parts));
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
@@ -763,6 +765,35 @@ function editAssembly(assembly: Assembly): boolean {
   if (!writeAssembly(assembly)) { cancelEdit(); return false; }
   flushEdit();
   return true;
+}
+/** Two parts meant to be tight, or not any more (docs/plan-build-wins.md, W4): one Undo step. Nothing moves. */
+function setFit(a: string, b: string, kind: FitKind | null): void {
+  const assembly = liveAssemblies().find((row) => row.members.some((member) => member.object === a) && row.members.some((member) => member.object === b));
+  if (!assembly) return;
+  const next = withFit(assembly, a, b, kind);
+  if (next === assembly) return;
+  message = kind ? fitSentence(loopNames(a), loopNames(b), kind) : `The checks look at ${loopNames(a)} and ${loopNames(b)} again.`;
+  editAssembly(next);
+}
+/** Palette command `pose-fit`: the collisions' card, at the pair picked in it. */
+export const pickFit = (): void => collisions.pickFit();
+/** Each fit of the selected part, with its Remove; nothing when it has none: a pair is marked in the collisions' list. */
+function fitSection(panel: HTMLElement, assembly: Assembly, id: string): void {
+  const rows = fitsOfPart(assembly, id);
+  if (!rows.length) return;
+  const box = document.createElement("div");
+  box.dataset.poseFits = "";
+  panel.append(box);
+  addText(box, "h3", FIT_LABEL);
+  for (const { fit, other } of rows) {
+    const line = document.createElement("div");
+    line.className = "pose-coupling";
+    addText(line, "p", `${FIT_TITLES[fit.kind]} with ${loopNames(other)}`);
+    const remove = button(line, "Remove", "remove-fit");
+    remove.dataset.fitWith = other;
+    remove.setAttribute("aria-label", `Remove: ${FIT_TITLES[fit.kind]} with ${loopNames(other)}`);
+    box.append(line);
+  }
 }
 function replaceMember(assembly: Assembly, member: Member): void {
   const next = withMember(assembly, member);
@@ -1763,6 +1794,7 @@ function fillPanel(panel: HTMLElement): void {
     spinControlSection(spinBox, row.member.object);
   }
   contactSection(panel, row.assembly, row.member);
+  fitSection(panel, row.assembly, row.member.object);
   const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
   button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest"); button(actions, "Undo", "undo"); button(actions, "Redo", "redo");
   massSection(panel, row.assembly, row.member.object);
@@ -3149,6 +3181,11 @@ function panelClick(event: Event): void {
     const reason = loopReason(selected()?.member.object ?? null);
     if (reason) { message = reason; renderPanel(); return; }
     commitLoop();
+    return;
+  }
+  if (action === "remove-fit") {
+    const row = selected();
+    if (row && target.dataset.fitWith) setFit(row.member.object, target.dataset.fitWith, null);
     return;
   }
   if (action === "remove-loop") {

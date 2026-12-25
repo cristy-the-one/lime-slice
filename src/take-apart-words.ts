@@ -40,6 +40,9 @@ export function apartRows(answer: ApartAnswer, nameOf: (id: string) => string): 
   });
 }
 
+/** That pairs meant to be tight were taken at their word. */
+export const apartFitSentence = (count: number): string => `${count} ${count === 1 ? "pair" : "pairs"} meant to be tight ${count === 1 ? "is" : "are"} taken to come apart.`;
+
 /** That parts cross where they stand, which the check of a pull cannot see past; null when none do. */
 export function tightSentence(answer: ApartAnswer): string | null {
   const n = answer.tight.length;

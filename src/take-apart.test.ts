@@ -73,6 +73,26 @@ const along = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const got = takeApart([part("plate", tube(2.8, 12, 0, 6)), part("pin", rod(3, -4, 10))]);
   check("a pressed pin is tight, and comes out", got.tight.length === 1 && got.locked.length === 0 && got.steps.length === 1, got);
 }
+// Pairs meant to be tight. Said so, a crossing pair is not reported, and what has to bend or turn past does not lock it.
+{
+  const pressed = takeApart([part("plate", tube(2.8, 12, 0, 6)), part("pin", rod(3, -4, 10))], { fits: [["pin", "plate"]] });
+  check("a pin said to be pressed is not reported as crossing", pressed.tight.length === 0 && pressed.locked.length === 0 && pressed.steps.length === 1 && Math.abs(pressed.steps[0]!.direction[2]) > 0.9999, pressed);
+  const shapes = Object.entries(LOCKED_RING).map(([id, positions]) => part(id, positions));
+  const snapped = takeApart(shapes, { fits: [["Ring", "Dumbbell"]] });
+  check("a ring said to snap over the dumbbell's head comes off, along the neck", snapped.locked.length === 0 && snapped.steps.some((step) => step.parts.length === 1 && step.parts[0] === "Ring" && step.direction[2] > 0.9999), snapped);
+  const other = takeApart(shapes, { fits: [["Ring", "Stand"]] });
+  check("a fit between two others does not free it", other.locked.length === 1, other);
+  // A pin in a blind hole, under a lid: out of the hole only upwards, so the lid has to go first.
+  const cup = joined(tube(2.8, 12, 0, 10), rod(12, -4, 0));
+  const blind = takeApart([part("cup", cup), part("pin", rod(3, 0, 9)), part("lid", rod(12, 10, 14))], { fits: [["cup", "pin"]] });
+  check("a pressed pin is not pulled through the wall or the floor", blind.locked.length === 0 && blind.steps.length === 2 && blind.steps.some((step) => (step.parts[0] === "pin" && step.direction[2] > 0.9999) || (step.parts[0] === "cup" && step.direction[2] < -0.9999)), blind.steps);
+  const slant = tilted(25);
+  const along25: Dir = [0, -Math.sin((25 * Math.PI) / 180), Math.cos((25 * Math.PI) / 180)];
+  const tiltedPin = takeApart([part("floor", box([-20, -20, -30], [20, 20, -20])), part("plate", tube(2.8, 12, 0, 6), slant), part("pin", rod(3, -4, 10), slant)], { fits: [["plate", "pin"]] });
+  const out = tiltedPin.steps.find((step) => (step.parts.join() === "pin" && step.rest.includes("plate")) || (step.parts.join() === "plate" && step.rest.includes("pin")));
+  check("a pressed pin on a slant comes out along the slant", tiltedPin.locked.length === 0 && !!out && Math.abs(along(out.direction, along25)) > 0.9998, tiltedPin.steps);
+  check("a fit with a part that is not there says nothing", takeApart(shapes, { fits: [["Ring", "Gone"]] }).locked.length === 1);
+}
 // Nothing to do.
 check("one part is no assembly", takeApart([part("a", rod(1, 0, 1))]).steps.length === 0);
 {

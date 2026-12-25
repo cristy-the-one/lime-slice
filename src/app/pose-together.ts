@@ -3,8 +3,9 @@
  * UI thread, and what is locked listed on a card. View state only: nothing moves and nothing is saved.
  */
 import type { Assembly } from "../assembly.ts";
+import { fitPairs } from "../fits.ts";
 import type { ApartAnswer } from "../take-apart.ts";
-import { APART_LIMITS, apartRows, apartSentence, lockedParts, tightSentence } from "../take-apart-words.ts";
+import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, lockedParts, tightSentence } from "../take-apart-words.ts";
 import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { checkedParts } from "./pose-clashes.ts";
@@ -15,6 +16,9 @@ interface Found { name: string; count: number; answer: ApartAnswer }
 
 export function createTogetherCheck(redraw: () => void, outline: (parts: readonly string[] | null) => void) {
   let checked: Checked | null = null;
+  /** The pairs meant to be tight the answer was given with. */
+  let fits: [string, string][] = [];
+  const fitsNow = (assemblies: readonly Assembly[]) => assemblies.flatMap((assembly) => fitPairs(assembly));
   /** The check under way: what it says, and how to stop it. */
   let running: { text: string; stop(): void } | null = null;
   let found: Found[] | null = null;
@@ -37,9 +41,9 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
     checked = found = failed = null;
   }
 
-  /** The parts moved, changed or were renamed: an answer about how they stood says nothing any more. */
+  /** The parts moved, changed or were renamed, or a pair was marked: an answer about how they stood says nothing any more. */
   function sync(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): void {
-    if (checked && checkedParts(assemblies, overrides).signature !== checked.signature) drop();
+    if (checked && (checkedParts(assemblies, overrides).signature !== checked.signature || JSON.stringify(fitsNow(assemblies)) !== JSON.stringify(fits))) drop();
   }
 
   function say(text: string): void {
@@ -69,6 +73,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   async function run(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): Promise<void> {
     drop();
     const mine = checked = checkedParts(assemblies, overrides);
+    fits = fitsNow(assemblies);
     names = new Map(mine.groups.flat().map(({ obj }) => [obj.id, obj.name]));
     const out: Found[] = [];
     let stop = () => {};
@@ -78,7 +83,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
       for (const [at, group] of mine.groups.entries()) {
         if (group.length < 2) continue;
         // A copy: the worker takes the meshes it is sent.
-        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, positions: positions.slice(), pose })) };
+        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, positions: positions.slice(), pose })), fits: fitPairs(assemblies[at]) };
         const asked = ask(job, say);
         stop = asked.stop;
         const answer = await asked.answer;
@@ -99,7 +104,9 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   /** What the answer cannot vouch for, said beside it. */
   const doubt = (rows: readonly Found[]) => {
     const said = rows.map((row) => tightSentence(row.answer)).filter((text) => text !== null);
-    return said.length ? `${said.join(" ")} See Collisions.` : "";
+    if (said.length) said.push("See Collisions.");
+    if (fits.length) said.push(apartFitSentence(fits.length));
+    return said.join(" ");
   };
   const sentence = (rows: readonly Found[]) => rows.map((row) => `${rows.length > 1 ? `${row.name}: ` : ""}${apartSentence(row.answer, row.count)}`).join(" ");
 

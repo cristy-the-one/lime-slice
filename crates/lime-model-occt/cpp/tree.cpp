@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <locale>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -24,6 +25,7 @@
 #include <Geom_TrimmedCurve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
@@ -5067,7 +5069,7 @@ LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
 /// Debug builds only, for tests: how good the solid's mesh at `chord` is, as JSON text. `triangles`; `maxDeviationMm`,
 /// the farthest a triangle lies from its face's surface, measured at each triangle's middle and at the middle of each
 /// of its sides (the flat point against the nearest point of the surface, looked for from the mean of the corners'
-/// parameters, so a pole or a seam, where that mean is nowhere near, does not count); `minAngleDeg`, the
+/// parameters, and at a tip or a pole, where one parameter is free, from the other corners' alone); `minAngleDeg`, the
 /// sharpest corner of any triangle; `areaOffPct`, the most the triangles of one face of 1 mm² or more differ in area
 /// from the face itself, in percent (triangles folded over each other, or missing, show here); `slivers`, the triangles with a corner under 5 degrees; `flat`, the triangles of
 /// no area; and `unmeshed`, the faces with no triangles.
@@ -5096,6 +5098,19 @@ char* lime_tree_test_mesh(LimeShape* shape, double chord, char** error) {
                 nearest = new ShapeAnalysis_Surface(surface);
             }
             const gp_Trsf place = location.Transformation();
+            // The points of an edge that is one point in space, and whether u is the parameter that is free there.
+            std::map<int, bool> tips;
+            for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More(); edges.Next()) {
+                const TopoDS_Edge edge = TopoDS::Edge(edges.Current());
+                const Handle(Poly_PolygonOnTriangulation)& line = BRep_Tool::PolygonOnTriangulation(edge, mesh, location);
+                if (line.IsNull() || !BRep_Tool::Degenerated(edge) || !mesh->HasUVNodes()) {
+                    continue;
+                }
+                const gp_XY across = mesh->UVNode(line->Node(line->NbNodes())).XY() - mesh->UVNode(line->Node(1)).XY();
+                for (int n = 1; n <= line->NbNodes(); ++n) {
+                    tips[line->Node(n)] = std::abs(across.X()) > std::abs(across.Y());
+                }
+            }
             double covered = 0.0;
             for (int t = 1; t <= mesh->NbTriangles(); ++t) {
                 int n[3] = {0, 0, 0};
@@ -5131,8 +5146,20 @@ char* lime_tree_test_mesh(LimeShape* shape, double chord, char** error) {
                 const gp_Pnt2d uv[3] = {mesh->UVNode(n[0]), mesh->UVNode(n[1]), mesh->UVNode(n[2])};
                 const double weights[4][3] = {{1.0 / 3, 1.0 / 3, 1.0 / 3}, {0.5, 0.5, 0.0}, {0.0, 0.5, 0.5}, {0.5, 0.0, 0.5}};
                 for (const auto& w : weights) {
-                    const double u = w[0] * uv[0].X() + w[1] * uv[1].X() + w[2] * uv[2].X();
-                    const double v = w[0] * uv[0].Y() + w[1] * uv[1].Y() + w[2] * uv[2].Y();
+                    double u = 0.0, v = 0.0, of_u = 0.0, of_v = 0.0;
+                    for (int k = 0; k < 3; ++k) {
+                        const auto tip = tips.find(n[k]);
+                        const bool free_u = tip != tips.end() && tip->second, free_v = tip != tips.end() && !tip->second;
+                        u += free_u ? 0.0 : w[k] * uv[k].X();
+                        of_u += free_u ? 0.0 : w[k];
+                        v += free_v ? 0.0 : w[k] * uv[k].Y();
+                        of_v += free_v ? 0.0 : w[k];
+                    }
+                    if (of_u <= 0.0 || of_v <= 0.0) {
+                        continue;
+                    }
+                    u /= of_u;
+                    v /= of_v;
                     const gp_XYZ flat_point = w[0] * p[0].XYZ() + w[1] * p[1].XYZ() + w[2] * p[2].XYZ();
                     const gp_Pnt at(flat_point);
                     double away = surface->Value(u, v).Distance(at);

@@ -214,6 +214,14 @@ its weight (docs/plan-build-wins.md, W3). The names are steel, stainless steel, 
 weigh the part as that; the slice never reads it. A rerun keeps the material the recipe sets, and leaves one the person
 set on a part the recipe says nothing about. The corpus plugin is `mcp/fixtures/plugins/api-1.29-material.rs`.
 
+## Fits (API 1.30)
+
+`Session::fit(&pin, &body, "pressed")` sends `model_place {object: pin, fit: {to: body, kind: "pressed"}}`: the two are
+meant to be tight (docs/plan-build-wins.md, W4). The kinds are pressed, glued, threaded and snapped, and both parts are in
+one assembly. `model_check {interference}`, sweeps and animations then leave the pair out and say how many they left out;
+"Can it go together?" takes the pair to come apart. A rerun keeps the fits the recipe sets, and leaves the ones a person
+set. The corpus plugin is `mcp/fixtures/plugins/api-1.30-fits.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

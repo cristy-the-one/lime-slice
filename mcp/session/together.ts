@@ -4,8 +4,9 @@
  * in.
  */
 import { assemblyOf } from "../../src/assembly.ts";
+import { fitPairs } from "../../src/fits.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
-import { APART_LIMITS, apartRows, apartSentence, tightSentence } from "../../src/take-apart-words.ts";
+import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, tightSentence } from "../../src/take-apart-words.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import type { Session } from "../session.ts";
@@ -26,8 +27,9 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
   if (members.length < 2) return refuse("no-assembly", "This assembly has fewer than two parts to put together.", undefined, NEXT.assembly);
   const names = new Map(members.map(({ part }) => [part.id, shownName(part.name)]));
   const nameOf = (id: string) => names.get(id) ?? id;
+  const fits = fitPairs(assembly, new Set(names.keys()));
   const signal = s.callContext.getStore()?.signal;
-  const run = takeApartSteps(members.map(({ part, positions, pose }) => ({ id: part.id, positions, pose })));
+  const run = takeApartSteps(members.map(({ part, positions, pose }) => ({ id: part.id, positions, pose })), { fits });
   let answer: ApartAnswer;
   for (let last = Date.now(); ; ) {
     const next = run.next();
@@ -60,10 +62,12 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
     // The way out turned round is the way in, and the last out is the first in.
     steps: [...answer.steps].reverse().map(({ parts, direction, travelMm }) => ({ parts, names: parts.map(nameOf), direction: direction.map((v) => r4(-v)), travelMm: r2(travelMm) })),
     ...(answer.tight.length ? { tight: answer.tight } : {}),
+    ...(fits.length ? { fits: fits.length } : {}),
     note: [
       "steps is one order to build in: each row's parts, a group already put together when there are several, slide along direction by travelMm to where they stand. Only straight pulls are tried.",
       ...(locked ? [APART_LIMITS, "In holds, a goes playMm[0] along direction and playMm[1] back before it catches on b, at atMm."] : []),
-      ...(tight ? [`${tight} model_check {interference: true} says where.`] : []),
+      ...(tight ? [`${tight} model_check {interference: true} says where; model_place {fit} says that a pair is meant to be tight.`] : []),
+      ...(fits.length ? [apartFitSentence(fits.length)] : []),
     ].join(" "),
   };
 }

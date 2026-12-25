@@ -1595,7 +1595,7 @@ export function annotationsFor(name: string): { readOnlyHint: boolean; destructi
 export const TOOLS: ToolSpec[] = [
   {
     name: "tandem_pull",
-    description: "Import the desktop's changed plate placements, names and Don't print when they still match the shared baseline. Refuses concurrent edits, incomplete context and unsupported mesh changes. Requires the local Tandem bridge.",
+    description: "Import the desktop's changed plate placements, names, Don't print, materials and fits when they still match the shared baseline. Refuses concurrent edits, incomplete context and unsupported mesh changes. Requires the local Tandem bridge.",
     inputSchema: empty,
   },
   {
@@ -2278,7 +2278,7 @@ export const TOOLS: ToolSpec[] = [
           type: "object",
           additionalProperties: false,
           required: ["contact", "dir"],
-          description: "Drive the part's joint (its hinge or slide, or that of the part it is seated on without a joint), with its gear train and everything seated on it, from where it stands until a part it moves first touches contact, and leave it there: one Undo step. Contact is the mesh pass's (model_check {interference}) on the parts' triangles: the pose is the last clear one, within tolerance mm of travel of the first that crosses, so the clearance left (contact.clearanceMm, measured) is at most the tolerance. The search steps by the measured clearance, so it cannot step over a part, and gives the same answer every time. Curved faces of a solid are meshed as flat facets within the kernel's chord (0.05 mm) of the true face, inside a round pin: there the search also keeps the meshes that chord apart (contact.boundMm, the chords at the contact), so the true parts cannot overlap, and mesh gives the facets' own contact it stopped short of. With exact (default, two solids) the kernel then decides: it measures the pair's common volume at the facets' contact; clear or a touch (under 0.01 mm³) there, it stands there; crossing, the joint backs off and the kernel's checks are bisected to the tolerance, to the last pose it calls clear or a touch. At most 12 kernel checks, each a boolean of the two solids, timed in kernelMs; flat faces take two. exact replies atContact (the kernel at the pose placed), meshAnswer, past, agrees (false: the kernel found shared volume at the facets' contact), placed (kernel or mesh), backedOff (degrees or mm, and mm of travel), kernelCalls and kernelMs; when no clear pose is found within the budget, placed is mesh and the note says so. Replies angle (or travel), contact {moving, other, clearanceMm, boundMm, past, check}, mesh, searched, the train's angles, moved, exact and a note. A part already crossing at the start is left out of any (ignored) and refused when named. If nothing is touched within the range, the call is refused with no-contact and nothing moves. A long search answers with a job: slice_wait returns its result, slice_cancel stops it before anything moves. docs/plan-contact-poses.md.",
+          description: "Drive the part's joint (its hinge or slide, or that of the part it is seated on without a joint), with its gear train and everything seated on it, from where it stands until a part it moves first touches contact, and leave it there: one Undo step. Contact is the mesh pass's (model_check {interference}) on the parts' triangles: the pose is the last clear one, within tolerance mm of travel of the first that crosses, so the clearance left (contact.clearanceMm, measured) is at most the tolerance. The search steps by the measured clearance, so it cannot step over a part. Curved faces are meshed within the kernel's chord (0.05 mm): there the search also keeps the meshes that chord apart (contact.boundMm), so the true parts cannot overlap, and mesh gives the facets' own contact it stopped short of. With exact (default, two solids) the kernel then measures the pair's common volume there: clear or a touch (under 0.01 mm³), it stands; crossing, the joint backs off, bisected to the tolerance, to the last pose the kernel calls clear or a touch. At most 12 kernel checks, timed in kernelMs. exact replies atContact (the kernel at the pose placed), meshAnswer, past, agrees (false: the kernel found shared volume at the facets' contact), placed (kernel or mesh), backedOff (degrees or mm, and mm of travel), kernelCalls and kernelMs; when no clear pose is found within the budget, placed is mesh and the note says so. Replies angle (or travel), contact {moving, other, clearanceMm, boundMm, past, check}, mesh, searched, the train's angles, moved, exact and a note. A part already crossing at the start is left out of any (ignored) and refused when named. If nothing is touched within the range, the call is refused with no-contact and nothing moves. A long search answers with a job: slice_wait returns its result, slice_cancel stops it before anything moves. docs/plan-contact-poses.md.",
           properties: {
             contact: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The part to touch (one that does not move with the joint), by id or unique name, or \"any\": every member of the assembly that stays." }, ["any"]),
             dir: { enum: [1, -1], description: "1: the joint's own sense (a hinge's right-hand turn about its axis, a slide's axis); -1 against it." },
@@ -2342,6 +2342,17 @@ export const TOOLS: ToolSpec[] = [
             tip: { type: "number", exclusiveMinimum: 0, description: "ratchet with click: the wheel's tip radius, mm." },
             root: { type: "number", exclusiveMinimum: 0, description: "ratchet with click: the wheel's root radius, mm." },
             remove: { const: true, description: "Drop the declared coupling between this part and driven." },
+          },
+        },
+        fit: {
+          type: "object",
+          additionalProperties: false,
+          required: ["to"],
+          description: "This part and to are meant to be tight: the crossing checks leave the pair out.",
+          properties: {
+            to: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The other member." }),
+            kind: { enum: ["pressed", "glued", "threaded", "snapped"] },
+            remove: { const: true, description: "Take it back." },
           },
         },
         reply: { enum: ["angles"], description: "Pose: changed hinge angles only." },

@@ -324,6 +324,9 @@ export function poseSettleChanged(on: boolean): void {
   if (prepare) prepare.checked = on;
 }
 
+/** What is picked in the Align row, and for which part: the panel is built again at any moment, also by itself. */
+let alignPicked: { part: string; to: string; how: string } | null = null;
+
 /** The Move card: typed design-space numbers, the frame switch, align, and settle. */
 export function appendMoveCard(panel: HTMLElement): void {
   const id = state.plate.selectedId;
@@ -438,6 +441,11 @@ export function appendMoveCard(panel: HTMLElement): void {
     how.append(option);
   }
   howLabel.append(howSpan, how);
+  if (alignPicked?.part === obj.id) {
+    if (others.some((item) => item.id === alignPicked!.to)) to.value = alignPicked.to;
+    how.value = alignPicked.how;
+  }
+  align.addEventListener("change", () => { alignPicked = { part: obj.id, to: to.value, how: how.value }; });
   const go = document.createElement("button");
   go.id = "poseAlignGo";
   go.type = "button";

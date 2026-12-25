@@ -3,6 +3,8 @@ import { takeApartSteps, type ApartAnswer, type ApartPart } from "./take-apart.t
 
 export interface ApartJob {
   parts: ApartPart[];
+  /** Pairs meant to be tight. */
+  fits: [string, string][];
 }
 export type ApartReply = { out: number; of: number } | { answer: ApartAnswer; ms: number };
 
@@ -14,7 +16,7 @@ const scope = self as unknown as {
 if (typeof window === "undefined") {
   scope.onmessage = (ev) => {
     const start = performance.now();
-    const run = takeApartSteps(ev.data.parts);
+    const run = takeApartSteps(ev.data.parts, { fits: ev.data.fits });
     let said = start;
     for (;;) {
       const next = run.next();

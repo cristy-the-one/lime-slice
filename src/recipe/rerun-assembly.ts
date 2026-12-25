@@ -4,9 +4,10 @@
  * built name the old handles too, and they take the place of the old run's: one assembly, the old one's id and name,
  * with the new run's offsets, joints and couplings. A part the run did not make, which someone put in that assembly
  * after the run (a frame the train was mounted on), stays where it was, and so does the link that mounts a part of the
- * run on it.
+ * run on it. A fit says something about two parts, not how the run put them together, so one a person set stays, also
+ * between two parts of the run; where the recipe names another kind, the recipe's stands.
  */
-import { freshAssemblyId, withClosures, withCouplings, type Assembly, type Closure, type Coupling, type GearRef, type Member } from "../assembly.ts";
+import { fitOf, freshAssemblyId, freshRows, withBearings, withClosures, withCouplings, withFits, withSprings, type Assembly, type BearingSeat, type Closure, type Coupling, type Fit, type GearRef, type Member, type SpringSeats } from "../assembly.ts";
 
 /** `coupling` with every object it names passed through `to`. */
 function renamedCoupling(coupling: Coupling, to: (id: string) => string): Coupling {
@@ -31,6 +32,9 @@ function names(coupling: Coupling, ids: ReadonlySet<string>): boolean {
 function renamedClosure(closure: Closure, to: (id: string) => string): Closure {
   return { ...closure, a: { ...closure.a, member: to(closure.a.member) }, b: { ...closure.b, member: to(closure.b.member) } };
 }
+
+const renamedSpring = (row: SpringSeats, to: (id: string) => string): SpringSeats => ({ ...row, spring: to(row.spring), from: { ...row.from, member: to(row.from.member) }, to: { ...row.to, member: to(row.to.member) } });
+const renamedBearing = (row: BearingSeat, to: (id: string) => string): BearingSeat => ({ ...row, bearing: to(row.bearing), inner: to(row.inner) });
 
 /**
  * The loops of `before` a rerun left out of `after`: no loop goes without a word. Two loops are the same when they join
@@ -76,6 +80,8 @@ export function rerunAssemblies(assemblies: readonly Assembly[], renamed: Readon
     const closures = (built.closures ?? []).map((row) => renamedClosure(row, to));
     const old = out.filter((row) => row.members.some((member) => ids.has(member.object)));
     let next: Assembly = withClosures(withCouplings({ id: old[0]?.id ?? built.id, name: old[0]?.name ?? built.name, members }, couplings), closures);
+    next = withBearings(withSprings(next, built.springs?.map((row) => renamedSpring(row, to))), built.bearings?.map((row) => renamedBearing(row, to)));
+    next = withFits(next, built.fits?.map((row) => ({ ...row, a: to(row.a), b: to(row.b) })));
     for (const row of old) {
       // A part of the run that hung on a part from outside it keeps that link; the outside parts stay as they were.
       const kept = new Map(row.members.filter((member) => ids.has(member.object) && member.parent !== null && !ids.has(member.parent)).map((member) => [member.object, member]));
@@ -83,17 +89,14 @@ export function rerunAssemblies(assemblies: readonly Assembly[], renamed: Readon
       // A loop the run did not make again stays when both of its members are still there: one between outside parts, or
       // from a part of the run to an outside part. A loop between two parts of the run is the new run's to close.
       const have = new Set([...next.members.map((member) => member.object), ...others.map((member) => member.object)]);
-      const taken = new Set((next.closures ?? []).map((closure) => closure.id));
-      const carried: Closure[] = [];
-      for (const closure of row.closures ?? []) {
-        if (ids.has(closure.a.member) && ids.has(closure.b.member)) continue;
-        if (!have.has(closure.a.member) || !have.has(closure.b.member)) continue;
-        let id = closure.id;
-        for (let n = 1; taken.has(id); n += 1) id = `${closure.id}_${n}`;
-        taken.add(id);
-        carried.push({ ...closure, id });
-      }
-      next = withClosures(withCouplings({ ...next, members: [...next.members.map((member) => kept.get(member.object) ?? member), ...others] }, [...(next.couplings ?? []), ...(row.couplings ?? []).filter((coupling) => !names(coupling, ids))]), [...(next.closures ?? []), ...carried]);
+      const here = (...parts: string[]) => parts.every((id) => have.has(id));
+      const closed = freshRows(next.closures, (row.closures ?? []).filter(({ a, b }) => here(a.member, b.member) && !(ids.has(a.member) && ids.has(b.member))));
+      // A spring or a bearing the run left unseated keeps the seat it was given by hand.
+      const sprung = freshRows(next.springs, (row.springs ?? []).filter((seat) => here(seat.spring, seat.from.member, seat.to.member) && !next.springs?.some((other) => other.spring === seat.spring)));
+      const borne = freshRows(next.bearings, (row.bearings ?? []).filter((seat) => here(seat.bearing, seat.inner) && !next.bearings?.some((other) => other.bearing === seat.bearing)));
+      const fits: Fit[] = [...(next.fits ?? []), ...(row.fits ?? []).filter((fit) => here(fit.a, fit.b) && !fitOf(next, fit.a, fit.b))];
+      next = withClosures(withCouplings({ ...next, members: [...next.members.map((member) => kept.get(member.object) ?? member), ...others] }, [...(next.couplings ?? []), ...(row.couplings ?? []).filter((coupling) => !names(coupling, ids))]), closed);
+      next = withFits(withBearings(withSprings(next, sprung), borne), fits);
     }
     const at = old.length ? out.indexOf(old[0]!) : out.length;
     out = [...out.slice(0, at).filter((row) => !old.includes(row)), next, ...out.slice(at).filter((row) => !old.includes(row))];

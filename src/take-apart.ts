@@ -57,12 +57,16 @@ export interface ApartAnswer {
   /** In the order taken apart: the reverse puts it together. */
   steps: ApartStep[];
   locked: ApartLock[];
-  /** Pairs that cross where they stand: a press fit, a thread, a mistake. The crossing check of a pull leaves them out, so one can hide a locked part. */
+  /** Pairs that cross where they stand and are not said to be meant so: a press fit, a thread, a mistake. The crossing check of a pull leaves them out, so one can hide a locked part. */
   tight: [string, string][];
 }
 
 export interface ApartOptions {
-  /** Pairs meant to be tight, taken as `tight` without a look. */
+  /**
+   * Pairs meant to be tight (`Assembly.fits`): pressed, glued, threaded or snapped. Such a pair does come apart, whatever
+   * has to be squeezed, bent or screwed past on the way, but only along its easiest way (`Bench.fitWay`): a pin is not
+   * pulled sideways through its wall.
+   */
   fits?: readonly (readonly [string, string])[];
 }
 
@@ -246,6 +250,12 @@ function inModel({ positions, pose }: ApartPart): Float64Array {
 class Bench {
   readonly placed: Placed[] = [];
   readonly tight = new Set<number>();
+  /** The pairs of `tight` that were said to be: `ApartOptions.fits`. */
+  readonly fitted = new Set<number>();
+  /** The first part's three axes, both ways: tried for every part. */
+  readonly base: Way[] = [];
+  /** For a fitted pair, `i * parts + j`: the least that j has in i's way (`inTheWay`), of all ways tried. */
+  private readonly easiest = new Map<number, number>();
   private readonly pixel: number;
   private readonly lines: Line[] = [];
   private readonly walls = new Map<number, Wall[]>();
@@ -257,6 +267,10 @@ class Bench {
     }
     const size = [0, 1, 2].map((k) => Math.max(...this.placed.map((row) => row.max[k]!)) - Math.min(...this.placed.map((row) => row.min[k]!)));
     this.pixel = Math.min(PIXEL_MAX, Math.max(PIXEL_MIN, Math.max(...size) / 600));
+    for (const axis of this.placed.length ? ([[0, 0, 1], [1, 0, 0], [0, 1, 0]] as Dir[]) : []) {
+      const { line } = this.way(unit(turnDir(this.placed[0]!.part.pose, axis) as Dir)!);
+      this.base.push({ line, back: false }, { line, back: true });
+    }
   }
 
   pair(i: number, j: number): number {
@@ -289,8 +303,37 @@ class Bench {
     return to > from ? to : 0;
   }
 
+  /**
+   * How broad what part `j` has in part `i`'s way is, in columns from its edge to its middle: how far something has to
+   * bend or be squeezed to let `i` past. A snap's lip and the crest of a thread are a narrow band, a wall is not.
+   */
+  private inTheWay({ line, back }: Way, i: number, j: number): number {
+    const own = (line.columns[i] ??= columnsOf(this.placed[i]!.world, line, this.pixel));
+    const other = (line.columns[j] ??= columnsOf(this.placed[j]!.world, line, this.pixel));
+    let left = new Set<number>();
+    for (const [at, list] of own) {
+      const met = other.get(at);
+      if (met && (back ? below : above)(list, met)) left.add(at);
+    }
+    let deep = 0;
+    for (; left.size >= FEW; deep += 1) left = new Set([...left].filter((at) => left.has(at - 1) && left.has(at + 1) && left.has(at - 65536) && left.has(at + 65536)));
+    return deep;
+  }
+
+  /** Whether `way` is one along which the fitted pair `i` and `j` comes apart: its easiest, or as easy as that. */
+  private fitWay(way: Way, i: number, j: number): boolean {
+    const key = i * this.placed.length + j;
+    let least = this.easiest.get(key);
+    if (least === undefined) {
+      least = Math.min(...[...this.base, ...this.open(i, [j]).map((d) => this.way(d)), ...this.open(j, [i]).map((d) => this.way(minus(d)))].map((one) => this.inTheWay(one, i, j)));
+      this.easiest.set(key, least);
+    }
+    return this.inTheWay(way, i, j) <= least + 1;
+  }
+
   /** Whether part `j` stands in part `i`'s way. */
   blocks(way: Way, i: number, j: number): boolean {
+    if (this.fitted.has(this.pair(i, j))) return !this.fitWay(way, i, j);
     const { line, back } = way, key = i * this.placed.length + j;
     let known = line.pairs.get(key);
     if (known === undefined) {
@@ -394,17 +437,16 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
   const place = new Map(placed.map((row, i) => [row.id, i]));
   for (const [a, b] of options.fits ?? []) {
     const i = place.get(a), j = place.get(b);
-    if (i !== undefined && j !== undefined) tight.add(bench.pair(i, j));
+    if (i === undefined || j === undefined || i === j) continue;
+    tight.add(bench.pair(i, j));
+    bench.fitted.add(bench.pair(i, j));
   }
   for (let i = 0; i < of; i += 1) {
     for (let j = i + 1; j < of; j += 1) if (!tight.has(bench.pair(i, j)) && bench.crossing(i, j, [0, 0, 0], 0, false)) tight.add(bench.pair(i, j));
     yield { out: 0, of };
   }
 
-  const base = ([[0, 0, 1], [1, 0, 0], [0, 1, 0]] as Dir[]).flatMap((axis) => {
-    const { line } = bench.way(unit(turnDir(placed[0]!.part.pose, axis) as Dir)!);
-    return [{ line, back: false }, { line, back: true }];
-  });
+  const { base } = bench;
 
   /** What must leave with `i` along `way`, within `left`: whatever stands in its way, and in the way of that. */
   const group = (way: Way, i: number, left: ReadonlySet<number>, most: number): number[] | null => {
@@ -503,7 +545,7 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
     }
     if (left.size === 1) out += 1;
   }
-  return { steps, locked, tight: [...tight].map((key): [string, string] => [idOf(Math.floor(key / of)), idOf(key % of)]) };
+  return { steps, locked, tight: [...tight].filter((key) => !bench.fitted.has(key)).map((key): [string, string] => [idOf(Math.floor(key / of)), idOf(key % of)]) };
 }
 
 /** `takeApartSteps` run through. */

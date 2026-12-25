@@ -103,6 +103,30 @@ void watch_faults();
     OCC_CATCH_SIGNALS
 #endif
 
+/// What `hold_mesh_to_surface` found and did: the farthest a side between two triangles was from the surface, and is now,
+/// the sides it turned and the points it added inside the face. `again`: part of the face lay flat on its seam, and it
+/// was meshed again from its outline. `flat`: it still does.
+struct MeshHeld {
+    double before = 0.0;
+    double after = 0.0;
+    int turned = 0;
+    int added = 0;
+    int surface = 0;
+    bool again = false;
+    bool flat = false;
+};
+
+/// The exact constrained triangulation (src/flat_mesh.rs, handed over by the Rust side): `n` x, y pairs, `nf` segments of
+/// the outline (the face on one side), `ni` inner segments (the face on both sides) in; the triangles inside the face
+/// out, each counterclockwise, and their count, or -1.
+using FlatFaceMesh = int (*)(const double* xy, int n, const int* frontier, int nf, const int* inner, int ni, int* triangles, int capacity);
+/// Null until the Rust side has handed it over.
+FlatFaceMesh flat_face_mesh();
+
+/// Keep a curved face's mesh within `chord` of its surface (true_mesh.cpp). The points on its edges stay as they are, so
+/// it still meets the faces beside it.
+MeshHeld hold_mesh_to_surface(const TopoDS_Face& face, double chord);
+
 /// One shape with what was computed from it once. A shape never changes, so its volume, its face
 /// and edge numbering, and its description stay valid for as long as a tree node holds it.
 struct Held {
