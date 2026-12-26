@@ -152,8 +152,9 @@ class FramePool {
   private heard(thread: Worker, answer: FrameAnswer): void {
     if (!this.threads.has(thread)) return;
     if ("failed" in answer) {
-      // Most likely memory. With one thread fewer the frame is tried again, in the end on the caller's own thread,
-      // which throws what is really wrong.
+      // An array it could not get the memory for, or a real fault. With one thread fewer the frame is tried again, in the
+      // end on the caller's own thread, which throws what is really wrong. (Memory that V8 needs for its own heap is another
+      // matter: without it the whole process ends, not one thread. `frameWorkers` keeps far away from that.)
       this.lost(thread, answer.failed);
       void thread.terminate();
       return;

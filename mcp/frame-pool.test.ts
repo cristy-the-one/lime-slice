@@ -138,7 +138,7 @@ for (const workers of ["0", "3"]) {
   const error = await write(`fails-${workers}`, workers, { longEdge: 2000, out: { gif: OUT.gif } }).then(() => "", (err: Error) => err.message);
   check(`${workers} workers: an error reaches the caller and leaves no file`, error === "GIF frame dimensions or delay are invalid." && filesIn(`fails-${workers}`).length === 0, error);
 }
-// A thread that dies on its work, as one does when the machine has no memory left for it.
+// A thread that dies on its work.
 for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1], ["one thread of three, encoding,", "encode", 1], ["every thread", "draw", 3]] as const) {
   let left: number = deaths, steps = 0;
   const { answer } = await sending((thread, task, send) => {
