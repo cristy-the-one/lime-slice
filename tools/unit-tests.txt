@@ -462,3 +462,4 @@ tools/ci/unit-os.test.mjs
 tools/ci/slice-suite.test.mjs
 src/sim/study-cases.test.ts
 mcp/study-cases.test.ts
+src/app/preview-frame.test.ts

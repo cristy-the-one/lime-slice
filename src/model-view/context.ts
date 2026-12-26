@@ -1,5 +1,6 @@
 /** The other plate objects drawn grey behind the open solid, and the text tags beside them. */
 import * as THREE from "three";
+import { treeRaycast } from "./solid-ray.ts";
 import { type Bounds, boundsOf } from "../mesh-place";
 import type { ContextPart } from "../model-context";
 import { boxUnder } from "../model-space";
@@ -51,6 +52,7 @@ export function installContext(ctx: ViewCtx): void {
     for (const part of parts) {
       const held = contextHeld(part.positions);
       const mesh = new THREE.Mesh(held.geometry, contextMat);
+      mesh.raycast = treeRaycast;
       const { m, t } = part.matrix;
       mesh.matrixAutoUpdate = false;
       mesh.matrix.set(m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2], 0, 0, 0, 1);

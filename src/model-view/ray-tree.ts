@@ -25,6 +25,7 @@ export interface RayTree {
 const LEAF = 8;
 
 const trees = new WeakMap<Float32Array, RayTree>();
+const indexedTrees = new WeakMap<Float32Array, WeakMap<Uint16Array | Uint32Array, RayTree>>();
 
 /** Single-edge previews can use a tree left by face picking without paying to build one. */
 export function cachedRayTree(positions: Float32Array): RayTree | undefined {
@@ -37,6 +38,20 @@ export function rayTreeOf(positions: Float32Array): RayTree {
   if (known) return known;
   const tree = buildRayTree(positions);
   trees.set(positions, tree);
+  return tree;
+}
+
+/** The tree of an indexed triangle mesh (`index` holds three vertex indices per triangle), built on first use. */
+export function rayTreeOfIndexed(positions: Float32Array, index: Uint16Array | Uint32Array): RayTree {
+  let byIndex = indexedTrees.get(positions);
+  const known = byIndex?.get(index);
+  if (known) return known;
+  const tree = buildRayTreeIndexed(positions, index);
+  if (!byIndex) {
+    byIndex = new WeakMap();
+    indexedTrees.set(positions, byIndex);
+  }
+  byIndex.set(index, tree);
   return tree;
 }
 
@@ -119,6 +134,100 @@ export function buildRayTree(positions: Float32Array): RayTree {
       }
     }
     // Centres all in one spot (or not numbers) part nowhere: halve the run so the tree still ends.
+    const cut = i === from || i === to ? (from + to) >> 1 : i;
+    const a = build(from, cut, level + 1);
+    const b = build(cut, to, level + 1);
+    left[node] = a;
+    right[node] = b;
+    for (let k = 0; k < 3; k += 1) {
+      boxes[box + k] = Math.min(boxes[a * 6 + k]!, boxes[b * 6 + k]!);
+      boxes[box + 3 + k] = Math.max(boxes[a * 6 + 3 + k]!, boxes[b * 6 + 3 + k]!);
+    }
+    return node;
+  };
+  if (count > 0) build(0, count, 1);
+  return { boxes, left, right, start, end, order, nodes, depth, pad };
+}
+
+export function buildRayTreeIndexed(positions: Float32Array, index: Uint16Array | Uint32Array): RayTree {
+  const count = Math.floor(index.length / 3);
+  const order = new Int32Array(count);
+  const centre = new Float64Array(count * 3);
+  let reach = 0;
+  for (let t = 0; t < count; t += 1) {
+    order[t] = t;
+    const i0 = index[t * 3]! * 3;
+    const i1 = index[t * 3 + 1]! * 3;
+    const i2 = index[t * 3 + 2]! * 3;
+    for (let a = 0; a < 3; a += 1) {
+      const p = positions[i0 + a]!, q = positions[i1 + a]!, r = positions[i2 + a]!;
+      centre[t * 3 + a] = (p + q + r) / 3;
+      reach = Math.max(reach, Math.abs(p), Math.abs(q), Math.abs(r));
+    }
+  }
+  const pad = Number.isFinite(reach) ? reach * 1e-6 + 1e-9 : 0;
+  const most = Math.max(1, 2 * count);
+  const boxes = new Float64Array(most * 6);
+  const left = new Int32Array(most).fill(-1);
+  const right = new Int32Array(most).fill(-1);
+  const start = new Int32Array(most);
+  const end = new Int32Array(most);
+  let nodes = 0;
+  let depth = 0;
+  const build = (from: number, to: number, level: number): number => {
+    const node = nodes;
+    nodes += 1;
+    if (level > depth) depth = level;
+    start[node] = from;
+    end[node] = to;
+    const box = node * 6;
+    if (to - from <= LEAF) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let i = from; i < to; i += 1) {
+        const ti = order[i]! * 3;
+        for (let c = 0; c < 3; c += 1) {
+          const v = index[ti + c]! * 3;
+          const x = positions[v]!, y = positions[v + 1]!, z = positions[v + 2]!;
+          if (x < x0) x0 = x;
+          if (y < y0) y0 = y;
+          if (z < z0) z0 = z;
+          if (x > x1) x1 = x;
+          if (y > y1) y1 = y;
+          if (z > z1) z1 = z;
+        }
+      }
+      boxes[box] = x0 - pad;
+      boxes[box + 1] = y0 - pad;
+      boxes[box + 2] = z0 - pad;
+      boxes[box + 3] = x1 + pad;
+      boxes[box + 4] = y1 + pad;
+      boxes[box + 5] = z1 + pad;
+      return node;
+    }
+    let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
+    for (let i = from; i < to; i += 1) {
+      const c = order[i]! * 3;
+      const x = centre[c]!, y = centre[c + 1]!, z = centre[c + 2]!;
+      if (x < cx0) cx0 = x;
+      if (y < cy0) cy0 = y;
+      if (z < cz0) cz0 = z;
+      if (x > cx1) cx1 = x;
+      if (y > cy1) cy1 = y;
+      if (z > cz1) cz1 = z;
+    }
+    const axis = cx1 - cx0 >= cy1 - cy0 && cx1 - cx0 >= cz1 - cz0 ? 0 : cy1 - cy0 >= cz1 - cz0 ? 1 : 2;
+    const middle = axis === 0 ? (cx0 + cx1) / 2 : axis === 1 ? (cy0 + cy1) / 2 : (cz0 + cz1) / 2;
+    let i = from;
+    let j = to - 1;
+    while (i <= j) {
+      if (centre[order[i]! * 3 + axis]! < middle) i += 1;
+      else {
+        const held = order[i]!;
+        order[i] = order[j]!;
+        order[j] = held;
+        j -= 1;
+      }
+    }
     const cut = i === from || i === to ? (from + to) >> 1 : i;
     const a = build(from, cut, level + 1);
     const b = build(cut, to, level + 1);

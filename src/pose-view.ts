@@ -8,6 +8,7 @@
  * The view draws and picks. It changes nothing: what a click selects is the app's call (`src/app/pose.ts`).
  */
 import * as THREE from "three";
+import { treeRaycast } from "./model-view/solid-ray.ts";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { arrowUnitPx, gizmoRadiusForPixels, typedAngleChar, typedAngleMinus } from "./gizmo-math";
 import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
@@ -489,6 +490,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         const partsMesh = cachedBearingParts(bDraw.params);
         const ringsEntry = bearingGeomOf(partsMesh.rings, false);
         const ringsMesh = new THREE.Mesh(ringsEntry.geometry, material);
+        ringsMesh.raycast = treeRaycast;
         if (glass) { ringsMesh.renderOrder = 2; glassIds.push(part.id); }
         ringsMesh.matrixAutoUpdate = false;
         ringsMesh.matrix.copy(matrix);
@@ -503,6 +505,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           const cageEntry = bearingGeomOf(partsMesh.cage, false);
           const cageMat = look === "selected" ? material : glass ? cageGlassMaterial : cageMaterial;
           const cageMesh = new THREE.Mesh(cageEntry.geometry, cageMat);
+          cageMesh.raycast = treeRaycast;
           if (glass) cageMesh.renderOrder = 2;
           const cm = bearingCageMatrix(part.matrix, bDraw.params.phase, bDraw.cageAngleDeg);
           cageMesh.matrixAutoUpdate = false;
@@ -529,6 +532,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else {
         const entry = geometryOf(part.positions, next.keep?.has(part.positions) === true);
         const mesh = new THREE.Mesh(entry.geometry, material);
+        mesh.raycast = treeRaycast;
         // Transparent parts draw after the opaque ones (three sorts them so); the order here puts them after each other too.
         if (glass) { mesh.renderOrder = 2; glassIds.push(part.id); }
         mesh.matrixAutoUpdate = false;

@@ -226,14 +226,20 @@ fn strategies(toughness: f64, layer_height: f64, line_width: f64, max_vol: f64) 
 }
 
 #[tauri::command]
-fn gcode_text(token: String) -> Result<String, String> {
-    parked_gcode(&token).map(|text| text.text())
+async fn gcode_text(token: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || parked_gcode(&token).map(|text| text.text()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The parked G-code's skeleton, which the page stamps for [`save_gcode`].
 #[tauri::command]
-fn gcode_skeleton(token: String) -> Result<String, String> {
-    parked_gcode(&token).map(|text| text.with_text(lime_slice_core::gcode_skeleton::skeleton))
+async fn gcode_skeleton(token: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        parked_gcode(&token).map(|text| text.with_text(lime_slice_core::gcode_skeleton::skeleton))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn parked_gcode(token: &str) -> Result<GcodeText, String> {
@@ -405,16 +411,46 @@ async fn pareto_model(payload: String) -> Result<String, String> {
 }
 
 /// Reading a large STEP file takes seconds to minutes, so it runs off the window's thread.
-#[tauri::command]
-async fn preview_mesh(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+/// Returns an `LMP1` binary frame (`"LMP1"` + u32 LE header length + UTF-8 JSON metadata +
+/// 4-byte-aligned raw f32 LE `positions`) over `tauri::ipc::Response`, avoiding JSON float
+/// formatting and main-thread `JSON.parse` on multi-million-float meshes.
+#[tauri::command(async)]
+async fn preview_mesh(payload: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
         let req: SliceRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let bytes = base64_decode(&req.data_b64)?;
-        let preview = mesh_preview_tol(&req.filename, &bytes, req.step_tolerance_mm)?;
-        serde_json::to_string(&preview).map_err(|e| e.to_string())
+        let raw = base64_decode(&req.data_b64)?;
+        let preview = mesh_preview_tol(&req.filename, &raw, req.step_tolerance_mm)?;
+        encode_preview_frame(&preview)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn encode_preview_frame(preview: &lime_slice_core::MeshPreview) -> Result<Vec<u8>, String> {
+    let meta = serde_json::json!({
+        "triangles": preview.triangles,
+        "min": preview.min,
+        "max": preview.max,
+        "seatMm": preview.seat_mm,
+        "note": preview.note,
+    });
+    let header = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+    let header_len: u32 = header
+        .len()
+        .try_into()
+        .map_err(|_| "preview header too large".to_string())?;
+    let pad = (4 - (header.len() % 4)) % 4;
+    let pos_bytes = preview.positions.len() * std::mem::size_of::<f32>();
+    let mut out = Vec::with_capacity(8 + header.len() + pad + pos_bytes);
+    out.extend_from_slice(b"LMP1");
+    out.extend_from_slice(&header_len.to_le_bytes());
+    out.extend_from_slice(&header);
+    out.resize(out.len() + pad, 0);
+    for &v in &preview.positions {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    Ok(out)
 }
 
 /// One call on the Model history tree, run off the UI thread. Returns an `LMB1` binary frame
@@ -435,31 +471,47 @@ fn base64_decode(data: &str) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-fn calibrate_retract(payload: String) -> Result<String, String> {
-    let req: RetractCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-    let response = retract_from_request(&req)?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
+async fn calibrate_retract(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let req: RetractCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let response = retract_from_request(&req)?;
+        serde_json::to_string(&response).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn calibrate_temp(payload: String) -> Result<String, String> {
-    let req: TempCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-    let response = temperature_from_request(&req)?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
+async fn calibrate_temp(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let req: TempCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let response = temperature_from_request(&req)?;
+        serde_json::to_string(&response).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn calibrate_flow(payload: String) -> Result<String, String> {
-    let req: FlowCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-    let response = flow_from_request(&req)?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
+async fn calibrate_flow(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let req: FlowCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let response = flow_from_request(&req)?;
+        serde_json::to_string(&response).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn calibrate_pa(payload: String) -> Result<String, String> {
-    let req: PaCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-    let response = pressure_advance_from_request(&req)?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
+async fn calibrate_pa(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let req: PaCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let response = pressure_advance_from_request(&req)?;
+        serde_json::to_string(&response).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Native frame unless the user (or `LIME_SLICE_CUSTOM_TITLEBAR`) asked for the custom titlebar.
@@ -647,7 +699,7 @@ mod tests {
         let body = (0..400).map(|i| format!(";LAYER:{i}\nG1 X{i} Y1 E0.1\nG1 X{i} Y2 E0.2\n")).collect::<String>();
         let source = format!("; header\nG28\n{body}M84\n");
         let token = park_gcode(GcodeText::ready(source.clone()));
-        let skeleton = gcode_skeleton(token.clone()).unwrap();
+        let skeleton = tauri::async_runtime::block_on(gcode_skeleton(token.clone())).unwrap();
         assert!(skeleton.len() * 2 < source.len(), "{} of {}", skeleton.len(), source.len());
         let stamped = format!("; stamped\n{}", skeleton.replace(";LAYER:7\n", ";LAYER:7\nM73 P50 R1\n"));
         let path = std::env::temp_dir().join(format!("lime-gcode-export-{}.gcode", std::process::id()));
@@ -657,6 +709,34 @@ mod tests {
         let cut = stamped.replacen('\u{1}', "", 1);
         assert!(write_gcode_file(&path, &parked_gcode(&token).unwrap(), &cut).is_err());
         assert!(!path.exists(), "a refused stamp leaves no file");
+    }
+
+    #[test]
+    fn preview_frame_encodes_aligned_f32_positions_and_meta() {
+        let preview = lime_slice_core::MeshPreview {
+            triangles: 1,
+            min: [0.0, 0.0, 0.0],
+            max: [1.0, 2.0, 3.0],
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 3.0],
+            seat_mm: 0.25,
+            note: Some("open".into()),
+        };
+        let bytes = encode_preview_frame(&preview).unwrap();
+        assert_eq!(&bytes[..4], b"LMP1");
+        let hlen = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let pad = (4 - (hlen % 4)) % 4;
+        let pos_off = 8 + hlen + pad;
+        assert_eq!(pos_off % 4, 0);
+        let meta: serde_json::Value = serde_json::from_slice(&bytes[8..8 + hlen]).unwrap();
+        assert_eq!(meta["seatMm"], 0.25);
+        assert_eq!(meta["note"], "open");
+        let pos_bytes = &bytes[pos_off..];
+        assert_eq!(pos_bytes.len(), preview.positions.len() * 4);
+        let got: Vec<f32> = pos_bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(got, preview.positions);
     }
 
     #[test]
