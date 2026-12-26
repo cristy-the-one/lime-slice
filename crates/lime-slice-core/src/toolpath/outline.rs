@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 /// Loops with their bounding boxes, so segment and point tests skip loops that
 /// cannot touch them.
-pub(super) struct Outline<'a> {
+pub(crate) struct Outline<'a> {
     pub(super) loops: Cow<'a, [Loop]>,
     boxes: Vec<([f64; 2], [f64; 2])>,
     pub(super) bounds: Option<([f64; 2], [f64; 2])>,
@@ -14,7 +14,7 @@ pub(super) struct Outline<'a> {
 }
 
 impl<'a> Outline<'a> {
-    pub(super) fn new(loops: &'a [Loop]) -> Self {
+    pub(crate) fn new(loops: &'a [Loop]) -> Self {
         Self::from_cow(Cow::Borrowed(loops))
     }
 
@@ -70,7 +70,7 @@ impl<'a> Outline<'a> {
     }
 
     /// Same answer as `in_solid`: a point outside a loop's box is outside that loop.
-    pub(super) fn contains(&self, p: [f64; 2]) -> bool {
+    pub(crate) fn contains(&self, p: [f64; 2]) -> bool {
         if let Some(cells) = self.cells() {
             // The parity of every crossing over the loops `touching` keeps.
             let mut inside = false;
@@ -157,8 +157,81 @@ impl<'a> Outline<'a> {
         self.contains([mid[0] + vx / len * 0.05, mid[1] + vy / len * 0.05])
     }
 
-    pub(super) fn clip_segment(&self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
+    pub(crate) fn clip_segment(&self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         clip_segment_in(self, a, b)
+    }
+
+    /// True when `p` is inside the solid or within `margin` of any boundary edge.
+    pub(crate) fn within_margin(&self, p: [f64; 2], margin: f64) -> bool {
+        if self.contains(p) {
+            return true;
+        }
+        let Some((mn, mx)) = self.bounds else {
+            return false;
+        };
+        let m2 = margin * margin;
+        if box_dist2(p, mn, mx) > m2 {
+            return false;
+        }
+        if let Some(cells) = self.cells() {
+            return cells.near_point(p, margin).any(|(l, k)| {
+                let (c, d) = self.edge(l, k);
+                point_seg_dist2(p, c, d) <= m2
+            });
+        }
+        for (l, loop_) in self.loops.iter().enumerate() {
+            let (lmn, lmx) = self.boxes[l];
+            if box_dist2(p, lmn, lmx) > m2 {
+                continue;
+            }
+            let n = loop_.len();
+            for i in 0..n {
+                if point_seg_dist2(p, loop_[i], loop_[(i + 1) % n]) <= m2 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Distance from `p` to the solid (`0.0` when inside).
+    pub(crate) fn outside_dist(&self, p: [f64; 2]) -> f64 {
+        if self.contains(p) {
+            return 0.0;
+        }
+        let mut best2 = f64::MAX;
+        if let Some(cells) = self.cells() {
+            let r = cells.cell * 2.0;
+            let r2 = r * r;
+            for (l, k) in cells.near_point(p, r) {
+                let (c, d) = self.edge(l, k);
+                let d2 = point_seg_dist2(p, c, d);
+                if d2 < best2 {
+                    best2 = d2;
+                }
+            }
+            if best2 <= r2 {
+                return best2.sqrt();
+            }
+        }
+        for (l, loop_) in self.loops.iter().enumerate() {
+            let (lmn, lmx) = self.boxes[l];
+            if box_dist2(p, lmn, lmx) >= best2 {
+                continue;
+            }
+            let n = loop_.len();
+            for i in 0..n {
+                let d2 = point_seg_dist2(p, loop_[i], loop_[(i + 1) % n]);
+                if d2 < best2 {
+                    best2 = d2;
+                }
+            }
+        }
+        if best2 == f64::MAX {
+            f64::MAX
+        } else {
+            best2.sqrt()
+        }
     }
 }
 
@@ -260,6 +333,43 @@ impl EdgeCells {
             .flat_map(move |i| self.cells[i].iter())
             .map(|&(l, k)| (l as usize, k as usize))
     }
+
+    /// Edges whose cells lie within `radius` of `p`.
+    pub(super) fn near_point(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+    ) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let x0 = self.col(p[0] - radius);
+        let x1 = self.col(p[0] + radius);
+        let y0 = self.row_at(p[1] - radius);
+        let y1 = self.row_at(p[1] + radius);
+        (y0..=y1)
+            .flat_map(move |y| (x0..=x1).map(move |x| y * self.nx + x))
+            .flat_map(move |i| self.cells[i].iter())
+            .map(|&(l, k)| (l as usize, k as usize))
+    }
+}
+
+fn box_dist2(p: [f64; 2], mn: [f64; 2], mx: [f64; 2]) -> f64 {
+    let dx = (mn[0] - p[0]).max(0.0).max(p[0] - mx[0]);
+    let dy = (mn[1] - p[1]).max(0.0).max(p[1] - mx[1]);
+    dx * dx + dy * dy
+}
+
+fn point_seg_dist2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len2 = abx * abx + aby * aby;
+    if len2 < 1e-12 {
+        let dx = p[0] - a[0];
+        let dy = p[1] - a[1];
+        return dx * dx + dy * dy;
+    }
+    let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0);
+    let dx = p[0] - (a[0] + abx * t);
+    let dy = p[1] - (a[1] + aby * t);
+    dx * dx + dy * dy
 }
 
 pub(super) fn segments_properly_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {

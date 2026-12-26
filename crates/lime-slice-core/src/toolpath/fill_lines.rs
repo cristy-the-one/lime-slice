@@ -234,10 +234,6 @@ pub(super) fn clip_polyline(outline: &Outline, pts: &[[f64; 2]]) -> Vec<Vec<[f64
     out
 }
 
-pub fn clip_open_segment(loops: &[Loop], a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
-    Outline::new(loops).clip_segment(a, b)
-}
-
 /// The pieces of `a..b` inside the loops.
 pub(super) fn clip_segment_in(outline: &Outline, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
     let mut ts = vec![0.0, 1.0];

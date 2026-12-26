@@ -1,7 +1,8 @@
 use super::hanging::middle;
+use super::outline::Outline;
 use super::seams::dist2;
 use super::{Extrusion, FanRole, PathKind, Slowdown};
-use crate::poly::{in_solid, Loop};
+use crate::poly::Loop;
 
 /// Flow, feed, and fan a bridge uses when the request asks. `None` on a field
 /// keeps that field where overhang splitting already put it.
@@ -44,6 +45,7 @@ pub fn apply_overhang(
             edge: 0.0,
         }
     };
+    let outline = Outline::new(lower);
     let mut next = Vec::with_capacity(paths.len());
     for path in paths.drain(..) {
         if matches!(
@@ -54,14 +56,14 @@ pub fn apply_overhang(
             next.push(path);
             continue;
         }
-        next.extend(split_overhang(path, lower, layer_height, margin, tune));
+        next.extend(split_overhang(path, &outline, layer_height, margin, tune));
     }
     *paths = next;
 }
 
 pub(super) fn split_overhang(
     path: Extrusion,
-    lower: &[Loop],
+    lower: &Outline<'_>,
     layer_height: f64,
     margin: Reach,
     tune: Option<BridgeTune>,
@@ -69,21 +71,25 @@ pub(super) fn split_overhang(
     let pts = &path.points;
     let mut out = Vec::new();
     let mut cur: Vec<[f64; 2]> = vec![pts[0]];
-    let mut cur_class = span_class(pts[0], pts[1], lower, layer_height, margin);
+    let mut cur_class = None;
+    let mut prev_end_ok: Option<bool> = None;
     for w in pts.windows(2) {
-        let class = span_class(w[0], w[1], lower, layer_height, margin);
-        if class_tag(class) != class_tag(cur_class) && cur.len() >= 2 {
-            out.push(paint(&path, std::mem::take(&mut cur), cur_class, tune));
-            cur.push(w[0]);
+        let (class, b_ok) = span_class(w[0], w[1], prev_end_ok, lower, layer_height, margin);
+        prev_end_ok = b_ok;
+        if let Some(prev) = cur_class {
+            if class_tag(class) != class_tag(prev) && cur.len() >= 2 {
+                out.push(paint(&path, std::mem::take(&mut cur), prev, tune));
+                cur.push(w[0]);
+            }
         }
         cur.push(w[1]);
-        cur_class = class;
+        cur_class = Some(class);
     }
-    if cur.len() >= 2 {
-        out.push(paint(&path, cur, cur_class, tune));
+    if let (Some(class), true) = (cur_class, cur.len() >= 2) {
+        out.push(paint(&path, cur, class, tune));
     }
     for piece in out.iter_mut().filter(|p| p.on_overhang) {
-        piece.hang_mm = outside_dist(middle(&piece.points), lower);
+        piece.hang_mm = lower.outside_dist(middle(&piece.points));
     }
     mark_fan_gaps(&mut out);
     if out.is_empty() {
@@ -122,35 +128,57 @@ pub(super) struct Reach {
 pub(super) fn span_class(
     a: [f64; 2],
     b: [f64; 2],
-    lower: &[Loop],
+    sa_cached: Option<bool>,
+    lower: &Outline<'_>,
     layer_height: f64,
     margin: Reach,
-) -> SpanClass {
+) -> (SpanClass, Option<bool>) {
     let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-    let sa = supported(a, lower, margin.ends);
-    let sb = supported(b, lower, margin.ends);
-    let sm = supported(mid, lower, margin.ends);
-    if sa && sb && !sm {
-        let len = dist2(a, b).sqrt();
-        if len >= 1.2 {
-            return SpanClass::Bridge;
+    if lower.contains(mid) {
+        return (SpanClass::Supported, None);
+    }
+    let sm = lower.within_margin(mid, margin.ends);
+    if sm {
+        let held = if margin.hang == margin.ends {
+            true
+        } else {
+            lower.within_margin(mid, margin.hang)
+        };
+        if held {
+            return (SpanClass::Supported, None);
+        }
+        let outside = lower.outside_dist(mid).max(lower.outside_dist(a)) + margin.edge;
+        let angle = (outside / layer_height.max(0.05)).atan().to_degrees();
+        return (
+            if angle < 42.0 {
+                SpanClass::Supported
+            } else {
+                SpanClass::Overhang(angle)
+            },
+            None,
+        );
+    }
+    let mut b_ok = None;
+    if dist2(a, b) >= 1.44 {
+        let sa = sa_cached.unwrap_or_else(|| lower.within_margin(a, margin.ends));
+        if sa {
+            let sb = lower.within_margin(b, margin.ends);
+            b_ok = Some(sb);
+            if sb {
+                return (SpanClass::Bridge, b_ok);
+            }
         }
     }
-    let held = if margin.hang == margin.ends {
-        sm
-    } else {
-        supported(mid, lower, margin.hang)
-    };
-    if held {
-        return SpanClass::Supported;
-    }
-    let outside = outside_dist(mid, lower).max(outside_dist(a, lower)) + margin.edge;
+    let outside = lower.outside_dist(mid).max(lower.outside_dist(a)) + margin.edge;
     let angle = (outside / layer_height.max(0.05)).atan().to_degrees();
-    if angle < 42.0 {
-        SpanClass::Supported
-    } else {
-        SpanClass::Overhang(angle)
-    }
+    (
+        if angle < 42.0 {
+            SpanClass::Supported
+        } else {
+            SpanClass::Overhang(angle)
+        },
+        b_ok,
+    )
 }
 
 pub(super) fn paint(
@@ -280,30 +308,6 @@ pub(super) fn mark_fan_gaps(pieces: &mut [Extrusion]) {
             pieces[i].fan_role = FanRole::Gap;
         }
     }
-}
-
-pub(super) fn supported(p: [f64; 2], lower: &[Loop], margin: f64) -> bool {
-    if in_solid(lower, p[0], p[1]) {
-        return true;
-    }
-    outside_dist(p, lower) <= margin
-}
-
-pub(super) fn outside_dist(p: [f64; 2], lower: &[Loop]) -> f64 {
-    if in_solid(lower, p[0], p[1]) {
-        return 0.0;
-    }
-    let mut best = f64::MAX;
-    for loop_ in lower {
-        let n = loop_.len();
-        for i in 0..n {
-            let d = point_seg_dist(p, loop_[i], loop_[(i + 1) % n]);
-            if d < best {
-                best = d;
-            }
-        }
-    }
-    best
 }
 
 pub(super) fn point_seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {

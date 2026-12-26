@@ -52,28 +52,33 @@ pub(super) fn part_paths(
     let prep_ms = elapsed_ms(prep_started);
     let toolpath_started = Instant::now();
     let kept = kept.filter(|k| k.base == base);
+    let need_inputs = kept.is_some() || super::kept::on();
     let planned: Vec<([u8; 32], Arc<ObjectLayer>, bool)> = bands
         .par_iter()
         .enumerate()
         .map(|(i, band)| {
             let ironing = settings.ironing.filter(|_| cut.roofs[i] == 0.0);
-            let inputs = cut_inputs(
-                cut,
-                i,
-                settings,
-                ironing.is_some(),
-                (&sparse_low[i], &sparse_high[i]),
-                lightning
-                    .as_ref()
-                    .map(|l| (&l.layers[i], &l.hollow_below[i])),
-                layer_inputs(
-                    &settings.overrides,
-                    band.z,
-                    &contours[i],
-                    ironing,
-                    &settings.reinforcement,
-                ),
-            );
+            let inputs = if need_inputs {
+                cut_inputs(
+                    cut,
+                    i,
+                    settings,
+                    ironing.is_some(),
+                    (&sparse_low[i], &sparse_high[i]),
+                    lightning
+                        .as_ref()
+                        .map(|l| (&l.layers[i], &l.hollow_below[i])),
+                    layer_inputs(
+                        &settings.overrides,
+                        band.z,
+                        &contours[i],
+                        ironing,
+                        &settings.reinforcement,
+                    ),
+                )
+            } else {
+                [0u8; 32]
+            };
             if let Some(kept) = kept.filter(|k| k.inputs.get(i) == Some(&inputs)) {
                 watch.tick();
                 return (inputs, Arc::clone(&kept.layers[i]), true);

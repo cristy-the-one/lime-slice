@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 
-use crate::poly::{in_solid, loop_bounds, Loop};
-use crate::toolpath::clip_open_segment;
+use crate::poly::{loop_bounds, Loop};
+use crate::toolpath::Outline;
 
 /// Cell period for a target wall spacing. A section of the surface carries
 /// about 2.45 / period of line per unit area, averaged over Z, so a period
@@ -50,6 +50,7 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
     // Rows `r0..=r1` of the layer's grid. A wide layer is sampled one band at
     // a time so memory stays bounded; bands share their edge row, so the
     // segments of neighbouring bands meet exactly.
+    let outline = Outline::new(loops);
     let band_segments = |r0: i32, r1: i32| -> Vec<[[f64; 2]; 2]> {
     let rows = r1 - r0 + 1;
     let nx_u = nx as usize;
@@ -177,7 +178,7 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
                         row.push([a, b]);
                     }
                 } else {
-                    for piece in clip_open_segment(loops, a, b) {
+                    for piece in outline.clip_segment(a, b) {
                         row.push(piece);
                     }
                 }
@@ -195,7 +196,7 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
         segs.extend(band_segments(r0, r1));
         r0 = r1;
     }
-    let chained = bridge_gaps(chain(segs), loops, 0.5);
+    let chained = bridge_gaps(chain(segs), &outline, 0.5);
     let arc_tol = (tol.max(0.01) * 2.6).clamp(0.1, 0.16);
     chained
         .into_iter()
@@ -208,7 +209,11 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
 }
 
 /// Join open ends that clipping split, when the bridge stays inside and does not reverse.
-fn bridge_gaps(mut paths: Vec<Vec<[f64; 2]>>, loops: &[Loop], join: f64) -> Vec<Vec<[f64; 2]>> {
+fn bridge_gaps(
+    mut paths: Vec<Vec<[f64; 2]>>,
+    outline: &Outline<'_>,
+    join: f64,
+) -> Vec<Vec<[f64; 2]>> {
     if paths.len() < 2 {
         return paths;
     }
@@ -247,7 +252,7 @@ fn bridge_gaps(mut paths: Vec<Vec<[f64; 2]>>, loops: &[Loop], join: f64) -> Vec<
                     if turn_cost(prev, end, tip) > 0.55 || turn_cost(end, tip, next) > 0.55 {
                         continue;
                     }
-                    if !gap_inside(loops, end, tip) {
+                    if !gap_inside(outline, end, tip) {
                         continue;
                     }
                     if best.map(|(_, _, b)| d2 < b).unwrap_or(true) {
@@ -274,11 +279,11 @@ fn bridge_gaps(mut paths: Vec<Vec<[f64; 2]>>, loops: &[Loop], join: f64) -> Vec<
     out
 }
 
-fn gap_inside(loops: &[Loop], a: [f64; 2], b: [f64; 2]) -> bool {
+fn gap_inside(outline: &Outline<'_>, a: [f64; 2], b: [f64; 2]) -> bool {
     let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-    in_solid(loops, mid[0], mid[1])
-        && in_solid(loops, a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25)
-        && in_solid(loops, a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75)
+    outline.contains(mid)
+        && outline.contains([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25])
+        && outline.contains([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75])
 }
 
 /// Replace a locally circular run with four points on that circle so the
@@ -557,6 +562,7 @@ fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poly::in_solid;
 
     fn square(size: f64) -> Vec<Loop> {
         vec![vec![

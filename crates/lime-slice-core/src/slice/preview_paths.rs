@@ -3,6 +3,7 @@ use crate::gcode::{Entry, PlateLayer};
 use crate::strategy::layer_weight;
 use crate::toolpath::Extrusion;
 use crate::{BlendMode, PathKind, PreviewLayer, PrinterProfile, StrategyId};
+use rayon::prelude::*;
 use serde::Serialize;
 
 /// Coordinates, speeds, and weights on the wire are rounded to 1 µm (or 0.001).
@@ -103,10 +104,13 @@ pub(super) fn preview_of(
     layer_seconds: &[f64],
     layer_slow: &[f64],
 ) -> Vec<PreviewLayer> {
-    layers
+    let nonempty: Vec<(usize, &PlateLayer)> = layers
         .iter()
         .filter(|l| !l.is_empty())
         .enumerate()
+        .collect();
+    nonempty
+        .into_par_iter()
         .map(|(emitted, layer)| {
             let seconds = layer_seconds.get(emitted).copied().unwrap_or(0.0);
             let slow = layer_slow.get(emitted).copied().unwrap_or(1.0);
