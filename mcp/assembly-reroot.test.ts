@@ -123,4 +123,17 @@ for (const id of ids) assert.ok(close(pose(id), posesBefore.get(id)!), `${id} ho
 const back = arm().members.find((row) => row.object === a)!.joint!;
 assert.ok(back.kind === "hinge" && Math.abs(back.axis[2] - 1) < 1e-9 && Math.hypot(back.pivot[0], back.pivot[1], back.pivot[2]) < 1e-9, "two re-roots give a its own hinge back");
 
+// Couplings go with their joints: a drives b at 2, and from c the parts that carry those hinges are base and a.
+assert.equal((await call("model_place", { object: a, couple: { driven: b, ratio: 2 } })).ok, true);
+const geared = await call("model_place", { object: c, root: true });
+assert.equal(geared.ok, true, JSON.stringify(geared));
+assert.equal(geared.droppedCouplings, undefined, "nothing is lost");
+assert.match(String(geared.note), /Couplings went with their joints: .+ drives .+, ×2\./);
+assert.deepEqual(arm().couplings?.map((row) => [row.driver, row.driven, row.ratio]), [[base, a, 2]]);
+const between = relativePose(pose(a), pose(b)), swung = relativePose(pose(base), pose(a));
+assert.equal((await call("model_place", { object: base, angle: 30 })).ok, true, "25 to 30");
+assert.ok(!close(relativePose(pose(a), pose(b)), between, 1e-3) && !close(relativePose(pose(base), pose(a)), swung, 1e-3), "turning one still turns the other");
+const told = await call("model_place", { object: a, root: true });
+assert.deepEqual(arm().couplings?.map((row) => [row.driver, row.driven, row.ratio]), [[base, b, 2]], String(told.note));
+
 console.log("MCP assembly re-root: poses kept, joints carried, IK anchor, undo and refusals ok");

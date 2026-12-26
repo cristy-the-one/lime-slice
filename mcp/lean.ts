@@ -63,9 +63,21 @@ function leanEcho(value: Row): Row {
 
 const ECHO_TOOLS = new Set(["model_probe", "model_apply", "model_edit"]);
 
+/** Past this many handles, the parts a run took back are counted, and the first ones named. */
+export const TAKEN_BACK = 12;
+export const TAKEN_BACK_SHOWN = 3;
+
+/** A run taken back names every part it had made, and none of those handles leads anywhere any more. */
+function leanRollback(value: Row): Row {
+  const back = value.rolledBack;
+  if (!back || typeof back !== "object") return value;
+  return { ...value, rolledBack: Object.fromEntries(Object.entries(back as Row).map(([kind, handles]) => [kind, Array.isArray(handles) && handles.length > TAKEN_BACK ? { count: handles.length, first: handles.slice(0, TAKEN_BACK_SHOWN) } : handles])) };
+}
+
 /** `value` as a chat reads it: the reply of `tool` called with `input`. A tool with no lean form is unchanged. */
-export function leanReply(tool: string, input: Row, value: Row): Row {
-  if (leanOff(input)) return value;
+export function leanReply(tool: string, input: Row, whole: Row): Row {
+  if (leanOff(input)) return whole;
+  const value = leanRollback(whole);
   if (ECHO_TOOLS.has(tool)) return leanEcho(value);
   if (value.ok !== true) return value;
   if (tool === "model_describe" || tool === "faces_find" || tool === "edges_find") {

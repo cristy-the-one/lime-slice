@@ -169,7 +169,7 @@ for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1]
   const root = fileURLToPath(new URL("..", import.meta.url)), dir = join(folder, "installed");
   const bundled = spawnSync(process.execPath, ["tools/mcp/bundle.mjs", dir], { cwd: root, encoding: "utf8" });
   check("the bundle has the frame worker", bundled.status === 0 && existsSync(join(dir, "frame-worker.mjs")), bundled.stderr);
-  check("and the server names it", readFileSync(join(dir, "server.mjs"), "utf8").includes('"frame-worker.mjs"'));
+  check("and the server names it", /serverThread\d*\("frame-worker"/.test(readFileSync(join(dir, "server.mjs"), "utf8")));
   await build({ entryPoints: [join(root, "mcp", "frame-pool.ts")], bundle: true, platform: "node", format: "esm", target: "node22", outfile: join(dir, "frame-pool.mjs"), logLevel: "warning" });
   const pool = await import(pathToFileURL(join(dir, "frame-pool.mjs")).href) as { drawFrames: typeof drawFrames };
   const job: FrameJob = { scene: { parts: stage.parts, camera: "iso", edge: 160, fit: sampled.bounds!, fps: 8, background: PAPER, headBackground: PAPER, loopCount: 25, png: true, gif: true, apng: true }, frames: sampled.frames, count: 6 };

@@ -6,7 +6,7 @@
  * The code that moves gears never reads the mesh check: `findCouplings` uses it to wire the train, and `trainCheck`
  * uses it to judge sampled frames. A turn is `turnHinge` on each body by its share of one delta.
  */
-import { assemblyOf, bodyOf, couplingNames, couplingSeat, declaredOf, drives, frameOf, jointAt, jointUse, memberFields, rootOf, solveAssembly, withCouplings, withRootAt, type Assembly, type Body, type Coupling, type DeclaredKind, type GearRef, type Member, type PoseOf } from "./assembly.ts";
+import { assemblyOf, bodyOf, couplingFits, couplingNames, couplingSeat, declaredOf, drives, frameOf, jointAt, jointUse, memberFields, rootOf, solveAssembly, withCouplings, withRootAt, type Assembly, type Body, type Coupling, type DeclaredKind, type GearRef, type Member, type PoseOf } from "./assembly.ts";
 import { gearReach, worldPair, type GearVerdict, type WorldGear } from "./gear-pair.ts";
 import { applyPose, inversePose, poseScale, relativePose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
@@ -920,6 +920,53 @@ export function removeDeclared(assembly: Assembly, a: string, b: string): Assemb
   const one = bodyOf(assembly, a), two = bodyOf(assembly, b);
   const ids = [one && "body" in one ? one.body : a, two && "body" in two ? two.body : b];
   return withCouplings(assembly, (assembly.couplings ?? []).filter((row) => !(row.kind !== undefined && ids.includes(row.driver) && ids.includes(row.driven))));
+}
+
+/**
+ * The couplings of `before` in `after`, the same parts from another fixed root (`rerooted`). A link that turned round
+ * keeps its joint's number and only carries it on the other part, so a coupling goes on tying the same two numbers: it
+ * names the parts that carry them now, and every pair of parts moves against each other as it did. A gear whose own link
+ * turned round has no hinge of its own any more, so its mesh stays as the ratio it was. `dropped` are the couplings that
+ * cannot be said from the new root: a ratchet against a part that no longer stays, or one on the old root's own hinge.
+ */
+export function carryCouplings(before: Assembly, after: Assembly, nameOf: (id: string) => string): { assembly: Assembly; moved: Coupling[]; dropped: Coupling[] } {
+  const carrier = new Map(after.members.flatMap((row) => (row.parent !== null && memberOf(before, row.parent)?.parent === row.object ? [[row.parent, row.object] as const] : [])));
+  /** The part that carries `id`'s joint in `after`, or for a part that stays, the one that stays for it. Null when there is none. */
+  const now = (id: string): string | null => {
+    const was = memberOf(before, id);
+    if (drives(was?.joint)) return was.parent === null ? null : carrier.get(id) ?? id;
+    const body = bodyOf(after, id);
+    return body && "body" in body && body.fixed && !drives(memberOf(after, body.body)?.joint) ? body.body : null;
+  };
+  const kept: Coupling[] = [], moved: Coupling[] = [], dropped: Coupling[] = [];
+  for (const row of before.couplings ?? []) {
+    const ends = [row.driver, row.driven, ...(row.carrier ? [row.carrier.body] : [])], here = ends.map(now);
+    const same = ends.every((id, i) => here[i] === id);
+    let next: Coupling | null = null;
+    if (here.every((id) => id !== null)) {
+      const [driver, driven, arm] = here as string[];
+      next = { ...row, driver: driver!, driven: driven!, ...(row.names && !same ? { names: [nameOf(driver!), nameOf(driven!)] } : {}), ...(row.carrier ? { carrier: { ...row.carrier, body: arm!, name: nameOf(arm!) } } : {}) };
+      const seat = row.gears && row.seat ? couplingSeat(after, row.gears, arm) : null;
+      if (seat) next.seat = seat;
+      if (!couplingFits(after, next)) next = null;
+    }
+    // A mesh as a plain ratio, when only two joints are in it: a gear on a part that stays adds nothing.
+    if (!next && row.gears) {
+      const terms = [[row.driver, row.ratio], ...(row.carrier ? [[row.carrier.body, row.carrier.ratio]] : []), [row.driven, -1]] as [string, number][];
+      const turning = terms.filter(([id]) => drives(memberOf(before, id)?.joint));
+      const [a, b] = turning.map(([id]) => now(id));
+      if (turning.length === 2 && a && b) {
+        const asRatio: Coupling = { driver: a, driven: b, ratio: -turning[0]![1] / turning[1]![1], kind: "ratio", names: [nameOf(a), nameOf(b)], on: [jointUse(after, a)!, jointUse(after, b)!] };
+        if (couplingFits(after, asRatio)) next = asRatio;
+      }
+    }
+    if (!next) dropped.push(row);
+    else {
+      kept.push(next);
+      if (!same || next.kind !== row.kind) moved.push(next);
+    }
+  }
+  return { assembly: withCouplings(after, kept), moved, dropped };
 }
 
 /** A plate object that holds gears, at its pose in model space now. */

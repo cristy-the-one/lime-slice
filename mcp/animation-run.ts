@@ -5,6 +5,7 @@ import type { Assembly, PoseOf } from "../src/assembly.ts";
 import { resolveIngredients } from "./ingredients.ts";
 import { splitPluginData } from "../src/recipe/plugin-data.ts";
 import { nameTracker, skipMissingOptional } from "../src/anim-members.ts";
+import { CrossingPool } from "./crossing-pool.ts";
 import { ANIMATION_LIMITS, recipeDataFile, recipeDataMissing, type RecipeHost } from "./recipe.ts";
 
 /** A turn of the event loop: timers, other requests and a cancel run before the work goes on. */
@@ -53,15 +54,21 @@ export async function runAnimation(host: RecipeHost, source: string, params: Rec
       if (typeof site.args.background === "string") background = site.args.background;
       const input = { ...trimmed.args, ...(options.fps !== undefined ? { fps: options.fps } : {}) } as unknown as PoseAnimation;
       // The window's steps (sampleAnimationSteps: each frame posed and checked for crossings), with a turn of the event
-      // loop between frames: a scene of many parts takes seconds a frame, and the server must go on answering (and hear
-      // a cancel) meanwhile.
-      const steps = sampleAnimationSteps(input, assembly, poseOf, parts, options.ignore ? { ignore: options.ignore } : {});
+      // loop between frames: the server must go on answering (and hear a cancel) meanwhile. A long check goes on on several
+      // threads, and a step waits for them where it says so.
+      const pool = new CrossingPool(options.signal);
+      const steps = sampleAnimationSteps(input, assembly, poseOf, parts, { crossings: pool.run, ...(options.ignore ? { ignore: options.ignore } : {}) });
       let step = steps.next();
-      while (!step.done) {
-        if (options.signal?.aborted) return { ok: false, error: "The animation was cancelled." };
-        options.progress?.(step.value.count ? step.value.frame / step.value.count : 0, `Posing and checking frame ${step.value.frame}/${step.value.count}`);
-        await eventLoopTurn();
-        step = steps.next();
+      try {
+        while (!step.done) {
+          options.progress?.(step.value.count ? step.value.frame / step.value.count : 0, `Posing and checking frame ${step.value.frame}/${step.value.count}`);
+          await step.value.wait;
+          await eventLoopTurn();
+          if (options.signal?.aborted) return { ok: false, error: "The animation was cancelled." };
+          step = steps.next();
+        }
+      } finally {
+        await pool.close();
       }
       const result = step.value;
       if ("issues" in result) { issues = result.issues; return { ok: false, error: issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") }; }

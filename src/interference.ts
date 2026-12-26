@@ -15,7 +15,7 @@
  * measures the meshes' least distance (`meshDistance` in src/contact.ts) and calls a pair farther apart than its
  * tolerance clear (mcp/session/model.ts `meshInterference`).
  */
-import { applyPose, inversePose, posedBounds, thenPose, type Affine } from "./model-space.ts";
+import { applyPose, boxUnder, inversePose, posedBounds, thenPose, type Affine } from "./model-space.ts";
 
 export type Verdict = "clear" | "touch" | "crossing";
 
@@ -247,6 +247,7 @@ const boxesMeet = (b: Float64Array, n: number, lo: V, hi: V) =>
 
 /** Whether `point` (in the tree's frame) is inside the closed mesh, by the parity of a ray's hits. */
 function inside(tree: Tree, point: V): boolean {
+  if (tree.nodes === 0 || !boxesMeet(tree.boxes, 0, point, point)) return false;
   // A slanted ray, so it does not run along the edges and faces of a part drawn on the axes.
   const dir: V = [0.5773, 0.5774, 0.5775];
   let hits = 0;
@@ -284,7 +285,7 @@ function inside(tree: Tree, point: V): boolean {
       if (dot(e2, qv) / det > 1e-9) hits += 1;
     }
   };
-  if (tree.nodes > 0) visit(0);
+  visit(0);
   return hits % 2 === 1;
 }
 
@@ -292,21 +293,53 @@ function inside(tree: Tree, point: V): boolean {
 const SAMPLE_DEPTH_MM = 0.01;
 const SAMPLES = 96;
 
+/** Whether a box meets a leaf of the tree: the parts of a mesh, not only the room it takes up. */
+function meetsLeaf(tree: Tree, lo: V, hi: V): boolean {
+  const stack = [0];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (!boxesMeet(tree.boxes, n, lo, hi)) continue;
+    if (tree.left[n]! < 0) return true;
+    stack.push(tree.left[n]!, tree.right[n]!);
+  }
+  return false;
+}
+
 /**
- * Up to 96 points of `part`, each just inside one of its faces, and how many of them lie inside `host`, with the first
- * such point in model space. A face whose two sides both test outside its own part (an open mesh) gives no point.
+ * The triangles of `small` that can meet one of `large`'s, in mesh order: those whose boxes, taken into `large`'s frame
+ * by `into`, meet a leaf of its tree. Found from the top of `small`'s own tree, so a part that only stands near another,
+ * or one far larger than what it touches, is not read triangle by triangle.
  */
-function sharedPoints(part: { positions: Float32Array; pose: Affine }, host: { positions: Float32Array; pose: Affine }, depthMm = SAMPLE_DEPTH_MM): { tested: number; hits: number; at?: V } {
-  const own = treeOf(part.positions);
-  const other = treeOf(host.positions);
-  const toHost = thenPose(part.pose, inversePose(host.pose));
-  const triangles = Math.floor(part.positions.length / 9);
+function reaching(small: Tree, into: Affine, large: Tree): number[] {
+  const out: number[] = [];
+  const stack = small.nodes > 0 ? [0] : [];
+  while (stack.length > 0) {
+    const n = stack.pop()!, at = n * 6, b = small.boxes;
+    const box = boxUnder({ min: [b[at]!, b[at + 1]!, b[at + 2]!], max: [b[at + 3]!, b[at + 4]!, b[at + 5]!] }, into);
+    if (!meetsLeaf(large, box.min, box.max)) continue;
+    if (small.left[n]! >= 0) stack.push(small.left[n]!, small.right[n]!);
+    else for (let i = small.start[n]!; i < small.end[n]!; i += 1) out.push(small.order[i]!);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+const samples = new WeakMap<Float32Array, Map<number, V[]>>();
+
+/**
+ * Up to 96 points of a mesh, each `depthMm` inside one of its faces. A face whose two sides both test outside its own
+ * part (an open mesh) gives no point. They stay the same wherever the part stands, so they are found once a mesh.
+ */
+function samplePoints(positions: Float32Array, depthMm: number): V[] {
+  let byDepth = samples.get(positions);
+  if (!byDepth) samples.set(positions, byDepth = new Map());
+  const known = byDepth.get(depthMm);
+  if (known) return known;
+  const own = treeOf(positions);
+  const triangles = Math.floor(positions.length / 9);
   const step = Math.max(1, Math.floor(triangles / SAMPLES));
-  let tested = 0;
-  let hits = 0;
-  let at: V | undefined;
+  const out: V[] = [];
   for (let t = 0; t < triangles; t += step) {
-    const [p, q, r] = triangle(part.positions, t);
+    const [p, q, r] = triangle(positions, t);
     const n = cross(sub(q, p), sub(r, p));
     const length = Math.hypot(n[0], n[1], n[2]);
     if (length < 1e-12) continue;
@@ -315,14 +348,26 @@ function sharedPoints(part: { positions: Float32Array; pose: Affine }, host: { p
     const back: V = [c[0] - n[0] * k, c[1] - n[1] * k, c[2] - n[2] * k];
     const front: V = [c[0] + n[0] * k, c[1] + n[1] * k, c[2] + n[2] * k];
     const within = inside(own, back) ? back : inside(own, front) ? front : null;
-    if (!within) continue;
-    tested += 1;
-    const there = applyPose(toHost, within);
+    if (within) out.push(within);
+  }
+  byDepth.set(depthMm, out);
+  return out;
+}
+
+/** How many of `part`'s sample points lie inside `host`, with the first such point in model space. */
+function sharedPoints(part: { positions: Float32Array; pose: Affine }, host: { positions: Float32Array; pose: Affine }, depthMm = SAMPLE_DEPTH_MM): { tested: number; hits: number; at?: V } {
+  const other = treeOf(host.positions);
+  const toHost = thenPose(part.pose, inversePose(host.pose));
+  const points = samplePoints(part.positions, depthMm);
+  let hits = 0;
+  let at: V | undefined;
+  for (const point of points) {
+    const there = applyPose(toHost, point);
     if (!inside(other, there)) continue;
     hits += 1;
     at ??= applyPose(host.pose, there);
   }
-  return { tested, hits, ...(at ? { at } : {}) };
+  return { tested: points.length, hits, ...(at ? { at } : {}) };
 }
 
 /**
@@ -344,20 +389,20 @@ export function interference(a: { positions: Float32Array; pose: Affine }, b: { 
   const [small, large] = a.positions.length <= b.positions.length ? [a, b] : [b, a];
   const tree = treeOf(large.positions);
   const into = thenPose(small.pose, inversePose(large.pose));
-  const meet: { lo: V; hi: V } = {
-    lo: [Math.max(boxA.min[0]!, boxB.min[0]!), Math.max(boxA.min[1]!, boxB.min[1]!), Math.max(boxA.min[2]!, boxB.min[2]!)],
-    hi: [Math.min(boxA.max[0]!, boxB.max[0]!), Math.min(boxA.max[1]!, boxB.max[1]!), Math.min(boxA.max[2]!, boxB.max[2]!)],
-  };
-  const count = Math.floor(small.positions.length / 9);
-  for (let s = 0; s < count; s += 1) {
-    const world = triangle(small.positions, s, small.pose);
-    // Only the triangles inside the boxes' common part can cross.
-    if (world.every((p) => p[0] < meet.lo[0] - CONTACT_MM) || world.every((p) => p[0] > meet.hi[0] + CONTACT_MM)) continue;
-    if (world.every((p) => p[1] < meet.lo[1] - CONTACT_MM) || world.every((p) => p[1] > meet.hi[1] + CONTACT_MM)) continue;
-    if (world.every((p) => p[2] < meet.lo[2] - CONTACT_MM) || world.every((p) => p[2] > meet.hi[2] + CONTACT_MM)) continue;
+  for (const s of reaching(treeOf(small.positions), into, tree)) {
     const t = triangle(small.positions, s, into);
     const lo: V = [Math.min(t[0][0], t[1][0], t[2][0]), Math.min(t[0][1], t[1][1], t[2][1]), Math.min(t[0][2], t[1][2], t[2][2])];
     const hi: V = [Math.max(t[0][0], t[1][0], t[2][0]), Math.max(t[0][1], t[1][1], t[2][1]), Math.max(t[0][2], t[1][2], t[2][2])];
+    // The plane of `t`, for the triangles that lie to one side of it: nearly all of them, and they need no more than this.
+    const normal = cross(sub(t[1], t[0]), sub(t[2], t[0])), level = dot(normal, t[0]);
+    const past = tolerance * Math.hypot(normal[0], normal[1], normal[2]) * (1 - 1e-9);
+    const oneSide = (o: number): boolean => {
+      const p = tree.positions;
+      const a = normal[0] * p[o]! + normal[1] * p[o + 1]! + normal[2] * p[o + 2]! - level;
+      const b = normal[0] * p[o + 3]! + normal[1] * p[o + 4]! + normal[2] * p[o + 5]! - level;
+      const c = normal[0] * p[o + 6]! + normal[1] * p[o + 7]! + normal[2] * p[o + 8]! - level;
+      return Math.min(a, b, c) >= -past || Math.max(a, b, c) <= past;
+    };
     const stack = [0];
     while (stack.length > 0) {
       const n = stack.pop()!;
@@ -367,6 +412,7 @@ export function interference(a: { positions: Float32Array; pose: Affine }, b: { 
         continue;
       }
       for (let i = tree.start[n]!; i < tree.end[n]!; i += 1) {
+        if (oneSide(tree.order[i]! * 9)) continue;
         const hit = trianglesCross(t, triangle(tree.positions, tree.order[i]!), tolerance);
         if (hit) return { verdict: "crossing", at: applyPose(large.pose, hit) };
       }

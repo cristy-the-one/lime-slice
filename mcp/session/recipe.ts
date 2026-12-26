@@ -34,7 +34,7 @@ import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from ".
 import type { Resolved } from "../../src/recipe/ingredients.ts";
 import { builtText, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
-import { DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
+import { callsNear, DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
 import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -603,7 +603,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     }
     // --- I21. How far along: the call count of the last run of this name stands in for the total.
     const about = this.recipeCallCounts.get(name);
-    this.noteStage(`recipe ${name}: call ${site.id}${about !== undefined ? ` of about ${Math.max(about, site.id)}` : ""}, ${lineText(map, site.line)} (${site.tool})`);
+    const near = callsNear(limits.spent?.calls ?? 0, limits);
+    this.noteStage(`recipe ${name}: call ${site.id}${about !== undefined ? ` of about ${Math.max(about, site.id)}` : ""}, ${lineText(map, site.line)} (${site.tool})${near ? `; ${near}` : ""}`);
     let value: Record<string, unknown>;
     this.meshDeferNow = deferring;
     try {

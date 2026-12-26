@@ -15,7 +15,7 @@ import { orientEuler } from "./mesh-place.ts";
 import { poseChain, pullChain, solvePose, turnHinge, type ReachResult } from "./pose.ts";
 import type { ModelTree, Vec3 } from "./model-tree.ts";
 import { ratchetFromStamps } from "./plugins/clock-parts.ts";
-import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, removeDeclared, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Prepared } from "./gear-train.ts";
+import { carryCouplings, couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, removeDeclared, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Prepared } from "./gear-train.ts";
 import { gearsInTree, type WorldGear } from "./gear-pair.ts";
 import { assemblyOf, attached, DECLARED_KINDS, FIT_KINDS, fitOf, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFit, withFound, withMember, withRootAt, withSprings, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
@@ -420,7 +420,8 @@ function rerootMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
   const before = rootOf(mine)?.object ?? null;
   const turned = rerooted(mine, obj.id, w.poseOf);
   if ("reason" in turned) return refuse("bad-placement", turned.reason);
-  let result = named ? { ...turned, name: named } : turned;
+  const carried = before === obj.id ? { assembly: turned, moved: [], dropped: [] } : carryCouplings(mine, turned, (id) => w.name(id));
+  let result = named ? { ...carried.assembly, name: named } : carried.assembly;
   let droppedSpring = "";
   if ((result.springs ?? []).some((s) => s.spring === obj.id)) {
     result = withSprings(result, result.springs!.filter((s) => s.spring !== obj.id));
@@ -440,8 +441,15 @@ function rerootMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
     root: obj.id,
     previousRoot: before,
     relinked,
-    ...(input.compact === true ? {} : { note: before === obj.id ? "This part is already the root." : `${obj.name} is now the fixed root.${droppedSpring} Every pose is kept and the print layout is unchanged. Each reversed link took its joint: a hinge keeps its pin, angle and limits, turning the other part. The old root's Model numbers are now in its part frame, as a member's are.` }),
+    ...(carried.dropped.length ? { droppedCouplings: carried.dropped.map(couplingLine) } : {}),
+    ...(input.compact === true ? {} : { note: before === obj.id ? "This part is already the root." : `${obj.name} is now the fixed root.${droppedSpring} Every pose is kept and the print layout is unchanged. Each reversed link took its joint: a hinge keeps its pin, angle and limits, turning the other part. The old root's Model numbers are now in its part frame, as a member's are.${couplingsCarried(carried)}` }),
   };
+}
+
+/** What a new root did to the couplings, in a sentence each: the ones that name other parts now, and the ones it lost. */
+function couplingsCarried({ moved, dropped }: { moved: Coupling[]; dropped: Coupling[] }): string {
+  const first = (rows: Coupling[]) => `${couplingLine(rows[0]!)}${rows.length > 1 ? `, and ${rows.length - 1} more` : ""}`;
+  return `${moved.length ? ` Couplings went with their joints: ${first(moved)}.` : ""}${dropped.length ? ` Dropped, as nothing carries ${dropped.length > 1 ? "them" : "it"} from this root: ${first(dropped)}. Couple the parts again if they should still move together.` : ""}`;
 }
 
 /** One turn of a train's first gear, in steps that are no whole number of teeth for any gear a train is likely to have. */

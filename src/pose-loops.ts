@@ -71,18 +71,20 @@ function chainUp(assembly: Assembly, id: string): string[] {
   return out;
 }
 
-/** Joints on the two paths up to the common ancestor: turning one of them moves only one side of the loop. */
+/** The joints on the two paths from a loop's ends up to the frame, those that carry the whole loop included. */
+export function loopPathIds(assembly: Assembly, closure: Closure): string[] {
+  return [...new Set([...chainUp(assembly, closure.a.member), ...chainUp(assembly, closure.b.member)])].filter((id) => memberOf(assembly, id)?.joint);
+}
+
+/**
+ * Joints on the two paths up to the common ancestor: turning one of them moves only one side of the loop. The common
+ * ancestor and what carries it (a base the whole machine turns on) take both sides along, so the loop says nothing of
+ * them: they are free to turn, to key and to rest.
+ */
 export function loopJointIds(assembly: Assembly, closure: Closure): string[] {
-  const upA = chainUp(assembly, closure.a.member);
-  const upB = chainUp(assembly, closure.b.member);
-  const common = upA.find((id) => upB.includes(id));
-  const ids: string[] = [];
-  for (const id of [...upA, ...upB]) {
-    if (id === common || ids.includes(id)) continue;
-    const joint = memberOf(assembly, id)?.joint;
-    if (joint?.kind === "hinge" || joint?.kind === "slide" || joint?.kind === "ball") ids.push(id);
-  }
-  return ids;
+  const upA = new Set(chainUp(assembly, closure.a.member));
+  const upB = new Set(chainUp(assembly, closure.b.member));
+  return loopPathIds(assembly, closure).filter((id) => !(upA.has(id) && upB.has(id)));
 }
 
 function depth(assembly: Assembly, id: string): number {
@@ -694,7 +696,29 @@ function groupSpan(assembly: Assembly, group: Closure[], poseOf: PoseOf): GroupS
   for (const closure of group) for (const id of loopJointIds(assembly, closure)) if (!joints.includes(id)) joints.push(id);
   const dofs = joints.flatMap((id) => dofsOf(assembly, id));
   const columns = jacobian({ ...assembly, closures: group }, dofs, poseOf, () => undefined);
+  // A loop is closed to `CLOSE_MM`, not to nothing: a joint that carries one of these loops whole swings that remainder
+  // round, and the rank test would read it as a motion no other joint can make. Such a joint leaves the loop alone.
+  const own = group.map((closure) => new Set(loopJointIds(assembly, closure)));
+  dofs.forEach((dof, j) => {
+    const moves = carriedWith(assembly, dof.id);
+    let row = 0;
+    group.forEach((closure, i) => {
+      const rows = closure.kind === "line" && closure.b.along ? 2 : 3;
+      if (![...moves].some((id) => own[i]!.has(id))) columns[j]!.fill(0, row, row + rows);
+      row += rows;
+    });
+  });
   return { joints, dofs, columns };
+}
+
+/** `id` and every joint a coupling can carry with it, a clutch's other side included. */
+function carriedWith(assembly: Assembly, id: string): ReadonlySet<string> {
+  const out = new Set([id]);
+  for (const at of out) for (const row of assembly.couplings ?? []) {
+    const ends = [row.driver, row.driven, ...(row.carrier ? [row.carrier.body] : []), ...(row.click ? [row.click.object] : [])];
+    if (ends.includes(at)) for (const end of ends) out.add(end);
+  }
+  return out;
 }
 
 function normOf(column: number[]): number {

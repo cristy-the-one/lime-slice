@@ -28,8 +28,8 @@ TypeScript rasterizer, and the reproduction ran on the fake engine.
   and `slice_cancel` stops it (it is stoppable; it changes no part).
 - The work takes a turn of the event loop between frames, in sampling and in drawing, so the server answers other calls
   and hears a cancel. Sampling is one stepwise sampler for every caller: `sampleAnimationSteps` (src/pose-anim.ts, from
-  #687) poses a frame, runs that frame's crossing check (`crossingCheck`, fed one frame at a time, read once at the
-  end), and yields. The window's worker and its sliced fallback (src/pose-anim-sample.ts) drive those steps for the
+  #687) poses a frame, runs that frame's crossing check (`crossingCheck` in src/pose-crossings.ts, its answers put
+  together by `CrossingTally`), and yields. The window's worker and its sliced fallback (src/pose-anim-sample.ts) drive those steps for the
   window; `mcp/animation-run.ts` drives the same steps with a turn of the event loop between them; `sampleAnimation`
   runs them to the end. So the window and the server give the same frames and the same warnings.
 - The GIF is written a frame at a time. Its palette is fixed (3/3/2, with the background's entry made exact), so it needs
@@ -40,6 +40,11 @@ TypeScript rasterizer, and the reproduction ran on the fake engine.
   and only the one before it to be encoded, so worker threads (`mcp/frame-pool.ts`, `mcp/frame-worker.ts`) do both from
   one shared copy of the meshes, and the server's own thread writes the results in order. The files are byte for byte
   what one thread writes. `mcp/bench/animation-frames.ts` times it on a made-up stage of 181 parts.
+- Frames are checked for crossings several at a time too (2026-12-26). Once drawing was quick, the check was the slow
+  part of a film: 249 s for 145 frames of 336 parts. First it does less: a pair that rides on one body is tested once,
+  only triangles near the other part are read, and the points that say whether a part lies inside another are found once
+  a mesh. The rest goes to worker threads (`mcp/crossing-pool.ts`, `mcp/crossing-worker.ts`): a frame's answer needs no
+  other frame, so any thread may give it, and the window's worker gives the same.
 - Every file is written as `<name>.partial` and renamed when the last frame is done. A cancel or a failure removes the
   partial files, so nothing is left under the names asked for.
 

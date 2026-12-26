@@ -339,11 +339,24 @@ fn read_lines(mut stdout: impl Read, shared: &Shared, limits: &Limits, on_event:
     }
 }
 
+/// Whether a line is a call that counts against `max_calls`.
 fn is_call(line: &str) -> bool {
     line.contains("\"call\"")
         && serde_json::from_str::<serde_json::Value>(line)
             .ok()
-            .is_some_and(|v| v.get("call").is_some_and(|c| c.is_string()))
+            .is_some_and(|v| v.get("call").and_then(|c| c.as_str()).is_some_and(|tool| !only_says(tool, v.get("args"))))
+}
+
+/// A call that only says something of a part or to the person, by the host's rule (`onlySays` in src/recipe/host.ts).
+fn only_says(tool: &str, args: Option<&serde_json::Value>) -> bool {
+    let words: &[&str] = match tool {
+        "log" => return true,
+        "model_place" => &["colour", "fit"],
+        "object_place" => &["material"],
+        _ => return false,
+    };
+    let mut said = args.and_then(|a| a.as_object()).into_iter().flatten().map(|(key, _)| key.as_str()).filter(|key| *key != "object").peekable();
+    said.peek().is_some() && said.all(|key| words.contains(&key))
 }
 
 /// The recipe's peak memory so far: its peak private commit on Windows, its peak resident size on Linux.
@@ -694,6 +707,26 @@ fn write_if_changed(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_about_a_part_is_not_counted() {
+        for line in [
+            r##"{"id":1,"call":"model_place","args":{"object":"p","colour":"#a0b0c0"}}"##,
+            r#"{"id":1,"call":"model_place","args":{"object":"p","fit":{"to":"q","kind":"glued"}}}"#,
+            r#"{"id":1,"call":"object_place","args":{"object":"p","material":"brass"}}"#,
+            r#"{"id":1,"call":"log","args":{"message":"hello"}}"#,
+        ] {
+            assert!(!is_call(line), "{line}");
+        }
+        for line in [
+            r##"{"id":1,"call":"model_place","args":{"object":"p","colour":"#a0b0c0","x":3}}"##,
+            r#"{"id":1,"call":"object_place","args":{"object":"p","rotX":90}}"#,
+            r#"{"id":1,"call":"model_place","args":{"object":"p"}}"#,
+            r#"{"id":1,"call":"model_apply","args":{"object":"p","op":{"kind":"cut"}}}"#,
+        ] {
+            assert!(is_call(line), "{line}");
+        }
+    }
 
     #[test]
     fn sentences_match_the_host() {

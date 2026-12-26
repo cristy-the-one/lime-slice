@@ -1,6 +1,6 @@
 /** Two agents using the same stdio connection. Exercise the four-tool discovery interface through the MCP SDK. */
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -215,13 +215,16 @@ try {
   if (!real) await concurrentJobs(a, b);
   const names = async (session?: string) => ((await call("plate_list", {}, session)).objects as { name: string }[]).map((obj) => obj.name);
   assert.deepEqual(await Promise.all([names(a), names(b), names()]), [["Diode"], ["Switch"], []]);
+  // A film's frames are one line of the reply, not thousands.
+  mkdirSync(join(left!, "film"));
+  for (let k = 1; k <= 20; k += 1) writeFileSync(join(left!, "film", `frame-${String(k).padStart(3, "0")}.png`), "");
   // A directory link in one agent's workspace must not bring the other agent's files into the reply.
   symlinkSync(right!, join(left!, "other"), "junction");
   const closed = await call("session_close", { session: a });
   assert.equal(closed.ok, true);
   const autosave = readdirSync(left!).find((file) => /^autosave-\d+\.lime$/.test(file));
   assert.ok(autosave);
-  assert.deepEqual(closed.files, [join(left!, autosave), join(left!, "part.lime")]);
+  assert.deepEqual(closed.files, [join(left!, autosave), `${join(left!, "film", "*")}: 20 files, such as frame-001.png`, join(left!, "part.lime")]);
   assert.ok(existsSync(join(left!, "part.lime")));
   await assert.rejects(() => box(a, "Stale"), /session/i);
   await assert.rejects(() => box("missing", "Typo"), /session/i);

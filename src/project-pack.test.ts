@@ -17,6 +17,8 @@ import {
   type PreparedProject,
 } from "./project-pack.ts";
 import { base64ToBytes } from "./base64.ts";
+import { meshRecord } from "./project-envelope.ts";
+import { fnv1aHex } from "./slice-action.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, detail: unknown = "") {
@@ -152,6 +154,15 @@ function preparedFor(hash: string, bytes: Uint8Array): { prepared: PreparedProje
 }
 
 resetPackCache();
+
+// 5. A record's fingerprint is kept with its buffer: read once, and never another buffer's.
+{
+  const bytes = makeBytes(4096, 11);
+  const first = meshRecord("a.stl", bytes), again = meshRecord("b.stl", bytes);
+  const part = meshRecord("part.stl", bytes.subarray(16, 1040)), copy = meshRecord("copy.stl", bytes.slice(16, 1040));
+  check("the same buffer reads the same", first.hash === fnv1aHex(bytes) && again.hash === first.hash && again.name === "b.stl");
+  check("a piece of a buffer has its own fingerprint", part.hash === fnv1aHex(bytes.slice(16, 1040)) && part.hash === copy.hash && part.hash !== first.hash);
+}
 
 if (failed > 0) {
   console.error(`${failed} checks failed`);
