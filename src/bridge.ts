@@ -12,7 +12,7 @@ import type { Mat3 } from "./mesh-place.ts";
 import type { Affine, ObjectFrame } from "./model-space.ts";
 import { boxesOverlapXY, parkClear, placeObject, type PlateFileObject, type PlateObject } from "./plate.ts";
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
-import type { SavedTree } from "./model-tree-file.ts";
+import type { SavedTree, SavedTreeBody } from "./model-tree-file.ts";
 import { fitOf, withFit, withFits, type Assembly, type FitKind } from "./assembly.ts";
 
 /** Shown when a message names a mesh this window was never sent. The server sends it again on its next tool. */
@@ -114,6 +114,11 @@ export interface BridgeMessage {
    * (a commit, an undo of one), so the window takes MCP's history with MCP's shape.
    */
   modelHistories?: Record<string, { tree: NonNullable<PlateFileObject["modelTree"]>; brepB64?: string }>;
+  /**
+   * The histories the joins in `modelHistories` take a tool from, at any depth, on the plate or off it: a part cut with
+   * another part builds again only from both. One that rides in `modelHistories` itself is not repeated here.
+   */
+  modelTools?: BridgeTool[];
   /** What the tool did, in a few words ("Fuse Ornament gear"), for the window's undo step. Absent when MCP cannot say. */
   change?: string;
   /**
@@ -133,29 +138,104 @@ export interface BridgeMessage {
   folded?: number[];
 }
 
-/** A part a snapshot could not carry, and why: `too-large` (over the message's mesh bound) or `no-shape`. */
+/**
+ * A part a snapshot could not carry whole, and why: `too-large` (over the message's mesh bound), `no-shape`, or, in a
+ * reply only and never in a message, `no-history`: its shape arrives and its steps do not, so Model calls it a mesh.
+ */
 export interface BridgeLeftOut {
   object: string;
   name: string;
-  why: "too-large" | "no-shape";
+  why: "too-large" | "no-shape" | "no-history";
 }
 
-/** Decode a self-contained history. Linked trees need a coordinated transfer and are refused here. */
-export function decodeBridgeHistory(saved: NonNullable<BridgeMessage["modelHistories"]>[string]): { tree: SavedTree<{ name: string; bytes: ArrayBuffer }>; brep?: ArrayBuffer } | null {
-  const tree = saved.tree;
-  if (savedToolObjects(tree).size || tree.nodes.some((node) => node.piece || node.pins || node.pieces?.some(Boolean))) return null;
-  let decoded: SavedTree<{ name: string; bytes: ArrayBuffer }>;
-  if (tree.rootPrimitive) decoded = { ...treeBody(tree), rootPrimitive: tree.rootPrimitive };
-  else if (tree.rootFeature) decoded = { ...treeBody(tree), rootFeature: tree.rootFeature };
-  else {
-    const root = tree.rootStep;
-    const bytes = root?.bytesBase64 ? base64ToBytes(root.bytesBase64) : null;
-    if (!root || !bytes || bytes.byteLength !== root.byteLength) return null;
-    decoded = { ...treeBody(tree), rootStep: { name: root.name, bytes: bytes.slice().buffer as ArrayBuffer } };
-  }
+/** A part a join takes its tool from, with its history. */
+export interface BridgeTool {
+  id: string;
+  name: string;
+  modelTree: SentTree;
+}
+
+type SentTree = NonNullable<PlateFileObject["modelTree"]>;
+type DecodedTree = SavedTree<{ name: string; bytes: ArrayBuffer }>;
+
+/** Whether a split of `tree` names the parts it cut off: those are parts of their own here, and such a tree is refused. */
+export function namesPieces(tree: { nodes: Iterable<{ piece?: string | null; pins?: string | null; pieces?: readonly (string | null)[] | null }> }): boolean {
+  for (const node of tree.nodes) if (node.piece || node.pins || node.pieces?.some(Boolean)) return true;
+  return false;
+}
+
+function decodeTree(tree: SentTree): DecodedTree | null {
+  if (namesPieces(tree)) return null;
+  if (tree.rootPrimitive) return { ...treeBody(tree), rootPrimitive: tree.rootPrimitive };
+  if (tree.rootFeature) return { ...treeBody(tree), rootFeature: tree.rootFeature };
+  const root = tree.rootStep;
+  const bytes = root?.bytesBase64 ? base64ToBytes(root.bytesBase64) : null;
+  if (!root || !bytes || bytes.byteLength !== root.byteLength) return null;
+  return { ...treeBody(tree), rootStep: { name: root.name, bytes: bytes.slice().buffer as ArrayBuffer } };
+}
+
+/** Decode one history. The histories its joins take a tool from come with `bridgeHistories`. */
+export function decodeBridgeHistory(saved: NonNullable<BridgeMessage["modelHistories"]>[string]): { tree: DecodedTree; brep?: ArrayBuffer } | null {
+  const decoded = decodeTree(saved.tree);
+  if (!decoded) return null;
   if (!saved.brepB64) return { tree: decoded };
   const bytes = base64ToBytes(saved.brepB64);
   return bytes?.length ? { tree: decoded, brep: bytes.slice().buffer as ArrayBuffer } : null;
+}
+
+/**
+ * The histories the joins of `tree` take a tool from, at any depth, by part. `treeOf` gives a part's history. Null when
+ * one of them is not to be had: `tree` could then not be built again.
+ */
+export function joinedHistories<T extends SavedTreeBody>(tree: SavedTreeBody, treeOf: (id: string) => T | null | undefined): Map<string, T> | null {
+  const found = new Map<string, T>();
+  for (const queue = [...savedToolObjects(tree)]; queue.length > 0; ) {
+    const id = queue.pop()!;
+    if (found.has(id)) continue;
+    const tool = treeOf(id);
+    if (!tool) return null;
+    found.set(id, tool);
+    queue.push(...savedToolObjects(tool));
+  }
+  return found;
+}
+
+/**
+ * The histories of the parts `ids` as a message brings them, each only with every history its joins take a tool from.
+ * `tools` holds those of the tools that are not themselves among `ids`; `refused` names the parts that stay meshes, since
+ * their history, or that of a tool, is damaged or did not come.
+ */
+export function bridgeHistories(message: BridgeMessage, ids: Iterable<string>): { trees: Map<string, { tree: DecodedTree; brep?: ArrayBuffer }>; tools: Map<string, { name: string; tree: DecodedTree }>; refused: string[] } {
+  const trees = new Map<string, { tree: DecodedTree; brep?: ArrayBuffer }>();
+  const refused: string[] = [];
+  for (const id of ids) {
+    const saved = message.modelHistories?.[id];
+    if (!saved) continue;
+    const decoded = decodeBridgeHistory(saved);
+    if (decoded) trees.set(id, decoded);
+    else refused.push(id);
+  }
+  const sent = new Map((message.modelTools ?? []).map((tool) => [tool.id, tool]));
+  const read = new Map<string, DecodedTree | null>();
+  const treeOf = (id: string): DecodedTree | null => {
+    const here = trees.get(id)?.tree ?? read.get(id);
+    if (here !== undefined) return here;
+    const raw = message.modelHistories?.[id]?.tree ?? sent.get(id)?.modelTree;
+    const decoded = raw ? decodeTree(raw) : null;
+    read.set(id, decoded);
+    return decoded;
+  };
+  const named = new Map<string, DecodedTree>();
+  for (const [id, { tree }] of [...trees]) {
+    const joined = joinedHistories(tree, treeOf);
+    if (joined) for (const [tool, toolTree] of joined) named.set(tool, toolTree);
+    else {
+      trees.delete(id);
+      refused.push(id);
+    }
+  }
+  const nameOf = (id: string) => sent.get(id)?.name ?? message.plate?.find((row) => row.object === id)?.name ?? id;
+  return { trees, tools: new Map([...named].filter(([id]) => !trees.has(id)).map(([id, tree]) => [id, { name: nameOf(id), tree }])), refused };
 }
 
 /** Where this window is in the server's sequence. */
@@ -248,6 +328,9 @@ export const LIVE_PLATE_TOOLS: ReadonlySet<string> = new Set([
 
 /** The feature word a window names in `X-Lime-Bridge-Features` when it takes `LIVE_PLATE_TOOLS` snapshots. */
 export const BRIDGE_LIVE_FEATURE = "tandem-live";
+
+/** The feature word of a window that reads `modelTools`: to an older one a part joined with another is a mesh. */
+export const BRIDGE_TOOLS_FEATURE = "tandem-tools";
 
 export function bridgeHasPlateUpdate(message: BridgeMessage): boolean {
   return message.ok !== false && !!message.tool && (PLATE_TOOLS.has(message.tool) || LIVE_PLATE_TOOLS.has(message.tool)) && !!message.plate;
@@ -843,19 +926,31 @@ export function foldBridge(older: BridgeMessage, newer: BridgeMessage): BridgeMe
     if (history) histories[row.object] = history;
     return was?.placedByDefault && !row.placedByDefault && bridgePlateKey(was) === bridgePlateKey(row) ? { ...row, placedByDefault: true } : row;
   });
+  // The tools those histories join with, in the newer message's version of each where it has one.
+  const toolTrees = new Map([...(older.modelTools ?? []), ...(newer.modelTools ?? [])].map((tool) => [tool.id, tool]));
+  const tools = new Map<string, BridgeTool>();
+  for (const queue = Object.values(histories).flatMap(({ tree }) => [...savedToolObjects(tree)]); queue.length > 0; ) {
+    const id = queue.pop()!;
+    if (tools.has(id) || histories[id]) continue;
+    const tree = newer.modelHistories?.[id]?.tree ?? newer.modelTools?.find((tool) => tool.id === id)?.modelTree ?? older.modelHistories?.[id]?.tree ?? toolTrees.get(id)?.modelTree;
+    if (!tree) continue;
+    tools.set(id, { id, name: toolTrees.get(id)?.name ?? before.get(id)?.name ?? id, modelTree: tree });
+    queue.push(...savedToolObjects(tree));
+  }
   const standing = new Map(newer.plate!.map((row) => [row.object, row.meshHash ?? ""]));
   const leftOut = [
     // Named once by the server: still left out while the part has the shape it had then.
     ...(older.leftOut ?? []).filter((row) => standing.get(row.object) === (before.get(row.object)?.meshHash ?? "") && !newer.leftOut?.some((item) => item.object === row.object)),
     ...(newer.leftOut ?? []),
   ];
-  const { meshes: _meshes, modelHistories: _histories, leftOut: _left, assemblies: _assemblies, ...rest } = newer;
+  const { meshes: _meshes, modelHistories: _histories, modelTools: _tools, leftOut: _left, assemblies: _assemblies, ...rest } = newer;
   const assemblies = newer.assemblies ?? older.assemblies;
   return {
     ...rest,
     plate,
     ...(Object.keys(meshes).length ? { meshes } : {}),
     ...(Object.keys(histories).length ? { modelHistories: histories } : {}),
+    ...(tools.size ? { modelTools: [...tools.values()] } : {}),
     ...(assemblies ? { assemblies } : {}),
     ...(leftOut.length ? { leftOut } : {}),
     folded: [...(older.folded ?? []), older.seq, ...(newer.folded ?? [])],

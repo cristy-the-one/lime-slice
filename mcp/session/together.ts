@@ -10,6 +10,7 @@ import { buildPage } from "../../src/build-page.ts";
 import { alikeOf, assemblyBox, assemblySize, buildParts, buildScript, buildSteps, type BuildPart, type BuildStep } from "../../src/build-steps.ts";
 import { fitPairs } from "../../src/fits.ts";
 import { colourRgb, partColourOf } from "../../src/part-colour.ts";
+import { forShow } from "../../src/part-material.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
 import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, NO_STEPS, tightSentence } from "../../src/take-apart-words.ts";
 import { eventLoopTurn } from "../animation-run.ts";
@@ -39,7 +40,8 @@ export interface Taken {
 
 /** Takes `assembly` apart, or says why not (`refused`). `call`: what the caller says it was doing when it is cancelled. */
 export async function takenApart(s: Session, assembly: Assembly, call: string): Promise<Taken | { refused: Record<string, unknown> }> {
-  const { members } = assembledMembers(s, assembly);
+  // A part for show is no part of the build.
+  const members = assembledMembers(s, assembly).members.filter(({ part }) => !forShow(part));
   if (members.length < 2) return { refused: refuse("no-assembly", "This assembly has fewer than two parts to put together.", undefined, NEXT.assembly) };
   const names = new Map(members.map(({ part }) => [part.id, shownName(part.name)]));
   const nameOf = (id: string) => names.get(id) ?? id;

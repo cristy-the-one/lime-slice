@@ -14,7 +14,7 @@ import { refreshLinks, removedMember, saneChains, type ChainObject } from "../..
 import { page } from "../../src/modeling/model-calls.ts";
 import { placeOnPlate, placedBounds } from "../../src/modeling/placing.ts";
 import { IDENTITY_POSE, type Affine } from "../../src/model-space.ts";
-import { pathTo } from "../../src/model-tree.ts";
+import { pathTo, toolKeys } from "../../src/model-tree.ts";
 import type { PaintDisk } from "../../src/support-paint.ts";
 import { ARRANGE_GAP_MM, arrangedObjects, printedObjects, prints, type PlateObject as SliceObject } from "../../src/plate.ts";
 import { cloneStudy } from "../../src/sim/study.ts";
@@ -165,7 +165,8 @@ function revive(this: Session, row: SnapObject): PlateObject {
 }
 
 function install(this: Session, snap: PlateSnap): void {
-  const live = new Map(this.objects.map((obj) => [obj.id, obj]));
+  // A part that left the plate and was kept for a join comes back as it was, with its history.
+  const live = new Map([...this.toolsOffPlate, ...this.objects].map((obj) => [obj.id, obj]));
   const next: PlateObject[] = [];
   for (const row of snap.objects) {
     const kept = live.get(row.id);
@@ -210,11 +211,10 @@ function install(this: Session, snap: PlateSnap): void {
       next.push(this.revive(row));
     }
   }
-  const staying = new Set(next.map((obj) => obj.id));
-  for (const obj of this.objects) {
-    if (!staying.has(obj.id)) void this.closeTree(obj);
-  }
+  const leaving = this.objects.filter((obj) => !next.includes(obj));
   this.objects.splice(0, this.objects.length, ...next);
+  this.toolsOffPlate = this.toolsOffPlate.filter((tool) => !next.includes(tool));
+  for (const obj of leaving) void this.letGo(obj);
   this.selected = snap.selected;
   this.assemblies = structuredClone(snap.assemblies);
   this.settings = structuredClone(snap.settings);
@@ -673,6 +673,41 @@ async function followJoins(this: Session, obj: PlateObject): Promise<{ back: str
   return { back, left };
 }
 
+/** The engine keys of the trees that joins take a tool from: of every part here but `except`, and of the versions a model_undo brings back. */
+function toolKeysInUse(this: Session, except?: PlateObject): Set<string> {
+  const keys = new Set<string>();
+  for (const row of [...this.objects, ...this.toolsOffPlate, ...this.piecesOffPlate]) {
+    for (let at: PlateObject | undefined = row; at; at = at.rebuiltFrom?.prior) {
+      if (at !== except && at.tree) for (const key of toolKeys(at.tree)) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/**
+ * A part that is gone from the plate: its tree closes, unless a join of another part takes its tool from it. That join is
+ * built again only from this tree, so the part then stays off the plate with it, as a join without keepTool leaves its
+ * tool, and a save keeps it as one of the project's `modelTools`. Call it once the part is off the plate's list.
+ */
+async function letGo(this: Session, obj: PlateObject): Promise<void> {
+  if (!obj.tree || obj.tree.root.kind === "piece" || !this.toolKeysInUse(obj).has(obj.tree.key)) return this.closeTree(obj);
+  if (this.toolsOffPlate.includes(obj)) return;
+  // Its handle can be the part's that took its place: a tool has one of its own.
+  if ([...this.objects, ...this.toolsOffPlate].some((row) => row !== obj && row.id === obj.id)) {
+    this.seq += 1;
+    obj.id = `obj_${this.seq}`;
+  }
+  this.toolsOffPlate.push(obj);
+}
+
+/** Close the tools off the plate that no join names any more, and the tools of those in turn. */
+async function sweepTools(this: Session): Promise<void> {
+  for (let idle: PlateObject | undefined; (idle = this.toolsOffPlate.find((tool) => tool.tree && !this.toolKeysInUse(tool).has(tool.tree.key))); ) {
+    this.toolsOffPlate.splice(this.toolsOffPlate.indexOf(idle), 1);
+    await this.closeTree(idle);
+  }
+}
+
 async function closeTree(this: Session, obj: PlateObject): Promise<void> {
   const key = obj.tree?.key;
   obj.tree = null;
@@ -696,15 +731,16 @@ async function objectRemove(this: Session, which: string | string[]): Promise<Re
   for (const id of ids) {
     const index = this.objects.findIndex((obj) => obj.id === id);
     const leaving = this.objects[index];
-    if (leaving) await this.closeTree(leaving);
     // Its children sit on its parent where they stand, as the app's Remove does.
     if (leaving && this.objects.some((obj) => obj.chain?.parent === id)) {
       const printer = this.printer();
       this.writeLinks(removedMember(this.chainRows(), id, { x: printer.bedX, y: printer.bedY }));
     }
     this.objects.splice(index, 1);
+    if (leaving) await this.letGo(leaving);
     if (this.selected === id) this.selected = this.objects[0]?.id ?? "";
   }
+  await this.sweepTools();
   const left = this.objects.length;
   return {
     ok: true,
@@ -1056,6 +1092,9 @@ export const plateMethods = {
   takeOffPlate,
   followJoins,
   closeTree,
+  letGo,
+  sweepTools,
+  toolKeysInUse,
   objectRemove,
   objectDuplicate,
   shellSolids,

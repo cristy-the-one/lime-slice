@@ -308,6 +308,7 @@ export class AppRecipeCalls {
         return this.applyQueued(p, () => this.queue?.stopped() ?? null, ops.map((q) => ({ baked: this.bakedOps.get(q.op)!, label: typeof q.op.label === "string" ? q.op.label : undefined, ...(q.tool ? { box: q.tool.box } : {}) })), groups);
       },
       applyOne: (site) => this.answer(site),
+      nameOf: (object) => this.parts.get(object)?.name,
     }, unread, { silent, timeLimitS, selected: () => this.selected, signal });
     return this.queue;
   }

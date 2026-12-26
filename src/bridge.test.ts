@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeFitChanges, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeFitChanges, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistories, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { parkClear } from "./plate.ts";
 
@@ -175,6 +175,39 @@ const decodedHistory = decodeBridgeHistory(savedHistory);
 check("a self-contained history and solid are decoded", !!decodedHistory && !!decodedHistory.tree.rootStep && new TextDecoder().decode(decodedHistory.tree.rootStep.bytes) === "abc" && new TextDecoder().decode(decodedHistory.brep) === "def");
 check("a truncated root is refused", decodeBridgeHistory({ ...savedHistory, tree: { ...savedHistory.tree, rootStep: { name: "root.step", bytesBase64: "YWJj", byteLength: 4, hash: "test" } } }) === null);
 check("histories with linked split pieces are refused", decodeBridgeHistory({ ...savedHistory, tree: { ...savedHistory.tree, nodes: [{ ...savedHistory.tree.nodes[0]!, piece: "other" }] } }) === null);
+
+// --- A part cut with another part (found 2026-12-26 on a theatre of 181 parts: each such part was a mesh in the window).
+// Its history comes only with every history its joins take a tool from.
+{
+  type Sent = NonNullable<BridgeMessage["modelHistories"]>[string];
+  const box = { primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] };
+  const joinTo = (id: number, tool: string) => ({ id, parent: id - 1, op: { kind: "join", op: "cut", tool: { object: tool, node: 0, name: tool }, relative: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, keepTool: true }, fingerprint: null });
+  const history = (...tools: string[]) => ({ nodes: [{ id: 0, parent: null, op: null, fingerprint: null }, ...tools.map((tool, at) => joinTo(at + 1, tool))], current: tools.length, committed: tools.length, nextId: tools.length + 1, rootPrimitive: box }) as unknown as Sent["tree"];
+  const sent = (histories: Record<string, Sent["tree"]>, tools: Record<string, Sent["tree"]> = {}): BridgeMessage => ({ tool: "recipe_run", session: "s", seq: 1, ok: true, plate: Object.keys(histories).map((id) => row(id, id, 0)), modelHistories: Object.fromEntries(Object.entries(histories).map(([id, tree]) => [id, { tree }])), modelTools: Object.entries(tools).map(([id, modelTree]) => ({ id, name: `${id} by name`, modelTree })) });
+  const names = (map: ReadonlyMap<string, unknown>) => [...map.keys()].sort().join();
+
+  const together = bridgeHistories(sent({ wave: history("frame"), frame: history() }), ["wave", "frame"]);
+  check("a joined part and its tool in one message are both taken", names(together.trees) === "frame,wave" && together.tools.size === 0 && together.refused.length === 0);
+  const apart = bridgeHistories(sent({ wave: history("frame") }, { frame: history("peg"), peg: history() }), ["wave"]);
+  check("a tool that rides beside them comes too, and the tool of that tool", names(apart.trees) === "wave" && names(apart.tools) === "frame,peg" && apart.tools.get("peg")!.name === "peg by name" && apart.refused.length === 0);
+  const unchanged = bridgeHistories(sent({ wave: history("frame"), frame: history() }), ["wave"]);
+  check("a tool whose shape the window has already is read from its own history", names(unchanged.trees) === "wave" && names(unchanged.tools) === "frame");
+  const alone = bridgeHistories(sent({ wave: history("frame"), boat: history() }), ["wave", "boat"]);
+  check("a join whose tool did not come leaves only that part a mesh", names(alone.trees) === "boat" && alone.tools.size === 0 && alone.refused.join() === "wave");
+  const broken = bridgeHistories(sent({ wave: history("frame") }, { frame: { ...history(), nodes: [{ id: 0, parent: null, op: null, fingerprint: null, piece: "other" }] } as unknown as Sent["tree"] }), ["wave"]);
+  check("so does a tool that is a split", broken.refused.join() === "wave");
+  const loop = bridgeHistories(sent({ a: history("b"), b: history("a") }), ["a", "b"]);
+  check("two parts that name each other end", names(loop.trees) === "a,b");
+
+  const older = sent({ wave: history("frame"), boat: history("oar") }, { frame: history("peg"), peg: history(), oar: history() });
+  const newer: BridgeMessage = { tool: "recipe_run", session: "s", seq: 2, ok: true, plate: [row("wave", "wave", 0)], modelHistories: {} };
+  const folded = foldBridge(older, newer)!;
+  check("two waiting snapshots as one keep the tools a kept history needs, and no others", folded.modelTools?.map((tool) => tool.id).sort().join() === "frame,peg" && names(bridgeHistories(folded, ["wave"]).trees) === "wave", folded.modelTools?.map((tool) => tool.id).join());
+  const grown = foldBridge(older, { ...newer, modelTools: [{ id: "frame", name: "frame", modelTree: history() }] })!;
+  check("the newer version of a tool is the one kept", grown.modelTools?.map((tool) => tool.id).join() === "frame");
+  const own = foldBridge(older, { ...newer, plate: [row("wave", "wave", 0), row("frame", "frame", 0)], modelHistories: { frame: { tree: history() } } })!;
+  check("a tool that rides as a part's own history is not repeated", own.modelTools === undefined && names(bridgeHistories(own, ["wave", "frame"]).trees) === "frame,wave");
+}
 
 // --- Tandem beta, 2026-11-09. A: the window turned a mirrored sphere by itself as MCP added a duck; the turn was
 // reported as the person's and then held every update. B: one part in conflict froze the whole plate.

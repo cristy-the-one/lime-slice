@@ -99,6 +99,7 @@ mcp/autosave-cleanup.test.ts # os
 mcp/gear-train.test.ts # os
 mcp/couplings.test.ts # os
 src/mass.test.ts
+src/mesh-check.test.ts
 src/mesh-holes.test.ts
 src/dynamics.test.ts
 src/loop-dynamics.test.ts

@@ -5,6 +5,9 @@
  * - A second commit's history continues the first's exactly: the window, holding the first (opened from the project MCP
  *   saved, the eyeglasses case), sees a fast-forward, so nothing of its own is reported replaced.
  * - plate_undo of that commit sends the part's history again with its old shape, the same history the window had.
+ * - A part cut with another part comes with that part's history, so the window can build it (a theatre of 2026-12-26,
+ *   where each was a mesh there); to a window that cannot read it the receipt is `partial`, naming the part. The tool part's
+ *   steps outlive the part: taken off the plate, saved, opened or replaced by a rerun, the joined part still builds.
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { strict as assert } from "node:assert";
@@ -14,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { bridgeHistoryRelation, bridgeSavedRoot, type BridgeHistoryShape, type BridgeMessage } from "../src/bridge.ts";
+import { bridgeHistories, bridgeHistoryRelation, bridgeSavedRoot, type BridgeHistoryShape, type BridgeMessage } from "../src/bridge.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { mirror } from "./bridge-client.ts";
@@ -37,9 +40,10 @@ process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "
 
 // A stand-in window: it takes each snapshot and answers `applied`, as the desktop does.
 const sent: BridgeMessage[] = [];
+let features = "open tandem-context tandem-receipts";
 const server = createServer((request, response) => {
   response.setHeader("x-lime-bridge-instance", "test-window");
-  response.setHeader("x-lime-bridge-features", "open tandem-context tandem-receipts");
+  response.setHeader("x-lime-bridge-features", features);
   if (request.method === "GET") {
     response.end(JSON.stringify(sent.filter((row) => typeof row.seq === "number" && row.plate).map((row) => ({ session: row.session, seq: row.seq, outcome: "applied" }))));
     return;
@@ -99,7 +103,62 @@ assert.equal(bridgeHistoryRelation(shapeOf(secondTree), shapeOf(backTree)), "kep
 const foreign = { ...shapeOf(secondTree), root: bridgeSavedRoot({ rootPrimitive: { kind: "box", dx: 1, dy: 1, dz: 1 } }) };
 assert.equal(bridgeHistoryRelation(foreign, shapeOf(backTree)), "diverged");
 
+// --- A part cut with another part, for a window that takes Model edits live.
+features = "open tandem-context tandem-receipts tandem-live tandem-park tandem-tools";
+assert.equal((await call("object_place", { object, centreX: 30, centreY: 30 })).ok, true);
+type Receipt = { status: string; notMirrored?: { object: string; name: string; why: string }[]; note?: string };
+const receiptOf = (reply: Record<string, unknown>) => reply.tandemReceipt as Receipt;
+const slab = String((await call("solid_new", { primitive: "box", name: "Slab", dx: 20, dy: 20, dz: 10, centre: [60, 0, 5] })).object);
+const cutter = String((await call("solid_new", { primitive: "box", name: "Cutter", dx: 4, dy: 30, dz: 4, centre: [60, 0, 10] })).object);
+const cutBy = { kind: "join", op: "cut", toolObject: cutter, keepTool: true };
+const joined = await call("model_apply", { object: slab, op: cutBy, probe: true });
+assert.equal(joined.ok, true, JSON.stringify(joined));
+assert.equal(receiptOf(joined).status, "applied", JSON.stringify(joined.tandemReceipt));
+const withTool = lastOf("model_apply");
+assert.deepEqual(withTool.modelTools?.map((tool) => [tool.id, tool.name]), [[cutter, "Cutter"]], "the tool's history rides beside the joined part's");
+const arrived = bridgeHistories(withTool, [slab]);
+assert.deepEqual([[...arrived.trees.keys()], [...arrived.tools.keys()], arrived.refused], [[slab], [cutter], []]);
+
+// The tool part leaves the plate: the join is still built from it, so its steps stay, and the slab can be edited.
+const volume = async (from: Session, object: string, dz: number) => {
+  const reply = await from.call("model_edit", { object, node: "node_0", op: { kind: "root", primitive: "box", dx: 20, dy: 20, dz }, probe: true });
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  return Number(reply.volumeMm3);
+};
+assert.equal((await call("object_remove", { object: cutter })).ok, true);
+assert.deepEqual(session.toolsOffPlate.map((tool) => tool.id), [cutter]);
+assert.ok(!session.objects.some((obj) => obj.id === cutter), "it is off the plate");
+const whole = await volume(session, slab, 12);
+assert.ok(whole > 0);
+assert.deepEqual(lastOf("model_edit").modelTools?.map((tool) => tool.id), [cutter], "and still travels with the slab");
+assert.equal((await call("project_save", { name: "joined" })).ok, true);
+const reopened = new Session(loadEngineWorker(root));
+const opened = await reopened.call("project_open", { path: "joined.lime" });
+assert.equal(opened.ok, true, JSON.stringify(opened));
+assert.equal(opened.unreadHistory, undefined, "the saved project keeps the slab's steps (it lost them until 2026-12-26)");
+assert.equal(await volume(reopened, slab, 12), whole);
+// plate_undo brings the tool part back as it was, with its steps.
+assert.equal((await call("plate_undo", {})).ok, true);
+assert.equal(session.find(cutter)?.tree?.nodes.size, 1, "the tool part is back with its history");
+assert.deepEqual(session.toolsOffPlate, []);
+// Both gone, nothing is kept.
+assert.equal((await call("object_remove", { objects: [cutter, slab] })).ok, true);
+assert.deepEqual(session.toolsOffPlate, [], "a tool no join names any more goes");
+
+// A window that does not read a tool's history shows such a part as a mesh, and the reply says so.
+features = "open tandem-context tandem-receipts tandem-live tandem-park";
+const plain = String((await call("solid_new", { primitive: "box", name: "Plain", dx: 20, dy: 20, dz: 10, centre: [60, 0, 5] })).object);
+const tool = String((await call("solid_new", { primitive: "box", name: "Tool", dx: 4, dy: 30, dz: 4, centre: [60, 0, 10] })).object);
+const older = await call("model_apply", { object: plain, op: { ...cutBy, toolObject: tool }, probe: true });
+assert.equal(receiptOf(older).status, "partial", JSON.stringify(older.tandemReceipt));
+assert.deepEqual(receiptOf(older).notMirrored, [{ object: plain, name: "Plain", why: "no-history" }]);
+assert.match(String(receiptOf(older).note), /Plain as a mesh/);
+assert.equal(lastOf("model_apply").leftOut, undefined, "its shape did arrive, so the window is not told otherwise");
+const moved = await call("object_place", { object: plain, centreX: 60, centreY: 60 });
+assert.equal(receiptOf(moved).status, "applied", "said once");
+assert.deepEqual(((await call("session_info", {})).tandem as { notMirrored?: { parts: { object: string; why: string }[] } }).notMirrored?.parts.map((row) => [row.object, row.why]), [[plain, "no-history"]]);
+
 await mirror({ test: "drain" });
 await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-console.log("tandem history (OCCT): a commit sends shape and history, a fast-forward, an undo keeps the window's steps");
+console.log("tandem history (OCCT): a commit sends shape and history, a fast-forward, an undo keeps the window's steps, a join its tool's");
 process.exit(0);

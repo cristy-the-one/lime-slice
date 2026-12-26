@@ -28,7 +28,7 @@ import { declaredApi, keepsOrigin, newOriginRefusal, ORIGIN_REFUSAL_RECIPE, ORIG
 import { fixedReply } from "../line-diff.ts";
 import { lineMap, lineText, locate, resolveIngredients, type KeptIngredient } from "../ingredients.ts";
 import { presetProblem, readPreset } from "../nuggets.ts";
-import { queueSummary, RecipeQueue, type QueuedOp } from "../../src/recipe/queue.ts";
+import { queueSummary, RecipeQueue, replayNote, type QueuedOp, type QueueReplay } from "../../src/recipe/queue.ts";
 import { anyProvenance, estimatedSentence, paramRows } from "../../src/recipe/provenance.ts";
 import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from "../../src/recipe/strict.ts";
 import type { Resolved } from "../../src/recipe/ingredients.ts";
@@ -36,7 +36,7 @@ import { builtText, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -732,7 +732,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const limits: RecipeLimits = { ...DEFAULT_LIMITS, timeoutS: timeoutSOf(built.source, input.timeoutS), spent: nested?.spent ?? { calls: 0 } };
   // --- docs/plan-native-recipes.md 7.1. Queued booleans: lines whose apply reply the recipe does not read are held and
   // built together; `replay` (set by an earlier attempt) runs the recipe one by one, as it was before queuing.
-  const replaying = input[QUEUE_REPLAY] as { line: number; reason: string } | undefined;
+  const replaying = input[QUEUE_REPLAY] as QueueReplay | undefined;
   const bakedOps = new WeakMap<object, { op: ModelOp; typed: Record<string, unknown> }>();
   const queue = new RecipeQueue({
     tool: async (object, op) => {
@@ -755,6 +755,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       return done;
     },
     applyOne: (site) => call(site),
+    nameOf: (object) => { const obj = this.find(object); return obj ? shownName(obj.name) : undefined; },
   }, unreadKeys(built.unread), { silent: !replaying && maxSteps === undefined && process.env.LIME_RECIPE_QUEUE !== "0", timeLimitS: limits.timeoutS, selected: () => this.selected, signal: meta?.signal });
   // --- docs/plan-kicad-parts.md D8. A boolean placed by origin keeps that meaning in a recipe of an API before
   // 1.24 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.24 or
@@ -865,7 +866,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     return this.recipeRun({ ...input, [QUEUE_REPLAY]: queue.replay }, meta);
   }
   const replayedAt = replaying ? locate(map, refusedAt(replaying.line, replaying.reason, out.refused)).line : undefined;
-  if (replaying) notes.push(`Built one by one: the tool at line ${replayedAt} was refused inside a queued boolean (${replaying.reason}).`);
+  if (replaying) notes.push(replayNote(replaying, replayedAt));
   const dropped = queue.unreported().map((row) => ({ line: locate(map, row.line).line, tool: row.tool, reason: row.reason }));
   for (const row of dropped) warnings.push(row);
   if (dropped.length) {
@@ -1097,6 +1098,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
         removedNames.push(gone);
       }
     }
+    // The old parts' tools, kept while the parts were replaced one by one.
+    await this.sweepTools();
     created.splice(0, created.length, ...next);
   }
   // --- API 1.16. The assemblies the new run built take the place of the old run's, under the old handles, with their
@@ -1395,15 +1398,16 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
     let back: PlateObject | undefined = made;
     for (let n = 0; back && n < 32; n += 1) back = back.rebuiltFrom?.prior;
     if (back?.rebuiltFrom) {
-      await this.closeTree(back.rebuiltFrom.prior);
+      const { prior } = back.rebuiltFrom;
       delete back.rebuiltFrom;
+      await this.letGo(prior);
     }
   }
-  else await this.closeTree(old);
   const at = this.objects.indexOf(old);
   this.objects.splice(this.objects.indexOf(made), 1);
   this.objects.splice(at, 1, made);
   made.id = oldId;
+  if (made.rebuiltFrom?.prior !== old) await this.letGo(old);
   made.name = old.name;
   // "Don't print" is the person's after the part is first made: a rerun never sets it again.
   if (old.dontPrint) made.dontPrint = true;
@@ -1449,7 +1453,7 @@ async function keepOwn(this: Session, oldId: string, newId: string, place: boole
     if (made.frame !== undefined) old.frame = made.frame;
   }
   this.objects.splice(this.objects.indexOf(made), 1);
-  await this.closeTree(made);
+  await this.letGo(made);
   if (this.selected === newId) this.selected = oldId;
 }
 

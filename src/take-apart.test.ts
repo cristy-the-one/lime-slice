@@ -113,6 +113,26 @@ check("one part is no assembly", takeApart([part("a", rod(1, 0, 1))]).steps.leng
   check("a tight pair is said", tightSentence(lock(["A", "B"], [])) === "1 pair crosses already where it stands, which can hide a locked part.", tightSentence(lock(["A", "B"], [])));
 }
 
+// What carries others stays longer than they do (found 2026-12-26 on a theatre: "Glue Sky wheel to Moon"). The wheel is
+// the easier one to lift off, but three stars and the moon are fixed to it.
+{
+  const wheel = part("wheel", box([-10, -10, 0], [10, 10, 20])), moon = part("moon", box([10, -3, 0], [14, 3, 2]));
+  const stars = [part("star 1", box([-14, -3, 0], [-10, 3, 2])), part("star 2", box([-3, 10, 0], [3, 14, 2])), part("star 3", box([-3, -14, 0], [3, -10, 2]))];
+  const floor = part("floor", box([-40, -40, -5], [40, 40, 0]));
+  const fits: [string, string][] = [moon, ...stars].map((one) => ["wheel", one.id]);
+  const got = takeApart([floor, moon, wheel, ...stars], { fits });
+  check("what a wheel carries comes off before the wheel", got.locked.length === 0 && got.steps.at(-1)?.parts.join() === "wheel", got.steps.map((step) => step.parts));
+}
+// Like parts wait until all of them can leave: a bar lies over two of four pins, and it is the harder one to lift.
+{
+  const floor = part("floor", box([-60, -60, -5], [60, 60, 0]));
+  const pins = [-30, -10, 10, 30].map((x, at) => part(`pin ${at + 1}`, box([x - 2, -2, 0], [x + 2, 2, 6])));
+  const bar = part("bar", joined(box([4, -10, 6], [36, 10, 40]), box([4, -10, 0], [36, -6, 6]), box([4, 6, 0], [36, 10, 6])));
+  const alike = new Map([["floor", "floor"], ["bar", "bar"], ...pins.map((pin): [string, string] => [pin.id, "pin 1"])]);
+  const order = takeApart([floor, ...pins, bar], { alike }).steps.map((step) => step.parts.join());
+  check("four pins go together once the bar over two of them is off", order[0] === "bar" && order.slice(1).every((id) => id.startsWith("pin")) && order.length === 5, order);
+}
+
 if (failed) {
   console.error(`${failed} take-apart checks failed`);
   process.exit(1);

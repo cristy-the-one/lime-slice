@@ -3,6 +3,7 @@
  * Mesh and assembly writers are the ones Pose already used; print layout uses today's 3MF and STL encoders.
  */
 import { sheetPartNote } from "../model-sheet";
+import { forShow } from "../part-material.ts";
 import { bearingParamsOfTree, solveBearings } from "../pose-bearings.ts";
 import { bearingGhostMesh, type BearingParams } from "../model-bearing.ts";
 import type { FrameBearing } from "../pose-anim.ts";
@@ -652,7 +653,7 @@ export function showExport(preset: ExportPreset = {}): void {
           const filament = selection(loadMachineLibrary())?.filament.name;
           const ask: PageAsk = {
             assembly: exportAssembly,
-            parts: ordered.members.map((row) => ({
+            parts: ordered.members.filter((row) => !forShow(byId.get(row.object))).map((row) => ({
               id: row.object, name: row.name, positions: ordered.parts[row.partIndex]!.positions, pose: row.pose, rgb: colourRgb(colors.get(row.object)!),
               ...(byId.get(row.object)?.material !== undefined ? { material: byId.get(row.object)!.material! } : {}),
               ...(byId.get(row.object)?.dontPrint ? { bought: true } : {}),

@@ -15,6 +15,10 @@
  * Of what can leave, a part that leaves the rest hanging together goes first, so that turned round nothing is put in the
  * air: the post before the ring on it. The others stand on the first part, those of a group on the one with the largest footprint. That one never
  * leaves: where only it could, the others leave it the other way, which is the same pull.
+ *
+ * What parts are fixed to (`fits`) carries them: the wheel its moon, not the moon the wheel. Where both can leave, what is
+ * carried goes first. And like parts wait for each other: seven lamps are not five now and two later because a shaft was
+ * in the way of two.
  */
 import { interference, MESH_TOLERANCE_MM, treeOf } from "./interference.ts";
 import { meshDistanceWithin } from "./contact.ts";
@@ -481,6 +485,15 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
     return count;
   };
 
+  /** What each part is fixed to. Of two, the one with more fixed to it carries the other. */
+  const fixed: Set<number>[] = placed.map(() => new Set());
+  for (const key of bench.fitted) {
+    const i = Math.floor(key / of), j = key % of;
+    fixed[i]!.add(j);
+    fixed[j]!.add(i);
+  }
+  const carriedBy = (i: number, left: ReadonlySet<number>) => [...fixed[i]!].filter((j) => left.has(j) && fixed[j]!.size < fixed[i]!.size);
+
   const { base } = bench;
 
   /** What must leave with `i` along `way`, within `left`: whatever stands in its way, and in the way of that. */
@@ -533,8 +546,10 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
     /** What the part that left last is alike with, and the way it went. */
     let last: { alike: string; way: Dir } | null = null;
     while (left.size > 1) {
-      type Pull = { set: number[]; way: Way; far: number; effort: number; heaps: number; other: number };
+      type Pull = { set: number[]; way: Way; far: number; effort: number; heaps: number; load: number; other: number; split: number };
       let best: Pull | null = null;
+      /** Each part's best pull by itself that leaves nothing in the air. */
+      const alone = new Map<number, Pull>();
       const whole = [...left];
       const together = heaps(whole);
       /** How many more heaps there are once `set` has left: what hung on it alone, and what of it hung on the rest alone. */
@@ -548,6 +563,7 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
       const without = new Map<number, number>();
       /** Nothing is left hanging in the air by the best pull so far. */
       const clean = () => best !== null && best.heaps === 0;
+      const before = (a: Pull, b: Pull) => Math.min(1, a.heaps) - Math.min(1, b.heaps) || a.set.length - b.set.length || Number(a.set.includes(stand)) - Number(b.set.includes(stand)) || a.heaps - b.heaps || a.load - b.load || a.other - b.other || a.split - b.split || (Math.abs(a.effort - b.effort) < 1e-6 ? 0 : a.effort - b.effort);
       const better = (way: Way, i: number, most: number) => {
         const set = group(way, i, left, clean() ? Math.min(best!.set.length, most) : most);
         if (!set) return;
@@ -559,8 +575,19 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         const other = !last || set.length > 1 || options.alike?.get(idOf(set[0]!)) !== last.alike ? 2 : dot(d, last.way) > SAME ? 0 : 1;
         // A part is easily put on from above, less so from below.
         const effort = far * (d[2] > 0.9 ? 0.5 : d[2] < -0.9 ? 2 : 1);
-        const than = best && (Math.min(1, apart) - Math.min(1, best.heaps) || set.length - best.set.length || Number(set.includes(stand)) - Number(best.set.includes(stand)) || apart - best.heaps || other - best.other || (Math.abs(effort - best.effort) < 1e-6 ? 0 : effort - best.effort));
-        if (than === null || than < 0) best = { set, way, far, effort, heaps: apart, other };
+        const pull: Pull = { set, way, far, effort, heaps: apart, load: 0, other, split: 0 };
+        if (!best || before(pull, best) < 0) best = pull;
+        const known = alone.get(i);
+        if (set.length === 1 && apart === 0 && (!known || before(pull, known) < 0)) alone.set(i, pull);
+      };
+      /** Of the parts that leave by themselves, the best once it counts what else could: what they carry, and others like them. */
+      const inTurn = () => {
+        const stuck = new Set(whole.filter((i) => !alone.has(i)).map((i) => options.alike?.get(idOf(i))));
+        for (const [i, pull] of alone) {
+          pull.load = Number(carriedBy(i, left).some((j) => alone.has(j)));
+          pull.split = Number(options.alike !== undefined && stuck.has(options.alike.get(idOf(i))));
+        }
+        for (const pull of alone.values()) if (!best || before(pull, best) < 0) best = pull;
       };
       const ownWays = (i: number) => {
         let ways = own.get(i);
@@ -573,6 +600,7 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
       // Of those that leave as well, the last in the list goes first: turned round, screw 1 comes before screw 2.
       whole.reverse();
       for (const i of whole) for (const way of base) better(way, i, 1);
+      if (clean()) inTurn();
       if (!clean()) {
         for (const i of whole) {
           for (const way of ownWays(i)) better(way, i, 1);

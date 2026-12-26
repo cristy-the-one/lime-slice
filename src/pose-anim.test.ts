@@ -554,6 +554,15 @@ console.log("pose animation: interpolation, holds, names, validation, slerp and 
   assert.equal(crossings([{ t: 0 }, { t: 1 }]), 1);
   assert.equal(crossings([{ t: 0, hide: ["Lid"] }, { t: 1 }]), 0);
   assert.equal(crossings([{ t: 0, apart: { Lid: [0, 0, 500] } }, { t: 1 }]), 0);
+  // On its way in a part flies through others: only where it stands is it checked, and the result says how many flew. A
+  // part for show is in nobody's way.
+  const beside = { ...pair, members: pair.members.map((row) => (row.object === "lid" ? { ...row, offset: [100, 1, 1] as [number, number, number] } : row)) };
+  const flight = sampleAnimation({ fps: 8, keys: [{ t: 0, apart: { Lid: [-200, 0, 0] } }, { t: 1, apart: { Lid: [0, 0, 0] } }, { t: 1.5 }] }, beside, poseOf, same);
+  assert.ok("frames" in flight && flight.warnings.length === 0 && flight.apartLeftOut === 1, JSON.stringify("frames" in flight ? flight.warnings : flight));
+  const lands = sampleAnimation({ fps: 8, keys: [{ t: 0, apart: { Lid: [-200, 0, 0] } }, { t: 1, apart: { Lid: [0, 0, 0] } }, { t: 1.5 }] }, { ...pair, members: pair.members.map((row) => (row.object === "lid" ? { ...row, offset: [1, 1, 1] as [number, number, number] } : row)) }, poseOf, same);
+  assert.ok("frames" in lands && lands.warnings.length === 1, "a part that lands in another is still said");
+  const show = sampleAnimation({ fps: 4, keys: [{ t: 0 }, { t: 1 }] }, { ...pair, members: pair.members.map((row) => (row.object === "lid" ? { ...row, offset: [1, 1, 1] as [number, number, number] } : row)) }, poseOf, same.map((part) => (part.object === "lid" ? { ...part, show: true as const } : part)));
+  assert.ok("frames" in show && show.warnings.length === 0 && show.apartLeftOut === undefined);
   // Refused: a name nobody has, a move that is not three numbers, lists that are none.
   for (const [key, says] of [[{ apart: { Nobody: [0, 0, 1] } }, "No member matches Nobody."], [{ apart: { Lid: [0, 1] } }, "Lid: apart takes three finite numbers, in mm."], [{ hide: ["Nobody"] }, "No member matches Nobody."], [{ show: "Lid" }, "hide and show are lists of member names."], [{ apart: ["Lid"] }, "apart maps member names to three numbers, in mm."]] as const) {
     const r = sampleAnimation({ fps: 4, keys: [{ t: 0, ...(key as object) }] }, pair, poseOf, pairParts);

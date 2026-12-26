@@ -1804,6 +1804,7 @@ impl Session {
     /// steel"`, `"brass"`, `"aluminium"`, `"glass"`, `"wood"`, `"rubber"`), `"filament"` for the selected one, or a density
     /// in g/cm³ (`7.2`). `model_mass`, `motion_run` and Pose weigh the part as that; the slice never reads it. Only a part this
     /// run made, as for `colour`; anything else is refused with the tool's sentence. A rerun keeps the material set here; one it does not set stays the person's.
+    /// `"nothing"` (Lime Slice 9.4) is a part for show, such as a beam of light: it weighs nothing, and crossing checks and build steps leave it out.
     #[track_caller]
     pub fn material(&mut self, part: &Part, material: impl Into<Json>) -> Result<Json, Refusal> {
         self.call("object_place", Json::obj().set("object", part.object.as_str()).set("material", material))

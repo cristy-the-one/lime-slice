@@ -198,10 +198,19 @@ export function nonManifoldSegments(positions: ArrayLike<number>): Float64Array 
   return Float64Array.from(out);
 }
 
+/** The splits a round of `closeCracks` makes at most: far more than cracks need, for each open corner and besides. */
+const SPLITS_PER_CORNER = 16;
+const SPLITS_FREE = 50_000;
+
 /**
  * Cracks mended: where one triangle's open edge runs past corners of the faces beside it (within `tolMm` of the
  * edge), that triangle is split at those corners, so both sides of the seam share the same points. Points move by at
  * most `tolMm`. Returns the soup with degenerate triangles dropped, welded corners snapped together, and cracks split.
+ *
+ * Along a crack a corner lies on an edge or two. Where a surface is folded on itself thousands of open edges lie on one
+ * line, each over the corners of all the others, and splitting them all grows with the square of their number (found
+ * 2026-12-26: a thickened sheet ended in "Invalid array length"). Such a round is left undone, so the mesh comes back
+ * with its open edges and the check that follows names them.
  */
 export function closeCracks(positions: ArrayLike<number>, tolMm = 0.05): Float32Array {
   const welded = weld(positions);
@@ -254,12 +263,14 @@ export function closeCracks(positions: ArrayLike<number>, tolMm = 0.05): Float32
       return found.sort((x, y) => x.t - y.t).map((row) => row.v);
     };
     const next: number[] = [];
-    let copied = 0;
-    for (let e = 0; e < counts.length; e++) {
+    let copied = 0, splits = 0;
+    const most = SPLITS_FREE + SPLITS_PER_CORNER * openVerts.size;
+    for (let e = 0; e < counts.length && splits <= most; e++) {
       if (counts[e] !== 1) continue;
       const a = tris[e]!, b = tris[endOf(e)]!, c = tris[endOf(endOf(e))]!;
       const between = onEdge(a, b);
       if (between.length === 0) continue;
+      splits += between.length;
       const start = e - e % 3;
       while (copied < start) next.push(tris[copied++]!);
       // A fan from the opposite corner over a, the corners between, and b keeps the triangle's winding.
@@ -269,7 +280,7 @@ export function closeCracks(positions: ArrayLike<number>, tolMm = 0.05): Float32
       copied = start + 3;
       e = copied - 1;
     }
-    if (!copied) break;
+    if (!copied || splits > most) break;
     while (copied < tris.length) next.push(tris[copied++]!);
     tris = next;
   }

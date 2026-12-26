@@ -6,8 +6,13 @@
  * lost some, and the volume guard refused it. The kernel now measures the part and the result again to 1e-6 relative
  * error before the guard calls a fuse lost. Each row prints before any check, including a failure.
  *
+ * Since 9.4.0 the quick measure follows such faces span by span, so it is right on this body and the guard has nothing to
+ * look at twice. The second look is still there for what the measure may miss: a first run under the old rule
+ * (LIME_VOLUME_RULE=fixed, in a process of its own) proves it as before, and then this one proves the measure.
+ *
  * Skips without LIME_OCCT_BRIDGE; fails in CI when it is unset. Ends with process.exit.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +32,16 @@ if (!bridge || !existsSync(bridge) || !addon) {
   }
   console.log("fuse-volume: skipped (set LIME_OCCT_BRIDGE and build lime-mcp-engine)");
   process.exit(0);
+}
+
+/** The old rule: this process is the first run. */
+const fixedRule = process.env.LIME_VOLUME_RULE === "fixed";
+if (!fixedRule) {
+  const first = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, LIME_VOLUME_RULE: "fixed" }, stdio: "inherit" });
+  if (first.status !== 0) {
+    console.error("FAIL the guard's second look, under the old rule");
+    process.exit(1);
+  }
 }
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-fuse-volume-occt-"));
@@ -104,6 +119,9 @@ try {
   let accepted = 0;
   let applied = 0;
   let lost = 0;
+  /** The worst the quick measure is off by, as a part of the exact one. */
+  let off = 0;
+  let grew = 0;
   for (const inset of [0.1, 0.12, 0.15, 0.18, 0.2, 0.25]) {
     const object = await tub();
     const path = await belt(object, 30, inset);
@@ -118,12 +136,22 @@ try {
       if (trace.accepted === true && reply.ok === true) applied += 1;
     }
     if (reply.ok !== true && /would be lost/.test(String(reply.reason))) lost += 1;
+    if (Number(trace.plain) > Number(trace.before)) grew += 1;
+    const part = session.find(object)!;
+    const exact = Number((await session.treeCall({ call: "exactVolume", key: part.tree!.key, node: part.tree!.current }, "describe")).exactVolumeMm3);
+    off = Math.max(off, Math.abs(part.solid!.volumeMm3 - exact) / exact);
   }
   console.log(`fuse-volume summary: ${rows} rows; the quick measure called ${tripped} fuses lost; the exact measure found ${accepted} of those adding material.`);
-  check("the quick measure calls a fuse that adds material lost somewhere in the range", tripped > 0, "no row tripped the guard, so this stand-in did not reproduce the failure");
-  check("every such fuse is measured again and adds material", accepted === tripped, `${accepted} of ${tripped}`);
-  // Another guard (pieces meeting along a line) may still refuse a row; that is not the volume guard. One must apply.
-  check("a fuse the quick measure called lost is applied", applied > 0, `${applied} of ${tripped}`);
+  if (fixedRule) {
+    check("the quick measure calls a fuse that adds material lost somewhere in the range", tripped > 0, "no row tripped the guard, so this stand-in did not reproduce the failure");
+    check("every such fuse is measured again and adds material", accepted === tripped, `${accepted} of ${tripped}`);
+    // Another guard (pieces meeting along a line) may still refuse a row; that is not the volume guard. One must apply.
+    check("a fuse the quick measure called lost is applied", applied > 0, `${applied} of ${tripped}`);
+    check("the old rule is off by more than the guard allows", off > 1e-4, String(off));
+  } else {
+    check("the quick measure sees every fuse add material", grew === rows && tripped === 0, `${grew} of ${rows}, ${tripped} called lost`);
+    check("and is the exact one, within what the guard allows", off < 1e-4, String(off));
+  }
   check("no fuse is refused as losing the part", lost === 0, `${lost} refused`);
   if (failed) exitCode = 1;
 } catch (err) {

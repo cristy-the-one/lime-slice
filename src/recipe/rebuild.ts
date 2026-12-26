@@ -20,6 +20,7 @@ import { keepsOrigin } from "../modeling/placement.ts";
 import { runNestedInApp, topNested, type AppPluginSources } from "./app-nested.ts";
 import { pinsOf, type PluginCode } from "./nested.ts";
 import { DEFAULT_LIMITS, MAX_APP_RECIPE_PARTS, unreadKeys, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./host.ts";
+import { replayNote, type QueueReplay } from "./queue.ts";
 import { strictQueueFailure } from "./strict.ts";
 
 /** The steps on the way to the shown step that came after a run: what a rebuild of it replays. */
@@ -141,11 +142,11 @@ export async function rebuildPluginStep(input: RebuildInput): Promise<RebuildRes
   for (const key of first.close ?? []) await engine.open({ call: "close", key });
   const nextId = Math.max(first.nextId ?? part.tree.nextId, part.tree.nextId);
   const again = await rebuildOnce({ ...input, part: { ...part, tree: { ...part.tree, nextId } } }, false);
-  again.notes.unshift(`Built one by one: the tool at line ${first.replay.line} was refused inside a queued boolean (${first.replay.reason}).`);
+  again.notes.unshift(replayNote(first.replay));
   return again;
 }
 
-async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<RebuildResult & { replay?: { line: number; reason: string } }> {
+async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<RebuildResult & { replay?: QueueReplay }> {
   const { part, run, engine } = input;
   const tree = part.tree;
   const from = tree.current;

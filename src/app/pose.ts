@@ -12,7 +12,7 @@ import { meshSeat, meshToModel, modelPoseOf, withColor } from "../plate.ts";
 import { readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
-import { densityOf, materialPhrase } from "../part-material.ts";
+import { densityOf, forShow, materialPhrase } from "../part-material.ts";
 import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
 import { createPoseView, type MoveEvent, type PoseCamera, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
@@ -2319,6 +2319,7 @@ function massSection(panel: HTMLElement, assembly: Assembly, object: string): vo
     weighed.push(part);
   }
   if (!parts.length) return;
+  if (weighed.every(forShow)) { addText(box, "p", "Nothing: a part for show weighs nothing."); return; }
   const body = massBodyOf(parts);
   const fixed = (value: number, digits: number) => (Math.round(value * 10 ** digits) / 10 ** digits + 0).toLocaleString(undefined, { maximumFractionDigits: digits });
   if (names.length > 1) addText(box, "p", `Body: ${names.join(", ")}`);

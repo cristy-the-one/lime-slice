@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 
 import { bridgeHumanChanges, bridgeMaterial, bridgeServerBaseline, bridgeTouched, type BridgeMessage, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX } from "./mesh-place.ts";
-import { askedMaterial, densityOf, MATERIALS, materialName, materialPhrase, readPartMaterial, withMaterial, type PartMaterial } from "./part-material.ts";
+import { askedMaterial, densityOf, forShow, MATERIALS, materialName, materialPhrase, movingDensityOf, readPartMaterial, withMaterial, type PartMaterial } from "./part-material.ts";
 import { AppRecipeCalls, type AppEngine, type AppRunEnv } from "./recipe/app-calls.ts";
 import { addedCopy, addedMesh, addedSplit, oneObjectPlate, plateFileIsVersion2, revivePlate, snapPlate, type PlateState } from "./plate.ts";
 
@@ -14,11 +14,15 @@ assert.equal(densityOf({ material: 7.2 }, 1.24), 7.2);
 for (const name of Object.keys(MATERIALS)) assert.equal(readPartMaterial(name), name);
 for (const bad of ["Steel", "filament", "toString", "", 0, -1, 26, Number.NaN, Infinity, null, undefined, {}, ["steel"]]) assert.equal(readPartMaterial(bad), null, String(bad));
 assert.equal(askedMaterial("filament"), null);
-assert.match((askedMaterial("unobtainium") as { reason: string }).reason, /^material is filament, steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density in g\/cm³ from 0\.01 to 25\.$/);
+assert.match((askedMaterial("unobtainium") as { reason: string }).reason, /^material is filament, steel, stainless steel, brass, aluminium, glass, wood, rubber, nothing, or a density in g\/cm³ from 0\.01 to 25\.$/);
 assert.deepEqual([materialName("stainless steel"), materialName(7.2)], ["Stainless steel", "Density 7.2"]);
+// A part for show is made of nothing: no weight, but a body a joint swings has that of air.
+assert.deepEqual([densityOf({ material: "nothing" }, 1.24), forShow({ material: "nothing" }), forShow({ material: "steel" }), forShow({}), forShow(null)], [0, true, false, false, false]);
+assert.ok(movingDensityOf({ material: "nothing" }, 1.24) > 0 && movingDensityOf({ material: "nothing" }, 1.24) < 0.01 && movingDensityOf({}, 1.24) === 1.24);
 const pla = { name: "PLA", densityGCm3: 1.24 };
 assert.equal(materialPhrase([{ name: "Rod", material: "steel" }], pla), "steel (7.85 g/cm³)");
 assert.equal(materialPhrase([{ name: "Rod" }], pla), "the filament PLA (1.24 g/cm³)");
+assert.equal(materialPhrase([{ name: "Rod" }, { name: "Beam", material: "nothing" }], pla), "Beam of nothing, for show; the rest of the filament PLA (1.24 g/cm³)");
 assert.equal(materialPhrase([{ name: "Rod", material: "steel" }, { name: "Pin", material: "steel" }, { name: "Arm" }, { name: "Bob", material: 11.3 }], pla),
   "Rod, Pin of steel (7.85 g/cm³); Bob of 11.3 g/cm³ as typed; the rest of the filament PLA (1.24 g/cm³)");
 

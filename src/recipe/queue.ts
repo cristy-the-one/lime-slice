@@ -69,6 +69,20 @@ export interface QueuePort {
   build(object: string, ops: QueuedOp[], groups: number[][]): Promise<{ ok: true } | { ok: false; reason: string; index?: number; stopped?: true }>;
   /** One op on its own, as the recipe's call would have been answered. */
   applyOne(site: RecipeCallSite): Promise<RecipeReply>;
+  /** What the part is called, for a refusal: a line alone can be a helper's that every part goes through. */
+  nameOf?(object: string): string | undefined;
+}
+
+/** Why a run is built again one by one: the refused tool's line, and the part it was for. */
+export interface QueueReplay {
+  line: number;
+  reason: string;
+  part?: string;
+}
+
+/** What the reply says of a run built again one by one; `line` is the recipe's own. */
+export function replayNote(replay: QueueReplay, line = replay.line): string {
+  return `Built one by one: the tool at line ${line} was refused inside a queued boolean${replay.part ? ` on ${replay.part}` : ""} (${replay.reason}).`;
 }
 
 /** The op kinds a queue builds as tools of one boolean. */
@@ -110,7 +124,8 @@ export function queuedGuardAt(ops: readonly ModelOp[], before: Guarded | null, a
   if (ops.every((_, i) => kinds[i] === "cut" && boxes[i])) {
     const most = ops.reduce((sum, op) => sum + cutToolVolume(op as unknown as PrimitiveSpec), 0);
     const slack = Math.max(before.volumeMm3 * 1e-4, 0.01);
-    if (before.volumeMm3 - after.volumeMm3 > most * 1.02 + slack) return { reason: "The queued cuts removed more than their tools hold." };
+    const gone = before.volumeMm3 - after.volumeMm3;
+    if (gone > most * 1.02 + slack) return { reason: `The queued cuts removed more than their tools hold: ${Math.round(gone)} mm³, and the tools are ${Math.round(most)} mm³ at most.` };
   }
   for (let index = 0; index < boxes.length; index += 1) {
     const box = boxes[index];
@@ -242,7 +257,7 @@ export class RecipeQueue {
   /** Silent queuing: off for a replay, after `s.queue(false)`, or when the host has no marks (`unread` null). */
   silent: boolean;
   /** Set when a late refusal of a silent op means the run must be built again one by one. */
-  replay: { line: number; reason: string } | null = null;
+  replay: QueueReplay | null = null;
   readonly report: QueueReport = { queued: 0, booleans: 0, flushedBy: new Map(), readLines: new Map() };
   private readonly queues = new Map<string, QueuedOp[]>();
   /** Explicit ops' refusals not yet given to the recipe by its `flush`, by part. */
@@ -443,7 +458,7 @@ export class RecipeQueue {
       this.refused(object, q, reply.error);
       return null;
     }
-    return this.late(q.site.line, reply.error);
+    return this.late(object, q.site.line, reply.error);
   }
 
   private async buildRun(object: string, run: QueuedOp[]): Promise<RecipeReply | null> {
@@ -467,7 +482,7 @@ export class RecipeQueue {
     const silentOne = run.find((q) => !q.explicit);
     if (silentOne) {
       const named = built.index !== undefined ? run[built.index] : undefined;
-      return this.late((named ?? silentOne).site.line, built.reason);
+      return this.late(object, (named ?? silentOne).site.line, built.reason);
     }
     for (const q of run) {
       const failed = await this.buildOne(object, q);
@@ -482,8 +497,9 @@ export class RecipeQueue {
     this.pending.set(object, list);
   }
 
-  private late(line: number, reason: string): RecipeReply {
-    this.replay = { line, reason };
+  private late(object: string, line: number, reason: string): RecipeReply {
+    const part = this.port.nameOf?.(object);
+    this.replay = { line, reason, ...(part ? { part } : {}) };
     return { ok: false, error: `The tool at line ${line} was refused inside a queued boolean (${reason}); the run is built again one by one.`, fatal: true };
   }
 }

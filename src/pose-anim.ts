@@ -36,7 +36,7 @@ export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, suc
 export const isBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 /** `positions` and `centre` are in the part frame, before its model pose. */
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
-export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true }
+export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true; /** A part for show (`forShow`): drawn, and in nobody's way. */ show?: true }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
 export interface AnimationIssue { line?: number; reason: string }
 /**
@@ -59,8 +59,9 @@ export interface AnimationSpringSummary { object: string; name: string; shortest
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
  * that says so. Present only when the check ran and a pair was named. `fitsLeftOut`: how many pairs meant to be tight
  * (`src/fits.ts`) it left out without being told.
+ * `apartLeftOut`: how many parts stood away from their place on some frame (`PoseKey.apart`), where nothing was checked.
  */
-export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; springs?: AnimationSpringSummary[] }
+export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; apartLeftOut?: number; springs?: AnimationSpringSummary[] }
 type Value = { kind: "apart"; by: Vec3 } | { kind: "colour"; hex: string } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 /** `cut`: the value before it stands until its time, with nothing in between. */
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number; cut?: true };
@@ -545,6 +546,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     if (points[0]!.time > 0) points.unshift({ time: 0, until: 0, ease: "linear", value: { kind: "apart", by: [0, 0, 0] }, key: -1 });
     apartTracks.set(id, points);
   }
+  const everAway = new Set<string>();
   let hidden: ReadonlySet<string> = new Set<string>();
   let hideIndex = 0;
   const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions) }] : []; });
@@ -825,10 +827,14 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const frame = frameNumbers.get(time);
     if (frame === undefined) continue;
     let shown = poses;
+    /** What is away from its place on this frame. */
+    const away = new Set<string>();
     for (const [id, points] of apartTracks) {
       const value = atTime(points, time, activeTime), pose = poses.get(id);
       if (value.kind !== "apart" || !pose || value.by.every((mm) => mm === 0)) continue;
       if (shown === poses) shown = new Map(poses);
+      away.add(id);
+      everAway.add(id);
       shown.set(id, { m: pose.m, t: [pose.t[0] + value.by[0], pose.t[1] + value.by[1], pose.t[2] + value.by[2]] });
     }
     const there = hidden.size ? new Map([...shown].filter(([id]) => !hidden.has(id))) : shown;
@@ -837,7 +843,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       const one = boxUnder(part.box, pose);
       bounds = bounds ? { min: bounds.min.map((v, i) => Math.min(v, one.min[i]!)) as Vec3, max: bounds.max.map((v, i) => Math.max(v, one.max[i]!)) as Vec3 } : one;
     }
-    crossings?.frame(frame, time, there, frameLengths);
+    // Parts on their way in or taken apart fly past each other and through: that says nothing about how they work. They
+    // are checked where they stand (found 2026-12-26: the film of a build listed over a hundred such pairs).
+    crossings?.frame(frame, time, away.size ? new Map([...there].filter(([id]) => !away.has(id))) : there, frameLengths);
     let frameBearings: Map<string, FrameBearing> | undefined;
     if (assembly.bearings?.length) {
       const solvedB = solveBearings(assembly, (id) => poses.get(id) ?? poseOf(id), bearingOf, rigName, bearingUnwrap);
@@ -879,7 +887,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   }
   if (crossings) warnings.push(...crossings.warnings(frames.length));
   // The time of the last frame: what a player that shows a frame every 1/fps reaches, the end rounded up to the grid.
-  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}), ...(checkPairs && meant.length ? { fitsLeftOut: meant.length } : {}), ...(springSummaries.length ? { springs: springSummaries } : {}) };
+  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}), ...(checkPairs && meant.length ? { fitsLeftOut: meant.length } : {}), ...(checkPairs && everAway.size ? { apartLeftOut: everAway.size } : {}), ...(springSummaries.length ? { springs: springSummaries } : {}) };
 }
 
 /**
@@ -915,7 +923,7 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
     seatEnd.set(`${row.spring}\u0000${row.from.member}`, "from");
     seatEnd.set(`${row.spring}\u0000${row.to.member}`, "to");
   }
-  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions), spring: part.spring ?? null }] : []; });
+  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 && !part.show ? [{ id: member.object, positions: part.positions, box: partBox(part.positions), spring: part.spring ?? null }] : []; });
   const nameOf = (id: string) => rig.find((row) => row.object === id)!.name;
   // A seated spring is checked at each frame's length (docs/plan-spring.md §4). Its box is worked out from its numbers
   // (a cylinder of its outside diameter and that length), and its mesh, the cheaper drag mesh, is made only when that box

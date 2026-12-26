@@ -13,9 +13,10 @@
  * - `failed`, `stale`: the window could not show it, or had newer.
  * - `no-bridge`: no window took the snapshot (`why`). `unconfirmed`: an older window that gives no receipts took it.
  * - `pending`: taken, no answer within the wait; the next reply gives it.
- * - `partial`: the window applied the snapshot, but MCP could not put every changed part in it (`notMirrored`, each with
- *   why: `too-large` for the message's mesh bound, `no-shape` for a part with no shape yet). The window keeps its last
- *   version of those and marks its slice stale; the next snapshot tries them again.
+ * - `partial`: the window applied the snapshot, but MCP could not put every changed part in it whole (`notMirrored`, each
+ *   with why: `too-large` for the message's mesh bound, `no-shape` for a part with no shape yet). The window keeps its
+ *   last version of those and marks its slice stale; the next snapshot tries them again. `no-history` is a part whose
+ *   shape is there and whose steps are not, so Model in the window calls it a mesh.
  * - `older-app`: a Model or assembly change, and the window is an app older than the live mirror: it does not take them,
  *   so they show only after a plate change or app_open.
  *
@@ -109,16 +110,22 @@ function described(host: ReceiptHost, seq: number, row: Receipt): Record<string,
 
 /** The window shows the snapshot, but not the parts in `left`: never "applied" (docs/plan-tandem.md D3). */
 function partial(seq: number, left: readonly BridgeLeftOut[], window: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const names = left.map((row) => row.name);
-  const why = left.some((row) => row.why === "too-large") ? "too large for one live message" : "no shape yet";
+  const gone = left.filter((row) => row.why !== "no-history");
+  const meshes = left.filter((row) => row.why === "no-history");
+  const listed = (rows: readonly BridgeLeftOut[]) => rows.length === 1 ? rows[0]!.name : `${rows.length} parts (${rows.slice(0, 5).map((row) => row.name).join(", ")}${rows.length > 5 ? ", ..." : ""})`;
+  const why = gone.some((row) => row.why === "too-large") ? "too large for one live message" : "no shape yet";
+  const one = meshes.length === 1;
   return {
     seq,
     status: "partial",
     window,
-    notMirrored: left.map((row) => ({ object: row.object, name: row.name, why: row.why })),
+    notMirrored: left.slice(0, 20).map((row) => ({ object: row.object, name: row.name, why: row.why })),
     notMirroredCount: left.length,
     ...extra,
-    note: `The window shows this change except ${names.length === 1 ? names[0] : `${names.length} parts (${names.slice(0, 5).join(", ")}${names.length > 5 ? ", ..." : ""})`}: ${why}. It keeps its last version of ${names.length === 1 ? "it" : "them"} and its slice is stale; the next change tries again, and app_open shows everything.`,
+    note: [
+      gone.length ? `The window shows this change except ${listed(gone)}: ${why}. It keeps its last version of ${gone.length === 1 ? "it" : "them"} and its slice is stale; the next change tries again, and app_open shows everything.` : "",
+      meshes.length ? `The window shows ${listed(meshes)} as ${one ? "a mesh" : "meshes"}: the shape is right, but ${one ? "its" : "their"} steps did not travel (a split's pieces, or a join to an older app), so Model there cannot edit ${one ? "it" : "them"}. app_open opens the project with the steps its file keeps.` : "",
+    ].filter(Boolean).join(" "),
   };
 }
 

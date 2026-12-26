@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fnv1aHex } from "../src/slice-action.ts";
+import { mockModelTree, type MockSolid } from "./model-tree-mock";
 
 function meshOf(file: string, name: string) {
   const stl = fs.readFileSync(path.resolve(file));
@@ -342,6 +343,59 @@ test("a part a recipe draws anew is not reported as the person's, and Ctrl+Z sti
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Control+z");
   await expect.poll(() => tip(page, "obj_1")).toContain(`${cube.count} triangles`);
+});
+
+// Found with 9.3.0 on 2026-12-26 (a theatre of 181 parts): each part cut with another part came as a mesh, "This object
+// is a mesh", since a history that names another part was refused.
+test("a part cut with another part comes with its steps, whether that part is new, on the plate already or gone", async ({ page }) => {
+  // The modeler answers a cube for a box and a smaller one for a cut, and a join only once its tool's history is open.
+  const solid = (size: number): MockSolid => {
+    const at = (x: number, y: number, z: number) => [x * size, y * size, z * size];
+    const face = (a: number[], b: number[], c: number[], d: number[]) => [...a, ...b, ...c, ...a, ...c, ...d];
+    const [o, x, y, xy, z, xz, yz, xyz] = [at(0, 0, 0), at(1, 0, 0), at(0, 1, 0), at(1, 1, 0), at(0, 0, 1), at(1, 0, 1), at(0, 1, 1), at(1, 1, 1)];
+    return { volumeMm3: size ** 3, positions: [face(o!, y!, xy!, x!), face(z!, xz!, xyz!, yz!), face(o!, x!, xz!, z!), face(y!, yz!, xyz!, xy!), face(o!, z!, yz!, y!), face(x!, xy!, xyz!, xz!)].flat(), triangles: [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5], faces: Array.from({ length: 6 }, (_, id) => ({ id, areaMm2: size * size })), edges: [{ id: 0, lengthMm: size, points: [...o!, ...x!] }] };
+  };
+  await mockModelTree(page, { open: () => solid(20), apply: (request, _parent, tool) => ((request.op as { kind?: string }).kind === "join" && !tool ? { error: "The join came without its tool." } : solid(10)) });
+  await openWithBridge(page);
+  await page.evaluate(() => {
+    const shell = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: { payload: string }) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const rest = shell.invoke;
+    shell.invoke = (cmd, args) => (cmd === "model_tree" ? fetch("/api/model/tree", { method: "POST", headers: { "content-type": "application/json" }, body: args.payload }).then((reply) => reply.text()) : rest(cmd, args));
+  });
+  await expect(page.locator("#tandemBridgeText")).toHaveText("Tandem: connected");
+  const joinNode = { id: 1, parent: 0, op: { kind: "join", op: "cut", tool: { object: "obj_2", node: 0, name: "Slot tool" }, relative: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, keepTool: true }, fingerprint: null };
+  const joined = { tree: { nodes: [rootNode, joinNode], current: 1, committed: 1, nextId: 2, rootPrimitive: boxRoot } };
+  const toolRoot = { ...boxRoot, size: [4, 30, 4] };
+  const tool = { tree: { ...before.tree, rootPrimitive: toolRoot } };
+  const steps = async (id: string) => {
+    await page.locator("#tabPrepare").click();
+    await page.locator(`[data-plate-select="${id}"]`).click();
+    await page.locator("#tabModel").click();
+    await expect(page.locator("#modelHistory")).toContainText("Cut Slot tool");
+    await expect(page.locator("#modelHistory")).toContainText("Box 4×30×4");
+    await expect(page.locator("#modelReadout"), "and builds from both").toContainText("Volume 1000 mm³");
+    await expect(page.getByText("This object is a mesh")).toBeHidden();
+  };
+  const noToast = () => expect(page.locator(".toast", { hasText: "as a mesh" })).toHaveCount(0);
+
+  // Both new, in one message.
+  await emit(page, { tool: "recipe_run", session: "s1", seq: 1, ok: true, objectId: "obj_1", plate: [row("obj_1", "Wave", 0), row("obj_2", "Slot tool", 40, post.hash)], meshes: { ...meshes, [post.hash]: post.mesh }, modelHistories: { obj_1: joined, obj_2: tool } });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  await steps("obj_1");
+  // A new part cut with the one that stands here already: its history rides beside.
+  await emit(page, { tool: "model_apply", session: "s1", seq: 2, ok: true, objectId: "obj_3", plate: [row("obj_1", "Wave", 0), row("obj_2", "Slot tool", 40, post.hash), row("obj_3", "Second wave", -40)], meshes, modelHistories: { obj_3: joined }, modelTools: [{ id: "obj_2", name: "Slot tool", modelTree: tool.tree }] });
+  expect((await receipt(page, 2)).outcome).toBe("applied");
+  await steps("obj_3");
+  // The tool part is gone from the plate, and a third is cut with it.
+  await emit(page, { tool: "model_apply", session: "s1", seq: 3, ok: true, objectId: "obj_4", plate: [row("obj_1", "Wave", 0), row("obj_3", "Second wave", -40), row("obj_4", "Back wave", 0)], meshes, modelHistories: { obj_4: joined }, modelTools: [{ id: "obj_2", name: "Slot tool", modelTree: tool.tree }] });
+  expect((await receipt(page, 3)).outcome).toBe("applied");
+  await steps("obj_4");
+  await steps("obj_1");
+  await noToast();
+  // One whose tool did not come is a mesh, and the window says so.
+  await emit(page, { tool: "model_apply", session: "s1", seq: 4, ok: true, objectId: "obj_5", plate: [row("obj_1", "Wave", 0), row("obj_3", "Second wave", -40), row("obj_4", "Back wave", 0), row("obj_5", "Lost wave", 80)], meshes, modelHistories: { obj_5: joined } });
+  expect((await receipt(page, 4)).outcome).toBe("applied");
+  await expect(page.locator(".toast", { hasText: "Tandem showed Lost wave as a mesh" })).toBeVisible();
 });
 
 // Found with 6.3.0 on 2026-11-10 (a crab built over MCP): a helmet fused onto the carapace and committed showed in

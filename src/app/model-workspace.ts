@@ -19,6 +19,7 @@ import { duplicatePlateObject, framePlateObject, removePlateObject, selectPlateO
 
 export {
   adoptHeldPieces,
+  adoptBridgeTrees,
   adoptSavedTrees,
   bridgeHistoryOf,
   captureOpenSolid,

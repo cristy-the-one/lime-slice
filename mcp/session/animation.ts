@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { assemblyOf } from "../../src/assembly.ts";
 import { boxUnder, seatLift } from "../../src/model-space.ts";
 import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
+import { forShow } from "../../src/part-material.ts";
 import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationFrame, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { eventLoopTurn, runAnimation } from "../animation-run.ts";
@@ -88,7 +89,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
     const bearing = bearingParamsOfTree(row.tree);
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(row.color ? { colour: row.color } : {}), ...(row.glass ? { glass: true as const } : {}) });
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(row.color ? { colour: row.color } : {}), ...(row.glass ? { glass: true as const } : {}), ...(forShow(row) ? { show: true as const } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;
@@ -125,7 +126,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   // The call's background is every frame's, over any the keys set.
   if (asked) for (const frame of sampled.frames) delete frame.background;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
-  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(sampled.fitsLeftOut ? { fitsLeftOut: sampled.fitsLeftOut } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
+  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(sampled.fitsLeftOut ? { fitsLeftOut: sampled.fitsLeftOut } : {}), ...(sampled.apartLeftOut ? { apartLeftOut: sampled.apartLeftOut } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
   // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
   const slip = (sampled as { slip?: unknown }).slip;
   const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary(full, slip) : full;
