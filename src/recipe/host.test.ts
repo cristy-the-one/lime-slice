@@ -2,7 +2,7 @@
  * The shared recipe host (src/recipe/host.ts) over a scripted transport: no lust and no process. The script plays the
  * recipe's side of protocol v1, so the same run loop the MCP server and the app use is checked call for call.
  */
-import { ANIMATION_LIMITS, applyAllEdits, applyAutoEdits, buildRecipe, memorySentence, parseDiagnostics, RECIPE_MEMORY_BYTES, rewriteOf, runRecipe, utf8Bytes, type CompileResult, type RecipeCallSite, type RecipeProcessEvents, type RecipeReply, type RecipeSpawn } from "./host.ts";
+import { ANIMATION_LIMITS, applyAllEdits, applyAutoEdits, buildRecipe, memorySentence, onlySays, parseDiagnostics, RECIPE_MEMORY_BYTES, rewriteOf, runRecipe, utf8Bytes, type CompileResult, type RecipeCallSite, type RecipeLimits, type RecipeProcessEvents, type RecipeReply, type RecipeSpawn } from "./host.ts";
 
 let failed = 0;
 function check(name: string, cond: boolean, detail: unknown = ""): void {
@@ -188,6 +188,23 @@ const ok = async (site: RecipeCallSite): Promise<RecipeReply> => (site.tool === 
   });
   const capped = await runRecipe(many.spawn, {}, ok, { timeoutS: 5, maxCalls: 3, maxLineBytes: 1000 });
   check("the call limit stops the recipe at the fourth call", capped.reason === "The recipe made more than 3 calls and was stopped." && capped.line === 4, capped);
+
+  // What a run says of its parts is not counted: 4 builds among 20 colours, materials, fits and logs, with room for 4.
+  const words = [{ tool: "model_place", args: { object: "p", colour: "#a0b0c0" } }, { tool: "object_place", args: { object: "p", material: "brass" } }, { tool: "model_place", args: { object: "p", fit: { to: "q", kind: "glued" } } }, { tool: "log", args: { message: "x" } }];
+  const run = (builds: number, limits: RecipeLimits) => {
+    const rows = Array.from({ length: builds }, () => [{ tool: "model_apply", args: { object: "p" } }, ...words, words[0]!]).flat();
+    return runRecipe(scripted((line, io) => {
+      const msg = JSON.parse(line) as { v?: number; id?: number };
+      const at = msg.v === 1 ? 0 : msg.id!;
+      io.say(JSON.stringify(rows[at] ? { id: at + 1, call: rows[at].tool, args: rows[at].args, at: { line: at + 1 } } : { done: { object: "p", metrics: {} } }));
+    }).spawn, {}, ok, limits);
+  };
+  const said = await run(4, { timeoutS: 5, maxCalls: 4, maxLineBytes: 1000 });
+  check("colours, materials, fits and the log are not counted against the limit", said.ok && said.calls === 24, said);
+  check("a run near the limit says so", said.notes?.length === 1 && said.notes[0]!.startsWith("This run made 4 of the 4 calls a run may make."), said.notes);
+  check("one with room does not", (await run(4, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000 })).notes === undefined);
+  check("nor does a plugin inside a run", (await run(3, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000, spent: { calls: 2 } })).notes === undefined);
+  check("a place that also moves or a bare one is counted", !onlySays("model_place", { object: "p", colour: "#a0b0c0", x: 1 }) && !onlySays("model_place", { object: "p" }) && !onlySays("object_place", { object: "p", rotX: 90 }));
 
   const long = scripted((line, io) => {
     if (JSON.parse(line).v === 1) io.say(`{"note":"${"x".repeat(2000)}"}`);

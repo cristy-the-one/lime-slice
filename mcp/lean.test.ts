@@ -128,6 +128,15 @@ check("the plan's reply carries the lean rows", plan.steps[0].result.faces.every
   check("lines: true gives the lines and the raw numbers, as before", Array.isArray(withLines.head) && withLines.head.length > 0 && Array.isArray(withLines.tail) && withLines.features.length === summary.features.length && withLines.features[0].grams !== summary.features[0].grams && same(withLines.review, summary.review) && Math.round(withLines.seconds) === summary.seconds, withLines.features);
 }
 
+// A run taken back counts the parts it had made: 300 handles that lead nowhere were most of the reply.
+{
+  const handles = Array.from({ length: 300 }, (_, i) => `obj_${i + 1}`);
+  const refused = { ok: false, code: "recipe-failed", reason: "The recipe panicked.", rolledBack: { removed: handles, restored: ["obj_900"] } };
+  const lean = leanReply("recipe_run", {}, refused) as Reply;
+  check("many parts taken back are counted, few are named", same(lean, { ...refused, rolledBack: { removed: { count: 300, first: ["obj_1", "obj_2", "obj_3"] }, restored: ["obj_900"] } }), lean);
+  check("a short list, a batch's true and full: true stay as they were", same(leanReply("recipe_run", {}, { ...refused, rolledBack: { removed: handles.slice(0, 12), restored: [] } }), { ...refused, rolledBack: { removed: handles.slice(0, 12), restored: [] } }) && leanReply("model_apply_batch", {}, { ok: false, rolledBack: true }).rolledBack === true && same(leanReply("recipe_run", { full: true }, refused), refused));
+}
+
 if (failed > 0) {
   console.error(`${failed} checks failed`);
   process.exit(1);

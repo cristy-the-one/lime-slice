@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { mkdir, stat as statFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ProtocolError } from "./engine.ts";
 import { filesUnder } from "./files.ts";
@@ -41,8 +41,21 @@ export function closePrivateWorkspace(listFiles = false): string[] {
     return [];
   } catch {
     // A nonempty directory stays. Disconnects have no caller to collect a file list.
-    return listFiles ? filesUnder(dir).sort() : [];
+    return listFiles ? shortList(filesUnder(dir)) : [];
   }
+}
+
+/** Past this many files of one folder, a film's frames say, the folder is named with their number. */
+const FOLDER_FILES = 12;
+
+function shortList(files: readonly string[]): string[] {
+  const folders = new Map<string, string[]>();
+  for (const file of [...files].sort()) {
+    const own = folders.get(dirname(file));
+    if (own) own.push(file);
+    else folders.set(dirname(file), [file]);
+  }
+  return [...folders].flatMap(([folder, own]) => (own.length > FOLDER_FILES ? [`${join(folder, "*")}: ${own.length} files, such as ${basename(own[0]!)}`] : own)).sort();
 }
 
 /** For a workspace input, prefer a private file (including the session's own exports) over a shared one. */

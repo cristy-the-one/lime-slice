@@ -762,7 +762,8 @@ export function reversedJoint(joint: Joint | undefined, childPose: Affine): Join
  * `assembly` with `object` as its fixed root, every pose kept. The links from `object` up to the old root turn round:
  * each part on that path sits on the part that sat on it, at the offset that keeps it where it is, and takes the joint
  * that link carried (`reversedJoint`). Parts off the path keep their links. The reversed links lose their expressions
- * for plain numbers, as a hand move does. Refused, with a sentence, for a part outside the assembly.
+ * for plain numbers, as a hand move does. Refused, with a sentence, for a part outside the assembly. The couplings still
+ * name the parts that carried the joints before: `carryCouplings` (src/gear-train.ts) takes them along.
  */
 export function rerooted(assembly: Assembly, object: string, poseOf: PoseOf): Assembly | { reason: string } {
   const byObject = new Map(assembly.members.map((member) => [member.object, member] as const));
@@ -782,9 +783,7 @@ export function rerooted(assembly: Assembly, object: string, poseOf: PoseOf): As
     const joint = reversedJoint(path[i]!.joint, relativePose(pose(parent), pose(child)));
     next.set(parent, { object: parent, parent: child, ...memberFields(relativePose(pose(child), pose(parent))), ...(joint ? { joint } : {}), ...(path[i + 1]!.held ? { held: true as const } : {}) });
   }
-  // A reversed link moves its hinge to the other part, so a coupling through it no longer names the turning body.
-  const turned = path.map((member) => member.object);
-  return withCouplings({ ...assembly, members: assembly.members.map((member) => next.get(member.object) ?? member) }, assembly.couplings?.filter((row) => !touches(row, turned)));
+  return { ...assembly, members: assembly.members.map((member) => next.get(member.object) ?? member) };
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -1039,7 +1038,7 @@ function declaredFits(assembly: Assembly, coupling: Coupling): boolean {
 }
 
 /** A coupling still names two bodies of `assembly`: members that turn on a hinge, or the fixed root, and its gears' objects are members. */
-function couplingFits(assembly: Assembly, coupling: Coupling): boolean {
+export function couplingFits(assembly: Assembly, coupling: Coupling): boolean {
   if (coupling.kind !== undefined || !coupling.gears) return coupling.kind !== undefined && declaredFits(assembly, coupling);
   const gearsOf = coupling.gears;
   const body = (id: string) => {

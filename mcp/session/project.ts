@@ -487,8 +487,11 @@ function freshDocument(this: Session): LimeProject {
 }
 
 function projectDocument(this: Session): LimeProject {
-  const base = this.sourceProject ? structuredClone(this.sourceProject) : null;
-  if (!base) return this.freshDocument();
+  if (!this.sourceProject) return this.freshDocument();
+  // The parts are written from the plate below, so theirs are not copied: a big project's are most of it, and an autosave
+  // comes here a second after every change. A binary record is replaced, never changed, so `mesh` is shared.
+  const { objects, mesh, ...rest } = this.sourceProject;
+  const base: LimeProject = { ...structuredClone(rest), mesh, ...(objects ? { objects } : {}) };
   base.settings = structuredClone(this.settings);
   if (this.actions.length) base.layerActions = this.actions.map((action) => ({ ...action }));
   else delete base.layerActions;

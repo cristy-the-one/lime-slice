@@ -10,7 +10,7 @@ import { jointAt, solveAssembly, type Assembly, type Coupling, type Member } fro
 import { bakePiece, PoseRig, type BakedPiece, type BodyMass } from "./loop-rig.ts";
 import { type Integrals } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, turnDir, type Affine } from "./model-space.ts";
-import { closureGapMm, DRIVE_SPAN, loopFollowerIds, loopJointIds, loopKeyRefusals, loopSentence, solveLoops } from "./pose-loops.ts";
+import { closureGapMm, DRIVE_SPAN, loopFollowerIds, loopJointIds, loopKeyRefusals, loopPathIds, loopSentence, solveLoops } from "./pose-loops.ts";
 
 /** 1 N·mm in g·mm²/s², the same unit src/dynamics.ts uses. */
 const N_MM = 1e6;
@@ -163,7 +163,7 @@ interface Columns { ids: string[]; columns: number[][]; error: number[]; gap: nu
 /** Analytic ∂Φ/∂q at `assembly`, one column per loop joint. A hinge is per radian; `perDegree` rescales it to per degree. */
 function constraintColumns(assembly: Assembly, perDegree: boolean): Columns | null {
   const ids: string[] = [];
-  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) if (!ids.includes(id)) ids.push(id);
+  for (const closure of assembly.closures ?? []) for (const id of loopPathIds(assembly, closure)) if (!ids.includes(id)) ids.push(id);
   if (!ids.length) return null;
   const poses = solveAssembly(assembly, () => IDENTITY_POSE).poses;
   const closures = assembly.closures ?? [];
@@ -1009,7 +1009,7 @@ interface CoupledFollower { id: string; driver: string; ratio: number; start: nu
 /** The system of a tied chain: one reduced coordinate, or why the pose is already a dead point. */
 export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: ReadonlyMap<string, MassPiece[]>, inputs: { friction: number; pinRadiusMm: number; restitution: number; drive?: DriveLike }, nameOf: (id: string) => string, g: number, drive: DriveLike | undefined, driveBody: BodyLike | undefined): ReducedBuilt | { reason: string } {
   const names = (id: string) => nameOf(id);
-  const onLoop = (id: string) => (assembly.closures ?? []).some((closure) => loopJointIds(assembly, closure).includes(id));
+  const onLoop = (id: string) => (assembly.closures ?? []).some((closure) => loopPathIds(assembly, closure).includes(id));
   const prefer = driveBody && onLoop(driveBody.object) ? driveBody.object : null;
   const picked = pickIndependent(assembly, prefer, names);
   if (typeof picked !== "string") return picked;
@@ -1034,7 +1034,7 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
   lead.scale = 1;
   const owned = structuredClone(assembly);
   const ids: string[] = [];
-  for (const closure of owned.closures ?? []) for (const id of loopJointIds(owned, closure)) if (!ids.includes(id) && bodies.some((body) => body.object === id)) ids.push(id);
+  for (const closure of owned.closures ?? []) for (const id of loopPathIds(owned, closure)) if (!ids.includes(id) && bodies.some((body) => body.object === id)) ids.push(id);
   const index = ids.indexOf(picked);
   if (index < 0) return { reason: `${lead.name} is not a joint of this loop.` };
   const byId = new Map(bodies.map((body) => [body.object, body]));

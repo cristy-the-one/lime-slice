@@ -8,7 +8,7 @@ import { box } from "./box-mesh.ts";
 import { applyPose, IDENTITY_POSE } from "./model-space.ts";
 import { moveSlide, turnHinge } from "./pose.ts";
 import { trainTurn } from "./gear-train.ts";
-import { closureGapMm, closeLoop, loopKeyRefusals, removeLoop } from "./pose-loops.ts";
+import { closureGapMm, closeLoop, loopFollowerIds, loopJointIds, loopKeyRefusals, loopPathIds, removeLoop } from "./pose-loops.ts";
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
 import { prepareMotion } from "./motion.ts";
 import { solveAssembly } from "./assembly.ts";
@@ -314,6 +314,33 @@ function zrOf(theta: number): number {
   });
   const motion = prepareMotion(assembly, weighed, { densityGCm3: 1.24, friction: 0, viscous: 0 }, names);
   check("motion_run accepts a crank-slider loop", !("reason" in motion), "reason" in motion ? motion.reason : "");
+}
+
+// The whole press on a base that turns on a foot: every loop is above the base, so the base is free to turn, to key and to
+// rest. The pin stands 0.00005 mm off, as a solve leaves it, and the base's turn swings that remainder to where no joint of
+// the press reaches: it was read as a joint the loop sets ("Base follows the loop", found 2026-12-26 on a model of 56 loops).
+{
+  const press = crankSlider(180);
+  const foot: Member = { object: "foot", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] };
+  const base: Member = { object: "base", parent: "foot", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle: 0 } };
+  const pin = press.closures![0]!;
+  const onFoot: Assembly = {
+    ...press,
+    members: [foot, base, ...press.members.map((row): Member => row.object === "frame" ? { ...row, parent: "base" } : row)],
+    closures: [{ ...pin, b: { ...pin.b, at: [5e-5, 0, 0] } }],
+  };
+  const off = closureGapMm(onFoot, poseOf);
+  check("the press on a foot stands a little off its pin", off > 1e-5 && off <= 1e-4, String(off));
+  check("the base is no joint of the loop it carries", !loopJointIds(onFoot, onFoot.closures![0]!).includes("base") && loopPathIds(onFoot, onFoot.closures![0]!).includes("base"));
+  check("a base that carries every loop can be keyed", loopKeyRefusals(onFoot, new Set(["base", "crank"]), names, poseOf).length === 0, loopKeyRefusals(onFoot, new Set(["base", "crank"]), names, poseOf).join(" "));
+  check("a rest key brings the base back too", !loopFollowerIds(onFoot, poseOf).has("base"), [...loopFollowerIds(onFoot, poseOf)].join(", "));
+  const parts: AnimationPart[] = onFoot.members.map((row) => ({ object: row.object, name: row.object }));
+  const played = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { base: 0, crank: 180 } }, { t: 1, set: { base: 90, crank: 200 } }] }, onFoot, poseOf, parts);
+  if ("issues" in played) check("the base and the lever play together", false, JSON.stringify(played.issues));
+  else {
+    const last = played.frames.at(-1)!.assembly;
+    check("the base and the lever play together", Math.abs(jointAt(memberOf(last, "base").joint) - 90) < 1e-9 && Math.abs(jointAt(memberOf(last, "Ram").joint) - zrOf(200)) < 0.01 && closureGapMm(last, poseOf) <= 1e-4, `${jointAt(memberOf(last, "base").joint)}, ${jointAt(memberOf(last, "Ram").joint)}`);
+  }
 }
 
 // Six free joints, median of 100 solves under 1 ms. The chain starts bent, so the pin's jacobian has rank and the solve is the damped step, not a dead point.

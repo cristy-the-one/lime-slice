@@ -339,8 +339,15 @@ migrationSteps[3] = (doc) => ({ ...doc, version: 4 });
 migrationSteps[4] = (doc) => ({ ...doc, version: 5 });
 export const migrations: readonly Migration[] = migrationSteps;
 
+/** The fingerprint of a buffer already read. The bytes of a mesh, a solid or a font are replaced, never written into. */
+const fingerprints = new WeakMap<object, string>();
+
 export function meshRecord(name: string, bytes: Uint8Array): ProjectMesh {
-  return { name, bytesBase64: bytesToBase64(bytes), byteLength: bytes.byteLength, hash: fnv1aHex(bytes) };
+  // Every autosave comes here for every part, and reading each byte again was most of its time on a big plate.
+  const key = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes;
+  let hash = fingerprints.get(key);
+  if (hash === undefined) fingerprints.set(key, hash = fnv1aHex(bytes));
+  return { name, bytesBase64: bytesToBase64(bytes), byteLength: bytes.byteLength, hash };
 }
 
 /** The plain text of a project: every binary record whole, as `bytesBase64`. A file is written by `encodeProject`. */

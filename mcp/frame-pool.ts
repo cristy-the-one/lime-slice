@@ -33,19 +33,39 @@ const workerBytes = (triangles: number, edge: number) => 100 * 2 ** 20 + triangl
 /** About how long one thread takes for a small frame, in ms, on the machine that was measured; a big one takes longer. */
 const frameMs = (triangles: number, edge: number) => triangles * 0.0006 + edge * edge * 0.00003;
 
-/**
- * How many threads draw `job`. LIME_MCP_FRAME_WORKERS says it outright, and 0 is none: the server's own thread draws.
- * Else a third of the machine's cores stay free for the app's window and everything else, the threads together take no
- * more than half of the memory that is free, and a short job starts only as many as it keeps busy.
- */
-export function frameWorkers(job: FrameJob, env: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), freeBytes = freemem()): number {
+/** The number of threads LIME_MCP_FRAME_WORKERS asks for outright, 0 for none, or null when it does not say. */
+export function askedWorkers(env: NodeJS.ProcessEnv = process.env): number | null {
   const asked = env.LIME_MCP_FRAME_WORKERS?.trim();
-  if (asked && Number.isFinite(Number(asked)) && Number(asked) >= 0) return Math.min(Math.floor(Number(asked)), job.count);
-  const triangles = trianglesOf(job), edge = pictureEdge(job.scene.edge);
-  const useful = Math.floor(job.count * frameMs(triangles, edge) / 250);
+  return asked && Number.isFinite(Number(asked)) && Number(asked) >= 0 ? Math.floor(Number(asked)) : null;
+}
+
+/**
+ * How many threads a job that keeps `useful` of them busy gets, each taking `bytes`: a third of the machine's cores stay
+ * free for the app's window and everything else, and the threads together take no more than half of the memory that is
+ * free. Fewer than two are not worth their start.
+ */
+export function workersFor(useful: number, bytes: number, cores = availableParallelism(), freeBytes = freemem()): number {
   if (useful < 2) return 0;
-  const byCores = cores - Math.max(1, Math.ceil(cores / 3)), byMemory = Math.floor(freeBytes / 2 / workerBytes(triangles, edge));
-  return Math.min(useful, job.count, Math.max(1, Math.min(byCores, byMemory)));
+  const byCores = cores - Math.max(1, Math.ceil(cores / 3)), byMemory = Math.floor(freeBytes / 2 / bytes);
+  return Math.min(useful, Math.max(1, Math.min(byCores, byMemory)));
+}
+
+/** How many threads draw `job`: as many as LIME_MCP_FRAME_WORKERS says, else as many as it keeps busy (`workersFor`). */
+export function frameWorkers(job: FrameJob, env: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), freeBytes = freemem()): number {
+  const triangles = trianglesOf(job), edge = pictureEdge(job.scene.edge);
+  return Math.min(job.count, askedWorkers(env) ?? workersFor(Math.floor(job.count * frameMs(triangles, edge) / 250), workerBytes(triangles, edge), cores, freeBytes));
+}
+
+/** A thread that runs `name` beside this file (`frame-worker`, `crossing-worker`). */
+export function serverThread(name: string, workerData: unknown): Worker {
+  const thread = new Worker(join(HERE, `${name}.${BUNDLED ? "mjs" : "ts"}`), {
+    workerData,
+    execArgv: BUNDLED ? [] : ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"],
+    // This process's stdout is the protocol, so a thread's never goes there by itself.
+    stdout: true,
+  });
+  thread.stdout.on("data", (chunk) => process.stderr.write(chunk));
+  return thread;
 }
 
 /**
@@ -87,10 +107,10 @@ export async function* drawFrames(job: FrameJob, workers: number, signal?: Abort
   }
 }
 
-/** The scene with each mesh in memory every thread reads, one copy of each: like parts often hold the same array. */
-function sharedScene(scene: FrameScene): FrameScene {
+/** Puts meshes in memory every thread reads, one copy of each: like parts often hold the same array. */
+export function sharedMeshes(): (positions: Float32Array) => Float32Array {
   const shared = new Map<Float32Array, Float32Array>();
-  const share = (positions: Float32Array): Float32Array => {
+  return (positions) => {
     let copy = shared.get(positions);
     if (!copy) {
       copy = new Float32Array(new SharedArrayBuffer(positions.length * 4));
@@ -99,6 +119,11 @@ function sharedScene(scene: FrameScene): FrameScene {
     }
     return copy;
   };
+}
+
+/** The scene with its meshes shared. */
+function sharedScene(scene: FrameScene): FrameScene {
+  const share = sharedMeshes();
   // Only what drawing reads: a caller's part can carry more, which would be copied to every thread.
   return { ...scene, parts: scene.parts.map(({ object, positions, spring, bearing, colour, glass }) => ({ object, ...(positions ? { positions: share(positions) } : {}), spring, bearing, colour, glass })) };
 }
@@ -136,13 +161,7 @@ class FramePool {
   }
 
   private start(workerData: FrameWorkerData): void {
-    const thread = new Worker(join(HERE, BUNDLED ? "frame-worker.mjs" : "frame-worker.ts"), {
-      workerData,
-      execArgv: BUNDLED ? [] : ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"],
-      // This process's stdout is the protocol, so a thread's never goes there by itself.
-      stdout: true,
-    });
-    thread.stdout.on("data", (chunk) => process.stderr.write(chunk));
+    const thread = serverThread("frame-worker", workerData);
     this.threads.set(thread, null);
     thread.on("message", (answer: FrameAnswer) => this.heard(thread, answer));
     thread.on("error", (err) => this.lost(thread, err instanceof Error ? err.message : String(err)));

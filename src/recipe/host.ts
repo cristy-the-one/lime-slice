@@ -33,6 +33,7 @@ export const ANIMATION_TOOLS: ReadonlySet<string> = new Set(["rig", "animate", "
 export interface RecipeLimits {
   /** Wall time for the run, kernel time included (unless `callsFree`). */
   timeoutS: number;
+  /** How many calls that build or read something a run may make (`onlySays` are not among them). */
   maxCalls: number;
   /** Longest line the recipe may write, in bytes. */
   maxLineBytes: number;
@@ -48,6 +49,25 @@ export interface RecipeLimits {
    * `maxCalls` then bounds them all together.
    */
   spent?: { calls: number };
+}
+
+/**
+ * A call that only says something of a part or to the person: a colour, a material, a fit, a line of the log. It builds
+ * nothing and takes no time, and a model of many parts makes hundreds, so it is not counted against `maxCalls`. The
+ * runner crate counts by the same rule (`only_says`).
+ */
+export function onlySays(tool: string, args: Record<string, unknown>): boolean {
+  if (tool === "log") return true;
+  const said = Object.keys(args).filter((key) => key !== "object");
+  const words = tool === "model_place" ? ["colour", "fit"] : tool === "object_place" ? ["material"] : [];
+  return said.length > 0 && said.every((key) => words.includes(key));
+}
+
+/** From this share of `maxCalls` on, a run says how many it has made: before it is one part too many, not after. */
+export const CALLS_NEAR = 0.75;
+/** What a run near its limit of calls says, or null: in its progress while it runs, and in its reply. */
+export function callsNear(made: number, limits: RecipeLimits): string | null {
+  return made >= limits.maxCalls * CALLS_NEAR && made <= limits.maxCalls ? `${made} of the ${limits.maxCalls} calls a run may make` : null;
 }
 
 export const DEFAULT_LIMITS: RecipeLimits = { timeoutS: 30, maxCalls: 2000, maxLineBytes: 1 << 20 };
@@ -319,6 +339,11 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
   const started = Date.now();
   const refused: RunOutcome["refused"] = [];
   let calls = 0;
+  /** The calls that count against the limit: this run's, and those of the tree of runs it is part of (`spent`). */
+  let counted = 0;
+  const spent = limits.spent ?? { calls: 0 };
+  /** The run a person started, not a plugin inside it: the one whose reply is read. */
+  const outermost = spent.calls === 0 && start.kind !== "animation";
   let stderr = "";
   let buffer = "";
   let failure: { reason: string; line?: number } | null = null;
@@ -341,6 +366,8 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
       const lastRefused = refused[refused.length - 1];
       let reason = failure?.reason ?? halted?.reason;
       let line = failure?.line ?? halted?.line;
+      const near = outermost ? callsNear(spent.calls, limits) : null;
+      if (near) notes.push(`This run made ${near}. One more part can be too many, and a run past the limit is taken back whole: s.apply_many makes several cuts in one call, and colours, materials, fits and the log are not counted.`);
       const extra = { ...(notes.length ? { notes } : {}), ...(lateParams.length ? { lateParams } : {}), ...(readParams.size ? { readParams: [...readParams.values()] } : {}), ...(described ? { described } : {}) };
       // Describe mode ends at the first call or at done; a panic after the recipe read its object means it needs one.
       if (described && !failure && (described.ended || (described.readObject && panic))) {
@@ -459,8 +486,8 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
       const at = (msg.at && typeof msg.at === "object" ? msg.at : {}) as { line?: unknown; col?: unknown };
       const site: RecipeCallSite = { id, tool, args: (msg.args && typeof msg.args === "object" ? msg.args : {}) as Record<string, unknown>, line: typeof at.line === "number" ? at.line : 0, ...(typeof at.col === "number" ? { col: at.col } : {}) };
       calls += 1;
-      if (limits.spent) limits.spent.calls += 1;
-      if ((limits.spent?.calls ?? calls) > limits.maxCalls) return stop(limits.spent && limits.spent.calls > calls ? `The recipe and the plugins it ran made more than ${limits.maxCalls} calls and were stopped.` : `The recipe made more than ${limits.maxCalls} calls and was stopped.`, site.line);
+      if (!onlySays(tool, site.args)) { counted += 1; spent.calls += 1; }
+      if (spent.calls > limits.maxCalls) return stop(spent.calls > counted ? `The recipe and the plugins it ran made more than ${limits.maxCalls} calls and were stopped.` : `The recipe made more than ${limits.maxCalls} calls and was stopped.`, site.line);
       let answer: RecipeReply;
       if (start.kind === "animation" && !ANIMATION_TOOLS.has(tool)) {
         answer = { ok: false, error: "An animation can only pose the assembly it was given." };

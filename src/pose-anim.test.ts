@@ -50,6 +50,12 @@ assert.deepEqual(unsorted.frames.map((frame) => (frame.assembly.members[1]!.join
 assert.equal(unsorted.keys[1]!.reached, undefined);
 assert.equal(unsorted.keys[1]!.goals, undefined);
 assert.equal(unsorted.warnings.filter((w) => w.reason.includes("set twice")).length, 1);
+assert.ok(unsorted.warnings.every((w) => !w.reason.includes("more like it")), "one is said as it is");
+// A film's shots meet at one time and colour every part there: the first is named, the rest are counted.
+const meeting = sampleAnimation({ fps: 4, keys: [0, 1, 2].flatMap((shot) => [{ t: shot, line: shot + 5, colors: { "*": "#102030" } }, { t: shot, colors: { "*": "#405060" } }]) }, rig, poseOf, parts);
+if ("issues" in meeting) throw Error(JSON.stringify(meeting.issues));
+assert.deepEqual(meeting.warnings.map((w) => w.reason), [`${parts[0]!.name} has two colours at 0; the later key wins. ${3 * rig.members.length - 1} more like it.`]);
+assert.equal(meeting.frames[0]!.colors.get(rig.members[0]!.object), "#405060");
 assert.notEqual(unsorted.frames[0]!.poses, unsorted.frames[1]!.poses);
 const globalHold = sampleAnimation({ fps: 8, keys: [{ t: 0, set: { Finger: 0 } }, { t: 0.5, hold: 0.25, set: { "Finger-2": 10 } }, { t: 1, set: { Finger: 90 } }] }, rig, poseOf, parts);
 if ("issues" in globalHold) throw Error(JSON.stringify(globalHold.issues));

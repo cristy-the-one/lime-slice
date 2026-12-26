@@ -203,6 +203,7 @@ src/gear-planet.test.ts
 src/gear-rack.test.ts
 src/gear-crossed.test.ts
 src/gear-couplings.test.ts
+src/reroot-couplings.test.ts
 src/model-request.test.ts
 src/model-edit.test.ts
 src/model-partition.test.ts
@@ -267,6 +268,7 @@ mcp/ribs-load-request.test.ts
 mcp/numbers.test.ts # os
 mcp/render.test.ts # os
 mcp/frame-pool.test.ts # os # serial — draws on up to 7 threads, which starves files beside it (part-a.test.ts gives a new server 1 s to answer)
+mcp/crossing-pool.test.ts # os # serial — checks on up to 3 threads, as frame-pool.test.ts draws
 mcp/native-load.test.ts # os
 mcp/stdio.test.ts # os # serial — each new server's first reply must come within 4 s, and that missed once with 8 files on the cores
 mcp/parallel-sessions.test.ts # os

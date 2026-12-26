@@ -22,7 +22,7 @@ import { aboutAxis, bodyOf as massBodyOf, G_MM_S2, movingBody, partIntegrals, ty
 import { movingDensityOf, type PartMaterial } from "./part-material.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { bearingFrictionArmMm, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
-import { loopJointIds } from "./pose-loops.ts";
+import { loopPathIds } from "./pose-loops.ts";
 
 export type Vec3 = [number, number, number];
 export const N_MM = 1e6;
@@ -309,7 +309,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
   for (const row of assembly.couplings ?? []) if (row.carrier) return { reason: `${row.carrier.name} carries a planet: a train with a planet carrier is not covered.` };
   // A pin or a line admits every joint on its two paths up to the frame. Without one, a joint on a moving part is refused below.
   const tied = new Set<string>();
-  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) tied.add(id);
+  for (const closure of assembly.closures ?? []) for (const id of loopPathIds(assembly, closure)) tied.add(id);
   const tiedPoses = tied.size ? solveAssembly(assembly, () => IDENTITY_POSE).poses : null;
   // Bodies: jointed members whose joint sits on the root. A click rides with the part it sits on.
   const bodyIds: string[] = [];

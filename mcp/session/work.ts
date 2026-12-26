@@ -10,7 +10,7 @@ import { planProblem, referencedSteps, resolveReferences, type PlanStep } from "
 import { validateTool } from "../schema.ts";
 import { resolveWorkspaceData } from "../workspace.ts";
 import { isComposite } from "../../src/modeling/compose.ts";
-import { CHANGES_NOTHING, type CallMeta, SLICE_WAIT_DEFAULT_S, SLICE_WAIT_MAX_S, WHILE_BUSY, type WorkJob, replySeconds } from "./shared.ts";
+import { CHANGES_NOTHING, type CallMeta, LONG_CALLS, SLICE_WAIT_DEFAULT_S, SLICE_WAIT_MAX_S, WHILE_BUSY, type WorkJob, replySeconds } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { leanReply } from "../lean.ts";
@@ -212,12 +212,33 @@ function planSteps(done: Record<string, unknown>[], mode: "all" | "last" | numbe
   });
 }
 
+/** The share of a plan's time its autosaves may take: the next one waits until the plan has worked four times as long as the last took. */
+const PLAN_SAVE_WAIT = 4;
+
 async function runPlan(this: Session, steps: PlanStep[], ctx: CallMeta, mode?: "all" | "last" | number[] | string[]): Promise<Record<string, unknown>> {
   const results: Record<string, unknown>[] = [];
   const done: Record<string, unknown>[] = [];
   const images: InlineImage[] = [];
   const named = referencedSteps(steps);
-  const end = (head: Record<string, unknown>) => withImages({ ...head, steps: planSteps(done, mode, named) }, images);
+  // A plan can run for minutes, and the ordinary delayed autosave waits for the whole of it, so the plate is written at
+  // its step boundaries. A big plate takes seconds to write (two for 336 parts), so a quick step is not written alone: 336 of
+  // them were eleven minutes, all but one second of it autosaves (found 2026-12-26). What a step left unwritten goes
+  // with a later one, before a step that can run long, or at the plan's end.
+  let owed = false, wroteAt = -Infinity, tookMs = 0;
+  const save = async (now: boolean) => {
+    if (!owed || (!now && performance.now() - wroteAt < tookMs * PLAN_SAVE_WAIT)) return;
+    const from = performance.now();
+    const completed = done.filter((row) => (row.result as Record<string, unknown> | undefined)?.ok !== false).map((row) => ({ step: Number(row.step), tool: String(row.tool) }));
+    this.flushAutosave({ job: ctx.planJob!, total: steps.length, completed });
+    await this.autosaveSettled();
+    owed = false;
+    wroteAt = performance.now();
+    tookMs = wroteAt - from;
+  };
+  const end = async (head: Record<string, unknown>) => {
+    await save(true);
+    return withImages({ ...head, steps: planSteps(done, mode, named) }, images);
+  };
   for (let i = 0; i < steps.length; i += 1) {
     const n = i + 1;
     const tool = steps[i]!.tool;
@@ -226,6 +247,7 @@ async function runPlan(this: Session, steps: PlanStep[], ctx: CallMeta, mode?: "
     if ("reason" in resolved) return end(refuse("plan-reference", resolved.reason, { failedStep: n, ...(resolved.available ? { available: resolved.available } : {}) }));
     const label = `plan step ${n} of ${steps.length}: ${tool}`;
     this.noteStage(label, i / steps.length);
+    await save(LONG_CALLS.has(tool));
     let value: Record<string, unknown>;
     try {
       // The step runs under its own context, so its progress adds to the plan's (i + the step's share) / steps and never replaces it.
@@ -239,11 +261,7 @@ async function runPlan(this: Session, steps: PlanStep[], ctx: CallMeta, mode?: "
     results.push(value);
     // The plan reads each step whole (a reference may name any field); its reply carries the lean form, as a call from the chat does.
     done.push({ step: n, tool, result: leanReply(tool, (resolved.value ?? {}) as Record<string, unknown>, value) });
-    // A plan can run for minutes. Persist the plate at the completed step boundary, before starting another step;
-    // the ordinary delayed autosave waits for the whole plan's inflight call and would otherwise lose every step.
-    const completed = done.filter((row) => (row.result as Record<string, unknown> | undefined)?.ok !== false).map((row) => ({ step: Number(row.step), tool: String(row.tool) }));
-    this.flushAutosave({ job: ctx.planJob!, total: steps.length, completed });
-    await this.autosaveSettled();
+    owed = true;
     if (value.ok === false) return end(refuse("plan-step-failed", `Step ${n} (${tool}) was refused: ${typeof value.reason === "string" ? value.reason : "no reason given."}`, { failedStep: n }));
   }
   return end({ ok: true });

@@ -34,7 +34,7 @@ async function reply(session: Session, name: string, args: unknown): Promise<Rec
 
 type StepRow = { step: number; tool: string; ok?: boolean; result?: Record<string, unknown> };
 
-// The next step must not start until the preceding changed plate is on disk.
+// The next step must not start until the first changed plate is on disk.
 {
   const originalWorkspace = process.env.LIME_MCP_WORKSPACE;
   process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-plan-save-"));
@@ -56,6 +56,34 @@ type StepRow = { step: number; tool: string; ok?: boolean; result?: Record<strin
   const recovered = await restarted.call("slice_wait", { job: "job_1" });
   const recovery = recovered.plan as { total?: number; completed?: { step: number; tool: string }[] } | undefined;
   check("a restarted server reports the saved plan steps", recovered.status === "lost" && recovery?.total === 2 && JSON.stringify(recovery.completed) === JSON.stringify([{ step: 1, tool: "solid_new" }, { step: 2, tool: "session_info" }]), JSON.stringify(recovered));
+  process.env.LIME_MCP_WORKSPACE = originalWorkspace;
+}
+
+// A plate that takes long to write is not written after every quick step (336 parts were given their material in eleven
+// minutes, nearly all of it autosaves). A step that can run long still starts from a plate on disk, and the end is whole.
+{
+  const originalWorkspace = process.env.LIME_MCP_WORKSPACE;
+  process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-plan-slow-"));
+  const session = new Session(fakeEngine());
+  const saved = () => JSON.parse(readFileSync(autosavePath()!, "utf8")) as { objects: { material?: string }[]; mcpPlanRecovery?: { completed: { step: number }[] } };
+  const settled = session.autosaveSettled.bind(session), flush = session.flushAutosave.bind(session), original = session.runCall.bind(session);
+  let writes = 0, beforeLong = 0;
+  session.flushAutosave = (...args) => { writes += 1; flush(...args); };
+  session.autosaveSettled = async () => { await settled(); await new Promise((resolve) => setTimeout(resolve, 250)); };
+  session.runCall = (name, args, meta, inPlan) => {
+    if (name === "model_apply_batch") beforeLong = saved().mcpPlanRecovery?.completed.length ?? 0;
+    return original(name, args, meta, inPlan);
+  };
+  const steps = [
+    { tool: "solid_new", args: { primitive: "box", dx: 10, dy: 10, dz: 10 } },
+    ...Array.from({ length: 30 }, (_, i) => ({ tool: "object_place", args: { object: "$1.object", material: i % 2 ? "brass" : "steel" } })),
+    { tool: "model_apply_batch", args: { object: "$1.object", ops: [{ kind: "scale", factor: 2 }] } },
+    { tool: "object_place", args: { object: "$1.object", material: "glass" } },
+  ];
+  const plan = await session.call("plan_run", { steps });
+  check("a plan of quick steps does not write the plate after each", plan.ok === true && writes <= 5, `${writes} writes for ${steps.length} steps: ${JSON.stringify(plan).slice(0, 300)}`);
+  check("the plate is on disk before a step that can run long", beforeLong === 31, String(beforeLong));
+  check("and whole at the plan's end", saved().mcpPlanRecovery?.completed.length === steps.length && saved().objects[0]?.material === "glass", JSON.stringify(saved().mcpPlanRecovery?.completed.length));
   process.env.LIME_MCP_WORKSPACE = originalWorkspace;
 }
 

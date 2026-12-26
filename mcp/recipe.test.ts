@@ -247,8 +247,11 @@ if (lustFeatures(lust).rewrites) {
   const out2 = await host.run(spin.exe!, { params: {} }, stub([]), { timeoutS: 1, maxCalls: 10, maxLineBytes: 1 << 20 });
   check("the time limit stops it", !out2.ok && /1 s limit/.test(out2.reason ?? ""), out2);
 
-  const chatty = await host.build("t3", src('    for _ in 0..50 { s.log("x"); }\n    let p = s.solid_new(lime_recipe::ops::cuboid(1.0, 1.0, 1.0)).unwrap();\n    s.done(&p);'), true);
-  const out3 = await host.run(chatty.exe!, { params: {} }, stub([]), { timeoutS: 10, maxCalls: 20, maxLineBytes: 1 << 20 });
+  const chatty = await host.build("t3", src('    for _ in 0..s.count("reads", 0).get() { let _ = s.call("model_describe", Json::obj()); }\n    for _ in 0..50 { s.log("x"); }\n    let p = s.solid_new(lime_recipe::ops::cuboid(1.0, 1.0, 1.0)).unwrap();\n    s.done(&p);'), true);
+  check("t3 builds", chatty.ok, chatty);
+  const talk = await host.run(chatty.exe!, { params: {} }, stub([]), { timeoutS: 10, maxCalls: 20, maxLineBytes: 1 << 20 });
+  check("50 lines of the log are not 50 calls", talk.ok && talk.calls === 51, talk);
+  const out3 = await host.run(chatty.exe!, { params: { reads: 50 } }, stub([]), { timeoutS: 10, maxCalls: 20, maxLineBytes: 1 << 20 });
   check("the call limit stops it", !out3.ok && /more than 20 calls/.test(out3.reason ?? ""), out3);
   check("slots are reused: four at most", host.slots().length <= 4, host.slots());
 }

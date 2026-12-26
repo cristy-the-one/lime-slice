@@ -62,7 +62,7 @@ function check(name: string, ok: boolean, detail: unknown = "") {
     const end = () => setTimeout(() => { if (!ended) { ended = true; events.exit(0); } }, 1);
     return {
       write: () => {
-        if (next <= calls) say({ id: next, call: "log", args: { text: `call ${next++}` }, at: { line: 3 } });
+        if (next <= calls) say({ id: next, call: "model_describe", args: { text: `call ${next++}` }, at: { line: 3 } });
         else say({ done: { object: "", metrics: {} } });
       },
       closeInput: end,
