@@ -67,7 +67,7 @@ export function openMaterialMenu(id: string | null = state.plate.selectedId): vo
     row.dataset.material = material === null ? "filament" : String(material);
     const name = document.createElement("span"), figure = document.createElement("span");
     name.textContent = label;
-    figure.textContent = `${density}`;
+    figure.textContent = material === "nothing" ? "for show" : `${density}`;
     row.append(name, figure);
     row.addEventListener("click", () => {
       setPartMaterial(id, material);

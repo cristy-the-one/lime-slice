@@ -11,6 +11,7 @@ import { askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type Prim
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
 import { bearingAxialLine, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { bearingRowText } from "../../src/model-part.ts";
+import { forShow } from "../../src/part-material.ts";
 import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
 import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
@@ -916,7 +917,8 @@ export function assembledMembers(s: Session, assembly: Assembly): { members: { p
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
-  const { members, springs } = assembledMembers(this, assembly);
+  const { members: all, springs } = assembledMembers(this, assembly);
+  const members = all.filter(({ part }) => !forShow(part));
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;
   let fitted = 0;

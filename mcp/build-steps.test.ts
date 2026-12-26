@@ -60,6 +60,22 @@ assert.ok(says.includes("On the side, start with Hub.") && says.includes("Slide 
 assert.equal(says.length, 6, says.join(" "));
 
 // The page: everything in one file, and the reply has its parts list.
+// A part for show, a beam of light right through the cup, is no step, no part of the list and in nobody's way.
+writeFileSync(join(workspace, "Beam.stl"), stl(rod(1, -30, 60)));
+const beam = String((await call("mesh_import", { path: "Beam.stl" })).object);
+session.find(beam)!.modelPose = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [12, 0, 0] };
+assert.equal((await call("model_place", { object: beam, to: ids.Cup })).ok, true);
+const crossing = async () => ((await call("model_check", { object: ids.Cup, interference: true })).pairs as { a: string; b: string; verdict: string }[]).filter((row) => row.verdict === "crossing" && [row.a, row.b].includes(beam)).length;
+assert.ok((await crossing()) > 0, "made of something, it runs into the cup");
+assert.equal((await call("object_place", { object: beam, material: "nothing" })).ok, true);
+assert.equal(await crossing(), 0);
+const without = await call("model_check", { object: ids.Cup, assembly: true });
+assert.deepEqual([without.parts, without.steps], [6, asked.steps], "the build is the one without it");
+const weight = await call("model_mass", { object: beam, part: true });
+assert.ok(weight.ok === false && /made of nothing/.test(String(weight.reason)), JSON.stringify(weight));
+const bare = await call("export", { scope: "assembly", format: "steps", object: ids.Hub, name: "with-beam" });
+assert.ok(bare.parts === 6 && !readFileSync(String(bare.path), "utf8").includes("Beam"), JSON.stringify(bare));
+assert.equal((await call("object_remove", { object: beam })).ok, true);
 const page = await call("export", { scope: "assembly", format: "steps", object: ids.Hub, name: "cup" });
 assert.equal(page.ok, true, JSON.stringify(page));
 assert.ok(String(page.path).endsWith("cup.html") && existsSync(String(page.path)));

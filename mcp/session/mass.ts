@@ -127,6 +127,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
     rows.push({ object: part.id, name: shownName(part.name), volumeMm3: sig(one.volumeMm3), grams: sig(one.massG), ...(material !== undefined ? { material, densityGCm3: own } : {}) });
   }
   if (parts.length === 0) return refuse("no-object", "This part has no mesh to weigh.", undefined, NEXT.plate);
+  if (parts.every((part) => part.densityGCm3 === 0)) return refuse("bad-argument", `${shownName(obj.name)} is made of nothing, for show, so it weighs nothing and has no centre of gravity. object_place {material} makes it of something.`);
   const body = bodyOf(parts);
 
   // Numbers answer in the frame the part's numbers are typed in: model space, or its own frame (model_place {frame:"part"}).

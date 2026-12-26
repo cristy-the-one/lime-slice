@@ -2,6 +2,7 @@
 import type { Assembly } from "../assembly.ts";
 import * as engine from "../interference.ts";
 import { posedBounds } from "../model-space.ts";
+import { forShow } from "../part-material.ts";
 import { meshToModel } from "../plate.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { state } from "./state.ts";
@@ -44,14 +45,14 @@ export interface ClashReport {
 
 /**
  * What a check of the assembled pose reads: each assembly's parts, their meshes and where they stand, and a signature that
- * changes with any of it, a name included.
+ * changes with any of it, a name included. Parts for show are not among them: they are in nobody's way.
  */
 export function checkedParts(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>) {
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   const groups = assemblies.map((assembly) =>
     assembly.members.flatMap((row) => {
       const obj = objects.get(row.object);
-      if (!obj) return [];
+      if (!obj || forShow(obj)) return [];
       const over = overrides.get(row.object);
       // A spring whose mesh at its length is not to hand is left out of the verdicts rather than read at print length.
       if (over?.failed) return [];

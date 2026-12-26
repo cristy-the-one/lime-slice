@@ -10,7 +10,7 @@ import { buildSystem, jointRate, pivotShares, restOf, Stepper, SwingMeter, MICRO
 import { escapementElement, fitEscapement, type EscapementElement, type EscapementLink, type Fitted } from "./escapement.ts";
 import { escapeWheel, graham, grahamRefusal, swingDeg, type Graham } from "./graham.ts";
 import { G_MM_S2, swing as massSwing, bodyOf as massBodyOf, partIntegrals } from "./mass.ts";
-import { densityOf, materialPhrase } from "./part-material.ts";
+import { movingDensityOf, materialPhrase } from "./part-material.ts";
 import type { PoseAnimation } from "./pose-anim.ts";
 
 const DEG = Math.PI / 180;
@@ -179,7 +179,7 @@ export function prepareMotion(assembly: Assembly, parts: readonly DynPart[], spe
     const coord = system.coords[body.coord]!;
     let freePeriodS: number;
     if (coord.bodies.length === 1) {
-      const rows = body.parts.map((id) => { const part = parts.find((x) => x.object === id)!; return { integrals: partIntegrals(part.positions) as never, pose: part.pose, densityGCm3: densityOf(part, spec.densityGCm3) }; });
+      const rows = body.parts.map((id) => { const part = parts.find((x) => x.object === id)!; return { integrals: partIntegrals(part.positions) as never, pose: part.pose, densityGCm3: movingDensityOf(part, spec.densityGCm3) }; });
       const s = massSwing(massBodyOf(rows), body.point, body.axis);
       freePeriodS = "reason" in s ? NaN : s.periodS;
     } else {
