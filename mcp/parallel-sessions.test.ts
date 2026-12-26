@@ -111,6 +111,31 @@ async function emptySessions() {
   console.log("Private sessions refuse a linked parent and remove empty directories on close and disconnect.");
 }
 
+/** A private session whose process dies, as one does without memory, says so and where its plate is. */
+async function diedByItself() {
+  const reply = await call("session_open");
+  const dir = String(reply.workspace), session = String(reply.session);
+  assert.equal((await call("solid_new", { name: "Kept", primitive: "box", dx: 4, dy: 2, dz: 1 }, session)).object, "obj_1");
+  const autosave = () => readdirSync(dir).find((file) => /^autosave-\d+\.lime$/.test(file));
+  for (let wait = 0; !autosave() && wait < 100; wait += 1) await new Promise((next) => setTimeout(next, 100));
+  const file = autosave();
+  assert.ok(file, "a private plate autosaves");
+  process.kill(Number(/\d+/.exec(file)![0]), "SIGKILL");
+  let said = "";
+  for (let wait = 0; !/ended by itself/.test(said) && wait < 100; wait += 1) {
+    said = await call("plate_list", {}, session).then(JSON.stringify, String);
+    await new Promise((next) => setTimeout(next, 50));
+  }
+  assert.match(said, /The private session ended by itself\. Its plate was autosaved/);
+  const again = await open();
+  const opened = await call("project_open", { path: join(dir, file) }, again);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.deepEqual(((await call("plate_list", {}, again)).objects as { name: string }[]).map((obj) => obj.name), ["Kept"]);
+  await assert.rejects(() => call("plate_list", {}, "never-opened"), /Unknown or closed session/);
+  await call("session_close", { session: again });
+  console.log("A private session that dies says so, and its autosaved plate opens in the next one.");
+}
+
 // Hosts that launch a server per agent can use ordinary direct tools with automatic isolation.
 async function separateClients() {
   const agents = ["Diode", "Switch"].map((name) => new Client({ name, version: "1" }));
@@ -233,7 +258,10 @@ try {
   console.log("Parallel MCP agents keep independent plates and handles.");
   await call("session_close", { session: b });
   if (real) await switches(await open(), await open());
-  else await separateClients();
+  else {
+    await diedByItself();
+    await separateClients();
+  }
 } finally {
   await client.close();
   desktop.close();

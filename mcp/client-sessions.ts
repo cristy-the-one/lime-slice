@@ -5,8 +5,10 @@
  */
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
+import { autosaveName } from "./autosave.ts";
 import { extraLibraries, pluginsDir } from "./plugins.ts";
 import { handleRpc, type RpcMessage } from "./protocol.ts";
 import type { CallMeta, Session } from "./session.ts";
@@ -34,6 +36,18 @@ export function privateWorkspace(): void {
   process.env.LIME_PLUGINS_DIR = join(dir, "plugins");
 }
 
+/**
+ * What to say of a private session whose process ended by itself. V8 aborts when it runs out of memory: nothing in that
+ * process can answer then. Its plate was autosaved on the way, and stays in its folder.
+ */
+function endedByItself(workspace: string, pid: number | undefined, code: number | null, signal: string | null): Error {
+  const aborted = code === 134 || signal === "SIGABRT";
+  const copy = workspace && pid !== undefined ? join(workspace, autosaveName(pid)) : "";
+  return new Error(`The private session ended by itself${aborted ? ", most likely out of memory" : ""}. ${copy && existsSync(copy)
+    ? `Its plate was autosaved: open a new session and call project_open {path: ${JSON.stringify(copy)}}.`
+    : "Open a new session and reopen its saved project."}`);
+}
+
 /** One peer. Internal request numbers are independent of the client's JSON-RPC ids and progress tokens. */
 class Peer {
   private readonly child: ChildProcess;
@@ -41,8 +55,12 @@ class Peer {
   private seq = 0;
   readonly tasks = new Set<string>();
   private closing = false;
+  private stopped = false;
+  /** The folder the session opened in. */
+  private workspace = "";
 
-  constructor(server: URL, owner: Session, ended: () => void) {
+  /** `ended` hears that the process is gone, and what to say of it when nobody asked it to go. */
+  constructor(server: URL, owner: Session, ended: (error?: Error) => void) {
     const child = this.child = fork(server, ["--session-worker"], {
       execArgv: server.pathname.endsWith(".ts") ? ["--experimental-strip-types", "--no-warnings"] : [],
       env: childEnv,
@@ -50,13 +68,13 @@ class Peer {
       serialization: "advanced",
     });
     const fail = (error: Error) => {
-      ended();
+      ended(this.closing || this.stopped ? undefined : error);
       this.stop();
       for (const request of this.pending.values()) request.reject(error);
       this.pending.clear();
     };
     child.on("error", fail);
-    child.once("exit", () => fail(new Error("The private session ended. Open a new session and reopen its saved project.")));
+    child.once("exit", (code, signal) => fail(endedByItself(this.workspace, child.pid, code, signal)));
     child.on("message", (data: Outgoing) => {
       if ("progress" in data) {
         owner.onProgress?.(...data.progress);
@@ -87,6 +105,7 @@ class Peer {
         if (signal?.aborted) cancel();
         else signal?.addEventListener("abort", cancel, { once: true });
       });
+      if (request.kind === "open" && typeof reply.workspace === "string") this.workspace = reply.workspace;
       if (request.kind === "close" && reply.ok) this.stop();
       return reply;
     } finally {
@@ -97,6 +116,7 @@ class Peer {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.child.connected) this.child.disconnect();
   }
 }
@@ -104,6 +124,8 @@ class Peer {
 /** One bounded set per stdio transport. A stale or mistyped handle must never fall back to the default plate. */
 export class ClientSessions {
   private readonly peers = new Map<string, Peer>();
+  /** The sessions whose process ended by itself, and what to say of each. */
+  private readonly gone = new Map<string, Error>();
   private readonly server: URL;
   private readonly owner: Session;
 
@@ -115,7 +137,9 @@ export class ClientSessions {
   async open(signal?: AbortSignal): Promise<Reply> {
     if (this.peers.size >= MAX_SESSIONS) throw new Error(`All ${MAX_SESSIONS} private sessions are in use. Save and close a finished session first.`);
     const session = randomUUID();
-    const peer = new Peer(this.server, this.owner, () => this.peers.delete(session));
+    const peer = new Peer(this.server, this.owner, (error) => {
+      if (this.peers.delete(session) && error) this.gone.set(session, error);
+    });
     this.peers.set(session, peer);
     try {
       const opened = await peer.request({ kind: "open" });
@@ -130,7 +154,7 @@ export class ClientSessions {
 
   private get(id: string): Peer {
     const peer = this.peers.get(id);
-    if (!peer) throw new Error("Unknown or closed session. Use the session from session_open on this connection.");
+    if (!peer) throw this.gone.get(id) ?? new Error("Unknown or closed session. Use the session from session_open on this connection.");
     return peer;
   }
 
