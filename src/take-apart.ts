@@ -22,7 +22,7 @@
  */
 import { interference, MESH_TOLERANCE_MM, treeOf } from "./interference.ts";
 import { meshDistanceWithin } from "./contact.ts";
-import { applyPose, inversePose, posedBounds, thenPose, turnDir, type Affine } from "./model-space.ts";
+import { applyPose, IDENTITY_POSE, inversePose, posedBounds, thenPose, turnDir, turnOffset, type Affine } from "./model-space.ts";
 
 export type Dir = [number, number, number];
 
@@ -81,6 +81,8 @@ export interface ApartOptions {
   fits?: readonly (readonly [string, string])[];
   /** What each part is alike with, by its id (`buildParts` in build-steps.ts): of what can leave as well, like parts go one after another. */
   alike?: ReadonlyMap<string, string>;
+  /** `KEEP_BYTES`, for a test of what is forgotten. */
+  keepBytes?: number;
 }
 
 /** Solid this deep over another part's is contact: meshes, clearances and a thread's bite. */
@@ -95,6 +97,12 @@ const SAME = 0.99985;
 const NEAR_MM = 0.4;
 /** Ways out tried from one part's contacts. */
 const WAYS = 4;
+/**
+ * What the lines beyond the first part's axes may hold between them, in bytes. Every part has ways of its own, so a large
+ * assembly asks along a thousand lines and more. Over this, the oldest forget their columns, and only when that is not
+ * enough what they found: both are worked out again when they are asked for.
+ */
+const KEEP_BYTES = 256 * 1024 * 1024;
 
 const dot = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Dir, b: Dir): Dir => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -104,13 +112,15 @@ function unit(a: Dir): Dir | null {
   return length > 1e-9 ? [a[0] / length, a[1] / length, a[2] / length] : null;
 }
 
-/** A part in model space: its triangles, nine numbers each, and its box. */
+/** A part in model space: its triangles, nine numbers each, its box, and the middle and the half sides of the box it has in its own frame. */
 interface Placed {
   id: string;
   world: Float64Array;
   part: ApartPart;
   min: Dir;
   max: Dir;
+  middle: Dir;
+  sides: [Dir, Dir, Dir];
 }
 
 /** A face of one part that another touches: its outward normal, and how much of it. */
@@ -119,8 +129,17 @@ interface Wall {
   area: number;
 }
 
-/** A part's columns along a line: pixel to the heights at which its surface is crossed, sorted. */
-type Columns = Map<number, number[]>;
+/** A part's columns along a line: a grid of pixels over the part, and for each the heights at which its surface is crossed, sorted. */
+interface Columns {
+  /** The grid's first pixel, and how many there are each way. */
+  x: number;
+  y: number;
+  wide: number;
+  high: number;
+  /** Where the heights of each pixel begin, row by row, and one more at the end. */
+  from: Uint32Array;
+  heights: Float64Array;
+}
 
 /** A line through the assembly, with what was worked out along it so far. */
 interface Line {
@@ -128,8 +147,12 @@ interface Line {
   u: Dir;
   v: Dir;
   columns: (Columns | undefined)[];
-  /** `i * parts + j`: whether j stands in i's way there (1), back (2), both (3) or neither (0). */
-  pairs: Map<number, number>;
+  /** At `i * parts + j`: 0 while not known, else 4 and whether j stands in i's way there (1), back (2) or both. */
+  pairs: Uint8Array | null;
+  /** What the crossing check found in the way, as in `pairs`. It is never forgotten. */
+  held: Map<number, number>;
+  /** What `columns` hold, in bytes. */
+  bytes: number;
 }
 
 /** One way along a line. */
@@ -140,53 +163,92 @@ interface Way {
 
 function lineAlong(direction: Dir, parts: number): Line {
   const u = unit(Math.abs(direction[0]) < 0.9 ? cross(direction, [1, 0, 0]) : cross(direction, [0, 1, 0]))!;
-  return { direction, u, v: cross(direction, u), columns: new Array<Columns | undefined>(parts), pairs: new Map() };
+  return { direction, u, v: cross(direction, u), columns: new Array<Columns | undefined>(parts), pairs: null, held: new Map(), bytes: 0 };
 }
 const wayOf = (way: Way): Dir => (way.back ? minus(way.line.direction) : way.line.direction);
 
+/** The crossings of one part as they are found: which pixel, and how high. Used again for every part. */
+let hitPixel = new Uint32Array(1 << 16), hitHeight = new Float64Array(1 << 16);
+
 function columnsOf(world: Float64Array, { direction, u, v }: Line, pixel: number): Columns {
-  const out: Columns = new Map();
+  // Off the grid, so a column does not run along the faces and edges of a part drawn on round numbers.
+  const across = (at: number, d: Dir, off: number) => (world[at]! * d[0] + world[at + 1]! * d[1] + world[at + 2]! * d[2]) / pixel - off;
+  let left = Infinity, right = -Infinity, low = Infinity, top = -Infinity;
+  for (let at = 0; at < world.length; at += 3) {
+    const px = across(at, u, 0.0037), py = across(at, v, 0.0071);
+    if (px < left) left = px;
+    if (px > right) right = px;
+    if (py < low) low = py;
+    if (py > top) top = py;
+  }
+  const x = Math.ceil(left), y = Math.ceil(low), wide = Math.max(0, Math.floor(right) - x + 1), high = Math.max(0, Math.floor(top) - y + 1);
+  if (!(wide > 0 && high > 0)) return { x: 0, y: 0, wide: 0, high: 0, from: new Uint32Array(1), heights: new Float64Array(0) };
+  const from = new Uint32Array(wide * high + 1);
+  let hits = 0;
   for (let at = 0; at < world.length; at += 9) {
-    // Off the grid, so a column does not run along the faces and edges of a part drawn on round numbers.
-    const along = (k: number, d: Dir) => world[at + k]! * d[0] + world[at + k + 1]! * d[1] + world[at + k + 2]! * d[2];
-    const ax = along(0, u) / pixel - 0.0037, bx = along(3, u) / pixel - 0.0037, cx = along(6, u) / pixel - 0.0037;
-    const ay = along(0, v) / pixel - 0.0071, by = along(3, v) / pixel - 0.0071, cy = along(6, v) / pixel - 0.0071;
+    const ax = across(at, u, 0.0037), bx = across(at + 3, u, 0.0037), cx = across(at + 6, u, 0.0037);
+    const ay = across(at, v, 0.0071), by = across(at + 3, v, 0.0071), cy = across(at + 6, v, 0.0071);
     const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     if (Math.abs(area) < 1e-9) continue;
     const x0 = Math.ceil(Math.min(ax, bx, cx)), x1 = Math.floor(Math.max(ax, bx, cx));
     const y0 = Math.ceil(Math.min(ay, by, cy)), y1 = Math.floor(Math.max(ay, by, cy));
     if (x0 > x1 || y0 > y1) continue;
-    const ah = along(0, direction), bh = along(3, direction), ch = along(6, direction);
+    const along = (k: number) => world[at + k]! * direction[0] + world[at + k + 1]! * direction[1] + world[at + k + 2]! * direction[2];
+    const ah = along(0), bh = along(3), ch = along(6);
     for (let py = y0; py <= y1; py += 1) {
       for (let px = x0; px <= x1; px += 1) {
         const a = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
         const b = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
         const c = 1 - a - b;
         if (a < 0 || b < 0 || c < 0) continue;
-        const key = (px + 32768) * 65536 + (py + 32768);
-        const list = out.get(key);
-        if (list) list.push(a * ah + b * bh + c * ch);
-        else out.set(key, [a * ah + b * bh + c * ch]);
+        if (hits === hitPixel.length) {
+          const pixels = new Uint32Array(hits * 2), heights = new Float64Array(hits * 2);
+          pixels.set(hitPixel);
+          heights.set(hitHeight);
+          hitPixel = pixels;
+          hitHeight = heights;
+        }
+        const cell = (py - y) * wide + (px - x);
+        hitPixel[hits] = cell;
+        hitHeight[hits] = a * ah + b * bh + c * ch;
+        hits += 1;
+        from[cell + 1]! += 1;
       }
     }
   }
-  for (const list of out.values()) list.sort((a, b) => a - b);
-  return out;
+  for (let cell = 1; cell < from.length; cell += 1) from[cell]! += from[cell - 1]!;
+  const heights = new Float64Array(hits), next = from.slice(0, -1);
+  for (let k = 0; k < hits; k += 1) {
+    // Each goes in below the higher ones its pixel has so far.
+    const cell = hitPixel[k]!, height = hitHeight[k]!;
+    let to = next[cell]!;
+    next[cell] = to + 1;
+    for (; to > from[cell]! && heights[to - 1]! > height; to -= 1) heights[to] = heights[to - 1]!;
+    heights[to] = height;
+  }
+  return { x, y, wide, high, from, heights };
 }
 
-/** Whether `other` has solid above some of `own`'s in this column. */
-function above(own: readonly number[], other: readonly number[]): boolean {
-  for (let s = 0; s + 1 < other.length; s += 2) {
-    for (let r = 0; r + 1 < own.length; r += 2) if (other[s]! >= own[r + 1]! - DEPTH_MM && other[s + 1]! > own[r + 1]!) return true;
+/** Whether `other` has solid above some of `own`'s, in pixel `a` of the one and `b` of the other. */
+function above(own: Columns, a: number, other: Columns, b: number): boolean {
+  const mine = own.heights, its = other.heights, end = own.from[a + 1]!, last = other.from[b + 1]!;
+  for (let s = other.from[b]!; s + 1 < last; s += 2) {
+    for (let r = own.from[a]!; r + 1 < end; r += 2) if (its[s]! >= mine[r + 1]! - DEPTH_MM && its[s + 1]! > mine[r + 1]!) return true;
   }
   return false;
 }
 /** The same downwards. */
-function below(own: readonly number[], other: readonly number[]): boolean {
-  for (let s = 0; s + 1 < other.length; s += 2) {
-    for (let r = 0; r + 1 < own.length; r += 2) if (other[s + 1]! <= own[r]! + DEPTH_MM && other[s]! < own[r]!) return true;
+function below(own: Columns, a: number, other: Columns, b: number): boolean {
+  const mine = own.heights, its = other.heights, end = own.from[a + 1]!, last = other.from[b + 1]!;
+  for (let s = other.from[b]!; s + 1 < last; s += 2) {
+    for (let r = own.from[a]!; r + 1 < end; r += 2) if (its[s + 1]! <= mine[r]! + DEPTH_MM && its[s]! < mine[r]!) return true;
   }
   return false;
+}
+/** The pixels two parts' grids share: the first, and how many each way. */
+function overlap(own: Columns, other: Columns) {
+  const x = Math.max(own.x, other.x), y = Math.max(own.y, other.y);
+  return { x, y, wide: Math.min(own.x + own.wide, other.x + other.wide) - x, high: Math.min(own.y + own.high, other.y + other.high) - y };
 }
 
 /** The faces of `other` that `own` touches. */
@@ -271,12 +333,22 @@ class Bench {
   private readonly easiest = new Map<number, number>();
   private readonly pixel: number;
   private readonly lines: Line[] = [];
+  /** The lines that hold columns and may forget them, and those that hold what they found: the oldest first. */
+  private readonly cut = new Set<Line>();
+  private readonly found = new Set<Line>();
+  private kept = 0;
+  private readonly keepBytes: number;
   private readonly walls = new Map<number, Wall[]>();
 
-  constructor(parts: readonly ApartPart[]) {
+  constructor(parts: readonly ApartPart[], keepBytes: number) {
+    this.keepBytes = keepBytes;
     for (const part of parts) {
-      const box = posedBounds(part.positions, part.pose);
-      if (box) this.placed.push({ id: part.id, world: inModel(part), part, min: [...box.min] as Dir, max: [...box.max] as Dir });
+      const own = posedBounds(part.positions, IDENTITY_POSE), box = posedBounds(part.positions, part.pose);
+      if (!own || !box) continue;
+      const half = [0, 1, 2].map((k) => (own.max[k]! - own.min[k]!) / 2);
+      const middle = applyPose(part.pose, [0, 1, 2].map((k) => (own.min[k]! + own.max[k]!) / 2) as Dir) as Dir;
+      const sides = [[half[0]!, 0, 0], [0, half[1]!, 0], [0, 0, half[2]!]].map((side) => turnOffset(part.pose, side)) as [Dir, Dir, Dir];
+      this.placed.push({ id: part.id, world: inModel(part), part, min: [...box.min] as Dir, max: [...box.max] as Dir, middle, sides });
     }
     const size = [0, 1, 2].map((k) => Math.max(...this.placed.map((row) => row.max[k]!)) - Math.min(...this.placed.map((row) => row.min[k]!)));
     this.pixel = Math.min(PIXEL_MAX, Math.max(PIXEL_MIN, Math.max(...size) / 600));
@@ -298,6 +370,55 @@ class Bench {
     const line = lineAlong(d, this.placed.length);
     this.lines.push(line);
     return { line, back: false };
+  }
+
+  /** Forgets, the oldest first, until what the lines hold fits. `now` is in use and keeps what it has. */
+  private forget(now: Line): void {
+    for (const line of this.cut) {
+      if (this.kept <= this.keepBytes) return;
+      if (line === now) continue;
+      this.cut.delete(line);
+      this.kept -= line.bytes;
+      line.bytes = 0;
+      line.columns.fill(undefined);
+    }
+    for (const line of this.found) {
+      if (this.kept <= this.keepBytes) return;
+      if (line === now) continue;
+      this.found.delete(line);
+      this.kept -= line.pairs!.byteLength;
+      line.pairs = null;
+    }
+  }
+  /** Every part is asked along the first part's axes, over and over: what those hold is not counted, and stays. */
+  private stays(line: Line): boolean {
+    return this.base.some((way) => way.line === line);
+  }
+
+  private columns(line: Line, i: number): Columns {
+    let known = line.columns[i];
+    if (!known) {
+      line.columns[i] = known = columnsOf(this.placed[i]!.world, line, this.pixel);
+      if (!this.stays(line)) {
+        const bytes = known.from.byteLength + known.heights.byteLength;
+        line.bytes += bytes;
+        this.kept += bytes;
+        this.cut.add(line);
+        this.forget(line);
+      }
+    }
+    return known;
+  }
+
+  /** Whether the boxes of two parts lie over each other along `line`: when not, no column goes through both. */
+  private over({ u, v }: Line, i: number, j: number): boolean {
+    const a = this.placed[i]!, b = this.placed[j]!;
+    for (const d of [u, v]) {
+      let reach = this.pixel;
+      for (let k = 0; k < 3; k += 1) reach += Math.abs(dot(a.sides[k]!, d)) + Math.abs(dot(b.sides[k]!, d));
+      if (Math.abs(dot(a.middle, d) - dot(b.middle, d)) > reach) return false;
+    }
+    return true;
   }
 
   /** Whether two parts touch, or nearly: within what a clearance leaves. */
@@ -328,15 +449,30 @@ class Bench {
    * bend or be squeezed to let `i` past. A snap's lip and the crest of a thread are a narrow band, a wall is not.
    */
   private inTheWay({ line, back }: Way, i: number, j: number): number {
-    const own = (line.columns[i] ??= columnsOf(this.placed[i]!.world, line, this.pixel));
-    const other = (line.columns[j] ??= columnsOf(this.placed[j]!.world, line, this.pixel));
-    let left = new Set<number>();
-    for (const [at, list] of own) {
-      const met = other.get(at);
-      if (met && (back ? below : above)(list, met)) left.add(at);
+    const own = this.columns(line, i), other = this.columns(line, j), both = overlap(own, other);
+    if (both.wide < 1 || both.high < 1) return 0;
+    // A row and a column more on every side, so that a pixel at the edge has neighbours too.
+    const row = both.wide + 2;
+    let left = new Uint8Array(row * (both.high + 2)), count = 0;
+    for (let y = 0; y < both.high; y += 1) {
+      const a = (both.y + y - own.y) * own.wide + both.x - own.x, b = (both.y + y - other.y) * other.wide + both.x - other.x;
+      for (let x = 0; x < both.wide; x += 1) {
+        if (!(back ? below : above)(own, a + x, other, b + x)) continue;
+        left[(y + 1) * row + x + 1] = 1;
+        count += 1;
+      }
     }
     let deep = 0;
-    for (; left.size >= FEW; deep += 1) left = new Set([...left].filter((at) => left.has(at - 1) && left.has(at + 1) && left.has(at - 65536) && left.has(at + 65536)));
+    for (; count >= FEW; deep += 1) {
+      const inner = new Uint8Array(left.length);
+      count = 0;
+      for (let at = row; at < left.length - row; at += 1) {
+        if (!(left[at]! & left[at - 1]! & left[at + 1]! & left[at - row]! & left[at + row]!)) continue;
+        inner[at] = 1;
+        count += 1;
+      }
+      left = inner;
+    }
     return deep;
   }
 
@@ -355,33 +491,38 @@ class Bench {
   blocks(way: Way, i: number, j: number): boolean {
     if (this.fitted.has(this.pair(i, j))) return !this.fitWay(way, i, j);
     const { line, back } = way, key = i * this.placed.length + j;
-    let known = line.pairs.get(key);
-    if (known === undefined) {
-      known = 0;
-      if (this.past(i, j, line.direction) > 0 || this.past(i, j, minus(line.direction)) > 0) {
-        const own = (line.columns[i] ??= columnsOf(this.placed[i]!.world, line, this.pixel));
-        const other = (line.columns[j] ??= columnsOf(this.placed[j]!.world, line, this.pixel));
+    let known = line.pairs?.[key] ?? 0;
+    if (!known) {
+      known = 4;
+      if ((this.past(i, j, line.direction) > 0 || this.past(i, j, minus(line.direction)) > 0) && this.over(line, i, j)) {
+        const own = this.columns(line, i), other = this.columns(line, j), both = overlap(own, other);
         let up = 0, down = 0;
-        const [few, many] = own.size <= other.size ? [own, other] : [other, own];
-        for (const [at, list] of few) {
-          const met = many.get(at);
-          if (!met) continue;
-          const [mine, its] = few === own ? [list, met] : [met, list];
-          if (up < FEW && above(mine, its)) up += 1;
-          if (down < FEW && below(mine, its)) down += 1;
-          if (up >= FEW && down >= FEW) break;
+        for (let y = 0; y < both.high && (up < FEW || down < FEW); y += 1) {
+          const a = (both.y + y - own.y) * own.wide + both.x - own.x, b = (both.y + y - other.y) * other.wide + both.x - other.x;
+          for (let x = 0; x < both.wide; x += 1) {
+            if (up < FEW && above(own, a + x, other, b + x)) up += 1;
+            if (down < FEW && below(own, a + x, other, b + x)) down += 1;
+          }
         }
-        known = (up >= FEW ? 1 : 0) | (down >= FEW ? 2 : 0);
+        known |= (up >= FEW ? 1 : 0) | (down >= FEW ? 2 : 0);
       }
-      line.pairs.set(key, known);
+      if (!line.pairs) {
+        line.pairs = new Uint8Array(this.placed.length ** 2);
+        if (!this.stays(line)) {
+          this.kept += line.pairs.byteLength;
+          this.found.add(line);
+          this.forget(line);
+        }
+      }
+      line.pairs[key] = known;
     }
-    return (known & (back ? 2 : 1)) !== 0;
+    return ((known | (line.held.get(key) ?? 0)) & (back ? 2 : 1)) !== 0;
   }
 
   /** The crossing check caught `i` on `j` along `way`. */
   hold(way: Way, i: number, j: number): void {
     const key = i * this.placed.length + j;
-    way.line.pairs.set(key, (way.line.pairs.get(key) ?? 0) | (way.back ? 2 : 1));
+    way.line.held.set(key, (way.line.held.get(key) ?? 0) | (way.back ? 2 : 1));
   }
 
   /** The ways part `i`'s contacts with `others` leave open. */
@@ -448,7 +589,7 @@ function places(far: number): number[] {
 export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptions = {}): Generator<{ out: number; of: number }, ApartAnswer, void> {
   const steps: ApartStep[] = [];
   const locked: ApartLock[] = [];
-  const bench = new Bench(parts);
+  const bench = new Bench(parts, options.keepBytes ?? KEEP_BYTES);
   const { placed, tight } = bench;
   const of = placed.length, idOf = (i: number) => placed[i]!.id;
   if (of < 2) return { steps, locked, tight: [], touching: [] };
@@ -608,9 +749,11 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         }
       }
       if (!clean()) {
+        // The axes first, which are known by now: a small group found there ends the search along the other ways early.
         const most = Math.floor(left.size / 2);
+        for (const i of whole) for (const way of base) better(way, i, most);
         for (const i of whole) {
-          for (const way of [...base, ...ownWays(i)]) better(way, i, most);
+          for (const way of ownWays(i)) better(way, i, most);
           yield { out, of };
         }
       }

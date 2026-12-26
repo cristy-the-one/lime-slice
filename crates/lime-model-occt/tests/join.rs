@@ -110,6 +110,12 @@ fn joins_between_trees() {
     );
     assert_eq!(apart["ok"], false);
     assert_eq!(apart["error"], "The solids do not overlap");
+    // A cut that misses is said, as a box that misses is: it was a part joined before it was put in its place.
+    let missed = call(
+        json!({ "call": "probe", "key": "a", "node": 0, "op": join("cut", "b", 0, quarter_turn([100.0, 0.0, 0.0])) }),
+    );
+    assert_eq!(missed["ok"], false);
+    assert_eq!(missed["error"], "The other part does not reach this one, so it cuts nothing.");
 
     // Replay: the whole tree again from its root and ops rebuilds the same step, built from b's step 0.
     let fingerprint = cut["fingerprint"].clone();

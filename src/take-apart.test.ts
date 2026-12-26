@@ -132,6 +132,20 @@ check("one part is no assembly", takeApart([part("a", rod(1, 0, 1))]).steps.leng
   const order = takeApart([floor, ...pins, bar], { alike }).steps.map((step) => step.parts.join());
   check("four pins go together once the bar over two of them is off", order[0] === "bar" && order.slice(1).every((id) => id.startsWith("pin")) && order.length === 5, order);
 }
+// A dragon of 336 parts ran out of memory here and took the window with it (2026-12-26): every part has ways of its own,
+// and what was worked out along each of them was kept for good. Now the oldest is forgotten, and worked out again when
+// it is asked for. Twelve pins, each in a plate at a slant of its own, with room for nothing at all: the same answer.
+{
+  const slants = Array.from({ length: 12 }, (_, k) => tilted(12 + 5 * k, [40 * (k % 4) - 60, 60 * Math.floor(k / 4) - 60, 20]));
+  const parts = [part("floor", box([-90, -90, -20], [90, 90, -10])), ...slants.flatMap((pose, k) => [part(`plate ${k}`, tube(3, 12, 0, 6), pose), part(`pin ${k}`, rod(3, -4, 10), pose)])];
+  const roomy = takeApart(parts), tight = takeApart(parts, { keepBytes: 0 });
+  check("twelve pins come out of twelve slanted plates", roomy.locked.length === 0 && roomy.steps.length === 24, roomy.locked);
+  check("each along its own hole", slants.every((pose, k) => {
+    const out = roomy.steps.find((step) => (step.parts.join() === `pin ${k}` && step.rest.includes(`plate ${k}`)) || (step.parts.join() === `plate ${k}` && step.rest.includes(`pin ${k}`)));
+    return !!out && Math.abs(along(out.direction, [pose.m[2], pose.m[5], pose.m[8]])) > 0.9998;
+  }), roomy.steps.map((step) => [step.parts, step.direction]));
+  check("what is forgotten is worked out again, and the answer is the same", JSON.stringify(tight) === JSON.stringify(roomy), tight.steps.map((step) => step.parts));
+}
 
 if (failed) {
   console.error(`${failed} take-apart checks failed`);

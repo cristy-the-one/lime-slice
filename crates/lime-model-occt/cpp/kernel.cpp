@@ -169,6 +169,8 @@
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRepPrimAPI_MakeWedge.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_TEdge.hxx>
+#include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
@@ -3460,23 +3462,114 @@ bool closed_solid(const TopoDS_Shape& shape) {
     return solids == 1 && every_edge_shared_by_two(shape) && BRepCheck_Analyzer(shape, true, true).IsValid();
 }
 
+/// The tolerances of a solid's edges and corners as they are before `ShapeUpgrade_UnifySameDomain`. It widens those of the
+/// very solid it is given, and leaves them so when its result is thrown away. Where a ball's seam ends it left a corner at
+/// 9.3 mm: every later cut within that of it took nothing, and said ok (2026-12-26, a dragon's scale).
+class Tolerances {
+public:
+    explicit Tolerances(const TopoDS_Shape& shape) {
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> all;
+        TopExp::MapShapes(shape, TopAbs_VERTEX, all);
+        TopExp::MapShapes(shape, TopAbs_EDGE, all);
+        was_.reserve(static_cast<size_t>(all.Extent()));
+        for (int i = 1; i <= all.Extent(); ++i) {
+            was_.emplace_back(all(i), of(all(i)));
+            widest_ = std::max(widest_, was_.back().second);
+        }
+    }
+
+    void restore() const {
+        for (const auto& [shape, tolerance] : was_) {
+            set(shape, tolerance);
+        }
+    }
+
+    /// Whether `merged` is no looser than the solid it was made of. A corner that is, is brought back to what its edges
+    /// need there, which is nothing when only the merge widened it.
+    bool hold(const TopoDS_Shape& merged) const {
+        const double wide = std::max(0.01, 10.0 * widest_);
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+        TopExp::MapShapes(merged, TopAbs_EDGE, edges);
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            if (of(edges(i)) > wide) return false;
+        }
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> corners;
+        TopExp::MapShapesAndAncestors(merged, TopAbs_VERTEX, TopAbs_EDGE, corners);
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> sides;
+        for (int i = 1; i <= corners.Extent(); ++i) {
+            if (of(corners.FindKey(i)) <= wide) continue;
+            if (sides.IsEmpty()) TopExp::MapShapesAndAncestors(merged, TopAbs_EDGE, TopAbs_FACE, sides);
+            const double needed = reach(TopoDS::Vertex(corners.FindKey(i)), corners(i), sides);
+            if (needed > wide) return false;
+            set(corners.FindKey(i), needed);
+        }
+        return true;
+    }
+
+private:
+    static double of(const TopoDS_Shape& shape) {
+        return shape.ShapeType() == TopAbs_VERTEX ? BRep_Tool::Tolerance(TopoDS::Vertex(shape)) : BRep_Tool::Tolerance(TopoDS::Edge(shape));
+    }
+    static void set(const TopoDS_Shape& shape, double tolerance) {
+        if (shape.ShapeType() == TopAbs_VERTEX) {
+            Handle(BRep_TVertex)::DownCast(shape.TShape())->Tolerance(tolerance);
+        } else {
+            Handle(BRep_TEdge)::DownCast(shape.TShape())->Tolerance(tolerance);
+        }
+    }
+    /// How far from `corner` its edges end, in space and on their faces: the tolerance it needs, never under an edge's own.
+    static double reach(
+        const TopoDS_Vertex& corner,
+        const NCollection_List<TopoDS_Shape>& edges,
+        const NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>& sides) {
+        const gp_Pnt at = BRep_Tool::Pnt(corner);
+        double needed = Precision::Confusion();
+        for (const TopoDS_Shape& one : edges) {
+            const TopoDS_Edge edge = TopoDS::Edge(one);
+            needed = std::max(needed, BRep_Tool::Tolerance(edge));
+            for (TopExp_Explorer end(edge, TopAbs_VERTEX); end.More(); end.Next()) {
+                if (!end.Current().IsSame(corner)) continue;
+                const double t = BRep_Tool::Parameter(TopoDS::Vertex(end.Current()), edge);
+                double first = 0.0, last = 0.0;
+                const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+                if (!curve.IsNull()) needed = std::max(needed, 1.01 * at.Distance(curve->Value(t)));
+                if (!sides.Contains(edge)) continue;
+                for (const TopoDS_Shape& side : sides.FindFromKey(edge)) {
+                    const TopoDS_Face face = TopoDS::Face(side);
+                    const Handle(Geom2d_Curve) on = BRep_Tool::CurveOnSurface(edge, face, first, last);
+                    if (on.IsNull()) continue;
+                    const gp_Pnt2d uv = on->Value(t);
+                    needed = std::max(needed, 1.01 * at.Distance(BRep_Tool::Surface(face)->Value(uv.X(), uv.Y())));
+                }
+            }
+        }
+        return needed;
+    }
+
+    std::vector<std::pair<TopoDS_Shape, double>> was_;
+    double widest_ = Precision::Confusion();
+};
+
 TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_History)* history) {
     if (shape.IsNull()) {
         return shape;
     }
+    const Tolerances before(shape);
     try {
         ShapeUpgrade_UnifySameDomain unify(shape, true, true, false);
         unify.Build();
         const TopoDS_Shape merged = unify.Shape();
         if (merged.IsNull()) {
+            before.restore();
             return shape;
         }
         // The seam splits one cap of a sphere into two faces of the same surface. Unifying those
         // faces collapses the seam where it meets the cutting face, down to the lower point, and
         // sets the edge tolerance to the chord between the seam's two ends. The shape is no
         // longer a closed solid, and the plate mesh leaves that cap's circle open. Keep the
-        // boolean's own solid.
-        if (!closed_solid(merged) && closed_solid(shape)) {
+        // boolean's own solid, as it was before the merge touched it.
+        if (!before.hold(merged) || (!closed_solid(merged) && closed_solid(shape))) {
+            before.restore();
             return shape;
         }
         if (history != nullptr && !history->IsNull() && !unify.History().IsNull()) {
@@ -3484,6 +3577,7 @@ TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_Histo
         }
         return merged;
     } catch (const Standard_Failure&) {
+        before.restore();
         return shape;
     }
 }
@@ -4045,7 +4139,14 @@ TopoDS_Shape build_join(
     gp_Trsf trsf;
     trsf.SetRotation(turn);
     trsf.SetTranslationPart(gp_Vec(place[9], place[10], place[11]));
-    return combine(current, which, tool.Moved(TopLoc_Location(trsf)), volume, error, history, before);
+    const TopoDS_Shape result = combine(current, which, tool.Moved(TopLoc_Location(trsf)), volume, error, history, before);
+    // Said, as an extrude or a box that misses is: a cut that takes nothing is a part joined before it was put in its
+    // place. A fuse may well change no volume and still be meant: it takes the other part in.
+    if (error.empty() && which == "cut" && std::abs(volume - before) <= 1.0e-6 * std::max(1.0, before)) {
+        error = "The other part does not reach this one, so it cuts nothing.";
+        return {};
+    }
+    return result;
 }
 
 /// How far past the far side of the part's box a through hole runs, so its end never lies on a face.
