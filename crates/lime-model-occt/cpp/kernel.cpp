@@ -1299,45 +1299,100 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
     if (open_edges != nullptr) *open_edges = 0;
     constexpr double kWeld = 1e-3;
     constexpr double kTol = 0.05;
-    std::vector<double> soup;
+
+    size_t total_tris = 0;
     for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
         TopLoc_Location location;
         const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
-        if (mesh.IsNull()) continue;
-        const gp_Trsf place = location.Transformation();
-        for (int t = 1; t <= mesh->NbTriangles(); ++t) {
-            int n[3] = {0, 0, 0};
-            mesh->Triangle(t).Get(n[0], n[1], n[2]);
-            for (const int index : n) {
-                const gp_Pnt point = mesh->Node(index).Transformed(place);
-                soup.push_back(point.X());
-                soup.push_back(point.Y());
-                soup.push_back(point.Z());
-            }
-        }
+        if (!mesh.IsNull()) total_tris += static_cast<size_t>(mesh->NbTriangles());
     }
-    if (soup.size() < 9) return false;
-    std::unordered_map<int, std::vector<int>> cells;
+    if (total_tris == 0) return false;
+
+    // Flat open-addressed spatial hash preserving exact insertion order per cell
+    // (head/tail intrusive list in `next_id`) to eliminate per-cell vector and
+    // unordered_map node allocations while keeping identical weld choices.
+    struct CellSlot {
+        int i = 0;
+        int j = 0;
+        int k = 0;
+        int head = -1;
+        int tail = -1;
+    };
+    // Every triangle can bring three points of its own: the table stays at most three quarters full.
+    size_t table_cap = 64;
+    while (table_cap < total_tris * 4) table_cap <<= 1;
+    const size_t table_mask = table_cap - 1;
+    std::vector<CellSlot> table(table_cap);
     std::vector<double> points;
+    points.reserve(total_tris * 3);
+    std::vector<int> next_id;
+    next_id.reserve(total_tris);
     std::vector<int> tris;
-    const auto cell_key = [](int i, int j, int k) {
-        return static_cast<int>(static_cast<unsigned>(i) * 73856093u ^ static_cast<unsigned>(j) * 19349663u ^ static_cast<unsigned>(k) * 83492791u);
+    tris.reserve(total_tris * 3);
+
+    const auto hash_cell = [](int i, int j, int k) -> size_t {
+        uint64_t h = static_cast<uint64_t>(static_cast<uint32_t>(i)) * 0x9E3779B185EBCA87ull
+            ^ static_cast<uint64_t>(static_cast<uint32_t>(j)) * 0xC2B2AE3D27D4EB4Full
+            ^ static_cast<uint64_t>(static_cast<uint32_t>(k)) * 0x165667B19E3779F9ull;
+        h ^= h >> 33;
+        return static_cast<size_t>(h);
+    };
+    const auto find_slot = [&](int i, int j, int k) -> int {
+        size_t pos = hash_cell(i, j, k) & table_mask;
+        for (;;) {
+            const CellSlot& s = table[pos];
+            if (s.head == -1) return -1;
+            if (s.i == i && s.j == j && s.k == k) return static_cast<int>(pos);
+            pos = (pos + 1) & table_mask;
+        }
+    };
+    const auto insert_cell = [&](int i, int j, int k, int id) {
+        size_t pos = hash_cell(i, j, k) & table_mask;
+        for (;;) {
+            CellSlot& s = table[pos];
+            if (s.head == -1) {
+                s.i = i;
+                s.j = j;
+                s.k = k;
+                s.head = id;
+                s.tail = id;
+                return;
+            }
+            if (s.i == i && s.j == j && s.k == k) {
+                next_id[static_cast<size_t>(s.tail)] = id;
+                s.tail = id;
+                return;
+            }
+            pos = (pos + 1) & table_mask;
+        }
     };
     const auto id_of = [&](double x, double y, double z) {
         const int i = static_cast<int>(std::floor(x / kWeld));
         const int j = static_cast<int>(std::floor(y / kWeld));
         const int k = static_cast<int>(std::floor(z / kWeld));
+        // Every stored point is > kWeld apart in L_inf from all other stored
+        // points, so an exact coordinate match in the home cell is unique.
+        const int home = find_slot(i, j, k);
+        if (home >= 0) {
+            for (int id = table[static_cast<size_t>(home)].head; id >= 0; id = next_id[static_cast<size_t>(id)]) {
+                const size_t base = static_cast<size_t>(id) * 3;
+                if (points[base] == x && points[base + 1] == y && points[base + 2] == z) return id;
+            }
+        }
         const auto within_weld = [&](int id) {
-            return std::abs(points[static_cast<size_t>(id) * 3] - x) <= kWeld
-                && std::abs(points[static_cast<size_t>(id) * 3 + 1] - y) <= kWeld
-                && std::abs(points[static_cast<size_t>(id) * 3 + 2] - z) <= kWeld;
+            const size_t base = static_cast<size_t>(id) * 3;
+            return std::abs(points[base] - x) <= kWeld
+                && std::abs(points[base + 1] - y) <= kWeld
+                && std::abs(points[base + 2] - z) <= kWeld;
         };
         for (int di = -1; di <= 1; ++di) {
             for (int dj = -1; dj <= 1; ++dj) {
                 for (int dk = -1; dk <= 1; ++dk) {
-                    const auto found = cells.find(cell_key(i + di, j + dj, k + dk));
-                    if (found == cells.end()) continue;
-                    for (const int id : found->second) if (within_weld(id)) return id;
+                    const int slot = (di == 0 && dj == 0 && dk == 0) ? home : find_slot(i + di, j + dj, k + dk);
+                    if (slot < 0) continue;
+                    for (int id = table[static_cast<size_t>(slot)].head; id >= 0; id = next_id[static_cast<size_t>(id)]) {
+                        if (within_weld(id)) return id;
+                    }
                 }
             }
         }
@@ -1345,44 +1400,72 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
         points.push_back(x);
         points.push_back(y);
         points.push_back(z);
-        cells[cell_key(i, j, k)].push_back(id);
+        next_id.push_back(-1);
+        insert_cell(i, j, k, id);
         return id;
     };
-    for (size_t i = 0; i + 8 < soup.size(); i += 9) {
-        const int a = id_of(soup[i], soup[i + 1], soup[i + 2]);
-        const int b = id_of(soup[i + 3], soup[i + 4], soup[i + 5]);
-        const int c = id_of(soup[i + 6], soup[i + 7], soup[i + 8]);
-        if (a == b || b == c || a == c) continue;
-        tris.push_back(a);
-        tris.push_back(b);
-        tris.push_back(c);
+
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
+        if (mesh.IsNull()) continue;
+        const gp_Trsf place = location.Transformation();
+        const int nb_tris = mesh->NbTriangles();
+        for (int t = 1; t <= nb_tris; ++t) {
+            int n[3] = {0, 0, 0};
+            mesh->Triangle(t).Get(n[0], n[1], n[2]);
+            const gp_Pnt p0 = mesh->Node(n[0]).Transformed(place);
+            const gp_Pnt p1 = mesh->Node(n[1]).Transformed(place);
+            const gp_Pnt p2 = mesh->Node(n[2]).Transformed(place);
+            const int a = id_of(p0.X(), p0.Y(), p0.Z());
+            const int b = id_of(p1.X(), p1.Y(), p1.Z());
+            const int c = id_of(p2.X(), p2.Y(), p2.Z());
+            if (a == b || b == c || a == c) continue;
+            tris.push_back(a);
+            tris.push_back(b);
+            tris.push_back(c);
+        }
     }
     const auto edge_key = [](int a, int b) {
         if (b < a) std::swap(a, b);
         return (static_cast<unsigned long long>(a) << 32) | static_cast<unsigned>(b);
     };
-    const auto edge_use = [&](const std::vector<int>& corners) {
-        std::unordered_map<unsigned long long, int> use;
+    std::vector<unsigned long long> all_edges;
+    const auto find_open_edges = [&](const std::vector<int>& corners) {
+        all_edges.clear();
+        all_edges.reserve(corners.size());
         for (size_t t = 0; t + 2 < corners.size(); t += 3) {
-            for (int k = 0; k < 3; ++k) {
-                use[edge_key(corners[t + static_cast<size_t>(k)], corners[t + static_cast<size_t>((k + 1) % 3)])] += 1;
-            }
+            const int a = corners[t];
+            const int b = corners[t + 1];
+            const int c = corners[t + 2];
+            all_edges.push_back(edge_key(a, b));
+            all_edges.push_back(edge_key(b, c));
+            all_edges.push_back(edge_key(c, a));
         }
-        return use;
+        std::sort(all_edges.begin(), all_edges.end());
+        std::vector<unsigned long long> open_sorted;
+        size_t idx = 0;
+        while (idx < all_edges.size()) {
+            size_t end = idx + 1;
+            while (end < all_edges.size() && all_edges[end] == all_edges[idx]) ++end;
+            if (end - idx == 1) open_sorted.push_back(all_edges[idx]);
+            idx = end;
+        }
+        return open_sorted;
     };
     const double cell = std::max(kTol * 4.0, 0.5);
+    std::vector<unsigned long long> open_sorted;
     for (int round = 0; round < 4; ++round) {
-        const auto use = edge_use(tris);
+        open_sorted = find_open_edges(tris);
+        if (open_sorted.empty()) return false;
         std::vector<int> open_verts;
-        std::unordered_map<int, int> seen;
-        for (const auto& row : use) {
-            if (row.second != 1) continue;
-            const int a = static_cast<int>(row.first >> 32);
-            const int b = static_cast<int>(row.first & 0xffffffffu);
-            if (seen.insert({a, 1}).second) open_verts.push_back(a);
-            if (seen.insert({b, 1}).second) open_verts.push_back(b);
+        open_verts.reserve(open_sorted.size() * 2);
+        for (const unsigned long long key : open_sorted) {
+            open_verts.push_back(static_cast<int>(key >> 32));
+            open_verts.push_back(static_cast<int>(key & 0xffffffffu));
         }
-        if (open_verts.empty()) return false;
+        std::sort(open_verts.begin(), open_verts.end());
+        open_verts.erase(std::unique(open_verts.begin(), open_verts.end()), open_verts.end());
         std::map<std::tuple<int, int, int>, std::vector<int>> grid;
         for (const int v : open_verts) {
             const auto key = std::make_tuple(
@@ -1427,6 +1510,7 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
             return found;
         };
         std::vector<int> next;
+        next.reserve(tris.size());
         bool split = false;
         for (size_t t = 0; t + 2 < tris.size(); t += 3) {
             const int corner[3] = {tris[t], tris[t + 1], tris[t + 2]};
@@ -1435,8 +1519,7 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
                 const int a = corner[k];
                 const int b = corner[(k + 1) % 3];
                 const int c = corner[(k + 2) % 3];
-                const auto count = use.find(edge_key(a, b));
-                if (count == use.end() || count->second != 1) continue;
+                if (!std::binary_search(open_sorted.begin(), open_sorted.end(), edge_key(a, b))) continue;
                 const auto between = on_edge(a, b);
                 if (between.empty()) continue;
                 next.push_back(a);
@@ -1462,22 +1545,23 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
         tris.swap(next);
         if (!split) break;
     }
-    const auto use = edge_use(tris);
+    open_sorted = find_open_edges(tris);
     int open = 0;
     bool have_mid = false;
     double mid[3] = {0.0, 0.0, 0.0};
-    for (size_t t = 0; t + 2 < tris.size(); t += 3) {
-        for (int k = 0; k < 3; ++k) {
-            const int a = tris[t + static_cast<size_t>(k)];
-            const int b = tris[t + static_cast<size_t>((k + 1) % 3)];
-            const auto count = use.find(edge_key(a, b));
-            if (count == use.end() || count->second != 1) continue;
-            open += 1;
-            if (have_mid) continue;
-            have_mid = true;
-            mid[0] = 0.5 * (points[static_cast<size_t>(a) * 3] + points[static_cast<size_t>(b) * 3]);
-            mid[1] = 0.5 * (points[static_cast<size_t>(a) * 3 + 1] + points[static_cast<size_t>(b) * 3 + 1]);
-            mid[2] = 0.5 * (points[static_cast<size_t>(a) * 3 + 2] + points[static_cast<size_t>(b) * 3 + 2]);
+    if (!open_sorted.empty()) {
+        for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+            for (int k = 0; k < 3; ++k) {
+                const int a = tris[t + static_cast<size_t>(k)];
+                const int b = tris[t + static_cast<size_t>((k + 1) % 3)];
+                if (!std::binary_search(open_sorted.begin(), open_sorted.end(), edge_key(a, b))) continue;
+                open += 1;
+                if (have_mid) continue;
+                have_mid = true;
+                mid[0] = 0.5 * (points[static_cast<size_t>(a) * 3] + points[static_cast<size_t>(b) * 3]);
+                mid[1] = 0.5 * (points[static_cast<size_t>(a) * 3 + 1] + points[static_cast<size_t>(b) * 3 + 1]);
+                mid[2] = 0.5 * (points[static_cast<size_t>(a) * 3 + 2] + points[static_cast<size_t>(b) * 3 + 2]);
+            }
         }
     }
     if (open_edges != nullptr) *open_edges = open;
@@ -3373,7 +3457,7 @@ bool closed_solid(const TopoDS_Shape& shape) {
             return false;
         }
     }
-    return solids == 1 && BRepCheck_Analyzer(shape).IsValid() && every_edge_shared_by_two(shape);
+    return solids == 1 && every_edge_shared_by_two(shape) && BRepCheck_Analyzer(shape, true, true).IsValid();
 }
 
 TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_History)* history) {
@@ -3392,7 +3476,7 @@ TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_Histo
         // sets the edge tolerance to the chord between the seam's two ends. The shape is no
         // longer a closed solid, and the plate mesh leaves that cap's circle open. Keep the
         // boolean's own solid.
-        if (closed_solid(shape) && !closed_solid(merged)) {
+        if (!closed_solid(merged) && closed_solid(shape)) {
             return shape;
         }
         if (history != nullptr && !history->IsNull() && !unify.History().IsNull()) {
@@ -5495,13 +5579,13 @@ bool build_partition(
             error = "The planes did not cut this solid into whole pieces";
             return false;
         }
-        if (!BRepCheck_Analyzer(solid).IsValid()) {
+        if (!BRepCheck_Analyzer(solid, true, true).IsValid()) {
             ShapeFix_Solid fix;
             fix.Init(TopoDS::Solid(solid));
             fix.Perform();
             solid = fix.Solid();
         }
-        if (!BRepCheck_Analyzer(solid).IsValid() || !every_edge_shared_by_two(solid)) {
+        if (!BRepCheck_Analyzer(solid, true, true).IsValid() || !every_edge_shared_by_two(solid)) {
             error = "The planes did not cut this solid into closed pieces";
             return false;
         }
@@ -5813,7 +5897,7 @@ void engrave_numbers(
             continue;
         }
         const TopoDS_Shape engraved = as_solid(cut.Shape());
-        if (engraved.IsNull() || engraved.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(engraved).IsValid() ||
+        if (engraved.IsNull() || engraved.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(engraved, true, true).IsValid() ||
             !every_edge_shared_by_two(engraved)) {
             continue;
         }
@@ -5831,7 +5915,7 @@ TopoDS_Shape whole_solid(const TopoDS_Shape& shape) {
         return {};
     }
     const TopoDS_Shape solid = as_solid(shape);
-    if (solid.IsNull() || solid.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(solid).IsValid() ||
+    if (solid.IsNull() || solid.ShapeType() != TopAbs_SOLID || !BRepCheck_Analyzer(solid, true, true).IsValid() ||
         !every_edge_shared_by_two(solid)) {
         return {};
     }
@@ -7140,12 +7224,12 @@ TopoDS_Shape build_loft(
     if (props.Mass() < 0.0) {
         tool.Reverse();
     }
-    if (!BRepCheck_Analyzer(tool).IsValid()) {
+    if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
         ShapeFix_Solid fix;
         fix.Init(TopoDS::Solid(tool));
         fix.Perform();
         tool = fix.Solid();
-        if (!BRepCheck_Analyzer(tool).IsValid()) {
+        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
             error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
             return {};
         }
@@ -8617,12 +8701,12 @@ TopoDS_Shape loft_wires(const std::vector<TopoDS_Wire>& wires, bool ruled, std::
     if (props.Mass() < 0.0) {
         tool.Reverse();
     }
-    if (!BRepCheck_Analyzer(tool).IsValid()) {
+    if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
         ShapeFix_Solid fix;
         fix.Init(TopoDS::Solid(tool));
         fix.Perform();
         tool = fix.Solid();
-        if (!BRepCheck_Analyzer(tool).IsValid()) {
+        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
             error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
             return {};
         }
@@ -9243,7 +9327,7 @@ TopoDS_Face round_corners(const TopoDS_Face& face, double radius, CellCounts& co
     } catch (const Standard_Failure&) {
         rounded.Nullify();
     }
-    if (rounded.IsNull() || !BRepCheck_Analyzer(rounded).IsValid()) {
+    if (rounded.IsNull() || !BRepCheck_Analyzer(rounded, true, true).IsValid()) {
         counts.sharp += full + reduced + sharp;
         return face;
     }
@@ -9617,7 +9701,7 @@ TopoDS_Shape thick_solid(const TopoDS_Shape& solid, const NCollection_List<TopoD
             return {};
         }
         const TopoDS_Shape out = maker.Shape();
-        if (!has_solid(out) || !BRepCheck_Analyzer(out).IsValid()) {
+        if (!has_solid(out) || !BRepCheck_Analyzer(out, true, true).IsValid()) {
             return {};
         }
         return out;
@@ -9656,7 +9740,7 @@ TopoDS_Shape closed_shell(const TopoDS_Shape& solid, double thickness, GeomAbs_J
         builder.MakeSolid(hollow);
         builder.Add(hollow, outer);
         builder.Add(hollow, inner.Reversed());
-        if (!BRepCheck_Analyzer(hollow).IsValid()) {
+        if (!BRepCheck_Analyzer(hollow, true, true).IsValid()) {
             return {};
         }
         return hollow;
@@ -9777,7 +9861,7 @@ TopoDS_Shape simple_offset(const TopoDS_Shape& solid, double distance) {
             return {};
         }
         const TopoDS_Shape out = as_solid(offset.Shape());
-        if (!BRepCheck_Analyzer(out).IsValid()) {
+        if (!BRepCheck_Analyzer(out, true, true).IsValid()) {
             return {};
         }
         return out;
@@ -9833,7 +9917,7 @@ TopoDS_Shape feature_result(Maker& maker, double before, double& volume, std::st
     }
     TopoDS_Shape out = as_solid(maker.Shape());
     try {
-        if (!BRepCheck_Analyzer(out).IsValid()) {
+        if (!BRepCheck_Analyzer(out, true, true).IsValid()) {
             error = "Open CASCADE could not extrude this face.";
             return {};
         }
@@ -10320,7 +10404,7 @@ TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vec
         return {};
     }
     const TopoDS_Shape out = round_again(moved, rounds);
-    if (out.IsNull() || !BRepCheck_Analyzer(out).IsValid() || sweep_damaged(out)) {
+    if (out.IsNull() || !BRepCheck_Analyzer(out, true, true).IsValid() || sweep_damaged(out)) {
         return {};
     }
     volume = volume_of(out);
@@ -10489,7 +10573,7 @@ TopoDS_Shape build_move_faces(
         maker.MakeOffsetShape();
         if (maker.IsDone() && !maker.Shape().IsNull() && has_solid(maker.Shape())) {
             out = as_solid(maker.Shape());
-            if (!BRepCheck_Analyzer(out).IsValid() || (!whole && came_apart(solid, faces, out))) {
+            if (!BRepCheck_Analyzer(out, true, true).IsValid() || (!whole && came_apart(solid, faces, out))) {
                 out.Nullify();
             } else if (!whole && others_moved(solid, faces, out)) {
                 error = kOthersMove;
@@ -10719,7 +10803,7 @@ TopoDS_Shape build_draft(
             return {};
         }
         TopoDS_Shape out = as_solid(draft.Shape());
-        if (count_of(out, TopAbs_SOLID) != 1 || !BRepCheck_Analyzer(out).IsValid()) {
+        if (count_of(out, TopAbs_SOLID) != 1 || !BRepCheck_Analyzer(out, true, true).IsValid()) {
             error = "Open CASCADE could not build this draft.";
             return {};
         }
@@ -12453,7 +12537,7 @@ TopoDS_Wire twist_aux_wire(const TopoDS_Wire& spine, double twist_deg, std::stri
 /// or the solid intersects itself (BOPAlgo_ArgumentAnalyzer's self-interference test, the faults a later boolean trips
 /// on).
 bool sweep_damaged(const TopoDS_Shape& solid) {
-    if (!BRepCheck_Analyzer(solid).IsValid()) return true;
+    if (!BRepCheck_Analyzer(solid, true, true).IsValid()) return true;
     NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_faces;
     TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, edge_faces);
     for (int i = 1; i <= edge_faces.Extent(); ++i) {
@@ -13309,7 +13393,7 @@ TopoDS_Shape pipe_solid_from_wires(
     bool invalid = false;
     {
         PlatePhase phase("brep-check");
-        invalid = !BRepCheck_Analyzer(tool).IsValid();
+        invalid = !BRepCheck_Analyzer(tool, true, true).IsValid();
     }
     if (invalid) {
         PlatePhase phase("shape-fix");
@@ -13317,7 +13401,7 @@ TopoDS_Shape pipe_solid_from_wires(
         fix.Init(TopoDS::Solid(tool));
         fix.Perform();
         tool = fix.Solid();
-        if (!BRepCheck_Analyzer(tool).IsValid()) {
+        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
             error = "The swept solid intersects itself. Make bends gentler or use a smaller profile.";
             return {};
         }
@@ -13787,7 +13871,7 @@ bool try_exact_edge_surface_fillet(
         const TopoDS_Shape solid = as_solid(cut.Shape());
         if (solid.IsNull() || !has_solid(solid)) return false;
         const double vol = volume_of(solid);
-        if (!(vol > 1e-6) || !BRepCheck_Analyzer(solid).IsValid()) return false;
+        if (!(vol > 1e-6) || !BRepCheck_Analyzer(solid, true, true).IsValid()) return false;
         // The fillet takes its own cross-section along the edge and nothing else: a cutter that reached a wall past an
         // end, or a boss beside the edge, removed more; one whose faces were not where it assumed, less.
         const double removed = volume_of(shape) - vol;
@@ -14347,12 +14431,12 @@ TopoDS_Shape build_loft_v2(
         if (props.Mass() < 0.0) {
             tool.Reverse();
         }
-        if (!BRepCheck_Analyzer(tool).IsValid()) {
+        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
             ShapeFix_Solid fix;
             fix.Init(TopoDS::Solid(tool));
             fix.Perform();
             tool = fix.Solid();
-            if (!BRepCheck_Analyzer(tool).IsValid()) {
+            if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
                 error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
                 return {};
             }
@@ -14488,7 +14572,7 @@ TopoDS_Shape promote_shell_to_solid(const TopoDS_Shape& sewn, double& volume) {
         integrate(solid, props);
     }
     if (std::abs(props.Mass()) <= 1e-6) return {};
-    if (!BRepCheck_Analyzer(solid).IsValid()) {
+    if (!BRepCheck_Analyzer(solid, true, true).IsValid()) {
         ShapeFix_Solid fix;
         fix.Init(solid);
         fix.Perform();
@@ -14502,7 +14586,7 @@ TopoDS_Shape promote_shell_to_solid(const TopoDS_Shape& sewn, double& volume) {
             }
         }
     }
-    if (!BRepCheck_Analyzer(solid).IsValid()) return {};
+    if (!BRepCheck_Analyzer(solid, true, true).IsValid()) return {};
     volume = std::abs(props.Mass());
     return solid;
 }
@@ -15001,7 +15085,7 @@ TopoDS_Shape build_sewn_flat_faces(
             for (const TopoDS_Solid& solid : solids) builder.Add(compound, solid);
             result = compound;
         }
-        if (!BRepCheck_Analyzer(result).IsValid()) {
+        if (!BRepCheck_Analyzer(result, true, true).IsValid()) {
             report.invalid_solid = 1;
             report.solid_ms = ms_since(closing);
             return sewn;
@@ -15082,7 +15166,7 @@ TopoDS_Shape build_thicken(
                             cand.Reverse();
                             integrate(cand, props);
                         }
-                        if (std::abs(props.Mass()) > 1e-6 && count_naked_edges(cand) == 0 && BRepCheck_Analyzer(cand).IsValid()) {
+                        if (std::abs(props.Mass()) > 1e-6 && count_naked_edges(cand) == 0 && BRepCheck_Analyzer(cand, true, true).IsValid()) {
                             volume = std::abs(props.Mass());
                             return cand;
                         }
@@ -15364,7 +15448,7 @@ TopoDS_Shape build_replace_face(
                 kept = p;
             }
         }
-        if (!BRepCheck_Analyzer(kept).IsValid()) {
+        if (!BRepCheck_Analyzer(kept, true, true).IsValid()) {
             ShapeFix_Solid fix;
             fix.Init(TopoDS::Solid(as_solid(kept)));
             fix.Perform();

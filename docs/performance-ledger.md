@@ -20,6 +20,8 @@ Measurements from Windows, Node 24.16 and optimized Rust, against d982488e. Time
 | `preview_mesh` decode, 300k tris (2.7M floats, JSON → `LMP1` binary) | 197.00 ms | 0.10 ms | 2,048× |
 | Hover raycast, 200k-tri plain-triangle torus (`Mesh.prototype.raycast` → `treeRaycast`) | 5.22 ms | 0.007 ms | 710× |
 | Hover raycast, 200 plain-triangle parts (2k tris each) | 0.071 ms | 0.022 ms | 3.29× |
+| OCCT 1,000-hole plate cut + unify + plate mesh (`kernel`) | 2,782.52 ms | 1,799.93 ms | 1.55× |
+| OCCT 1,000-hole plate mesh stage (`kernel`, `plate_mesh_stays_open`) | 449.93 ms | 382.18 ms | 1.18× |
 | Sliced grid rasterize, 60 × 40 × 12 mm (60 layers, 45° + X beads, `h_xy=1.5`) | 261.12 ms | 13.66 ms | 19.12× |
 | Sliced surface paint, 20,000 corners | 11.66 ms | 0.91 ms | 12.76× |
 | Multi-case linear sliced study, 4 cases (40 × 16 × 4 mm, `h_xy=2.0`) | 212.98 ms | 197.94 ms | 1.08× |
@@ -34,6 +36,7 @@ Keep the same runtime and data on both revisions. Alternate the order after warm
 - For Reach and History use linear chains and 11 batches. Reach includes the gear hook with unrelated parts. History measures building the rows before DOM work.
 - For solid fill use optimized Rust and 0.45 mm spacing, seven batches. Verify chord endpoints and the selected angle. The scan comparison covered 2,384 sets of chords and 124 direction decisions.
 - For `preview_mesh` IPC and plain-triangle `treeRaycast`, compare in Node 24.16 over seven alternating rounds after warmup, verifying identical `Float32Array` values / `seatMm` and identical raycast hit counts, `faceIndex`, and distances before comparing medians.
+- For OCCT `mesh_speed`, compare release binaries against Open CASCADE 8.0.2 in alternating order (`BEFORE → AFTER`, then `AFTER → BEFORE`, 3 rounds per invocation) on the 1,000-hole plate cut + unify + plate mesh edit, reporting the quieter second alternating round (`3,261.8 → 2,089.6 ms` / `1.56×` in round 1, `2,782.5 → 1,799.9 ms` / `1.55×` in round 2).
 - For `lime-sim` rasterize, surface paint, and 4-case linear study, compare release binaries in alternating order after warmup on the same synthetic 45° + X bead block (`6596c981` vs branch), verifying cell count, deposited volume, max displacement, and summed surface `von_mises`/`u_z` before comparing medians.
 
 ## Revisit
