@@ -17,6 +17,8 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <iomanip>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -90,7 +92,13 @@
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
 #include <GC_MakeSegment2d.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Curve.hxx>
+#include <Geom2d_OffsetCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Geom_OffsetSurface.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_Circle.hxx>
@@ -196,6 +204,8 @@
 #include <gp.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pln.hxx>
+#include <math.hxx>
+#include <math_Vector.hxx>
 #include <gp_Sphere.hxx>
 #include <gp_Mat.hxx>
 #include <gp_Pnt.hxx>
@@ -639,10 +649,236 @@ void integrate(const TopoDS_Shape& shape, GProp_GProps& props) {
     BRepGProp::VolumeProperties(shape, props);
 }
 
+/// The most points Open CASCADE's fixed rule takes across a face, and the most knot spans of an offset surface it can
+/// follow: it takes 9 points across one of those, whatever the surface under it does.
+constexpr int kRulePoints = 61;
+constexpr int kOffsetSpans = 8;
+/// Many spans need not mean many waves. Where a part measured by the fixed rule alone comes this close to the same part
+/// with its many-spanned faces measured span by span, the rule's number stands, to the last bit. Well inside what the step
+/// guards let two volumes differ by (1e-4 of the part): a wave of 31,000 mm3 that read 11 less, then 2, then 7 as holes
+/// were cut in it made them refuse a small good cut.
+constexpr double kRuleHolds = 2.0e-5;
+
+/// Whether an edge bends more often on its face than the fixed rule has points for.
+bool edge_beyond_rule(Handle(Geom2d_Curve) flat) {
+    while (!flat.IsNull()) {
+        if (const Handle(Geom2d_TrimmedCurve) trimmed = Handle(Geom2d_TrimmedCurve)::DownCast(flat); !trimmed.IsNull()) {
+            flat = trimmed->BasisCurve();
+        } else if (const Handle(Geom2d_OffsetCurve) moved = Handle(Geom2d_OffsetCurve)::DownCast(flat); !moved.IsNull()) {
+            flat = moved->BasisCurve();
+        } else {
+            break;
+        }
+    }
+    const Handle(Geom2d_BSplineCurve) spline = Handle(Geom2d_BSplineCurve)::DownCast(flat);
+    return !spline.IsNull() && (spline->NbKnots() - 1) * (spline->Degree() + 1) > kRulePoints;
+}
+
+/// Whether the fixed rule may not follow this face: its surface, or an edge of it, has more knot spans than the rule has
+/// points for. On a sheet of tight ribs, thickened, it read 1,333 mm3 where there are 4,870, and below zero once a corner
+/// was cut off, so a plain cut was refused as one that removed the solid (found 2026-12-26).
+bool beyond_rule(const TopoDS_Face& face) {
+    TopLoc_Location location;
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+    for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        double first = 0.0, last = 0.0;
+        if (edge_beyond_rule(BRep_Tool::CurveOnSurface(TopoDS::Edge(explorer.Current()), surface, location, first, last))) return true;
+    }
+    bool offset = false;
+    while (!surface.IsNull()) {
+        if (const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface); !trimmed.IsNull()) {
+            surface = trimmed->BasisSurface();
+        } else if (const Handle(Geom_OffsetSurface) moved = Handle(Geom_OffsetSurface)::DownCast(surface); !moved.IsNull()) {
+            surface = moved->BasisSurface();
+            offset = true;
+        } else {
+            break;
+        }
+    }
+    const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(surface);
+    if (spline.IsNull()) return false;
+    const int u = spline->NbUKnots() - 1, v = spline->NbVKnots() - 1;
+    if (offset) return u > kOffsetSpans || v > kOffsetSpans;
+    return u * (spline->UDegree() + 1) > kRulePoints || v * (spline->VDegree() + 1) > kRulePoints;
+}
+
+/// Where a surface is cut along U or along V so that a few points between two cuts follow it: at its knots, and, for a
+/// surface that turns without any (a cylinder, a torus), every eighth of its way.
+std::vector<double> followed_spans(const BRepAdaptor_Surface& surf, bool along_u) {
+    NCollection_Array1<double> knots(1, (along_u ? surf.NbUIntervals(GeomAbs_CN) : surf.NbVIntervals(GeomAbs_CN)) + 1);
+    if (along_u) surf.UIntervals(knots, GeomAbs_CN);
+    else surf.VIntervals(knots, GeomAbs_CN);
+    const GeomAbs_SurfaceType type = surf.GetType();
+    const bool as_is = type == GeomAbs_Plane || type == GeomAbs_BSplineSurface || type == GeomAbs_BezierSurface || type == GeomAbs_OffsetSurface || knots.Length() > 9;
+    const int parts = as_is ? 1 : 8;
+    std::vector<double> out;
+    for (int i = knots.Lower(); i < knots.Upper(); ++i) {
+        for (int s = 0; s < parts; ++s) out.push_back(knots(i) + (knots(i + 1) - knots(i)) * s / parts);
+    }
+    out.push_back(knots(knots.Upper()));
+    return out;
+}
+
+/// Gauss's points on -1..1 and their weights, as many as follow a span of this degree: what is integrated is a product of
+/// a place and two slopes, so of three times the degree less one.
+struct GaussRule {
+    std::vector<double> at, weight;
+    explicit GaussRule(int degree) {
+        const int count = std::clamp((3 * degree + 1) / 2 + 1, 5, kRulePoints);
+        math_Vector points(1, count), weights(1, count);
+        math::GaussPoints(count, points);
+        math::GaussWeights(count, weights);
+        for (int i = 1; i <= count; ++i) {
+            at.push_back(points(i));
+            weight.push_back(weights(i));
+        }
+    }
+};
+
+/// The degree of a surface along U or along V, of what it is offset from too; 3 for one that has none.
+int degree_of(const BRepAdaptor_Surface& surf, bool along_u) {
+    const GeomAbs_SurfaceType type = surf.GetType();
+    if (type == GeomAbs_BSplineSurface || type == GeomAbs_BezierSurface) return along_u ? surf.UDegree() : surf.VDegree();
+    if (type != GeomAbs_OffsetSurface) return 3;
+    const Handle(Adaptor3d_Surface) under = surf.BasisSurface();
+    const GeomAbs_SurfaceType below = under->GetType();
+    const bool free_form = below == GeomAbs_BSplineSurface || below == GeomAbs_BezierSurface;
+    // The offset of a polynomial is none: some points more.
+    return 2 + (free_form ? (along_u ? under->UDegree() : under->VDegree()) : 3);
+}
+
+/// The volume between a flat face and the point `about`: a third of its area times how far off it stands. The area is
+/// taken round the edges as they lie in space. The curves a boolean or an offset draws on the plane itself can swing far
+/// out between two knots of a tight wave, where the edge does not.
+double flat_face_volume(const TopoDS_Face& face, const gp_Pln& plane, const gp_Pnt& about) {
+    const gp_Vec normal(plane.Position().XDirection().Crossed(plane.Position().YDirection()));
+    const gp_Pnt middle = plane.Location();
+    double twice = 0.0;
+    for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
+        if ((edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) || BRep_Tool::Degenerated(edge)) continue;
+        const BRepAdaptor_Curve curve(edge, face);
+        const GeomAbs_CurveType kind = curve.GetType();
+        const bool spline = kind == GeomAbs_BSplineCurve || kind == GeomAbs_BezierCurve;
+        const GaussRule rule(spline ? curve.Degree() : 3);
+        NCollection_Array1<double> own(1, curve.NbIntervals(GeomAbs_CN) + 1);
+        curve.Intervals(own, GeomAbs_CN);
+        const int looks = spline || kind == GeomAbs_Line ? 1 : 8;
+        double sum = 0.0;
+        for (int i = own.Lower(); i < own.Upper(); ++i) {
+            const double half = 0.5 * (own(i + 1) - own(i)) / looks;
+            for (int s = 0; s < looks; ++s) {
+                for (size_t k = 0; k < rule.at.size(); ++k) {
+                    gp_Pnt p;
+                    gp_Vec way;
+                    curve.D1(own(i) + half * (2 * s + 1.0 + rule.at[k]), p, way);
+                    sum += half * rule.weight[k] * gp_Vec(middle, p).Crossed(way).Dot(normal);
+                }
+            }
+        }
+        twice += edge.Orientation() == TopAbs_REVERSED ? -sum : sum;
+    }
+    return 0.5 * twice * gp_Vec(about, middle).Dot(normal) / 3.0;
+}
+
+/// The volume between `whole` and the point `about`, span by span. The area integral over the trimmed face goes round
+/// its edges instead: along each, a few points a span, and from each of those a few points a span across to the face's
+/// low side, in the direction with the fewer spans. Not a number when an edge has no curve on the surface.
+double spanned_face_volume(const TopoDS_Face& whole, const gp_Pnt& about) {
+    const TopoDS_Face face = TopoDS::Face(whole.Oriented(TopAbs_FORWARD));
+    BRepAdaptor_Surface surf(face, true);
+    if (surf.GetType() == GeomAbs_Plane) {
+        const double flat = flat_face_volume(face, surf.Plane(), about);
+        return whole.Orientation() == TopAbs_REVERSED ? -flat : flat;
+    }
+    const std::vector<double> ku = followed_spans(surf, true), kv = followed_spans(surf, false);
+    // `across` is the direction gone to the low side, `along` the one the edges are followed in.
+    const bool across_u = ku.size() <= kv.size();
+    const std::vector<double>& across = across_u ? ku : kv;
+    const std::vector<double>& along = across_u ? kv : ku;
+    const GaussRule across_rule(degree_of(surf, across_u)), along_rule(degree_of(surf, !across_u));
+    const auto density = [&](double a, double l) {
+        gp_Pnt p;
+        gp_Vec du, dv;
+        surf.D1(across_u ? a : l, across_u ? l : a, p, du, dv);
+        return gp_Vec(about, p).Dot(du.Crossed(dv)) / 3.0;
+    };
+    const auto to_low = [&](double a, double l) {
+        double sum = 0.0;
+        for (size_t i = 0; i + 1 < across.size(); ++i) {
+            const double lo = across[i];
+            // An edge can lie a hair past the last knot.
+            const double hi = i + 2 == across.size() ? a : std::min(across[i + 1], a);
+            if (i > 0 && hi <= lo) break;
+            const double half = 0.5 * (hi - lo);
+            double part = 0.0;
+            for (size_t k = 0; k < across_rule.at.size(); ++k) part += across_rule.weight[k] * density(lo + half * (1.0 + across_rule.at[k]), l);
+            sum += half * part;
+        }
+        return sum;
+    };
+    double total = 0.0;
+    for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
+        if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) continue;
+        double first = 0.0, last = 0.0;
+        const Handle(Geom2d_Curve) flat = BRep_Tool::CurveOnSurface(edge, face, first, last);
+        if (flat.IsNull()) return std::numeric_limits<double>::quiet_NaN();
+        const Geom2dAdaptor_Curve curve(flat, first, last);
+        const auto along_at = [&](double t) { const gp_Pnt2d p = curve.Value(t); return across_u ? p.Y() : p.X(); };
+        NCollection_Array1<double> own(1, curve.NbIntervals(GeomAbs_CN) + 1);
+        curve.Intervals(own, GeomAbs_CN);
+        // Cut where the curve bends and where it crosses a knot of the surface.
+        std::vector<double> cuts;
+        const GeomAbs_CurveType kind = curve.GetType();
+        const int looks = kind == GeomAbs_Line || (along.size() == 2 && (kind == GeomAbs_BSplineCurve || kind == GeomAbs_BezierCurve)) ? 1 : 8;
+        for (int i = own.Lower(); i < own.Upper(); ++i) {
+            for (int s = 0; s < looks; ++s) {
+                const double from = own(i) + (own(i + 1) - own(i)) * s / looks;
+                const double to = own(i) + (own(i + 1) - own(i)) * (s + 1) / looks;
+                cuts.push_back(from);
+                const double l0 = along_at(from), l1 = along_at(to);
+                std::vector<double> met;
+                for (size_t k = 1; k + 1 < along.size(); ++k) {
+                    const double knot = along[k];
+                    if ((l0 - knot) * (l1 - knot) >= 0.0) continue;
+                    double a = from, b = to;
+                    for (int step = 0; step < 48; ++step) {
+                        const double mid = 0.5 * (a + b);
+                        ((along_at(mid) - knot) * (l0 - knot) > 0.0 ? a : b) = mid;
+                    }
+                    met.push_back(0.5 * (a + b));
+                }
+                std::sort(met.begin(), met.end());
+                cuts.insert(cuts.end(), met.begin(), met.end());
+            }
+        }
+        cuts.push_back(own(own.Upper()));
+        double sum = 0.0;
+        for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+            const double half = 0.5 * (cuts[i + 1] - cuts[i]);
+            for (size_t k = 0; k < along_rule.at.size(); ++k) {
+                gp_Pnt2d p;
+                gp_Vec2d way;
+                curve.D1(cuts[i] + half * (1.0 + along_rule.at[k]), p, way);
+                const double step = across_u ? way.Y() : way.X();
+                if (std::abs(step) < 1e-14) continue;
+                sum += half * along_rule.weight[k] * step * to_low(across_u ? p.X() : p.Y(), across_u ? p.Y() : p.X());
+            }
+        }
+        total += edge.Orientation() == TopAbs_REVERSED ? -sum : sum;
+    }
+    // Round the face with its inside on the left: the way across swaps the two directions, and with them the sign.
+    if (!across_u) total = -total;
+    return whole.Orientation() == TopAbs_REVERSED ? -total : total;
+}
+
 /// Each face integrated about `about` in parallel, added in the order given.
 double faces_volume(const std::vector<TopoDS_Face>& faces, const gp_Pnt& about) {
     std::vector<double> parts(faces.size(), 0.0);
-    OSD_Parallel::For(0, static_cast<int>(faces.size()), [&faces, &parts, &about](int i) {
+    /// What the faces the rule may not follow hold, span by span; not a number for the others.
+    std::vector<double> spanned(faces.size(), std::numeric_limits<double>::quiet_NaN());
+    OSD_Parallel::For(0, static_cast<int>(faces.size()), [&faces, &parts, &spanned, &about](int i) {
         const TopoDS_Face& face = faces[static_cast<size_t>(i)];
         const TopAbs_Orientation orientation = face.Orientation();
         if (orientation != TopAbs_FORWARD && orientation != TopAbs_REVERSED) {
@@ -660,17 +896,23 @@ double faces_volume(const std::vector<TopoDS_Face>& faces, const gp_Pnt& about) 
             inertia.Perform(surface, domain);
         }
         parts[static_cast<size_t>(i)] = inertia.Mass();
+        if (beyond_rule(face)) {
+            spanned[static_cast<size_t>(i)] = spanned_face_volume(face, about);
+        }
     });
     double total = 0.0;
-    for (const double part : parts) {
-        total = total + part;
+    double followed = 0.0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        total = total + parts[i];
+        followed += std::isfinite(spanned[i]) ? spanned[i] : parts[i];
     }
-    return total;
+    return std::abs(followed - total) > kRuleHolds * std::abs(followed) ? followed : total;
 }
 
 /// `BRepGProp::VolumeProperties(shape, props).Mass()`, the same number to the last bit, with the faces integrated in
-/// parallel. Open CASCADE integrates each face about one point, the mean of the shape's vertices, and adds the faces'
-/// volumes in the order it explores them; this integrates each face alone, into its own slot, about the same point, and
+/// parallel; but for a shape its rule cannot follow, whose many-spanned faces are measured span by span (`kRuleHolds`).
+/// Open CASCADE integrates each face about one point, the mean of the shape's vertices, and adds the faces' volumes in
+/// the order it explores them; this integrates each face alone, into its own slot, about the same point, and
 /// adds the slots in the same order. A face with no surface, which Open CASCADE measures from its mesh, sends the
 /// whole shape to Open CASCADE's own loop.
 double integrated_volume(const TopoDS_Shape& shape) {
@@ -697,6 +939,15 @@ double integrated_volume(const TopoDS_Shape& shape) {
     }
     middle /= vertices;
     return faces_volume(faces, gp_Pnt(middle));
+}
+
+/// What a solid holds, below zero when it is inside out: `integrate` for a caller that needs no more than that.
+struct SignedVolume {
+    double value = 0.0;
+    double Mass() const { return value; }
+};
+void integrate(const TopoDS_Shape& shape, SignedVolume& out) {
+    out.value = integrated_volume(shape);
 }
 
 double volume_of(const TopoDS_Shape& shape) {
@@ -6870,7 +7121,7 @@ TopoDS_Shape build_loft(
         return {};
     }
     tool = as_solid(tool);
-    GProp_GProps props;
+    SignedVolume props;
     integrate(tool, props);
     if (std::abs(props.Mass()) <= 1e-6) {
         error = "The loft has no volume: its sections lie in one plane. Turn them so each section's plane crosses the way between them (W along the path).";
@@ -7444,7 +7695,7 @@ TopoDS_Shape extent_from_face(
             gp_Trsf mirror;
             mirror.SetMirror(gp_Ax2(frame.origin, frame.w));
             tool = BRepBuilderAPI_Transform(tool, mirror, true).Shape();
-            GProp_GProps props;
+            SignedVolume props;
             integrate(tool, props);
             if (props.Mass() < 0.0) {
                 tool.Reverse();
@@ -7546,7 +7797,7 @@ TopoDS_Shape build_revolve(
         return {};
     }
     // A profile on the other side of its axis turns the solid inside out.
-    GProp_GProps props;
+    SignedVolume props;
     integrate(tool, props);
     if (props.Mass() < 0.0) {
         tool.Reverse();
@@ -8347,7 +8598,7 @@ TopoDS_Shape loft_wires(const std::vector<TopoDS_Wire>& wires, bool ruled, std::
         return {};
     }
     tool = as_solid(tool);
-    GProp_GProps props;
+    SignedVolume props;
     integrate(tool, props);
     if (std::abs(props.Mass()) <= 1e-6) {
         error = "The loft has no volume: its sections lie in one plane. Turn them so each section's plane crosses the way between them (W along the path).";
@@ -9202,7 +9453,7 @@ TopoDS_Shape build_revolve_loops(
     if (tool.IsNull()) {
         return {};
     }
-    GProp_GProps props;
+    SignedVolume props;
     integrate(tool, props);
     if (props.Mass() < 0.0) {
         tool.Reverse();
@@ -9672,7 +9923,7 @@ TopoDS_Shape build_face_extrude(
             return {};
         }
         TopoDS_Shape tool = prism.Shape();
-        GProp_GProps props;
+        SignedVolume props;
         integrate(tool, props);
         if (props.Mass() < 0.0) {
             tool.Reverse();
@@ -14077,7 +14328,7 @@ TopoDS_Shape build_loft_v2(
             return {};
         }
         tool = as_solid(tool);
-        GProp_GProps props;
+        SignedVolume props;
         integrate(tool, props);
         if (std::abs(props.Mass()) <= 1e-6) {
             error = "The loft has no volume.";
@@ -14113,7 +14364,7 @@ TopoDS_Shape build_loft_v2(
     }
 
     if (current.IsNull()) {
-        GProp_GProps props;
+        SignedVolume props;
         integrate(tool, props);
         volume = std::abs(props.Mass());
         return tool;
@@ -14220,7 +14471,7 @@ TopoDS_Shape promote_shell_to_solid(const TopoDS_Shape& sewn, double& volume) {
         solid = ms.Solid();
     }
     BRepLib::OrientClosedSolid(solid);
-    GProp_GProps props;
+    SignedVolume props;
     integrate(solid, props);
     if (props.Mass() < 0.0) {
         solid.Reverse();
@@ -14386,6 +14637,67 @@ TopoDS_Shape build_offset_skin(const TopoDS_Shape& base, double dist, double tol
     return BRepBuilderAPI_Transform(base, tr, true).Shape();
 }
 
+/// Where a free-form sheet folds over itself when it is moved `dist` along its outward normal.
+struct OffsetFold {
+    bool found = false;
+    /// The radius it bends at there, on the side it is moved to: under `dist`.
+    double radius = 0.0;
+    gp_Pnt at;
+};
+
+/// The worst fold of `base` moved by `dist`, if any. A surface that bends tighter than it is moved runs back over itself:
+/// a small patch grows by 1 - dist * k along each principal curvature k, and that is below zero there. Open CASCADE
+/// builds such an offset without a word and calls the closed wall valid; meshing it takes minutes, its volume is wrong
+/// and it never closes for a print (found 2026-12-26 with a sheet of tight ribs). Four looks for each span between
+/// knots, so a rib is met where it bends. Planes, cylinders and the like are left to Open CASCADE, which refuses them.
+OffsetFold fold_of(const TopoDS_Shape& base, double dist) {
+    OffsetFold worst;
+    if (std::abs(dist) <= 1e-9) return worst;
+    double least = 0.0;
+    for (TopExp_Explorer ex(base, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face face = TopoDS::Face(ex.Current());
+        BRepAdaptor_Surface surf(face, true);
+        const GeomAbs_SurfaceType type = surf.GetType();
+        if (type != GeomAbs_BSplineSurface && type != GeomAbs_BezierSurface) continue;
+        const double moved = face.Orientation() == TopAbs_REVERSED ? -dist : dist;
+        const auto looks = [](NCollection_Array1<double>& knots) {
+            std::vector<double> out;
+            constexpr int PER_SPAN = 4;
+            for (int i = knots.Lower(); i < knots.Upper(); ++i) {
+                for (int s = 0; s < PER_SPAN; ++s) out.push_back(knots(i) + (knots(i + 1) - knots(i)) * (s + 0.5) / PER_SPAN);
+            }
+            return out;
+        };
+        // CN: every knot span. A cubic sheet is C2 all over, one single span to a weaker question.
+        NCollection_Array1<double> ku(1, surf.NbUIntervals(GeomAbs_CN) + 1);
+        NCollection_Array1<double> kv(1, surf.NbVIntervals(GeomAbs_CN) + 1);
+        surf.UIntervals(ku, GeomAbs_CN);
+        surf.VIntervals(kv, GeomAbs_CN);
+        const std::vector<double> us = looks(ku);
+        const std::vector<double> vs = looks(kv);
+        std::optional<BRepTopAdaptor_FClass2d> inside;
+        BRepLProp_SLProps props(surf, 2, 1e-9);
+        for (const double u : us) {
+            for (const double v : vs) {
+                props.SetParameters(u, v);
+                if (!props.IsNormalDefined() || !props.IsCurvatureDefined()) continue;
+                for (const double k : {props.MaxCurvature(), props.MinCurvature()}) {
+                    const double grown = 1.0 - moved * k;
+                    if (!(grown < least)) continue;
+                    // A trimmed sheet's surface can go on past its edge: a fold out there is none of this sheet's.
+                    if (!inside) inside.emplace(face, 1e-6);
+                    if (inside->Perform(gp_Pnt2d(u, v)) == TopAbs_OUT) continue;
+                    least = grown;
+                    worst.found = true;
+                    worst.radius = 1.0 / std::abs(k);
+                    worst.at = props.Value();
+                }
+            }
+        }
+    }
+    return worst;
+}
+
 }  // namespace
 
 TopoDS_Shape build_sheet(
@@ -14491,7 +14803,7 @@ TopoDS_Shape build_sew(
             }
         }
         if (has_solid(sewn)) {
-            GProp_GProps props;
+            SignedVolume props;
             integrate(sewn, props);
             volume = std::abs(props.Mass());
             promoted_to_solid = true;
@@ -14652,7 +14964,7 @@ TopoDS_Shape build_sewn_flat_faces(
             }
             TopoDS_Solid solid = make.Solid();
             BRepLib::OrientClosedSolid(solid);
-            GProp_GProps props;
+            SignedVolume props;
             integrate(solid, props);
             if (props.Mass() < 0.0) {
                 solid.Reverse();
@@ -14725,6 +15037,16 @@ TopoDS_Shape build_thicken(
 
         const double d_lo = direction == 2 ? -0.5 * thickness : (direction == 1 ? -thickness : 0.0);
         const double d_hi = direction == 2 ? 0.5 * thickness : (direction == 1 ? 0.0 : thickness);
+        for (const double dist : {d_lo, d_hi}) {
+            const OffsetFold fold = fold_of(base, dist);
+            if (!fold.found) continue;
+            std::ostringstream out;
+            out << std::fixed << std::setprecision(2) << "This sheet bends tighter than the wall is thick: at a radius of " << fold.radius
+                << " mm near (" << fold.at.X() << ", " << fold.at.Y() << ", " << fold.at.Z() << "), where the wall stands " << std::abs(dist)
+                << " mm off it, so it would fold over itself. Use a thinner wall, the other direction, or a gentler surface.";
+            error = out.str();
+            return {};
+        }
 
         // Path 1: Native OCCT BRepOffset_MakeOffset with Thickening = true.
         try {
@@ -14744,7 +15066,7 @@ TopoDS_Shape build_thicken(
                     if (has_solid(cand)) {
                         cand = as_solid(cand);
                         BRepLib::OrientClosedSolid(TopoDS::Solid(cand));
-                        GProp_GProps props;
+                        SignedVolume props;
                         integrate(cand, props);
                         if (props.Mass() < 0.0) {
                             cand.Reverse();
@@ -14870,7 +15192,7 @@ TopoDS_Shape build_trim_split(
         if (is_solid) {
             for (TopExp_Explorer ex(splitter.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
                 TopoDS_Shape s = ex.Current();
-                GProp_GProps gp;
+                SignedVolume gp;
                 integrate(s, gp);
                 if (std::abs(gp.Mass()) > 1e-6) {
                     if (gp.Mass() < 0.0) s.Reverse();
@@ -14931,7 +15253,7 @@ TopoDS_Shape build_trim_split(
             *other_out = other;
         }
         if (is_solid) {
-            GProp_GProps gp;
+            SignedVolume gp;
             integrate(kept, gp);
             volume = std::abs(gp.Mass());
         }
@@ -15008,7 +15330,7 @@ TopoDS_Shape build_replace_face(
         std::vector<TopoDS_Shape> pieces;
         for (TopExp_Explorer ex(splitter.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
             TopoDS_Shape s = ex.Current();
-            GProp_GProps gp;
+            SignedVolume gp;
             integrate(s, gp);
             if (std::abs(gp.Mass()) > 1e-6) {
                 if (gp.Mass() < 0.0) s.Reverse();
@@ -15038,7 +15360,7 @@ TopoDS_Shape build_replace_face(
             fix.Perform();
             if (!fix.Solid().IsNull() && has_solid(fix.Solid())) kept = fix.Solid();
         }
-        GProp_GProps gp;
+        SignedVolume gp;
         integrate(kept, gp);
         volume = std::abs(gp.Mass());
         return kept;
@@ -15146,7 +15468,7 @@ TopoDS_Shape build_split_face(
                 return {};
             }
             out = as_solid(out);
-            GProp_GProps gp;
+            SignedVolume gp;
             integrate(out, gp);
             volume = std::abs(gp.Mass());
         }
