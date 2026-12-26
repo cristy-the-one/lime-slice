@@ -28,8 +28,8 @@ export interface FrameJob {
 const pictureEdge = (edge: number) => Math.max(32, Math.min(1024, Math.round(edge)));
 const trianglesOf = (job: FrameJob) => job.scene.parts.reduce((sum, part) => sum + (part.positions?.length ?? 0) / 9, 0);
 
-/** The memory a thread takes while it draws, in bytes: measured at 900,000 triangles and 1024 pixels, rounded up. */
-const workerBytes = (triangles: number, edge: number) => 80 * 2 ** 20 + triangles * 700 + edge * edge * 50;
+/** The memory a thread takes while it draws, in bytes: measured at 25,000 to 3.5 million triangles and 1024 pixels, rounded up. */
+const workerBytes = (triangles: number, edge: number) => 100 * 2 ** 20 + triangles * 220 + edge * edge * 50;
 /** About how long one thread takes for a small frame, in ms, on the machine that was measured; a big one takes longer. */
 const frameMs = (triangles: number, edge: number) => triangles * 0.0006 + edge * edge * 0.00003;
 
@@ -152,8 +152,9 @@ class FramePool {
   private heard(thread: Worker, answer: FrameAnswer): void {
     if (!this.threads.has(thread)) return;
     if ("failed" in answer) {
-      // Most likely memory. With one thread fewer the frame is tried again, in the end on the caller's own thread,
-      // which throws what is really wrong.
+      // An array it could not get the memory for, or a real fault. With one thread fewer the frame is tried again, in the
+      // end on the caller's own thread, which throws what is really wrong. (Memory that V8 needs for its own heap is another
+      // matter: without it the whole process ends, not one thread. `frameWorkers` keeps far away from that.)
       this.lost(thread, answer.failed);
       void thread.terminate();
       return;

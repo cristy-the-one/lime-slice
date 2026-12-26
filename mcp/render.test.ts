@@ -2,6 +2,7 @@
  * The preview is a real PNG, centred, with the near face in front.
  * A hole on the open solid shows in the top view.
  */
+import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -309,6 +310,55 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   const pieces = framePieces([{ object: "koi", positions: fish }, { object: "water", positions: pond, glass: true }], still);
   check("an animation's frame says which parts are glass", JSON.stringify(pieces.glass) === JSON.stringify([{ start: n, end: 2 * n }]), JSON.stringify(pieces.glass));
   check("a hidden part of glass is not drawn", framePieces([{ object: "water", positions: pond, glass: true }], { ...still, hidden: new Set(["water"]) }).glass.length === 0);
+}
+
+// The pictures of the renderer as it was before its edges moved into typed arrays (2026-12-26): sha256 of the pixels,
+// taken from that renderer. A change that means to draw differently replaces them; one that means to draw faster must not.
+{
+  const merged = (...list: Float32Array[]) => { const out = new Float32Array(list.reduce((n, one) => n + one.length, 0)); let at = 0; for (const one of list) { out.set(one, at); at += one.length; } return out; };
+  // Whole steps of a grid, so the numbers are the same on every machine: triangles that share corners, fold over, cross,
+  // and stand three and more on one edge.
+  let seed = 4711;
+  const step = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return Math.floor(seed / 65536) % n; };
+  const crossed = Float32Array.from({ length: 160 * 9 }, (_, i) => [30, 0, 0][i % 3]! + step(5) * 4);
+  // A lid of one fan of 200 round its middle, over a wall whose points stand elsewhere: a seam of edges with no partner.
+  const rim = (i: number, n: number): [number, number] => { const s = 4 * (i % n) / n, k = Math.floor(s), f = s - k; return ([[1 - 2 * f, 1], [-1, 1 - 2 * f], [2 * f - 1, -1], [1, 2 * f - 1]] as [number, number][])[k]!; };
+  const fan: number[] = [];
+  for (let i = 0; i < 200; i += 1) { const [ax, ay] = rim(i, 200), [bx, by] = rim(i + 1, 200); fan.push(10 * ax, 40 + 10 * ay, 9, 10 * bx, 40 + 10 * by, 9, 0, 40, 9); }
+  for (let i = 0; i < 24; i += 1) { const [ax, ay] = rim(i, 24), [bx, by] = rim(i + 1, 24); fan.push(10 * ax, 40 + 10 * ay, 0, 10 * bx, 40 + 10 * by, 0, 10 * bx, 40 + 10 * by, 9, 10 * ax, 40 + 10 * ay, 0, 10 * bx, 40 + 10 * by, 9, 10 * ax, 40 + 10 * ay, 9); }
+  const coil = (resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 }) as { params: SpringParams }).params;
+  // To 1/1024 mm, so a sine's last bit cannot show.
+  const tube = springMesh(coil, 21).map((v) => Math.round(v * 1024) / 1024);
+  // A third triangle on an edge: a fin on the diagonal of a flat plate, which alone has no line there. And a fourth: flaps
+  // on one hinge, the last in front of the others.
+  const fins = Float32Array.from([
+    30, -20, 0, 44, -20, 0, 44, -10, 0, 30, -20, 0, 44, -10, 0, 30, -10, 0, 30, -20, 0, 44, -10, 0, 37, -15, 6,
+    ...[36, 33, 29, 24].flatMap((y) => [30, 30, 2, 44, 30, 2, 37, y, -4]),
+  ]);
+  const parts = [box([-20, -20, 0], [20, 20, 3]), box([-6, -3, 3], [6, 3, 9]), crossed, Float32Array.from(fan), tube, fins, box([-22, -22, -1], [24, 24, 14])];
+  const scene = merged(...parts);
+  let end = 0;
+  const spans = parts.map((part) => { const start = end; end += part.length / 9; return { start, end }; });
+  const partTints = spans.map((span, i) => ({ ...span, rgb: [40 + 35 * i, 200 - 30 * i, 90 + 20 * i] as [number, number, number] }));
+  const lastIsGlass = { partTints, glass: [spans[6]!] };
+  const faces = Array.from({ length: end }, (_, t) => (t >= spans[5]!.start && t < spans[5]!.end ? 100 + t : Math.floor(t / 2) % 50));
+  const solid = merged(...parts.slice(0, 6));
+  const cases: [string, Float32Array, Parameters<typeof renderRgb>[3], string][] = [
+    ["solid", solid, { partTints: partTints.slice(0, 6) }, "69fe69598338f84f"],
+    ["glass", scene, lastIsGlass, "ceb10b1662337020"],
+    ["a spring drawn smooth", scene, { ...lastIsGlass, smoothSpans: [spans[4]!] }, "94ad4130ff435834"],
+    ["glass over a spring of glass", scene, { partTints, glass: [spans[4]!, spans[6]!], smoothSpans: [spans[4]!] }, "f27f0e2d57579fee"],
+    ["faces", solid, { faces: faces.slice(0, solid.length / 9) }, "dc6734fdb9c8bdc1"],
+    ["a section", solid, { partTints: partTints.slice(0, 6), section: { point: [2, 1, 4], normal: [0, -1, 0] } }, "48eaafa507170231"],
+    ["a section with faces", solid, { faces: faces.slice(0, solid.length / 9), section: { point: [2, 1, 4], normal: [1, 0, 1] } }, "a25725cf1c735491"],
+    ["colours out of order, under a label's", solid, { tints: [{ min: [-7, -4, 2], max: [7, 4, 10], rgb: [250, 60, 60] }], partTints: partTints.slice(0, 6).reverse().map((span, i) => ({ ...span, under: i % 2 === 0 })) }, "43c77e5bbae12f08"],
+  ];
+  for (const [name, mesh, options, want] of cases) {
+    const hash = createHash("sha256");
+    for (const camera of ["iso", "front", "top"] as const) hash.update(renderRgb(mesh, camera, 320, options));
+    const got = hash.digest("hex").slice(0, 16);
+    check(`the same pixels as ever: ${name}`, got === want, `${got} against ${want}`);
+  }
 }
 
 if (failed) {

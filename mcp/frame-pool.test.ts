@@ -138,7 +138,7 @@ for (const workers of ["0", "3"]) {
   const error = await write(`fails-${workers}`, workers, { longEdge: 2000, out: { gif: OUT.gif } }).then(() => "", (err: Error) => err.message);
   check(`${workers} workers: an error reaches the caller and leaves no file`, error === "GIF frame dimensions or delay are invalid." && filesIn(`fails-${workers}`).length === 0, error);
 }
-// A thread that dies on its work, as one does when the machine has no memory left for it.
+// A thread that dies on its work.
 for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1], ["one thread of three, encoding,", "encode", 1], ["every thread", "draw", 3]] as const) {
   let left: number = deaths, steps = 0;
   const { answer } = await sending((thread, task, send) => {
@@ -157,7 +157,7 @@ for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1]
   const film = (count: number, edge = 1024): FrameJob => ({ scene: { parts: [{ object: "big", positions: new Float32Array(9 * 900_000) }], camera: "iso", edge, fit: sampled.bounds!, fps: 24, background: PAPER, headBackground: PAPER, loopCount: count, png: true, gif: false, apng: false }, frames: [], count });
   const GB = 2 ** 30, many = (count: number, cores: number, free: number, env: NodeJS.ProcessEnv = {}) => frameWorkers(film(count), env, cores, free);
   check("a third of the cores stay free", many(900, 24, 64 * GB) === 16 && many(900, 8, 64 * GB) === 5 && many(900, 4, 64 * GB) === 2 && many(900, 2, 64 * GB) === 1 && many(900, 1, 64 * GB) === 1, [24, 8, 4, 2, 1].map((cores) => many(900, cores, 64 * GB)));
-  check("and half of the free memory", many(900, 24, 8 * GB) === 5 && many(900, 24, GB / 4) === 1, [many(900, 24, 8 * GB), many(900, 24, GB / 4)]);
+  check("and half of the free memory", many(900, 24, 8 * GB) === 12 && many(900, 24, GB / 4) === 1, [many(900, 24, 8 * GB), many(900, 24, GB / 4)]);
   check("no more threads than frames", many(3, 24, 64 * GB) === 3, many(3, 24, 64 * GB));
   const small: FrameJob = { ...film(20, 64), scene: { ...film(20, 64).scene, parts: [] } };
   check("a short job starts none", frameWorkers(small, {}, 24, 64 * GB) === 0);
