@@ -223,7 +223,19 @@ pub(crate) fn solve_in_place_with(
     threads: usize,
     scratch: &mut ScratchBuf,
 ) -> Result<(), SimError> {
-    if rhs.nrows() == 0 {
+    solve_in_place_mut(symbolic, factor_values, rhs.rb_mut(), threads, scratch)
+}
+
+/// Solve for every column of a mutable matrix view `rhs` in place, reusing
+/// `scratch`.
+pub(crate) fn solve_in_place_mut(
+    symbolic: &SymbolicCholesky<usize>,
+    factor_values: &[f64],
+    mut rhs: faer::MatMut<'_, f64>,
+    threads: usize,
+    scratch: &mut ScratchBuf,
+) -> Result<(), SimError> {
+    if rhs.nrows() == 0 || rhs.ncols() == 0 {
         return Ok(());
     }
     let par = par_of(threads);

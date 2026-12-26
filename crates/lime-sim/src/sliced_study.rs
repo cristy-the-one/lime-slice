@@ -26,6 +26,7 @@
 //!
 //! The Gauss-point minimum over every cell is reported as `rawMinSafetyFactor`.
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::assemble::{Hold, Load, NodeHold};
@@ -36,7 +37,7 @@ use crate::material::{FailureCriterion, MaterialModel};
 use crate::mesh::{boundary_faces, BoundaryFace, Mesh};
 use crate::slice_field::{SliceField, ROLES};
 use crate::sliced::{
-    fitted_h_xy, iterative_peak_mb, nodes_for_memory, study_peak_mb, SlicedGrid, SlicedMesh,
+    fitted_grid, iterative_peak_mb, nodes_for_memory, study_peak_mb, SlicedGrid, SlicedMesh,
     PHI_MIN,
 };
 use crate::solve::node_graph_factor_len;
@@ -661,13 +662,22 @@ pub fn paint_surface(
         for r in 1..4 {
             normal[r][r] += ridge;
         }
-        let at_q = |b: [f64; 4]| solve4(normal, b).map(|x| x[0]);
+        let solved = solve4_multi(normal, rhs);
         let mean = |b: [f64; 4]| b[0] / weight;
-        let read = |b: [f64; 4]| at_q(b).unwrap_or_else(|| mean(b));
+        let vals = match solved {
+            Some(x0) => x0,
+            None => [
+                mean(rhs[0]),
+                mean(rhs[1]),
+                mean(rhs[2]),
+                mean(rhs[3]),
+                mean(rhs[4]),
+            ],
+        };
         Some(Shown {
-            von_mises: read(rhs[0]).max(0.0),
-            utilisation: read(rhs[1]).max(0.0),
-            u: [read(rhs[2]), read(rhs[3]), read(rhs[4])],
+            von_mises: vals[0].max(0.0),
+            utilisation: vals[1].max(0.0),
+            u: [vals[2], vals[3], vals[4]],
         })
     };
     let nearest = |cells: &Cells, q: [f64; 3]| -> Option<Shown> {
@@ -681,62 +691,89 @@ pub fn paint_surface(
             .map(|(_, cell)| *cell)
     };
     let to = Affine { m: report.frame };
-    let mut out = DrawSurface::default();
-    for p in corners {
-        let q = to_slice.point(*p);
-        // Trusted cells first. A thin part of sparse infill may have none
-        // near a face, and then the cells under it are what there is.
-        let Shown {
-            von_mises: vm,
-            utilisation,
-            u,
-        } = fit(&trusted, q)
-            .or_else(|| fit(&every, q))
-            .or_else(|| nearest(&trusted, q))
-            .or_else(|| nearest(&every, q))
-            .unwrap_or(Shown {
-                von_mises: 0.0,
-                utilisation: 0.0,
-                u: [0.0; 3],
-            });
-        let shown_u = to.vector(u);
-        out.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-        out.displacement
-            .push([shown_u[0] as f32, shown_u[1] as f32, shown_u[2] as f32]);
-        out.von_mises.push(vm as f32);
-        out.safety.push(if utilisation > 1.0e-6 {
-            (1.0 / utilisation) as f32
-        } else {
-            1.0e6
-        });
+    let rows: Vec<([f32; 3], [f32; 3], f32, f32)> = corners
+        .par_iter()
+        .map(|p| {
+            let q = to_slice.point(*p);
+            // Trusted cells first. A thin part of sparse infill may have none
+            // near a face, and then the cells under it are what there is.
+            let Shown {
+                von_mises: vm,
+                utilisation,
+                u,
+            } = fit(&trusted, q)
+                .or_else(|| fit(&every, q))
+                .or_else(|| nearest(&trusted, q))
+                .or_else(|| nearest(&every, q))
+                .unwrap_or(Shown {
+                    von_mises: 0.0,
+                    utilisation: 0.0,
+                    u: [0.0; 3],
+                });
+            let shown_u = to.vector(u);
+            let safety = if utilisation > 1.0e-6 {
+                (1.0 / utilisation) as f32
+            } else {
+                1.0e6
+            };
+            (
+                [p[0] as f32, p[1] as f32, p[2] as f32],
+                [shown_u[0] as f32, shown_u[1] as f32, shown_u[2] as f32],
+                vm as f32,
+                safety,
+            )
+        })
+        .collect();
+    let mut out = DrawSurface {
+        positions: Vec::with_capacity(rows.len()),
+        displacement: Vec::with_capacity(rows.len()),
+        von_mises: Vec::with_capacity(rows.len()),
+        safety: Vec::with_capacity(rows.len()),
+    };
+    for (pos, disp, vm, safety) in rows {
+        out.positions.push(pos);
+        out.displacement.push(disp);
+        out.von_mises.push(vm);
+        out.safety.push(safety);
     }
     Some(out)
 }
 
-/// `x` with `m x = b`, by elimination with partial pivoting. None when `m`
-/// is singular.
-fn solve4(mut m: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+/// First component `x[0]` of `m x = b_k` for five right-hand sides at once,
+/// factoring `m` once by elimination with partial pivoting.
+fn solve4_multi(mut m: [[f64; 4]; 4], mut rhs: [[f64; 4]; 5]) -> Option<[f64; 5]> {
     for col in 0..4 {
         let pivot = (col..4).max_by(|&x, &y| m[x][col].abs().total_cmp(&m[y][col].abs()))?;
         if m[pivot][col].abs() < 1e-300 {
             return None;
         }
         m.swap(col, pivot);
-        b.swap(col, pivot);
+        for b in &mut rhs {
+            b.swap(col, pivot);
+        }
         for r in col + 1..4 {
             let f = m[r][col] / m[col][col];
             for c in col..4 {
                 m[r][c] -= f * m[col][c];
             }
-            b[r] -= f * b[col];
+            for b in &mut rhs {
+                b[r] -= f * b[col];
+            }
         }
     }
-    let mut x = [0.0; 4];
-    for r in (0..4).rev() {
-        let tail: f64 = (r + 1..4).map(|c| m[r][c] * x[c]).sum();
-        x[r] = (b[r] - tail) / m[r][r];
+    let mut out = [0.0; 5];
+    for (k, b) in rhs.iter().enumerate() {
+        let mut x = [0.0; 4];
+        for r in (0..4).rev() {
+            let tail: f64 = (r + 1..4).map(|c| m[r][c] * x[c]).sum();
+            x[r] = (b[r] - tail) / m[r][r];
+        }
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        out[k] = x[0];
     }
-    x.iter().all(|v| v.is_finite()).then_some(x)
+    Some(out)
 }
 
 /// An affine map, row-major, the last row `[0, 0, 0, 1]`.
@@ -929,11 +966,11 @@ pub fn run(field: &SliceField, study: &SlicedStudy) -> Result<SlicedReport, SimE
     let given_mb = study.memory_mb.filter(|m| m.is_finite() && *m > 0.0);
     let memory_mb = given_mb.unwrap_or(DEFAULT_MEMORY_MB);
     let node_budget = nodes_for_memory(memory_mb);
-    let h = match study.h_xy {
-        Some(h) => h,
-        None => fitted_h_xy(field, node_budget)?,
+    let first_mesh = match study.h_xy {
+        Some(h) => mesh_at(field, h)?,
+        None => fitted_grid(field, node_budget)?.mesh(PHI_MIN)?,
     };
-    let first_mesh = mesh_at(field, h)?;
+    let h = first_mesh.h_xy;
     // Open the GPU while the first grid assembles, if a solve may want it:
     // the finer grid has about 2.2 times the first's nodes.
     let may_iterate = study.solver != SolverChoice::Direct
