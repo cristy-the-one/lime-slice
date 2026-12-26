@@ -12,8 +12,9 @@ import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
 import { bearingAxialLine, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { bearingRowText } from "../../src/model-part.ts";
 import { forShow } from "../../src/part-material.ts";
-import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
+import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
+import { SPRING_MESHES } from "../spring-meshes.ts";
 import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
 import { isBrep, joinOp, newSolidRequest, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
@@ -184,9 +185,6 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
   };
 }
 
-/** Per-length spring meshes the MCP server keeps, across calls, capped by bytes. */
-const SPRING_MESHES = new SpringMeshCache(32 * 1024 * 1024);
-
 /** A seated spring where its seats stand: its numbers, its solved length and model pose, and its mesh at that length. */
 export interface SpringAtLength { params: SpringParams; solved: SolvedSpring; mesh: Float32Array | null }
 
@@ -218,11 +216,6 @@ export function springExportRowsOf(s: Session, assembly: Assembly | undefined, p
 /** A seated spring's mesh at `length`, for its box (`assembledBox`), from the server's cache; null when `tree` is no spring. */
 export function seatedSpringMeshAt(tree: ModelTree | null | undefined, length: number): Float32Array | null {
   return seatedSpringMesh(tree, length, SPRING_MESHES);
-}
-
-/** A seated spring's mesh at `length` from the server's cache. Null when the mesher cannot build it. */
-export function springMeshAt(params: SpringParams, length: number): Float32Array | null {
-  return springMeshForLength(params, length, SPRING_MESHES);
 }
 
 /**

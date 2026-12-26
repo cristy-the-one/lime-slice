@@ -65,16 +65,7 @@ export function resolvePartRef(objects: readonly { id: string; name: string }[],
 
 export const PLACE_KEYS = ["x", "y", "z", "turnX", "turnY", "turnZ"] as const;
 
-export function joinedPositions(parts: ArrayLike<number>[]): Float32Array {
-  const out = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-}
-
+export { joinedPositions } from "../frame-draw.ts";
 export { posedPositions } from "../../src/model-space.ts";
 
 /** What model_place says about the frame later Model numbers are read in. */

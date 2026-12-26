@@ -33,8 +33,13 @@ TypeScript rasterizer, and the reproduction ran on the fake engine.
   window; `mcp/animation-run.ts` drives the same steps with a turn of the event loop between them; `sampleAnimation`
   runs them to the end. So the window and the server give the same frames and the same warnings.
 - The GIF is written a frame at a time. Its palette is fixed (3/3/2, with the background's entry made exact), so it needs
-  no frame before the first is written: `gifHead`, `gifFrame`, `GIF_END`, the same bytes `animatedGif` gave. One frame
-  is held at a time, and the 256 MB refusal is gone.
+  no frame before the first is written: `gifHead`, `gifFrame`, `GIF_END`, the same bytes `animatedGif` gave. Only the
+  few frames drawn ahead of the one being written are held, and the 256 MB refusal is gone.
+- Frames are drawn several at a time (2026-12-26). 935 frames at 1024 pixels of an assembly of 181 parts took over 20
+  minutes, one after another, and 96 % of a frame was the software renderer. A sampled frame needs no other to be drawn,
+  and only the one before it to be encoded, so worker threads (`mcp/frame-pool.ts`, `mcp/frame-worker.ts`) do both from
+  one shared copy of the meshes, and the server's own thread writes the results in order. The files are byte for byte
+  what one thread writes. `mcp/bench/animation-frames.ts` times it on a made-up stage of 181 parts.
 - Every file is written as `<name>.partial` and renamed when the last frame is done. A cancel or a failure removes the
   partial files, so nothing is left under the names asked for.
 

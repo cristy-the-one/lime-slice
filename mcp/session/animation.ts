@@ -5,25 +5,24 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { boxUnder, seatLift } from "../../src/model-space.ts";
 import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
 import { forShow } from "../../src/part-material.ts";
-import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationFrame, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
+import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
-import { eventLoopTurn, runAnimation } from "../animation-run.ts";
-import { apngFrames } from "../../src/animation-png.ts";
-import { GIF_END, gifFrames, gifHead } from "../animation-gif.ts";
-import { BACKGROUND, partPaletteColour, readBackground, readCamera, renderMesh, renderRgb } from "../render.ts";
+import { runAnimation } from "../animation-run.ts";
+import { GIF_END, gifHead } from "../animation-gif.ts";
+import { frameBackground, hexRgb } from "../frame-draw.ts";
+import { drawFrames, type FrameJob, frameWorkers } from "../frame-pool.ts";
+import { BACKGROUND, readBackground, readCamera } from "../render.ts";
 import { listExtra, parsePlugin, pluginsDir, readPlugin, slugOf, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
 import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
-import { CHORD, joinedPositions, posedPositions, resolvePartRef, shownName, type CallMeta, type ToolHandler } from "./shared.ts";
+import { CHORD, posedPositions, resolvePartRef, shownName, type CallMeta, type ToolHandler } from "./shared.ts";
 import { buildStepsScript } from "./together.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
-import { bearingGhostMesh } from "../../src/model-bearing.ts";
 import { buildSpinAnimation, resolveSpinTarget, spinFollowers } from "../../src/pose-spin.ts";
-import { springMeshAt } from "./model.ts";
 import { isPartPattern, partsMatching, patternMissWarning, patternsFirst } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
@@ -174,13 +173,13 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
 
 /**
  * Sampled frames drawn and written as pose_animate writes them (docs/plan-mcp-reliability.md): a GIF and/or numbered PNG
- * frames, each file under a .partial name until the last frame is done, a frame encoded and written as it is drawn, a
- * turn of the event loop before each frame so slice_cancel is heard, and every file removed on a cancel or a failure.
+ * frames, each file under a .partial name until the last frame is done, a frame written as soon as it and those before
+ * it are ready, slice_cancel heard between frames, and every file removed on a cancel or a failure. Several frames are
+ * drawn at a time on worker threads (mcp/frame-pool.ts); this thread writes them, in order.
  * Shared by pose_animate and motion_run. `background` is that of a frame with none of its own.
  */
 async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number] } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
   const out = options.out;
-  const backgroundOf = (frame: AnimationFrame) => (frame.background ? hexRgb(frame.background) : options.background);
   if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   if (!sampled.bounds) return refuse("no-mesh", "The assembly has no renderable geometry.");
   const read = readCamera(options.camera ?? "iso");
@@ -194,18 +193,20 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   if (out.frames) for (let i = 0; i < sampled.frames.length; i++) files.push(resolveWrite(join(out.frames, `frame-${String(i + 1).padStart(3, "0")}.png`), ".png"));
   if (apngPath && files.includes(apngPath)) return refuse("bad-argument", "Choose an Animated PNG path distinct from the numbered frames.");
   // Every file is written under a .partial name and takes its own name only when the last frame is done: a cancel, a
-  // failure or a restart part way leaves no half-written GIF or a short run of frames under the names asked for. One
-  // frame is held at a time: the GIF's palette is fixed (3/3/2 with that frame's background exact), so each frame is encoded and
-  // written as it is drawn, and memory does not grow with the frame count.
+  // failure or a restart part way leaves no half-written GIF or a short run of frames under the names asked for. The
+  // GIF's palette is fixed (3/3/2 with that frame's background exact), so each frame is encoded on its own and written in
+  // its turn. The few frames drawn ahead of that are all that is held, and memory does not grow with the frame count.
   const partial = (path: string) => `${path}.partial`;
   // GIF and Animated PNG loop: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
   // hold that pose twice (endsWhereItStarts). The PNG frames keep every frame.
   const loopCount = (gifPath || apngPath) && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
-  const encodePng = apngPath ? apngFrames(edge, edge, loopCount, sampled.fps) : undefined;
   // The palette in the GIF's head holds the first frame's background exactly; a frame with another brings its own.
-  const headBackground = backgroundOf(sampled.frames[0]!);
-  const encodeGif = gifFrames(edge, edge, headBackground);
+  const headBackground = frameBackground(options, sampled.frames[0]!);
   const drawCount = files.length ? sampled.frames.length : loopCount;
+  const job: FrameJob = {
+    scene: { parts, camera: read.camera, edge, fit, fps: sampled.fps, background: options.background, headBackground, loopCount, png: files.length > 0, gif: !!gifPath, apng: !!apngPath, ...(options.partColours ? { partColours: options.partColours } : {}) },
+    frames: sampled.frames, count: drawCount,
+  };
   const written: string[] = [];
   let apng: number | undefined;
   let gif: number | undefined;
@@ -217,30 +218,18 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   try {
     if (apngPath) { apng = openSync(partial(apngPath), "w"); written.push(partial(apngPath)); }
     if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); writeSync(gif, gifHead(edge, edge, headBackground)); }
-    for (let i = 0; i < drawCount; i++) {
-      // A turn of the event loop before each frame: the server answers other calls and hears slice_cancel meanwhile.
-      await eventLoopTurn();
-      if (meta?.signal?.aborted) { clean(); return refuse("cancelled", `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.`); }
-      const { meshes, tints, smoothSpans, glass } = framePieces(parts, sampled.frames[i]!, options.partColours);
-      const inGif = gif !== undefined && i < loopCount;
-      const inPng = apng !== undefined && i < loopCount;
-      const positions = joinedPositions(meshes), background = backgroundOf(sampled.frames[i]!);
-      const renderOptions = { fit, partTints: tints, background, ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
-      let rgb: Uint8Array | undefined;
+    let i = 0;
+    for await (const bytes of drawFrames(job, frameWorkers(job), meta?.signal)) {
       if (files[i]) {
-        const drawn = renderMesh(positions, read.camera, edge, undefined, { ...renderOptions, pixels: inGif || inPng });
-        writeFileSync(partial(files[i]!), drawn.png);
         written.push(partial(files[i]!));
-        rgb = drawn.rgb;
-      } else {
-        rgb = renderRgb(positions, read.camera, edge, renderOptions);
+        writeFileSync(partial(files[i]!), bytes.png!);
       }
-      // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
-      if (inGif) writeSync(gif!, encodeGif({ rgb: rgb!, background, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
-      if (inPng && encodePng) for (const chunk of await encodePng(rgb!)) writeSync(apng!, chunk);
-      this.noteStage(`Rendering frame ${i + 1}/${drawCount}`, (i + 1) / drawCount);
+      if (bytes.gif) writeSync(gif!, bytes.gif);
+      for (const chunk of bytes.apng ?? []) writeSync(apng!, chunk);
+      i += 1;
+      this.noteStage(`Rendering frame ${i}/${drawCount}`, i / drawCount);
     }
-    if (meta?.signal?.aborted) { clean(); return refuse("cancelled", "The animation was cancelled. No file was written."); }
+    if (meta?.signal?.aborted) { clean(); return refuse("cancelled", i < drawCount ? `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.` : "The animation was cancelled. No file was written."); }
     if (apng !== undefined) { closeSync(apng); apng = undefined; }
     if (gif !== undefined) { writeSync(gif, GIF_END); closeSync(gif); gif = undefined; }
     for (const path of written) renameSync(path, path.slice(0, -".partial".length));
@@ -249,38 +238,6 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
     throw err;
   }
   return { files: { ...(gifPath ? { gif: gifPath } : {}), ...(gifPath && loopCount !== sampled.frames.length ? { gifFrames: loopCount } : {}), ...(apngPath ? { apng: apngPath, apngFrames: loopCount } : {}), ...(out.frames ? { frames: out.frames, count: files.length } : {}) } };
-}
-const hexRgb = (hex: string): [number, number, number] => { const n = parseInt(hex.replace(/^#/, ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-
-/**
- * One frame's meshes in part order, each part's triangle span with its colour (the caller's partColours, else the
- * script's colour for this frame, else the part's palette colour), and the spans of the seated springs drawn at their
- * length there, which the renderer draws smooth (`RenderOptions.smoothSpans`), as render_view and Pose do: no facet
- * stripes along the wire (PR #980 review). `glass` is the spans of the parts of glass, drawn see-through.
- */
-export function framePieces(parts: readonly AnimationPart[], frame: AnimationFrame, partColours?: ReadonlyMap<string, [number, number, number]>): { meshes: Float32Array[]; tints: { start: number; end: number; rgb: [number, number, number] }[]; smoothSpans: { start: number; end: number }[]; glass: { start: number; end: number }[] } {
-  let start = 0;
-  const tints: { start: number; end: number; rgb: [number, number, number] }[] = [];
-  const smoothSpans: { start: number; end: number }[] = [];
-  const glass: { start: number; end: number }[] = [];
-  const meshes = parts.map((part, at) => {
-    // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
-    const length = frame.springs?.get(part.object)?.length;
-    const spring = part.spring && length !== undefined ? springMeshAt(part.spring, length) : null;
-    const frameBearing = frame.bearings?.get(part.object);
-    const bearingMesh = part.bearing && frameBearing ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + frameBearing.cageAngleDeg }) : null;
-    const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
-    const mesh = frame.hidden?.has(part.object) ? new Float32Array(0) : pose ? posedPositions(positions, pose) : positions;
-    const end = start + mesh.length / 9;
-    // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
-    const color = frame.colors.get(part.object) ?? part.colour;
-    tints.push({ start, end, rgb: partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
-    if (spring) smoothSpans.push({ start, end });
-    if (part.glass && end > start) glass.push({ start, end });
-    start = end;
-    return mesh;
-  });
-  return { meshes, tints, smoothSpans, glass };
 }
 
 /**

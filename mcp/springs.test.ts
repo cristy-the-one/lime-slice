@@ -12,7 +12,8 @@ import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 import { resolveSpring, type SpringParams } from "../src/model-spring.ts";
 import { springParamsOfTree, springStopLength } from "../src/pose-springs.ts";
-import { SpringSolids, springMeshAt } from "./session/model.ts";
+import { SpringSolids } from "./session/model.ts";
+import { springMeshAt } from "./spring-meshes.ts";
 import type { SpringExportRow } from "../src/pose-export.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-springs-"));
