@@ -659,7 +659,7 @@ private:
 bool valid_after_splice(const TopoDS_Shape& result, const std::vector<TopoDS_Face>& fresh) {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> mine;
     for (const TopoDS_Face& face : fresh) {
-        if (!BRepCheck_Analyzer(face).IsValid()) {
+        if (!BRepCheck_Analyzer(face, true, true).IsValid()) {
             return false;
         }
         mine.Add(face);
@@ -1738,7 +1738,7 @@ std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]) {
             bow.Add(gp_Pnt(0, 1, 0));
             bow.Close();
             const TopoDS_Face crossed = BRepBuilderAPI_MakeFace(bow.Wire(), true).Face();
-            out << "\"faces\":" << mine.size() << ",\"whole\":" << (BRepCheck_Analyzer(solid).IsValid() ? "true" : "false")
+            out << "\"faces\":" << mine.size() << ",\"whole\":" << (BRepCheck_Analyzer(solid, true, true).IsValid() ? "true" : "false")
                 << ",\"intact\":" << (valid_after_splice(intact, mine) ? "true" : "false")
                 << ",\"turned\":" << (valid_after_splice(turned, {face}) ? "true" : "false")
                 << ",\"open\":" << (valid_after_splice(open, mine) ? "true" : "false")

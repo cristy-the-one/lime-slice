@@ -1021,7 +1021,7 @@ bool strip(const TopoDS_Shape& solid, const ShapeNumbers& before, const std::vec
             }
         }
         sharp = as_solid(tool.Shape());
-        if (count_of(sharp, TopAbs_SOLID) != 1 || count_of(sharp, TopAbs_FACE) != static_cast<int>(now.size()) || !BRepCheck_Analyzer(sharp).IsValid() || damaged_solid(sharp)) {
+        if (count_of(sharp, TopAbs_SOLID) != 1 || count_of(sharp, TopAbs_FACE) != static_cast<int>(now.size()) || !BRepCheck_Analyzer(sharp, true, true).IsValid() || damaged_solid(sharp)) {
             return false;
         }
     }
@@ -1144,7 +1144,7 @@ TopoDS_Shape BevelBand::at(double shared_reach, double other_reach) const {
         }
         Faces now = without_.faces;
         const TopoDS_Shape out = round_step(without_.sharp, marks, now);
-        return !out.IsNull() && all_there(out, now, {marks}, without_.plan->numbers) && BRepCheck_Analyzer(out).IsValid() && !damaged_solid(out) ? out : TopoDS_Shape();
+        return !out.IsNull() && all_there(out, now, {marks}, without_.plan->numbers) && BRepCheck_Analyzer(out, true, true).IsValid() && !damaged_solid(out) ? out : TopoDS_Shape();
     } catch (const Standard_Failure&) {
         return {};
     }

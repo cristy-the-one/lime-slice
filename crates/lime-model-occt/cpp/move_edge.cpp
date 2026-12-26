@@ -514,7 +514,7 @@ public:
                 return {};
             }
             const TopoDS_Shape solid = as_solid(out);
-            if (count_of(solid, TopAbs_SOLID) != 1 || count_of(solid, TopAbs_FACE) != faces_ || !BRepCheck_Analyzer(solid).IsValid()
+            if (count_of(solid, TopAbs_SOLID) != 1 || count_of(solid, TopAbs_FACE) != faces_ || !BRepCheck_Analyzer(solid, true, true).IsValid()
                 || !(volume_of(solid) > 1.0e-6) || shortest_edge(solid) < least_ || !only_these_changed(solid_, wanted, solid)
                 || damaged_solid(solid)) {
                 return {};
@@ -530,7 +530,7 @@ private:
     /// lays an edge of a few hundredths, as any fillet there does: the least length is asked of the sharp part alone.
     TopoDS_Shape rounded(const TopoDS_Shape& sharp) const {
         const TopoDS_Shape out = round_again(sharp, *rounds_);
-        return !out.IsNull() && BRepCheck_Analyzer(out).IsValid() && volume_of(out) > 1.0e-6 && !damaged_solid(out) ? out : TopoDS_Shape();
+        return !out.IsNull() && BRepCheck_Analyzer(out, true, true).IsValid() && volume_of(out) > 1.0e-6 && !damaged_solid(out) ? out : TopoDS_Shape();
     }
 
     TopoDS_Shape turned_by(const Turn& turn, double degrees, Wanted& wanted) const {
@@ -904,7 +904,7 @@ TopoDS_Shape move_flats_by_turns(const TopoDS_Shape& solid, const std::vector<Fa
             }
         }
         const bool sound = count_of(current, TopAbs_SOLID) == 1 && count_of(current, TopAbs_FACE) == count_of(solid, TopAbs_FACE)
-            && BRepCheck_Analyzer(current).IsValid() && volume_of(current) > 1.0e-6 && only_these_changed(solid, wanted, current) && !damaged_solid(current);
+            && BRepCheck_Analyzer(current, true, true).IsValid() && volume_of(current) > 1.0e-6 && only_these_changed(solid, wanted, current) && !damaged_solid(current);
         return sound ? current : TopoDS_Shape();
     } catch (const Standard_Failure&) {
         return {};

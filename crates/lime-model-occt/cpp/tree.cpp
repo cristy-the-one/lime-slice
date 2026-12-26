@@ -2126,7 +2126,7 @@ void lime_tree_check(const LimeShape* shape, int* out) {
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
         TopExp::MapShapes(solid, TopAbs_SOLID, solids);
         out[0] = solids.Extent();
-        out[2] = BRepCheck_Analyzer(solid).IsValid() ? 1 : 0;
+        out[2] = BRepCheck_Analyzer(solid, true, true).IsValid() ? 1 : 0;
         out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
     } catch (...) {
         out[2] = 0;
