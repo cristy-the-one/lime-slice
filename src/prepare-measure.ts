@@ -5,6 +5,7 @@
  * snap off. The overlay is DOM over the canvas, and lengths are print millimetres, Z up.
  */
 import * as THREE from "three";
+import { treeRaycast } from "./model-view/solid-ray.ts";
 import { featureAtHit, gapSentence, pairSentence, readMeshClick, readPartGap, warmFeatures } from "./measure-feature.ts";
 import { pointLabel, readoutLines, type PickedPoint } from "./measure-points.ts";
 import type { Vec3 } from "./measure-snap.ts";
@@ -116,7 +117,7 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
     let best: { hit: THREE.Intersection; target: MeasureTarget } | null = null;
     for (const target of targets) {
       hits.length = 0;
-      THREE.Mesh.prototype.raycast.call(target.mesh, raycaster, hits);
+      treeRaycast.call(target.mesh, raycaster, hits);
       const first = hits.reduce<THREE.Intersection | null>((near, item) => (!near || item.distance < near.distance ? item : near), null);
       if (first && (!best || first.distance < best.hit.distance)) best = { hit: first, target };
     }

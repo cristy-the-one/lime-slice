@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { rayCandidates, rayTreeOf } from "./ray-tree.ts";
 
 const inverse = new THREE.Matrix4();
+const sphere = new THREE.Sphere();
 const ray = new THREE.Ray();
 const vA = new THREE.Vector3();
 const vB = new THREE.Vector3();
@@ -29,6 +30,11 @@ export function treeRaycast(this: THREE.Mesh, raycaster: THREE.Raycaster, inters
     return;
   }
   const matrixWorld = this.matrixWorld;
+  if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+  if (geometry.boundingSphere !== null) {
+    sphere.copy(geometry.boundingSphere).applyMatrix4(matrixWorld);
+    if (!raycaster.ray.intersectsSphere(sphere)) return;
+  }
   inverse.copy(matrixWorld).invert();
   ray.copy(raycaster.ray).applyMatrix4(inverse);
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;

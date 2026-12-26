@@ -131,7 +131,8 @@ export function buildRayTree(positions: Float32Array): RayTree {
     return node;
   };
   if (count > 0) build(0, count, 1);
-  return { boxes, left, right, start, end, order, nodes, depth, pad };
+  const cut = (all: Int32Array) => all.slice(0, nodes);
+  return { boxes: boxes.slice(0, nodes * 6), left: cut(left), right: cut(right), start: cut(start), end: cut(end), order, nodes, depth, pad };
 }
 
 let stack = new Int32Array(128);

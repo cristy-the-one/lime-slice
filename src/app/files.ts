@@ -1,4 +1,5 @@
 import { notePrintedScale } from "../printed-scale.ts";
+import { decodePreviewMeshFrame } from "./preview-frame";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
@@ -165,15 +166,25 @@ export async function previewRemote(name: string, bytes: ArrayBuffer, stepTolera
   const payload = { filename: name, dataB64: bytesToBase64(new Uint8Array(bytes)), stepToleranceMm };
   const tauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   try {
-    let body: { positions?: number[]; seatMm?: number; note?: string; error?: string };
     if (tauri) {
       const { invoke } = await import("@tauri-apps/api/core");
-      body = JSON.parse(await invoke<string>("preview_mesh", { payload: JSON.stringify(payload) }));
-    } else {
-      const res = await fetch(`${apiBase()}/api/mesh`, { method: "POST", headers: authHeaders(apiToken(), { "Content-Type": "application/json" }), body: JSON.stringify(payload) });
-      body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Could not preview this mesh.");
+      const reply = await invoke<ArrayBuffer | Uint8Array | string>("preview_mesh", { payload: JSON.stringify(payload) });
+      if (reply instanceof ArrayBuffer || reply instanceof Uint8Array) {
+        const buf: ArrayBuffer = reply instanceof Uint8Array
+          ? reply.slice().buffer
+          : reply;
+        const decoded = decodePreviewMeshFrame(buf);
+        if (decoded.note) pushToast(decoded.note, "warn");
+        return { positions: decoded.positions, ...(decoded.seatMm !== undefined ? { seatMm: decoded.seatMm } : {}) };
+      }
+      const body = JSON.parse(reply) as { positions?: number[]; seatMm?: number; note?: string; error?: string };
+      if (!body.positions) throw new Error(body.error || "Could not preview this mesh.");
+      if (body.note) pushToast(body.note, "warn");
+      return { positions: new Float32Array(body.positions), ...(typeof body.seatMm === "number" && Number.isFinite(body.seatMm) ? { seatMm: body.seatMm } : {}) };
     }
+    const res = await fetch(`${apiBase()}/api/mesh`, { method: "POST", headers: authHeaders(apiToken(), { "Content-Type": "application/json" }), body: JSON.stringify(payload) });
+    const body = (await res.json()) as { positions?: number[]; seatMm?: number; note?: string; error?: string };
+    if (!res.ok) throw new Error(body.error || "Could not preview this mesh.");
     if (!body.positions) throw new Error(body.error || "Could not preview this mesh.");
     // The engine read the file, but not as what its format promises (a STEP that is a mesh with open edges).
     if (body.note) pushToast(body.note, "warn");

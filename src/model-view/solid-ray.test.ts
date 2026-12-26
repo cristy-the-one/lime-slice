@@ -133,6 +133,7 @@ check(`enough rays strike (${struck}) and strike more than once (${doubles}) for
   const pile = new Float32Array(9 * 100);
   for (let i = 0; i < pile.length; i += 9) pile.set([0, 0, 0, 1, 0, 0, 0, 1, 0], i);
   check("a pile of the same triangle is all candidates", rayCandidates(buildRayTree(pile), 0.2, 0.2, 5, 0, 0, -1, out).length === 100);
+  check("tree arrays are trimmed to node count", tree.boxes.length === tree.nodes * 6 && tree.left.length === tree.nodes && tree.right.length === tree.nodes && tree.start.length === tree.nodes && tree.end.length === tree.nodes);
 }
 
 if (failed) process.exit(1);

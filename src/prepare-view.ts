@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { treeRaycast } from "./model-view/solid-ray.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
 import { mountTurnPoint } from "./turn-point";
@@ -1789,7 +1790,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     for (const node of contextGroup.children) {
       if (!node.visible) continue;
       contextHits.length = 0;
-      THREE.Mesh.prototype.raycast.call(node, raycaster, contextHits);
+      treeRaycast.call(node as THREE.Mesh, raycaster, contextHits);
       for (const hit of contextHits) if (!best || hit.distance < best.distance) best = hit;
     }
     return best?.point.clone() ?? null;
@@ -1801,7 +1802,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     let other: { id: string; distance: number } | null = null;
     for (const node of contextGroup.children) {
       contextHits.length = 0;
-      THREE.Mesh.prototype.raycast.call(node, raycaster, contextHits);
+      treeRaycast.call(node as THREE.Mesh, raycaster, contextHits);
       for (const hit of contextHits) {
         if (!other || hit.distance < other.distance) other = { id: String(node.userData.plateId), distance: hit.distance };
       }
@@ -2627,6 +2628,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
         if (canonical) {
           const geometry = plateGeometry(canonical);
           mesh = new THREE.Mesh(geometry, material);
+          mesh.raycast = treeRaycast;
           mesh.matrixAutoUpdate = false;
           scene.add(mesh);
           addOutline(mesh, canonical);
