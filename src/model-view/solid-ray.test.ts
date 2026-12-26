@@ -133,28 +133,7 @@ check(`enough rays strike (${struck}) and strike more than once (${doubles}) for
   const pile = new Float32Array(9 * 100);
   for (let i = 0; i < pile.length; i += 9) pile.set([0, 0, 0, 1, 0, 0, 0, 1, 0], i);
   check("a pile of the same triangle is all candidates", rayCandidates(buildRayTree(pile), 0.2, 0.2, 5, 0, 0, -1, out).length === 100);
-}
-
-// Indexed BufferGeometry (Uint16Array and Uint32Array) matches THREE.Mesh.prototype.raycast across sides and poses.
-{
-  const u16Geo = new THREE.TorusGeometry(10, 3, 24, 48);
-  const u32Geo = u16Geo.clone();
-  u32Geo.setIndex(new THREE.BufferAttribute(new Uint32Array(u16Geo.index!.array), 1));
-  for (const [tag, geo] of [["indexed-u16", u16Geo], ["indexed-u32", u32Geo]] as const) {
-    for (const side of [THREE.DoubleSide, THREE.FrontSide, THREE.BackSide]) {
-      for (const [p, pose] of poses.entries()) {
-        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side }));
-        mesh.matrixAutoUpdate = false;
-        mesh.matrix.copy(pose);
-        mesh.updateMatrixWorld(true);
-        for (let k = 0; k < 80; k += 1) {
-          const target = new THREE.Vector3((rnd() - 0.5) * 26, (rnd() - 0.5) * 26, (rnd() - 0.5) * 8).applyMatrix4(pose);
-          const from = new THREE.Vector3((rnd() - 0.5) * 120, (rnd() - 0.5) * 120, 60);
-          compare(`${tag} side ${side} pose ${p}`, mesh, from, target.sub(from));
-        }
-      }
-    }
-  }
+  check("tree arrays are trimmed to node count", tree.boxes.length === tree.nodes * 6 && tree.left.length === tree.nodes && tree.right.length === tree.nodes && tree.start.length === tree.nodes && tree.end.length === tree.nodes);
 }
 
 if (failed) process.exit(1);

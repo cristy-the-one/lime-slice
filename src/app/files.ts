@@ -1,4 +1,5 @@
 import { notePrintedScale } from "../printed-scale.ts";
+import { decodePreviewMeshFrame } from "./preview-frame";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
@@ -160,8 +161,6 @@ export function seatedPositions(bytes: ArrayBuffer, read: MeshRead | null): Floa
   if (read.seatMm !== undefined) setMeshSeat(bytes, read.seatMm);
   return read.positions;
 }
-
-import { decodePreviewMeshFrame } from "./preview-frame";
 
 export async function previewRemote(name: string, bytes: ArrayBuffer, stepToleranceMm = state.stepTolerance): Promise<MeshRead | null> {
   const payload = { filename: name, dataB64: bytesToBase64(new Uint8Array(bytes)), stepToleranceMm };
