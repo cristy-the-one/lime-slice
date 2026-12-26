@@ -7,7 +7,7 @@ import type { Box } from "../modeling/anchors.ts";
 import { parseUnread, reportedColumn, unreadKeys, type RecipeCallSite, type RecipeReply } from "./host.ts";
 import type { ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
-import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, type QueueKind, type QueuePort } from "./queue.ts";
+import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, replayNote, type QueueKind, type QueuePort } from "./queue.ts";
 
 let failed = 0;
 function eq(name: string, actual: unknown, expected: unknown): void {
@@ -168,6 +168,12 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   const done = await q.flushAll();
   eq("a late refusal ends the run for its replay", done?.ok === false && (done as { fatal?: boolean }).fatal, true);
   eq("naming the op the engine named", q.replay, { line: 11, reason: "The cut does not change the part." });
+  // A helper's line is every part's: the reply names the part too (found 2026-12-26 on a theatre of 181 parts).
+  const named = new RecipeQueue({ ...port, nameOf: (object) => (object === "obj_1" ? "Track" : undefined) }, marks(10, 11), { silent: true, timeLimitS: 30 });
+  await named.call(cut(10, 0), inner(seen));
+  await named.call(cut(11, 5), inner(seen));
+  await named.flushAll();
+  eq("and the part, when the host knows its name", replayNote(named.replay!, 712), "Built one by one: the tool at line 712 was refused inside a queued boolean on Track (The cut does not change the part.).");
 }
 
 {

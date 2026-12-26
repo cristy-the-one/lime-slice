@@ -26,7 +26,7 @@ export { followSelection, forgetModelTrees, leaveModel, modelEditingPart, showMo
 export { noteBridgeSwap } from "./model/plugins";
 export { modelHistoryName } from "./model/undo";
 export { noteParametersBuilt } from "./model/parameters";
-export { adoptHeldPieces, adoptSavedTrees, bridgeHistoryOf, historyToSave, releaseModelTrees } from "./model/save";
+export { adoptBridgeTrees, adoptHeldPieces, adoptSavedTrees, bridgeHistoryOf, historyToSave, releaseModelTrees } from "./model/save";
 export type { HeldToSave } from "./model/save";
 export { exportSplitNote, exportedPart } from "./model/split-print";
 export { keepStale, requestReaim, transitionStaleNote } from "./model/transition";

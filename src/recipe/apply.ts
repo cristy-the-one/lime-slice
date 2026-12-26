@@ -20,6 +20,7 @@ import { carriedEnv, splitPluginData } from "./plugin-data.ts";
 import { keepsOrigin } from "../modeling/placement.ts";
 import type { RecipeRunner } from "./rebuild.ts";
 import { namePackageAssembly } from "./package-assembly.ts";
+import { replayNote, type QueueReplay } from "./queue.ts";
 import { strictQueueFailure } from "./strict.ts";
 
 export interface PluginRunInput {
@@ -107,11 +108,11 @@ export async function runPluginFresh(input: PluginRunInput): Promise<PluginRunOu
   for (const key of first.close ?? []) await engine.open({ call: "close", key });
   const nextId = first.nextId ?? part?.tree.nextId;
   const again = await runFreshOnce({ ...input, part: part && nextId !== undefined ? { ...part, tree: { ...part.tree, nextId: Math.max(nextId, part.tree.nextId) } } : part }, false);
-  again.notes.unshift(`Built one by one: the tool at line ${first.replay.line} was refused inside a queued boolean (${first.replay.reason}).`);
+  again.notes.unshift(replayNote(first.replay));
   return again;
 }
 
-async function runFreshOnce(input: PluginRunInput, silent: boolean): Promise<PluginRunOutcome & { replay?: { line: number; reason: string } }> {
+async function runFreshOnce(input: PluginRunInput, silent: boolean): Promise<PluginRunOutcome & { replay?: QueueReplay }> {
   const { part, engine } = input;
   const chordMm = input.env.chordMm;
   // The host builds the code; the data a kept plugin carries answers `data {name}` after the step's own.

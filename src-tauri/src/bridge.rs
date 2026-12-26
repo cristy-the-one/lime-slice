@@ -48,8 +48,9 @@ const MAX_BODY: usize = 256 * 1024 * 1024;
 /// the page takes Model and assembly snapshots (uncommitted parts, poses, assemblies), so the
 /// server waits for their receipts; to an older window it says they do not show live. `tandem-park`: a part new
 /// to the window that MCP dropped on the person's parts is put on free plate space, and the receipt says where
-/// (`parked`), so the server takes that place too.
-const FEATURES: &str = "open tandem-context tandem-receipts tandem-live tandem-park";
+/// (`parked`), so the server takes that place too. `tandem-tools`: the page reads the histories a joined part's
+/// steps take a tool from (`modelTools`); to an older window the server says such a part shows there as a mesh.
+const FEATURES: &str = "open tandem-context tandem-receipts tandem-live tandem-park tandem-tools";
 
 /// Bumped by the page each time it mounts, so a reloaded page reads as a new desktop.
 static PAGE_EPOCH: AtomicU64 = AtomicU64::new(0);

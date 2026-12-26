@@ -14,14 +14,14 @@ import {
   type NodeId,
   type PlateMesh,
 } from "../../model-tree";
-import { loadedTree, savedTree, toolFirst, type SavedTree } from "../../model-tree-file";
+import { loadedTree, savedToolObjects, savedTree, toolFirst, type SavedTree } from "../../model-tree-file";
 import { isBrep } from "../../model-request";
 import { meshTokenOf } from "../../plate";
 import { editHistoryRefs } from "../history";
 import { freshTreeKey, modelTrees } from "../model-trees";
 import { isStepName } from "../settings";
 import { state } from "../state";
-import { bridgeSavedRoot, type BridgeHistoryShape } from "../../bridge";
+import { bridgeHistoryRelation, bridgeSavedRoot, type BridgeHistoryShape } from "../../bridge";
 import { fnv1aHex } from "../../slice-action";
 import { exportsPieces } from "../../split-print.ts";
 import { userFontIdsOf } from "../../modeling/user-fonts";
@@ -198,15 +198,17 @@ export function adoptHeldPieces(pieces: readonly HeldToSave[]) {
  * the plate's step then opens from the object's `brep`, as a STEP file does, and the rest of the
  * tree from its root STEP and ops once another step is asked for. The trees of tools that left the
  * plate (`tools`) are adopted too, each tree after the trees its joins take a tool from; the engine
- * still opens each when a call first needs it.
+ * still opens each when a call first needs it. A tree of `tools` is held for the joins that name it and never becomes a
+ * plate object's, not even that of one with its id. `here` gives the open tree that serves for a tool instead.
  */
-export function adoptSavedTrees(saved: ReadonlyMap<string, SavedTree<{ name: string; bytes: ArrayBuffer }>>, tools: readonly { id: string; name: string }[] = []) {
-  const keys = new Map([...saved.keys()].map((id) => [id, freshTreeKey(id)]));
+export function adoptSavedTrees(saved: ReadonlyMap<string, SavedTree<{ name: string; bytes: ArrayBuffer }>>, tools: readonly { id: string; name: string }[] = [], here: ReadonlyMap<string, string> = new Map()) {
+  const keys = new Map([...here, ...[...saved.keys()].map((id): [string, string] => [id, freshTreeKey(id)])]);
   const toolNames = new Map(tools.map((tool) => [tool.id, tool.name]));
+  const plated = (id: string) => saved.has(id) && !toolNames.has(id);
   for (const id of toolFirst(saved)) {
     const tree = saved.get(id)!;
     const key = keys.get(id)!;
-    const obj = state.plate.objects.find((item) => item.id === id);
+    const obj = plated(id) ? state.plate.objects.find((item) => item.id === id) : undefined;
     const root: ModelRoot = tree.rootFeature
       ? { kind: "feature", op: tree.rootFeature }
       : tree.rootPrimitive
@@ -230,8 +232,50 @@ export function adoptSavedTrees(saved: ReadonlyMap<string, SavedTree<{ name: str
     if (obj.brep && loaded.committed !== ROOT && !isBrep(obj.brep)) seeds.set(key, { node: loaded.committed, held: new Set([loaded.committed]), live: false, whole: null, reading: null });
     else unopened.add(key);
   }
-  state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (keys.has(obj.id) ? { ...obj, modelTree: keys.get(obj.id) } : obj)) };
+  state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (plated(obj.id) ? { ...obj, modelTree: keys.get(obj.id) } : obj)) };
 }
+
+/**
+ * The histories MCP sent for parts on the plate (`saved`), with those their joins take a tool from (`tools`). A tool that
+ * stands here with the same steps up to the ones the joins use serves as it is, so the part and the join stay one
+ * history; any other is held for its joins alone, and the person's own version of that part is not touched.
+ */
+export function adoptBridgeTrees(saved: ReadonlyMap<string, SavedTree<{ name: string; bytes: ArrayBuffer }>>, tools: ReadonlyMap<string, { name: string; tree: SavedTree<{ name: string; bytes: ArrayBuffer }> }>) {
+  const here = new Map<string, string>();
+  const held = new Map<string, { name: string; tree: SavedTree<{ name: string; bytes: ArrayBuffer }> }>();
+  const used = new Map<string, Set<NodeId>>();
+  for (const { nodes } of [...saved.values(), ...[...tools.values()].map((tool) => tool.tree)]) {
+    for (const { op } of nodes) if (op?.kind === "join") used.set(op.tool.object, (used.get(op.tool.object) ?? new Set()).add(op.tool.node));
+  }
+  for (const queue = [...saved.values()].flatMap((tree) => [...savedToolObjects(tree)]); queue.length > 0; ) {
+    const id = queue.pop()!;
+    const tool = tools.get(id);
+    if (!tool || held.has(id) || here.has(id)) continue;
+    const key = sameTreeHere(id, tool.tree, used.get(id) ?? new Set());
+    if (key) here.set(id, key);
+    else {
+      held.set(id, tool);
+      queue.push(...savedToolObjects(tool.tree));
+    }
+  }
+  adoptSavedTrees(new Map([...saved, ...[...held].map(([id, { tree }]): [string, typeof tree] => [id, tree])]), [...held].map(([id, { name }]) => ({ id, name })), here);
+}
+
+/** The open tree of plate object `id`, when it leads to each step of `nodes` as `sent` does. */
+function sameTreeHere(id: string, sent: SavedTree<{ name: string; bytes: ArrayBuffer }>, nodes: ReadonlySet<NodeId>): string | null {
+  const key = state.plate.objects.find((obj) => obj.id === id)?.modelTree;
+  const tree = key ? modelTrees.get(key) : undefined;
+  const mine = bridgeHistoryOf(id);
+  if (!key || !tree || !mine) return null;
+  const theirs: BridgeHistoryShape = { root: sentRoot(sent), nodes: sent.nodes, committed: sent.committed };
+  return [...nodes].every((node) => tree.nodes.has(node) && bridgeHistoryRelation({ ...mine, committed: node }, { ...theirs, committed: node }) === "same") ? key : null;
+}
+
+function sentRoot(tree: SavedTree<{ name: string; bytes: ArrayBuffer }>): string {
+  return tree.rootStep ? stepRoot(tree.rootStep.bytes) : bridgeSavedRoot(tree);
+}
+
+const stepRoot = (bytes: ArrayBuffer) => bridgeSavedRoot({ rootStep: { byteLength: bytes.byteLength, hash: fnv1aHex(new Uint8Array(bytes)) } });
 
 /**
  * The history plate object `id` holds here, as the Tandem bridge compares it with the one MCP sends: its root and the
@@ -247,7 +291,7 @@ export function bridgeHistoryOf(id: string): BridgeHistoryShape | null {
     ? bridgeSavedRoot({ rootPrimitive: tree.root.solid })
     : tree.root.kind === "feature"
       ? bridgeSavedRoot({ rootFeature: tree.root.op })
-      : bridgeSavedRoot({ rootStep: { byteLength: tree.root.bytes.byteLength, hash: fnv1aHex(new Uint8Array(tree.root.bytes)) } });
+      : stepRoot(tree.root.bytes);
   return { root, nodes: body.nodes, committed: body.committed };
 }
 

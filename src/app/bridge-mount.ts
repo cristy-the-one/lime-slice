@@ -3,7 +3,7 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeFitChanges, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeRest, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeFitChanges, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistories, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeRest, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { placedMeshHash } from "../mesh-place.ts";
@@ -11,7 +11,6 @@ import { bridgedObject, emptyPlate, meshSeat, meshTokenOf, mirroredPlate, pinPla
 import { readPartMaterial, withMaterial } from "../part-material.ts";
 import { isTauri } from "../platform.ts";
 import { fnv1aHex } from "../slice-action.ts";
-import type { SavedTree } from "../model-tree-file.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { applyPlace, place } from "./files.ts";
 import { fx } from "./fx.ts";
@@ -460,20 +459,18 @@ function apply(raw: BridgeMessage): void {
   });
   // A history comes with a new part and with every new shape of a part: MCP's shape and MCP's history together, over the
   // window's own (kept by the undo step below). A pose-only change keeps the window's history.
-  const incomingTrees = new Map<string, SavedTree<{ name: string; bytes: ArrayBuffer }>>();
+  const had = new Set(current.map((row) => row.id));
+  const reshaped = new Set(result.plate.filter((row) => row.mesh || !had.has(row.id)).map((row) => row.id));
+  const { trees: incomingTrees, tools: incomingTools, refused } = bridgeHistories(message, reshaped);
   for (const object of objects) {
-    const prior = current.find((row) => row.id === object.id);
-    const row = result.plate.find((item) => item.id === object.id);
-    if (prior && !row?.mesh) continue;
-    const saved = message.modelHistories?.[object.id];
-    const decoded = saved && decodeBridgeHistory(saved);
-    if (!decoded) {
-      if (saved) pushToast(`Tandem showed ${object.name} as a mesh; its linked or unreadable Model history was not imported.`, "info");
-      continue;
-    }
-    incomingTrees.set(object.id, decoded.tree);
+    const taken = incomingTrees.get(object.id);
+    if (!taken) continue;
     sentHistories.set(object.id, sentHistory(message, object.id)!);
-    if (decoded.brep) object.brep = decoded.brep;
+    if (taken.brep) object.brep = taken.brep;
+  }
+  if (refused.length) {
+    const names = refused.map(nameOf);
+    pushToast(`Tandem showed ${names.length === 1 ? `${names[0]} as a mesh; its` : `${names.length} parts as meshes (${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}); their`} split or unreadable Model history was not imported.`, "info");
   }
   if (objects.length === 0) {
     state.plate = emptyPlate();
@@ -485,7 +482,7 @@ function apply(raw: BridgeMessage): void {
     const kept = state.plate.selectedId;
     state.plate = mirroredPlate(objects, kept);
     if (kept === null && current.length > 0) state.plate = { ...state.plate, selectedId: null };
-    if (incomingTrees.size && modelApi()) modelApi()!.adoptSavedTrees(incomingTrees);
+    if (incomingTrees.size && modelApi()) modelApi()!.adoptBridgeTrees(new Map([...incomingTrees].map(([id, { tree }]) => [id, tree])), incomingTools);
     applySelectedToState(state.plate);
   }
   if (assemblyMerge?.changed) session.assemblies = assemblyMerge.assemblies;
