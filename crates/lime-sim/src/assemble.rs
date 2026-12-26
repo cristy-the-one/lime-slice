@@ -484,6 +484,42 @@ pub fn assemble(
     })
 }
 
+/// External nodal loads projected onto free DOFs at `load_level`.
+pub fn assemble_load_rhs(mesh: &Mesh, dof: &DofMap, loads: &[Load], load_level: f64) -> Vec<f64> {
+    let mut fext = vec![[0.0; 3]; mesh.nodes.len()];
+    for load in loads {
+        match load {
+            Load::Force { node, force } => {
+                for k in 0..3 {
+                    fext[*node][k] += force[k] * load_level;
+                }
+            }
+            Load::Traction { nodes, traction } => {
+                let coords: Vec<[f64; 3]> = nodes.iter().map(|n| mesh.nodes[*n]).collect();
+                let forces = traction_forces(&coords, *traction);
+                for (node, force) in nodes.iter().zip(forces) {
+                    for k in 0..3 {
+                        fext[*node][k] += force[k] * load_level;
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![0.0; dof.n_free];
+    for (node, f) in fext.iter().enumerate() {
+        if *f == [0.0; 3] {
+            continue;
+        }
+        let local = to_local(&dof.bases[node].q, *f);
+        for axis in 0..3 {
+            if let Some(col) = dof.column(node, axis) {
+                out[col] += local[axis];
+            }
+        }
+    }
+    out
+}
+
 pub fn add_increment(
     u: &mut [[f64; 3]],
     dof: &DofMap,

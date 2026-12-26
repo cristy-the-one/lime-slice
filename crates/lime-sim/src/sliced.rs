@@ -17,6 +17,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use crate::element::ElementKind;
 use crate::error::SimError;
 use crate::material::MaterialContext;
@@ -176,6 +178,12 @@ pub fn nodes_for_memory(memory_mb: f64) -> usize {
 /// box alone picks cells several times too coarse. Never finer than two
 /// bead widths, which a cell can't resolve below.
 pub fn fitted_h_xy(field: &SliceField, node_budget: usize) -> Result<f64, SimError> {
+    Ok(fitted_grid(field, node_budget)?.h_xy)
+}
+
+/// Same cell-size search as [`fitted_h_xy`], returning the rasterised grid at
+/// the chosen `h_xy` so callers do not rasterise it a second time.
+pub fn fitted_grid(field: &SliceField, node_budget: usize) -> Result<SlicedGrid, SimError> {
     let widest = field
         .segments
         .iter()
@@ -184,16 +192,24 @@ pub fn fitted_h_xy(field: &SliceField, node_budget: usize) -> Result<f64, SimErr
     let floor = (2.0 * widest).max(0.5);
     let budget = node_budget.max(1) as f64;
     let mut h = dense_h_xy(field, node_budget).max(floor);
-    let mut best: Option<f64> = None;
+    let mut best: Option<SlicedGrid> = None;
+    let mut last: Option<SlicedGrid> = None;
     for _ in 0..8 {
         let grid = SlicedGrid::rasterize(field, h)?;
         let solid = grid.fractions().filter(|(_, phi)| *phi >= PHI_MIN).count() as f64;
         let nodes = solid * NODES_PER_SOLID_CELL;
         if nodes <= budget {
-            best = Some(best.map_or(h, |b: f64| b.min(h)));
+            let take = best.as_ref().is_none_or(|b| h < b.h_xy);
             if nodes >= 0.8 * budget || h <= floor {
-                break;
+                return Ok(if take { grid } else { best.unwrap() });
             }
+            if take {
+                best = Some(grid);
+            } else {
+                last = Some(grid);
+            }
+        } else {
+            last = Some(grid);
         }
         // Between a shell (cells go as h⁻²) and a block (h⁻³).
         let step = (nodes / budget).powf(1.0 / 2.5).clamp(0.5, 1.6);
@@ -203,7 +219,7 @@ pub fn fitted_h_xy(field: &SliceField, node_budget: usize) -> Result<f64, SimErr
         }
         h = next;
     }
-    Ok(best.unwrap_or(h))
+    Ok(best.or(last).expect("at least one iteration"))
 }
 
 fn bounds(field: &SliceField) -> ([f64; 3], [f64; 3]) {
@@ -266,17 +282,32 @@ impl SlicedGrid {
         let (slabs, slab_of) = slabs_of(field, h_xy);
         // The grid starts at the beads' footprint, so a part whose sides
         // are a whole number of cells fills its edge cells.
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for s in &field.segments {
-            if let Some(rect) = rectangle(s) {
-                for p in rect {
-                    for k in 0..2 {
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
+        let (lo, hi) = field
+            .segments
+            .par_iter()
+            .fold(
+                || ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+                |(mut lo, mut hi), s| {
+                    if let Some(rect) = rectangle(s) {
+                        for p in rect {
+                            lo[0] = lo[0].min(p[0]);
+                            lo[1] = lo[1].min(p[1]);
+                            hi[0] = hi[0].max(p[0]);
+                            hi[1] = hi[1].max(p[1]);
+                        }
                     }
-                }
-            }
-        }
+                    (lo, hi)
+                },
+            )
+            .reduce(
+                || ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+                |(lo_a, hi_a), (lo_b, hi_b)| {
+                    (
+                        [lo_a[0].min(lo_b[0]), lo_a[1].min(lo_b[1])],
+                        [hi_a[0].max(hi_b[0]), hi_a[1].max(hi_b[1])],
+                    )
+                },
+            );
         if !lo[0].is_finite() {
             return Err(SimError::new("The slice field has no beads."));
         }
@@ -285,84 +316,127 @@ impl SlicedGrid {
         let count = |span: f64| (((span / h_xy) - 1e-6).ceil() as usize).max(1);
         let nx = count(hi[0] - lo[0]);
         let ny = count(hi[1] - lo[1]);
-        let mut grid = SlicedGrid {
-            h_xy,
-            origin,
-            nx,
-            ny,
-            slabs,
-            cells: HashMap::new(),
-            deposited_mm3: 0.0,
-        };
-        for s in &field.segments {
+        // Group segments by slab in original order so each slab rasterises
+        // independently on its own thread with identical summation order.
+        let mut by_slab: Vec<Vec<usize>> = vec![Vec::new(); slabs.len()];
+        for (idx, s) in field.segments.iter().enumerate() {
             let Some(&slab) = slab_of.get(&s.layer) else {
                 return Err(SimError::new(format!(
                     "A bead names layer {}, which the field doesn't list.",
                     s.layer
                 )));
             };
-            grid.lay(s, slab);
+            by_slab[slab as usize].push(idx);
         }
-        Ok(grid)
-    }
-
-    fn lay(&mut self, s: &crate::slice_field::Segment, slab: u32) {
-        let depth = f64::from(s.bead_height_mm).max(0.0) * f64::from(s.flow).max(0.0);
-        let Some(rect) = rectangle(s) else {
-            return;
-        };
-        if depth <= 0.0 {
-            return;
-        }
-        let d = [
-            f64::from(s.to[0]) - f64::from(s.from[0]),
-            f64::from(s.to[1]) - f64::from(s.from[1]),
-        ];
-        let length = d[0].hypot(d[1]);
-        let width = f64::from(s.width_mm);
-        let t = [d[0] / length, d[1] / length];
-        let (mut x0, mut x1, mut y0, mut y1) = (
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        );
-        for p in rect {
-            x0 = x0.min(p[0]);
-            x1 = x1.max(p[0]);
-            y0 = y0.min(p[1]);
-            y1 = y1.max(p[1]);
-        }
-        let h = self.h_xy;
-        let i0 = ((x0 - self.origin[0]) / h).floor().max(0.0) as usize;
-        let i1 = (((x1 - self.origin[0]) / h).floor() as usize).min(self.nx - 1);
-        let j0 = ((y0 - self.origin[1]) / h).floor().max(0.0) as usize;
-        let j1 = (((y1 - self.origin[1]) / h).floor() as usize).min(self.ny - 1);
-        let role = s.role as usize;
-        let single = i0 == i1 && j0 == j1;
-        for i in i0..=i1 {
-            for j in j0..=j1 {
-                let area = if single {
-                    length * width
-                } else {
-                    let cx = self.origin[0] + i as f64 * h;
-                    let cy = self.origin[1] + j as f64 * h;
-                    clipped_area(&rect, [cx, cy], [cx + h, cy + h])
-                };
-                if area <= 0.0 {
-                    continue;
+        type SlabFill = (u32, HashMap<(u32, u32), Fill>, f64);
+        let slab_results: Vec<SlabFill> = by_slab
+            .into_par_iter()
+            .enumerate()
+            .filter(|(_, indices)| !indices.is_empty())
+            .map(|(slab, indices)| {
+                let mut local: HashMap<(u32, u32), Fill> = HashMap::new();
+                let mut dep = 0.0;
+                for idx in indices {
+                    lay_into(
+                        &field.segments[idx],
+                        h_xy,
+                        origin,
+                        nx,
+                        ny,
+                        &mut local,
+                        &mut dep,
+                    );
                 }
-                let v = area * depth;
-                let fill = self.cells.entry((i as u32, j as u32, slab)).or_default();
-                fill.volume += v;
-                fill.orient[0] += v * t[0] * t[0];
-                fill.orient[1] += v * t[0] * t[1];
-                fill.orient[2] += v * t[1] * t[1];
-                fill.roles[role] += v;
-                self.deposited_mm3 += v;
+                (slab as u32, local, dep)
+            })
+            .collect();
+        let total_cells: usize = slab_results.iter().map(|(_, m, _)| m.len()).sum();
+        let mut cells = HashMap::with_capacity(total_cells);
+        let mut deposited_mm3 = 0.0;
+        for (slab, local, dep) in slab_results {
+            deposited_mm3 += dep;
+            for ((i, j), fill) in local {
+                cells.insert((i, j, slab), fill);
             }
         }
+        Ok(SlicedGrid {
+            h_xy,
+            origin,
+            nx,
+            ny,
+            slabs,
+            cells,
+            deposited_mm3,
+        })
     }
+}
+
+fn lay_into(
+    s: &crate::slice_field::Segment,
+    h: f64,
+    origin: [f64; 2],
+    nx: usize,
+    ny: usize,
+    cells: &mut HashMap<(u32, u32), Fill>,
+    deposited_mm3: &mut f64,
+) {
+    let depth = f64::from(s.bead_height_mm).max(0.0) * f64::from(s.flow).max(0.0);
+    let Some(rect) = rectangle(s) else {
+        return;
+    };
+    if depth <= 0.0 {
+        return;
+    }
+    let d = [
+        f64::from(s.to[0]) - f64::from(s.from[0]),
+        f64::from(s.to[1]) - f64::from(s.from[1]),
+    ];
+    let length = d[0].hypot(d[1]);
+    let width = f64::from(s.width_mm);
+    let t = [d[0] / length, d[1] / length];
+    let (mut x0, mut x1, mut y0, mut y1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for p in rect {
+        x0 = x0.min(p[0]);
+        x1 = x1.max(p[0]);
+        y0 = y0.min(p[1]);
+        y1 = y1.max(p[1]);
+    }
+    let i0 = ((x0 - origin[0]) / h).floor().max(0.0) as usize;
+    let i1 = (((x1 - origin[0]) / h).floor() as usize).min(nx - 1);
+    let j0 = ((y0 - origin[1]) / h).floor().max(0.0) as usize;
+    let j1 = (((y1 - origin[1]) / h).floor() as usize).min(ny - 1);
+    let role = s.role as usize;
+    let single = i0 == i1 && j0 == j1;
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            let area = if single {
+                length * width
+            } else {
+                let cx = origin[0] + i as f64 * h;
+                let cy = origin[1] + j as f64 * h;
+                clipped_area(&rect, [cx, cy], [cx + h, cy + h])
+            };
+            if area <= 0.0 {
+                continue;
+            }
+            let v = area * depth;
+            let fill = cells.entry((i as u32, j as u32)).or_default();
+            fill.volume += v;
+            fill.orient[0] += v * t[0] * t[0];
+            fill.orient[1] += v * t[0] * t[1];
+            fill.orient[2] += v * t[1] * t[1];
+            fill.roles[role] += v;
+            *deposited_mm3 += v;
+        }
+    }
+}
+
+impl SlicedGrid {
 
     pub fn cell_volume(&self, slab: u32) -> f64 {
         let [bottom, top] = self.slabs[slab as usize];
@@ -537,15 +611,20 @@ fn principal(orient: [f64; 3], volume: f64) -> (Option<[f64; 2]>, f64) {
 }
 
 /// The area of the convex quad `poly` inside the box `lo`..`hi`.
+/// A convex quad clipped by 4 half-planes has at most 8 vertices, so all
+/// clipping stays on the stack.
 fn clipped_area(poly: &[[f64; 2]; 4], lo: [f64; 2], hi: [f64; 2]) -> f64 {
-    let mut pts: Vec<[f64; 2]> = poly.to_vec();
+    let mut pts = [[0.0f64; 2]; 8];
+    pts[..4].copy_from_slice(poly);
+    let mut len = 4usize;
+    let mut out = [[0.0f64; 2]; 8];
     for (axis, bound, keep_below) in [
         (0, lo[0], false),
         (0, hi[0], true),
         (1, lo[1], false),
         (1, hi[1], true),
     ] {
-        if pts.is_empty() {
+        if len == 0 {
             return 0.0;
         }
         let inside = |p: &[f64; 2]| {
@@ -555,28 +634,36 @@ fn clipped_area(poly: &[[f64; 2]; 4], lo: [f64; 2], hi: [f64; 2]) -> f64 {
                 p[axis] >= bound
             }
         };
-        let mut out = Vec::with_capacity(pts.len() + 2);
-        for idx in 0..pts.len() {
-            let cur = pts[idx];
-            let prev = pts[(idx + pts.len() - 1) % pts.len()];
-            let (ci, pi) = (inside(&cur), inside(&prev));
+        let mut out_len = 0usize;
+        let mut prev = pts[len - 1];
+        let mut pi = inside(&prev);
+        for &cur in &pts[..len] {
+            let ci = inside(&cur);
             if ci != pi {
                 let t = (bound - prev[axis]) / (cur[axis] - prev[axis]);
-                out.push([
+                out[out_len] = [
                     prev[0] + t * (cur[0] - prev[0]),
                     prev[1] + t * (cur[1] - prev[1]),
-                ]);
+                ];
+                out_len += 1;
             }
             if ci {
-                out.push(cur);
+                out[out_len] = cur;
+                out_len += 1;
             }
+            prev = cur;
+            pi = ci;
         }
-        pts = out;
+        pts[..out_len].copy_from_slice(&out[..out_len]);
+        len = out_len;
+    }
+    if len < 3 {
+        return 0.0;
     }
     let mut twice = 0.0;
-    for idx in 0..pts.len() {
+    for idx in 0..len {
         let p = pts[idx];
-        let q = pts[(idx + 1) % pts.len()];
+        let q = pts[(idx + 1) % len];
         twice += p[0] * q[1] - q[0] * p[1];
     }
     (0.5 * twice).abs()

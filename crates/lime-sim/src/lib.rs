@@ -163,6 +163,8 @@ pub fn solve_cases_with(
     let made = Materials::of(req, axis);
     let beads = made.beads(req);
     let mut solutions = Vec::with_capacity(cases.len());
+    let mut linear_cache: Option<LinearCache> = None;
+    let can_cache = req.linear && req.steps.len() == 1 && cases.len() > 1;
     for loads in cases {
         solutions.push(solve_case(
             req,
@@ -172,6 +174,11 @@ pub fn solve_cases_with(
             axis,
             &made.cells,
             solver,
+            if can_cache {
+                Some(&mut linear_cache)
+            } else {
+                None
+            },
         )?);
     }
     Ok(CaseSolutions {
@@ -179,6 +186,19 @@ pub fn solve_cases_with(
         factorisations: solver.factor_count(),
         factor_len: solver.factor_len(),
     })
+}
+
+/// Stiffness and load-independent baseline assembled on case 0 of a multi-case
+/// linear single-step study, so cases `1..N` skip element assembly while
+/// keeping `k` for each case's residual check.
+struct LinearCache {
+    dof: assemble::DofMap,
+    k: Vec<(usize, usize, f64)>,
+    prescribed: std::collections::HashMap<(usize, usize), f64>,
+    base_residual: Vec<f64>,
+    base_external: Vec<f64>,
+    solid_volume: f64,
+    printed_volume: f64,
 }
 
 /// What a request's elements are made of: per-element cells, and the bead
@@ -233,6 +253,7 @@ fn solve_case(
     axis: [f64; 3],
     cells: &[CellMaterial],
     solver: &mut dyn LinearSolver,
+    mut linear_cache: Option<&mut Option<LinearCache>>,
 ) -> Result<Solution, SimError> {
     let mut u = vec![[0.0; 3]; req.mesh.nodes.len()];
     let mut load_level = 0.0;
@@ -244,6 +265,52 @@ fn solve_case(
     for step in &req.steps {
         load_level += step.factor;
         steps_run += 1;
+        if let Some(Some(cache)) = linear_cache.as_deref() {
+            stage(req, "assemble");
+            if cache.dof.n_free == 0 {
+                add_increment(&mut u, &cache.dof, &[], &cache.prescribed);
+            } else {
+                let load_rhs = assemble::assemble_load_rhs(&req.mesh, &cache.dof, loads, load_level);
+                let mut residual = cache.base_residual.clone();
+                let mut external = cache.base_external.clone();
+                for i in 0..cache.dof.n_free {
+                    residual[i] += load_rhs[i];
+                    external[i] += load_rhs[i];
+                }
+                if cancelled(req.cancel.as_ref()) {
+                    return Err(SimError::new("The solve was cancelled."));
+                }
+                let mut du = vec![0.0; cache.dof.n_free];
+                solver.solve(&residual, &mut du)?;
+                add_increment(&mut u, &cache.dof, &du, &cache.prescribed);
+                if exploded(&u) {
+                    return Err(not_held());
+                }
+                let mut left = residual;
+                for &(i, j, v) in &cache.k {
+                    left[i] -= v * du[j];
+                    if i != j {
+                        left[j] -= v * du[i];
+                    }
+                }
+                linear_end = Some((
+                    rel_norm(&left, &external),
+                    cache.solid_volume,
+                    cache.printed_volume,
+                    cache.dof.n_free,
+                ));
+            }
+            let mut state = SolveState {
+                displacement: &mut u,
+                load_level,
+                residual: 0.0,
+            };
+            for _hook in &req.post_steps {
+                UnavailablePostStep.after(&mut state)?;
+            }
+            load_level = state.load_level;
+            continue;
+        }
         for _iter in 0..step.max_iter {
             stage(req, "assemble");
             let dof = assemble::build_dof(req.mesh.nodes.len(), &req.holds)?;
@@ -266,6 +333,17 @@ fn solve_case(
                     &[],
                     &assembly.system.prescribed,
                 );
+                if let Some(slot) = linear_cache.as_deref_mut() {
+                    *slot = Some(LinearCache {
+                        dof: assembly.system.dof,
+                        k: assembly.system.k,
+                        prescribed: assembly.system.prescribed,
+                        base_residual: Vec::new(),
+                        base_external: Vec::new(),
+                        solid_volume: assembly.solid_volume,
+                        printed_volume: assembly.printed_volume,
+                    });
+                }
                 break;
             }
             if !(req.linear && solver.factor_count() > 0) {
@@ -303,6 +381,25 @@ fn solve_case(
                     assembly.printed_volume,
                     system.dof.n_free,
                 ));
+                if let Some(slot) = linear_cache.as_deref_mut() {
+                    let load_rhs =
+                        assemble::assemble_load_rhs(&req.mesh, &system.dof, loads, load_level);
+                    let mut base_residual = assembly.system.residual;
+                    let mut base_external = assembly.system.external;
+                    for i in 0..base_residual.len() {
+                        base_residual[i] -= load_rhs[i];
+                        base_external[i] -= load_rhs[i];
+                    }
+                    *slot = Some(LinearCache {
+                        dof: assembly.system.dof,
+                        k: assembly.system.k,
+                        prescribed: assembly.system.prescribed,
+                        base_residual,
+                        base_external,
+                        solid_volume: assembly.solid_volume,
+                        printed_volume: assembly.printed_volume,
+                    });
+                }
                 break;
             }
             let check = assemble(

@@ -20,7 +20,7 @@ use faer::matrix_free::LinOp;
 use faer::sparse::linalg::cholesky::SymbolicCholesky;
 use faer::{c64, Mat, MatMut, MatRef, Par};
 
-use super::sparse::{solve_in_place_with, Pattern, ScratchBuf};
+use super::sparse::{solve_in_place_mut, Pattern, ScratchBuf};
 use crate::error::SimError;
 
 /// ω² within this relative gap of the lowest belong to one cluster.
@@ -276,7 +276,7 @@ pub(crate) fn sym_dot(pattern: &Pattern, values: &[f64], u: &[f64], v: &[f64]) -
 
 struct ShiftScratch {
     x: Vec<f64>,
-    rhs_col: Mat<f64>,
+    y: Vec<f64>,
     solve_scratch: ScratchBuf,
 }
 
@@ -308,24 +308,28 @@ impl LinOp<f64> for ShiftInv<'_> {
 
     fn apply(&self, mut out: MatMut<'_, f64>, rhs: MatRef<'_, f64>, _: Par, _: &mut MemStack) {
         let n = self.metric.n;
+        let ncols = rhs.ncols();
+        if n == 0 || ncols == 0 {
+            return;
+        }
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let ShiftScratch {
             x,
-            rhs_col,
+            y,
             solve_scratch,
         } = &mut *scratch;
-        for col in 0..rhs.ncols() {
+        for col in 0..ncols {
             for i in 0..n {
                 x[i] = rhs[(i, col)];
             }
-            self.metric.spmv(x, rhs_col.col_as_slice_mut(0));
-            // The factor is the one a static solve just accepted.
-            solve_in_place_with(self.symbolic, self.factor_values, rhs_col, 1, solve_scratch)
-                .expect("the factor holds");
+            self.metric.spmv(x, y);
             for i in 0..n {
-                out[(i, col)] = rhs_col[(i, 0)];
+                out[(i, col)] = y[i];
             }
         }
+        // The factor is the one a static solve just accepted; solve all columns in one block.
+        solve_in_place_mut(self.symbolic, self.factor_values, out, 1, solve_scratch)
+            .expect("the factor holds");
     }
 
     fn conj_apply(
@@ -382,7 +386,7 @@ pub(crate) fn positive_rays(
         factor_values,
         scratch: Mutex::new(ShiftScratch {
             x: vec![0.0; n],
-            rhs_col: Mat::zeros(n, 1),
+            y: vec![0.0; n],
             solve_scratch: ScratchBuf::new(),
         }),
     };
