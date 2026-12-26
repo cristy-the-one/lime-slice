@@ -659,6 +659,16 @@ constexpr int kOffsetSpans = 8;
 /// were cut in it made them refuse a small good cut.
 constexpr double kRuleHolds = 2.0e-5;
 
+/// LIME_VOLUME_RULE=fixed: Open CASCADE's rule for every face, as it was. For the test of the fuse guard's second look
+/// (`mcp/fuse-volume-occt.test.ts`), which needs a quick measure that is wrong.
+bool fixed_rule_only() {
+    static const bool only = [] {
+        const char* rule = std::getenv("LIME_VOLUME_RULE");
+        return rule != nullptr && std::strcmp(rule, "fixed") == 0;
+    }();
+    return only;
+}
+
 /// Whether an edge bends more often on its face than the fixed rule has points for.
 bool edge_beyond_rule(Handle(Geom2d_Curve) flat) {
     while (!flat.IsNull()) {
@@ -896,7 +906,7 @@ double faces_volume(const std::vector<TopoDS_Face>& faces, const gp_Pnt& about) 
             inertia.Perform(surface, domain);
         }
         parts[static_cast<size_t>(i)] = inertia.Mass();
-        if (beyond_rule(face)) {
+        if (!fixed_rule_only() && beyond_rule(face)) {
             spanned[static_cast<size_t>(i)] = spanned_face_volume(face, about);
         }
     });

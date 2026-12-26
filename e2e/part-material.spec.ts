@@ -47,7 +47,7 @@ test("a part is made of steel from its row: the row says so, the slice stays cur
   await button(page, "part").click();
   await expect(card(page)).toHaveAttribute("aria-label", /^Material of /);
   await expect(button(page, "part")).toHaveAttribute("aria-expanded", "true");
-  await expect(card(page).getByRole("menuitemradio")).toHaveText([/^Filament1\.24$/, /^Steel7\.85$/, /^Stainless steel7\.9$/, /^Brass8\.5$/, /^Aluminium2\.7$/, /^Glass2\.5$/, /^Wood0\.7$/, /^Rubber1\.2$/]);
+  await expect(card(page).getByRole("menuitemradio")).toHaveText([/^Filament1\.24$/, /^Steel7\.85$/, /^Stainless steel7\.9$/, /^Brass8\.5$/, /^Aluminium2\.7$/, /^Glass2\.5$/, /^Wood0\.7$/, /^Rubber1\.2$/, /^Nothingfor show$/]);
   await expect(card(page).locator('[data-material="filament"]')).toBeFocused();
   await expect(card(page).locator('[data-material="filament"]')).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: path.join(shots, "part-material-card.png") });
