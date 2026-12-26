@@ -1318,8 +1318,9 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr,
         int head = -1;
         int tail = -1;
     };
+    // Every triangle can bring three points of its own: the table stays at most three quarters full.
     size_t table_cap = 64;
-    while (table_cap < total_tris * 2) table_cap <<= 1;
+    while (table_cap < total_tris * 4) table_cap <<= 1;
     const size_t table_mask = table_cap - 1;
     std::vector<CellSlot> table(table_cap);
     std::vector<double> points;
