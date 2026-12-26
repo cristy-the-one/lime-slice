@@ -188,7 +188,7 @@ TopoDS_Shape without(const TopoDS_Shape& solid, const ShapeNumbers& gone) {
             }
         }
     }
-    if (count_of(out, TopAbs_SOLID) != 1 || count_of(out, TopAbs_FACE) > before - gone.Extent() || !BRepCheck_Analyzer(out).IsValid()
+    if (count_of(out, TopAbs_SOLID) != 1 || count_of(out, TopAbs_FACE) > before - gone.Extent() || !BRepCheck_Analyzer(out, true, true).IsValid()
         || !(volume_of(out) > 1.0e-6) || damaged_solid(out)) {
         return {};
     }
@@ -443,7 +443,7 @@ TopoDS_Shape build_move_feature(
                 }
                 // It has only gone elsewhere, so nothing about the part's measure may be different.
                 if (count_of(out, TopAbs_SOLID) != 1 || count_of(out, TopAbs_FACE) != faces || std::abs(volume_of(out) - wanted) > 1.0e-6 * wanted
-                    || std::abs(area_of(out) - surface) > 1.0e-6 * surface || !BRepCheck_Analyzer(out).IsValid() || damaged_solid(out)) {
+                    || std::abs(area_of(out) - surface) > 1.0e-6 * surface || !BRepCheck_Analyzer(out, true, true).IsValid() || damaged_solid(out)) {
                     return {};
                 }
                 return out;
