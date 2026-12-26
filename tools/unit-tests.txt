@@ -266,7 +266,7 @@ mcp/load-place.test.ts
 mcp/ribs-load-request.test.ts
 mcp/numbers.test.ts # os
 mcp/render.test.ts # os
-mcp/frame-pool.test.ts # os
+mcp/frame-pool.test.ts # os # serial — draws on up to 7 threads, which starves files beside it (part-a.test.ts gives a new server 1 s to answer)
 mcp/native-load.test.ts # os
 mcp/stdio.test.ts # os # serial — each new server's first reply must come within 4 s, and that missed once with 8 files on the cores
 mcp/parallel-sessions.test.ts # os
