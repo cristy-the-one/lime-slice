@@ -175,16 +175,17 @@ fn drop_collinear(input: &[[f64; 2]]) -> Vec<[f64; 2]> {
     // tiny edge would take both of its ends, and with them a real corner.
     let mut pts: Vec<[f64; 2]> = Vec::with_capacity(input.len());
     for &p in input {
-        if pts
-            .last()
-            .is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) >= 1e-5)
-        {
+        if pts.last().is_none_or(|q| {
+            let (dx, dy) = (p[0] - q[0], p[1] - q[1]);
+            dx * dx + dy * dy >= 1e-10
+        }) {
             pts.push(p);
         }
     }
     while pts.len() > 3 && {
         let (a, b) = (pts[0], pts[pts.len() - 1]);
-        (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-5
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        dx * dx + dy * dy < 1e-10
     } {
         pts.pop();
     }
@@ -201,10 +202,10 @@ fn drop_collinear(input: &[[f64; 2]]) -> Vec<[f64; 2]> {
             let aby = b[1] - a[1];
             let bcx = c[0] - b[0];
             let bcy = c[1] - b[1];
-            let abn = abx.hypot(aby);
-            let bcn = bcx.hypot(bcy);
+            let ab2 = abx * abx + aby * aby;
+            let bc2 = bcx * bcx + bcy * bcy;
             let cross = abx * bcy - aby * bcx;
-            if abn < 1e-5 || bcn < 1e-5 || cross.abs() <= 1e-4 * abn * bcn {
+            if ab2 < 1e-10 || bc2 < 1e-10 || cross * cross <= 1e-8 * ab2 * bc2 {
                 changed = true;
                 continue;
             }
