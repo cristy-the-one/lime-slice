@@ -656,6 +656,77 @@ fn edge_cells_answer_as_the_full_scan() {
 }
 
 #[test]
+fn outline_distance_and_margin_match_full_scan() {
+    use super::bridges::point_seg_dist;
+    use crate::poly::in_solid;
+
+    let ring = |r: f64, n: usize| -> Loop {
+        (0..n)
+            .map(|i| {
+                let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                let rr = r + r * 0.1 * (7.0 * a).sin();
+                let snap = |v: f64| (v * 1000.0).round() / 1000.0;
+                [snap(50.0 + rr * a.cos()), snap(40.0 + rr * a.sin())]
+            })
+            .collect()
+    };
+    let mut hole = ring(12.0, 150);
+    hole.reverse();
+    let loops = vec![ring(30.0, 250), hole];
+    let indexed = Outline::new(&loops);
+    assert!(indexed.cells().is_some());
+
+    let plain_outside_dist = |p: [f64; 2]| -> f64 {
+        if in_solid(&loops, p[0], p[1]) {
+            return 0.0;
+        }
+        let mut best = f64::MAX;
+        for loop_ in &loops {
+            let n = loop_.len();
+            for i in 0..n {
+                best = best.min(point_seg_dist(p, loop_[i], loop_[(i + 1) % n]));
+            }
+        }
+        best
+    };
+
+    let mut seed = 42u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+
+    // Cover inside, hole, near-boundary, and far-outside points.
+    let mut pts: Vec<[f64; 2]> = (0..1000)
+        .map(|_| [-40.0 + next() * 180.0, -40.0 + next() * 160.0])
+        .collect();
+    for v in loops.iter().flatten() {
+        let dx = (next() - 0.5) * 3.0;
+        let dy = (next() - 0.5) * 3.0;
+        pts.push([v[0] + dx, v[1] + dy]);
+    }
+
+    for p in pts {
+        let expect = plain_outside_dist(p);
+        let got = indexed.outside_dist(p);
+        assert!(
+            (got - expect).abs() <= 1e-12,
+            "outside_dist mismatch at {p:?}: got {got}, expected {expect}"
+        );
+        for margin in [0.05, 0.25, 0.65, 3.0, 25.0] {
+            let expect_in = expect <= margin;
+            let got_in = indexed.within_margin(p, margin);
+            assert_eq!(
+                got_in, expect_in,
+                "within_margin({margin}) mismatch at {p:?}: dist={expect}"
+            );
+        }
+    }
+}
+
+#[test]
 fn long_chord_does_not_pull_the_nozzle_off_nearby_infill() {
     let mut paths = vec![path(
         PathKind::Outer,
