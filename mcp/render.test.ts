@@ -11,7 +11,7 @@ import { fakeEngine } from "./engine.ts";
 import { renderMesh, renderRgb } from "./render.ts";
 import { resolveSpring, springMesh, type SpringParams } from "../src/model-spring.ts";
 import { Session } from "./session.ts";
-import { framePieces } from "./session/animation.ts";
+import { framePieces } from "./frame-draw.ts";
 import type { AnimationFrame } from "../src/pose-anim.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-render-"));
@@ -245,7 +245,7 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   // length on that frame, as the span to draw smooth, and the block's is not one.
   const block = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]);
   const frame = { time: 0, assembly: { id: "a", name: "A", members: [] }, poses: new Map(), colors: new Map(), springs: new Map([["spring", { length: 18 }]]) } as unknown as AnimationFrame;
-  const pieces = framePieces([{ object: "block", name: "Block", positions: block }, { object: "spring", name: "Spring", positions: tube, spring: params }], frame);
+  const pieces = framePieces([{ object: "block", positions: block }, { object: "spring", positions: tube, spring: params }], frame);
   const springTris = pieces.meshes[1]!.length / 9;
   check("pose_animate's frame draws its seated spring smooth, at the frame's length", pieces.smoothSpans.length === 1 && pieces.smoothSpans[0]!.start === 1 && pieces.smoothSpans[0]!.end === 1 + springTris && pieces.tints[1]!.start === 1, JSON.stringify({ spans: pieces.smoothSpans, tints: pieces.tints.map(({ start, end }) => [start, end]) }));
 }
@@ -306,9 +306,9 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   const inside = rawRows(readFileSync(String(alone.path))), middle = 32 * (64 * 3 + 1) + 1 + 20 * 3;
   check("a part of glass on its own shows the background through it", alone.ok === true && inside[middle + 2]! > 20 && inside[middle + 2]! < 110, `${[...inside.subarray(middle, middle + 3)]}`);
   const still = { time: 0, assembly: { id: "a", name: "A", members: [] }, poses: new Map(), colors: new Map() } as unknown as AnimationFrame;
-  const pieces = framePieces([{ object: "koi", name: "Koi", positions: fish }, { object: "water", name: "Water", positions: pond, glass: true }], still);
+  const pieces = framePieces([{ object: "koi", positions: fish }, { object: "water", positions: pond, glass: true }], still);
   check("an animation's frame says which parts are glass", JSON.stringify(pieces.glass) === JSON.stringify([{ start: n, end: 2 * n }]), JSON.stringify(pieces.glass));
-  check("a hidden part of glass is not drawn", framePieces([{ object: "water", name: "Water", positions: pond, glass: true }], { ...still, hidden: new Set(["water"]) }).glass.length === 0);
+  check("a hidden part of glass is not drawn", framePieces([{ object: "water", positions: pond, glass: true }], { ...still, hidden: new Set(["water"]) }).glass.length === 0);
 }
 
 if (failed) {

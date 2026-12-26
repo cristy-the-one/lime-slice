@@ -73,21 +73,37 @@ export function gifFrame(width: number, height: number, frame: GifFrame): Uint8A
   return gifFrames(width, height)(frame);
 }
 
+/** A frame as the encoder reads it: its palette indices, its own background and its delay. */
+interface Indexed { indices: Uint8Array; own: Rgb | undefined; delay: number }
+
+function indexed(width: number, height: number, head: Rgb | undefined, frame: GifFrame): Indexed {
+  if (frame.rgb.length !== width * height * 3 || !Number.isFinite(frame.delayCs) || frame.delayCs < 0 || frame.delayCs > 65535) throw new Error("GIF frame dimensions or delay are invalid.");
+  const indices = new Uint8Array(width * height);
+  for (let i = 0; i < indices.length; i++) indices[i] = paletteIndex(frame.rgb[3 * i]!, frame.rgb[3 * i + 1]!, frame.rgb[3 * i + 2]!);
+  return { indices, own: frame.background ?? head, delay: Math.round(frame.delayCs) };
+}
+
+function indexedBlock(width: number, height: number, head: Rgb | undefined, now: Indexed, before: Indexed | undefined): Uint8Array {
+  const rect = changedRect(now.indices, before && String(before.own) === String(now.own) ? before.indices : undefined, width, height, 1);
+  return imageBlock(now.indices, width, rect, now.delay, String(now.own) === String(head) ? undefined : paletteBytes(now.own));
+}
+
 /**
  * Keep the last palette indices. Disposal 1 retains the canvas outside the next opaque rectangle. `head` is the background
  * `gifHead` was given: a frame with another one is written whole, with a palette that holds its own exactly.
  */
 export function gifFrames(width: number, height: number, head?: Rgb) {
-  let previous: Uint8Array | undefined, shown = String(head);
+  let previous: Indexed | undefined;
   return (frame: GifFrame): Uint8Array => {
-    if (frame.rgb.length !== width * height * 3 || !Number.isFinite(frame.delayCs) || frame.delayCs < 0 || frame.delayCs > 65535) throw new Error("GIF frame dimensions or delay are invalid.");
-    const indices = new Uint8Array(width * height);
-    for (let i = 0; i < indices.length; i++) indices[i] = paletteIndex(frame.rgb[3 * i]!, frame.rgb[3 * i + 1]!, frame.rgb[3 * i + 2]!);
-    const own = frame.background ?? head, same = String(own) === shown;
-    const rect = changedRect(indices, same ? previous : undefined, width, height, 1);
-    previous = indices; shown = String(own);
-    return imageBlock(indices, width, rect, Math.round(frame.delayCs), shown === String(head) ? undefined : paletteBytes(own));
+    const now = indexed(width, height, head, frame), out = indexedBlock(width, height, head, now, previous);
+    previous = now;
+    return out;
   };
+}
+
+/** The bytes `gifFrames` gives `frame` when `before` was the frame before it (none: the first), from the two alone. */
+export function gifFrameAfter(width: number, height: number, head: Rgb | undefined, frame: GifFrame, before?: GifFrame): Uint8Array {
+  return indexedBlock(width, height, head, indexed(width, height, head, frame), before && indexed(width, height, head, before));
 }
 
 function imageBlock(indices: Uint8Array, stride: number, rect: ReturnType<typeof changedRect>, delay: number, palette?: Uint8Array): Uint8Array {
