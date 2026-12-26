@@ -17,6 +17,9 @@ Measurements from Windows, Node 24.16 and optimized Rust, against d982488e. Time
 | History layout and presentation, 40 groups of ten | 526 µs | 200 µs | 2.63× |
 | Solid-fill direction, 160 × 100 mm rectangle | 143.39 µs | 20.59 µs | 6.96× |
 | Solid-fill direction, 160 holes of 32 vertices | 10.70 ms | 1.68 ms | 6.39× |
+| Sliced grid rasterize, 60 × 40 × 12 mm (60 layers, 45° + X beads, `h_xy=1.5`) | 261.12 ms | 13.66 ms | 19.12× |
+| Sliced surface paint, 20,000 corners | 11.66 ms | 0.91 ms | 12.76× |
+| Multi-case linear sliced study, 4 cases (40 × 16 × 4 mm, `h_xy=2.0`) | 212.98 ms | 197.94 ms | 1.08× |
 
 ## How to compare
 
@@ -27,6 +30,7 @@ Keep the same runtime and data on both revisions. Alternate the order after warm
 - For outlines, use a non-indexed Three.js torus with radii 12 and 2, 350 × 400 segments, and 25° creases. Compare seven trials. For bead layout use 32 layers, seven kinds and two widths over 17 trials. For patches use three points per object per layer, changing every twentieth layer for the scattered case, over 11 trials.
 - For Reach and History use linear chains and 11 batches. Reach includes the gear hook with unrelated parts. History measures building the rows before DOM work.
 - For solid fill use optimized Rust and 0.45 mm spacing, seven batches. Verify chord endpoints and the selected angle. The scan comparison covered 2,384 sets of chords and 124 direction decisions.
+- For `lime-sim` rasterize, surface paint, and 4-case linear study, compare release binaries in alternating order after warmup on the same synthetic 45° + X bead block (`6596c981` vs branch), verifying cell count, deposited volume, max displacement, and summed surface `von_mises`/`u_z` before comparing medians.
 
 ## Revisit
 
