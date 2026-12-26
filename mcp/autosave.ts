@@ -100,10 +100,12 @@ export interface PlanRecovery {
   completed: { step: number; tool: string }[];
 }
 
+/** The file name of the server with this process id. */
+export const autosaveName = (pid: number): string => `autosave-${pid}.lime`;
 /** Where this server autosaves, or null without a workspace. */
 export function autosavePath(pid = process.pid): string | null {
   const root = workspaceRoot();
-  return root ? join(root, `autosave-${pid}.lime`) : null;
+  return root ? join(root, autosaveName(pid)) : null;
 }
 
 function alive(pid: number): boolean {
