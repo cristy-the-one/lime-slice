@@ -364,6 +364,9 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
   const spx = section ? section.point[0] : 0, spy = section ? section.point[1] : 0, spz = section ? section.point[2] : 0;
   const snx = section ? section.normal[0] : 0, sny = section ? section.normal[1] : 0, snz = section ? section.normal[2] : 0;
   const fNormals = topo.facetNormals;
+  /** Whether `partTints` come in order and never overlap, as the parts of a joined mesh do. */
+  const apart = partTints.every((span, p) => span.end >= span.start && (p === 0 || span.start >= partTints[p - 1]!.end));
+  let nearSpan = 0;
   /** What a triangle is coloured by: 0 for none, else 1 + the index in `tints`, then in `partTints`. */
   const tintOf = (t: number): number => {
     let tint = 0;
@@ -379,7 +382,14 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
     }
     if (partTints.length) {
       // A part's own colour (`under`) yields to a label's colour or a highlight on its faces; a call's partColours do not.
-      for (let p = 0; p < partTints.length; p += 1) {
+      let p = 0, last = partTints.length - 1;
+      if (apart) {
+        // One span at most holds the triangle, and it is the one that held the triangle before, or a neighbour.
+        while (nearSpan > 0 && t < partTints[nearSpan]!.start) nearSpan -= 1;
+        while (nearSpan < last && t >= partTints[nearSpan]!.end) nearSpan += 1;
+        p = last = nearSpan;
+      }
+      for (; p <= last; p += 1) {
         const span = partTints[p]!;
         if (t >= span.start && t < span.end && !(span.under && tint !== 0)) { tint = tints.length + p + 1; break; }
       }
@@ -744,6 +754,58 @@ function cornerNormalsFrom(topo: MeshTopology, triCount: number, smoothTri: Uint
   return out;
 }
 
+/** In `meshEdges`' table: the corner names no edge, because its triangle is left out or an earlier corner names the edge. */
+const NO_EDGE = -2;
+/** The corner after `corner` in its triangle. */
+const nextCorner = (corner: number): number => (corner % 3 === 2 ? corner - 2 : corner + 1);
+
+/**
+ * The edges of the mesh's sound triangles: with `glassTri`, of the parts of glass (`ofGlass`) or of all the others. An
+ * edge is named by the first corner that starts it, and `second` holds the other triangle on it there, or -1 when there
+ * is none; `extras` has the third and later triangles of the few edges that have them. Read by corner, edges come in the
+ * order they are first met, which `seamPartners` depends on.
+ *
+ * Edges are found again through chains, one a vertex. Each hangs on its end with the fewer triangles, so the hub of a fan
+ * of thousands has a short chain too.
+ */
+function meshEdges(topo: MeshTopology, triCount: number, glassTri: Uint8Array | null, ofGlass: boolean): { second: Int32Array; extras: Map<number, number[]> } {
+  const { vertId, uniqueVerts, facetValid } = topo;
+  const cornerCount = triCount * 3;
+  const second = new Int32Array(cornerCount).fill(NO_EDGE);
+  const extras = new Map<number, number[]>();
+  const degree = new Int32Array(uniqueVerts);
+  for (let corner = 0; corner < cornerCount; corner += 1) degree[vertId[corner]!]! += 1;
+  const head = new Int32Array(uniqueVerts).fill(-1);
+  const after = new Int32Array(cornerCount);
+  for (let t = 0; t < triCount; t += 1) {
+    if (!facetValid[t] || (glassTri !== null && (glassTri[t] === 1) !== ofGlass)) continue;
+    const base = t * 3;
+    for (let k = 0; k < 3; k += 1) {
+      const corner = base + k;
+      const va = vertId[corner]!, vb = vertId[k === 2 ? base : corner + 1]!;
+      const da = degree[va]!, db = degree[vb]!;
+      const hung = da < db || (da === db && va < vb) ? va : vb, other = hung === va ? vb : va;
+      let edge = head[hung]!;
+      while (edge !== -1) {
+        const p = vertId[edge]!, q = vertId[nextCorner(edge)]!;
+        if ((p === hung && q === other) || (q === hung && p === other)) break;
+        edge = after[edge]!;
+      }
+      if (edge === -1) {
+        second[corner] = -1;
+        after[corner] = head[hung]!;
+        head[hung] = corner;
+      } else if (second[edge] === -1) second[edge] = t;
+      else {
+        const more = extras.get(edge);
+        if (more) more.push(t);
+        else extras.set(edge, [t]);
+      }
+    }
+  }
+  return { second, extras };
+}
+
 /** Faces that meet at more than this many degrees draw their edge. A tessellated curve's facets meet at less. */
 const CREASE_DEG = 25;
 
@@ -780,38 +842,20 @@ function edgeInk(
   const snx = section ? section.normal[0] : 0, sny = section ? section.normal[1] : 0, snz = section ? section.normal[2] : 0;
   const away = (x: number, y: number, z: number) => section !== null && (x - spx) * snx + (y - spy) * sny + (z - spz) * snz > 0;
   const ink = new Uint8Array(width * height);
-  const { vertId, uniqueVerts, facetNormals, facetValid } = topo;
-  const stride = Math.max(1, uniqueVerts);
-  const edges = new Map<number, { a: number; b: number; t1: number; t2: number; extra?: number[] }>();
-  for (let t = 0; t < triCount; t += 1) {
-    if (!facetValid[t] || (glassTri !== null && (glassTri[t] === 1) !== (seen !== null))) continue;
-    const base = t * 9;
-    const vBase = t * 3;
-    const c0 = base, c1 = base + 3, c2 = base + 6;
-    const v0 = vertId[vBase]!, v1 = vertId[vBase + 1]!, v2 = vertId[vBase + 2]!;
-    for (let k = 0; k < 3; k += 1) {
-      const a = k === 0 ? c0 : k === 1 ? c1 : c2;
-      const b = k === 0 ? c1 : k === 1 ? c2 : c0;
-      const va = k === 0 ? v0 : k === 1 ? v1 : v2;
-      const vb = k === 0 ? v1 : k === 1 ? v2 : v0;
-      const key = va < vb ? va * stride + vb : vb * stride + va;
-      const row = edges.get(key);
-      if (row) {
-        if (row.t2 === -1) row.t2 = t;
-        else (row.extra ??= []).push(t);
-      } else {
-        edges.set(key, { a, b, t1: t, t2: -1 });
-      }
-    }
-  }
+  const { facetNormals } = topo;
+  const { second, extras } = meshEdges(topo, triCount, glassTri, seen !== null);
   const crease = Math.cos((CREASE_DEG * Math.PI) / 180);
   const tubeCrease = Math.cos((SPRING_CREASE_DEG * Math.PI) / 180);
-  const smoothSeams = seamPartners(mesh, edges, facetNormals, crease);
+  const smoothSeams = seamPartners(mesh, second, facetNormals, crease);
   const bias = 2.5 / fit;
-  for (const [key, { a, b, t1, t2, extra }] of edges) {
+  for (let corner = 0; corner < second.length; corner += 1) {
+    const t2 = second[corner]!;
+    if (t2 === NO_EDGE) continue;
+    const t1 = Math.floor(corner / 3), a = corner * 3, b = nextCorner(corner) * 3;
+    const extra = extras.size ? extras.get(corner) : undefined;
     let strength = 0;
     if (t2 === -1) {
-      if (smoothSeams.has(key)) continue;
+      if (smoothSeams.has(corner)) continue;
       strength = 230;
     } else if (extra !== undefined) {
       strength = 230;
@@ -892,15 +936,15 @@ function edgeInk(
  * do not match, so each side's edge has no partner by position. An edge is a smooth seam when an edge of another
  * triangle lies along it (parallel, on the same line, overlapping) and the two triangles meet at less than the crease.
  */
-function seamPartners(mesh: Float32Array, edges: Map<number, { a: number; b: number; t1: number; t2: number }>, facetNormals: Float32Array, crease: number): Set<number> {
+function seamPartners(mesh: Float32Array, second: Int32Array, facetNormals: Float32Array, crease: number): Set<number> {
   const open: { key: number; p: Vec; q: Vec; n: Vec }[] = [];
-  for (const [key, row] of edges) {
-    if (row.t2 !== -1) continue;
-    const nb = row.t1 * 3;
+  for (let corner = 0; corner < second.length; corner += 1) {
+    if (second[corner] !== -1) continue;
+    const nb = Math.floor(corner / 3) * 3, a = corner * 3, b = nextCorner(corner) * 3;
     open.push({
-      key,
-      p: [mesh[row.a]!, mesh[row.a + 1]!, mesh[row.a + 2]!],
-      q: [mesh[row.b]!, mesh[row.b + 1]!, mesh[row.b + 2]!],
+      key: corner,
+      p: [mesh[a]!, mesh[a + 1]!, mesh[a + 2]!],
+      q: [mesh[b]!, mesh[b + 1]!, mesh[b + 2]!],
       n: [facetNormals[nb]!, facetNormals[nb + 1]!, facetNormals[nb + 2]!],
     });
   }

@@ -157,7 +157,7 @@ for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1]
   const film = (count: number, edge = 1024): FrameJob => ({ scene: { parts: [{ object: "big", positions: new Float32Array(9 * 900_000) }], camera: "iso", edge, fit: sampled.bounds!, fps: 24, background: PAPER, headBackground: PAPER, loopCount: count, png: true, gif: false, apng: false }, frames: [], count });
   const GB = 2 ** 30, many = (count: number, cores: number, free: number, env: NodeJS.ProcessEnv = {}) => frameWorkers(film(count), env, cores, free);
   check("a third of the cores stay free", many(900, 24, 64 * GB) === 16 && many(900, 8, 64 * GB) === 5 && many(900, 4, 64 * GB) === 2 && many(900, 2, 64 * GB) === 1 && many(900, 1, 64 * GB) === 1, [24, 8, 4, 2, 1].map((cores) => many(900, cores, 64 * GB)));
-  check("and half of the free memory", many(900, 24, 8 * GB) === 5 && many(900, 24, GB / 4) === 1, [many(900, 24, 8 * GB), many(900, 24, GB / 4)]);
+  check("and half of the free memory", many(900, 24, 8 * GB) === 12 && many(900, 24, GB / 4) === 1, [many(900, 24, 8 * GB), many(900, 24, GB / 4)]);
   check("no more threads than frames", many(3, 24, 64 * GB) === 3, many(3, 24, 64 * GB));
   const small: FrameJob = { ...film(20, 64), scene: { ...film(20, 64).scene, parts: [] } };
   check("a short job starts none", frameWorkers(small, {}, 24, 64 * GB) === 0);
