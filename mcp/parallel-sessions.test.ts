@@ -31,7 +31,10 @@ const transport = (isolated = false) => new StdioClientTransport({
   env: {
     ...process.env, LIME_MCP_WORKSPACE: workspace, LIME_MCP_FAKE: real ? "0" : "1",
     LIME_MCP_ISOLATED: isolated ? "1" : "0", LIME_MCP_MAX_SESSIONS: "2",
-    ...(!real ? { LIME_MCP_REPLY_S: "0.5", LIME_MCP_FAKE_MODEL_MS: "250" } : {}),
+    // concurrentJobs needs a slow Model batch to outlast the reply time and become a job. A save on a busy runner must
+    // not: its reply would be a job handle without a path. So the batch takes 3 s against 2 s, and only the shared server
+    // has the short time; the standalone ones start no job.
+    ...(!real && !isolated ? { LIME_MCP_REPLY_S: "2", LIME_MCP_FAKE_MODEL_MS: "600" } : {}),
     LIME_MCP_BRIDGE: `http://127.0.0.1:${address.port}/`, LIME_MCP_BRIDGE_TOKEN: "test",
   },
   stderr: "pipe",
