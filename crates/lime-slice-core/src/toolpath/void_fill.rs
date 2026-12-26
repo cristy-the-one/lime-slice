@@ -597,19 +597,55 @@ pub(super) fn boolean_diff_indexed(subject: &[Loop], clip: &[Loop], which: &[usi
 }
 
 pub(crate) fn bead_cover(paths: &[Extrusion]) -> Vec<Loop> {
-    let mut acc = Vec::new();
+    type WidthGroup = (u64, f64, Vec<Vec<(f64, f64)>>);
+    // Group polylines by exact bead width so Clipper2 inflates each width group
+    // in one pass instead of setting up an offset + orient_loops per path.
+    let mut groups: Vec<WidthGroup> = Vec::new();
     for path in paths {
         if path.points.len() < 2 || path.width <= 1e-6 {
             continue;
         }
-        // Square end-caps stroke the centerline. A polygon offset would fill
-        // the loop interior and hide the pinch between walls.
-        let raw: Vec<Vec<(f64, f64)>> = vec![path.points.iter().map(|p| (p[0], p[1])).collect()];
-        let stroked: Paths<Milli> = raw.into();
-        let grown = stroked.inflate(path.width * 0.5, JoinType::Round, EndType::Square, 2.0);
-        acc.extend(loops_from_paths(grown));
+        let key = path.width.to_bits();
+        let pts: Vec<(f64, f64)> = path.points.iter().map(|p| (p[0], p[1])).collect();
+        if let Some(group) = groups.iter_mut().find(|g| g.0 == key) {
+            group.2.push(pts);
+        } else {
+            groups.push((key, path.width, vec![pts]));
+        }
     }
-    union_loops(&acc)
+    if groups.is_empty() {
+        return Vec::new();
+    }
+    // Square end-caps stroke the centerline. A polygon offset would fill
+    // the loop interior and hide the pinch between walls.
+    let mut inflated = Vec::with_capacity(groups.len());
+    for (_, width, raw) in groups {
+        let stroked: Paths<Milli> = raw.into();
+        inflated.push(stroked.inflate(width * 0.5, JoinType::Round, EndType::Square, 2.0));
+    }
+    if inflated.len() == 1 {
+        let single = inflated.pop().unwrap();
+        let empty: Paths<Milli> = Paths::default();
+        return match single
+            .to_clipper_subject()
+            .add_clip(empty)
+            .union(FillRule::NonZero)
+        {
+            Ok(paths) => loops_from_paths(paths),
+            Err(_) => Vec::new(),
+        };
+    }
+    let mut iter = inflated.into_iter();
+    let first = iter.next().unwrap();
+    let mut subject = first.to_clipper_subject();
+    for more in iter {
+        subject = subject.add_subject(more);
+    }
+    let empty: Paths<Milli> = Paths::default();
+    match subject.add_clip(empty).union(FillRule::NonZero) {
+        Ok(paths) => loops_from_paths(paths),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub(super) fn union_loops(loops: &[Loop]) -> Vec<Loop> {
