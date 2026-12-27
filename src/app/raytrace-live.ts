@@ -1,42 +1,31 @@
 /**
- * Blender-style real-time Rendered Viewport overlay for Pose view.
- * Uploads the assembled Pose scene once into RTX CUDA VRAM (via Rust `lime-raytrace`),
- * renders fast interactive frames while orbiting/zooming, and auto-refines to full
- * high-sample Cycles quality when the camera settles.
+ * Live RT renders one resident scene while the Pose camera moves. A scene change
+ * retires the old frames and uploads new geometry before rendering again.
  */
 import { base64ToBytes } from "../base64.ts";
 import { isTauri } from "../platform.ts";
+import type { PoseCameraState } from "../pose-view.ts";
 import { pushToast } from "../ui/toasts.ts";
+import { fx } from "./fx.ts";
 import { currentPoseCamera, onPoseCameraChange } from "./pose.ts";
 import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, saveRaytracePrefs } from "./raytrace-dialog.ts";
+import { frameSize, raytraceFrames } from "./raytrace-frames.ts";
 import { state } from "./state.ts";
-import { setStage } from "./viewer.ts";
 
-interface CamState {
-  eye: [number, number, number];
-  target: [number, number, number];
-  fov: number;
+interface LiveView {
+  pose: HTMLCanvasElement;
+  canvas: HTMLCanvasElement;
+  hud: HTMLDivElement;
+  status: HTMLSpanElement;
+  engine: HTMLSelectElement;
+  disconnect?: () => void;
+  redraw?: () => void;
 }
 
-interface UploadReply {
-  ok: boolean;
-  sceneId?: string;
-  triCount?: number;
-  partCount?: number;
-  buildMs?: number;
-  cudaGpu?: boolean;
-  error?: string;
-}
-
-let active = false;
-let sceneId: string | null = null;
-let overlayCanvas: HTMLCanvasElement | null = null;
-let hudEl: HTMLDivElement | null = null;
-let hudStatusEl: HTMLSpanElement | null = null;
-let inFlight = false;
-let pendingCam: CamState | null = null;
-let settleTimer: number | null = null;
-let resizeObserver: ResizeObserver | null = null;
+let live: LiveView | undefined;
+let generation = 0;
+let uploads = Promise.resolve();
+let resync: number | undefined;
 let liveStylesMounted = false;
 
 function ensureLiveStyles(): void {
@@ -50,330 +39,297 @@ function ensureLiveStyles(): void {
       width: 100%;
       height: 100%;
       pointer-events: none;
-      z-index: 6;
-      image-rendering: auto;
+      z-index: 1;
     }
     .rt-live-hud {
       position: absolute;
-      top: 12px;
+      bottom: 12px;
       left: 12px;
-      z-index: 12;
+      max-width: calc(100% - 24px);
+      z-index: 3;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       padding: 6px 10px;
-      border-radius: 999px;
-      background: rgba(18, 21, 26, 0.86);
-      color: #e8edf2;
-      border: 1px solid rgba(82, 196, 90, 0.45);
-      backdrop-filter: blur(8px);
-      font-size: 12px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-    }
-    .rt-live-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #6ce074;
-      box-shadow: 0 0 8px #6ce074;
+      border-radius: 8px;
+      background: var(--stage-chip);
+      color: var(--on-stage);
+      border: 1px solid var(--stage-chip-line);
+      font-size: var(--fs-2);
+      box-shadow: var(--shadow-pop);
     }
     .rt-live-hud button, .rt-live-hud select {
-      background: rgba(255, 255, 255, 0.08);
-      color: #e8edf2;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 999px;
+      width: auto;
+      background: var(--stage-chip);
+      color: var(--on-stage);
+      border: 1px solid var(--stage-chip-line);
+      border-radius: 6px;
       padding: 2px 8px;
-      font-size: 11px;
+      font-size: var(--fs-2);
+      color-scheme: dark;
       cursor: pointer;
     }
-    .rt-live-hud button:hover {
-      background: rgba(255, 255, 255, 0.16);
-    }
+    .rt-live-hud button:hover { background: var(--stage-chip-on); }
   `;
   document.head.append(style);
 }
 
-async function uploadSceneToBackend(): Promise<UploadReply> {
-  const saved = loadRaytracePrefs();
-  const parts = collectPlateParts(saved.material, "pose");
-  if (parts.length === 0) {
-    return { ok: false, error: "No parts on the plate to raytrace." };
-  }
-  const body = JSON.stringify({
-    parts,
-    floor: saved.floor,
-    crease: 38,
-  });
-  if (isTauri()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_upload_scene", { payload: body });
-    return JSON.parse(raw) as UploadReply;
-  }
-  const res = await fetch("/api/raytrace/scene", {
+async function post(path: string, body: string): Promise<Response> {
+  const res = await fetch(`/api/raytrace/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-  });
-  return (await res.json()) as UploadReply;
+    keepalive: path === "release",
+  }).catch(() => null);
+  if (!res?.ok) {
+    const reply = await res?.json().catch(() => null) as { error?: string } | null | undefined;
+    throw new Error(reply?.error || "Raytracer unavailable. Start lime-raytrace-server or use the desktop app.");
+  }
+  return res;
 }
 
-async function renderFrameFromBackend(
-  cam: CamState,
-  width: number,
-  height: number,
-  samples: number,
-  engine: "cycles" | "eevee",
-): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; elapsedMs: number; device: string } | null> {
-  if (!sceneId) return null;
+async function uploadScene(): Promise<string> {
   const saved = loadRaytracePrefs();
-  const body = JSON.stringify({
-    sceneId,
-    engine,
+  const parts = collectPlateParts(saved.material, "pose");
+  if (parts.length === 0) throw new Error("No parts on the plate to raytrace.");
+  const payload = JSON.stringify({ parts, floor: saved.floor, device: saved.device, crease: 38 });
+  let reply: { ok: boolean; sceneId?: string; error?: string };
+  if (isTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    reply = JSON.parse(await invoke<string>("raytrace_upload_scene", { payload }));
+  } else {
+    reply = await (await post("scene", payload)).json();
+  }
+  if (!reply.ok || !reply.sceneId) throw new Error(reply.error || "Could not upload the Pose scene.");
+  return reply.sceneId;
+}
+
+async function releaseScene(sceneId: string): Promise<void> {
+  const payload = JSON.stringify({ sceneId });
+  try {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("raytrace_release_scene", { payload });
+    } else {
+      await post("release", payload);
+    }
+  } catch {
+    // The local server may already have shut down.
+  }
+}
+
+async function renderFrame(sceneId: string, cam: PoseCameraState, width: number, height: number, refine: boolean) {
+  const saved = loadRaytracePrefs();
+  const engine = refine ? saved.engine : "eevee";
+  const samples = refine ? saved.samples : 1;
+  const payload = JSON.stringify({
+    sceneId, engine, samples, width, height,
     device: saved.device,
-    width,
-    height,
-    samples,
     bounces: saved.bounces,
     camera: "iso",
     eye: cam.eye,
     target: cam.target,
+    up: cam.up,
     fov: cam.fov,
     exposure: saved.exposure,
     envStrength: 0.76,
   });
-
+  const tag = refine ? `${engine} ${samples} spp` : "interactive";
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_render_frame", { payload: body });
+    const raw = await invoke<string>("raytrace_render_frame", { payload });
     const parsed = JSON.parse(raw) as {
-      ok: boolean;
-      rgbaB64?: string;
-      width?: number;
-      height?: number;
-      elapsedMs?: number;
-      device?: string;
+      ok: boolean; rgbaB64?: string; width: number; height: number; elapsedMs: number; device: string; error?: string;
     };
-    if (!parsed.ok || !parsed.rgbaB64) return null;
-    const bytes = base64ToBytes(parsed.rgbaB64);
-    if (!bytes) return null;
+    const bytes = parsed.ok && parsed.rgbaB64 ? base64ToBytes(parsed.rgbaB64) : null;
+    if (!bytes) throw new Error(parsed.error || "Could not decode the rendered frame.");
     return {
-      rgba: new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-      width: parsed.width ?? width,
-      height: parsed.height ?? height,
-      elapsedMs: parsed.elapsedMs ?? 0,
-      device: parsed.device ?? "cpu",
+      rgba: new Uint8ClampedArray(bytes),
+      width: parsed.width,
+      height: parsed.height,
+      elapsedMs: parsed.elapsedMs,
+      device: parsed.device,
+      tag,
     };
   }
-
-  const res = await fetch("/api/raytrace/frame", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  if (!res.ok) return null;
-  const buf = await res.arrayBuffer();
-  const rw = Number(res.headers.get("X-Render-Width")) || width;
-  const rh = Number(res.headers.get("X-Render-Height")) || height;
-  const elapsedMs = Number(res.headers.get("X-Render-Ms")) || 0;
-  const device = res.headers.get("X-Render-Device") || "cpu";
-  return { rgba: new Uint8ClampedArray(buf), width: rw, height: rh, elapsedMs, device };
-}
-
-function viewportDimensions(scale: number): { width: number; height: number } {
-  const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
-  const rect = poseCanvas?.getBoundingClientRect();
-  const baseW = Math.max(320, Math.round((rect?.width || 960) * scale));
-  const baseH = Math.max(200, Math.round((rect?.height || 640) * scale));
+  const res = await post("frame", payload);
   return {
-    width: Math.min(1600, baseW),
-    height: Math.min(1000, baseH),
+    rgba: new Uint8ClampedArray(await res.arrayBuffer()),
+    width: Number(res.headers.get("X-Render-Width")) || width,
+    height: Number(res.headers.get("X-Render-Height")) || height,
+    elapsedMs: Number(res.headers.get("X-Render-Ms")) || 0,
+    device: res.headers.get("X-Render-Device"),
+    tag,
   };
 }
 
-function drawRgba(rgba: Uint8ClampedArray, w: number, h: number): void {
-  if (!overlayCanvas) return;
-  if (overlayCanvas.width !== w || overlayCanvas.height !== h) {
-    overlayCanvas.width = w;
-    overlayCanvas.height = h;
-  }
-  const ctx = overlayCanvas.getContext("2d");
-  if (!ctx) return;
-  const img = new ImageData(new Uint8ClampedArray(rgba), w, h);
-  ctx.putImageData(img, 0, 0);
+function failed(error: unknown): void {
+  stopLiveRaytrace();
+  pushToast(`Live RT stopped. ${error instanceof Error ? error.message : String(error)}`, "error");
 }
 
-async function pumpRender(cam: CamState, refine: boolean): Promise<void> {
-  if (!active || !sceneId) return;
-  if (inFlight) {
-    pendingCam = cam;
-    return;
-  }
-  inFlight = true;
-  const saved = loadRaytracePrefs();
-  const engine: "cycles" | "eevee" = refine ? saved.engine : saved.engine === "eevee" ? "eevee" : "eevee";
-  const scale = refine ? 0.95 : 0.5;
-  const { width, height } = viewportDimensions(scale);
-  const samples = refine ? saved.samples : 1;
+function attachScene(view: LiveView, sceneId: string, ticket: number): void {
+  const { canvas, pose, status } = view;
+  let latest: PoseCameraState;
+  let refining = false;
+  const frames = raytraceFrames(async (camera, refine) => {
+    const { width, height } = frameSize(pose.clientWidth, pose.clientHeight, refine);
+    if (!width || !height) return;
+    refining = refine;
+    const frame = await renderFrame(sceneId, camera, width, height, refine);
+    refining = false;
+    if (ticket !== generation || (refine && camera !== latest)) return;
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("The viewport cannot display the rendered frame.");
+    ctx.putImageData(new ImageData(frame.rgba, frame.width, frame.height), 0, 0);
+    canvas.hidden = false;
+    const dev = frame.device === "cuda-gpu" ? "CUDA GPU" : "Rust CPU";
+    status.textContent = `${frame.tag} · ${frame.width}×${frame.height} · ${frame.elapsedMs} ms · ${dev}`;
+  }, failed);
 
-  try {
-    const frame = await renderFrameFromBackend(cam, width, height, samples, engine);
-    if (frame && active) {
-      drawRgba(frame.rgba, frame.width, frame.height);
-      if (hudStatusEl) {
-        const tag = refine ? `${saved.engine} ${samples} spp` : "interactive";
-        const dev = frame.device === "cuda-gpu" ? "RTX GPU" : "Rust CPU";
-        hudStatusEl.textContent = `${tag} · ${frame.width}×${frame.height} · ${frame.elapsedMs} ms · ${dev}`;
-      }
-    }
-  } finally {
-    inFlight = false;
-    const next = pendingCam;
-    pendingCam = null;
-    if (next && active) {
-      void pumpRender(next, false);
-    }
+  function update(camera: PoseCameraState) {
+    if (ticket !== generation) return;
+    latest = camera;
+    // Keep orbit responsive even when a slow CPU refinement is still rendering.
+    if (refining) canvas.hidden = true;
+    frames.update(camera);
   }
-}
-
-function scheduleCameraUpdate(cam: CamState): void {
-  if (!active) return;
-  if (settleTimer !== null) window.clearTimeout(settleTimer);
-  void pumpRender(cam, false);
-  settleTimer = window.setTimeout(() => {
-    settleTimer = null;
-    const latest = currentPoseCamera() ?? cam;
-    void pumpRender(latest, true);
-  }, 160);
+  view.redraw = () => {
+    const camera = currentPoseCamera();
+    if (camera) update(camera);
+  };
+  const observer = new ResizeObserver(view.redraw);
+  view.disconnect = () => {
+    observer.disconnect();
+    onPoseCameraChange(null);
+    frames.stop();
+    void releaseScene(sceneId);
+  };
+  status.textContent = "Rendering preview…";
+  onPoseCameraChange(update);
+  // The initial resize starts a quick preview, then the same refinement as an orbit.
+  observer.observe(pose);
 }
 
 function syncToggleButton(): void {
   const btn = document.querySelector<HTMLButtonElement>("#liveRaytraceBtn");
   if (!btn) return;
-  btn.setAttribute("aria-pressed", active ? "true" : "false");
-  btn.classList.toggle("primary", active);
+  btn.setAttribute("aria-pressed", live ? "true" : "false");
+  btn.classList.toggle("primary", !!live);
 }
 
-export function isLiveRaytraceActive(): boolean {
-  return active;
+function retireScene(view: LiveView): void {
+  window.clearTimeout(resync);
+  generation++;
+  view.disconnect?.();
+  view.disconnect = undefined;
+  view.redraw = undefined;
+  view.canvas.hidden = true;
+}
+
+/** Show Pose itself during a drag or animation. Upload only when the geometry settles. */
+function invalidateLiveRaytraceScene(): void {
+  if (!live) return;
+  retireScene(live);
+  live.status.textContent = "Waiting for Pose to settle…";
+  resync = window.setTimeout(() => void refreshLiveRaytraceScene(), 180);
 }
 
 export function stopLiveRaytrace(): void {
-  active = false;
-  if (settleTimer !== null) {
-    window.clearTimeout(settleTimer);
-    settleTimer = null;
-  }
-  pendingCam = null;
-  onPoseCameraChange(null);
-  resizeObserver?.disconnect();
-  resizeObserver = null;
-  overlayCanvas?.remove();
-  overlayCanvas = null;
-  hudEl?.remove();
-  hudEl = null;
-  hudStatusEl = null;
+  if (!live) return;
+  retireScene(live);
+  live.canvas.remove();
+  live.hud.remove();
+  live = undefined;
+  fx.invalidateLiveRaytraceScene = undefined;
+  fx.refreshLiveRaytraceScene = undefined;
+  window.removeEventListener("pagehide", stopLiveRaytrace);
   syncToggleButton();
 }
 
-export async function refreshLiveRaytraceScene(): Promise<void> {
-  if (!active) return;
-  if (hudStatusEl) hudStatusEl.textContent = "Uploading Pose scene to GPU…";
-  const up = await uploadSceneToBackend();
-  if (!up.ok || !up.sceneId) {
-    pushToast(up.error || "Failed to upload scene to raytracer.");
-    stopLiveRaytrace();
-    return;
-  }
-  sceneId = up.sceneId;
-  const cam = currentPoseCamera();
-  if (cam) {
-    void pumpRender(cam, true);
-  }
+export function refreshLiveRaytraceScene(): Promise<void> {
+  const view = live;
+  if (!view) return Promise.resolve();
+  retireScene(view);
+  const ticket = generation;
+  view.engine.value = loadRaytracePrefs().engine;
+  view.status.textContent = "Building Pose scene…";
+
+  // The backend holds one scene. Serialize uploads so an old one cannot replace a newer scene.
+  uploads = uploads.then(async () => {
+    if (ticket !== generation) return;
+    const id = await uploadScene();
+    if (ticket !== generation) {
+      await releaseScene(id);
+      return;
+    }
+    attachScene(view, id, ticket);
+  }).catch((error: unknown) => {
+    if (ticket === generation) failed(error);
+  });
+  return uploads;
 }
 
 export async function startLiveRaytrace(): Promise<void> {
-  if (active) return;
+  if (live) return refreshLiveRaytraceScene();
   ensureLiveStyles();
-
-  if (state.stage !== "pose") {
-    setStage("pose");
-    // Give Pose view one frame to mount and position its camera
-    await new Promise((r) => window.requestAnimationFrame(() => r(null)));
-  }
-
-  const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
-  const host = poseCanvas?.parentElement;
-  if (!poseCanvas || !host) {
-    pushToast("Pose viewport is not available.");
+  if (state.stage !== "pose") fx.setStage("pose");
+  const pose = document.querySelector<HTMLCanvasElement>("#pose");
+  const host = pose?.parentElement;
+  if (!pose || !host) {
+    pushToast("Pose viewport is unavailable.", "error");
     return;
   }
-
-  active = true;
-  syncToggleButton();
-
-  overlayCanvas = document.createElement("canvas");
-  overlayCanvas.className = "rt-live-canvas";
-  host.append(overlayCanvas);
-
-  const saved = loadRaytracePrefs();
-  hudEl = document.createElement("div");
-  hudEl.className = "rt-live-hud";
-  hudEl.innerHTML = `
-    <span class="rt-live-dot"></span>
+  const canvas = document.createElement("canvas");
+  canvas.className = "rt-live-canvas";
+  const hud = document.createElement("div");
+  hud.className = "rt-live-hud";
+  hud.innerHTML = `
     <strong>Live RT</strong>
     <select id="rtLiveEngine" aria-label="Live raytrace engine">
-      <option value="cycles" ${saved.engine === "cycles" ? "selected" : ""}>Cycles</option>
-      <option value="eevee" ${saved.engine === "eevee" ? "selected" : ""}>EEVEE</option>
+      <option value="cycles">Cycles</option>
+      <option value="eevee">EEVEE</option>
     </select>
-    <span id="rtLiveStatus">Building BVH &amp; uploading to GPU…</span>
-    <button type="button" id="rtLiveRefresh" title="Re-sync modified parts to GPU">Sync</button>
+    <span id="rtLiveStatus">Preparing Pose…</span>
+    <button type="button" id="rtLiveRefresh" title="Reload the Pose scene">Sync</button>
     <button type="button" id="rtLiveSettings" title="Open Raytrace Studio settings">Settings…</button>
     <button type="button" id="rtLiveExit" title="Exit Live Raytrace">Exit</button>
   `;
-  host.append(hudEl);
-  hudStatusEl = hudEl.querySelector<HTMLSpanElement>("#rtLiveStatus");
-
-  const engSel = hudEl.querySelector<HTMLSelectElement>("#rtLiveEngine")!;
-  engSel.addEventListener("change", () => {
-    const cur = loadRaytracePrefs();
-    const nextEng = engSel.value === "eevee" ? "eevee" : "cycles";
-    saveRaytracePrefs({ ...cur, engine: nextEng });
-    const cam = currentPoseCamera();
-    if (cam) void pumpRender(cam, true);
+  const status = hud.querySelector<HTMLSpanElement>("#rtLiveStatus")!;
+  const engine = hud.querySelector<HTMLSelectElement>("#rtLiveEngine")!;
+  engine.value = loadRaytracePrefs().engine;
+  engine.addEventListener("change", () => {
+    saveRaytracePrefs({ ...loadRaytracePrefs(), engine: engine.value === "eevee" ? "eevee" : "cycles" });
+    live?.redraw?.();
   });
-  hudEl.querySelector("#rtLiveRefresh")?.addEventListener("click", () => void refreshLiveRaytraceScene());
-  hudEl.querySelector("#rtLiveSettings")?.addEventListener("click", () => openRaytraceDialog());
-  hudEl.querySelector("#rtLiveExit")?.addEventListener("click", () => stopLiveRaytrace());
-
-  const up = await uploadSceneToBackend();
-  if (!active) return;
-  if (!up.ok || !up.sceneId) {
-    pushToast(up.error || "Could not start live raytrace.");
-    stopLiveRaytrace();
+  hud.querySelector("#rtLiveRefresh")?.addEventListener("click", () => void refreshLiveRaytraceScene());
+  hud.querySelector("#rtLiveSettings")?.addEventListener("click", () => openRaytraceDialog());
+  hud.querySelector("#rtLiveExit")?.addEventListener("click", stopLiveRaytrace);
+  host.append(canvas, hud);
+  live = { pose, canvas, hud, status, engine };
+  syncToggleButton();
+  window.addEventListener("pagehide", stopLiveRaytrace);
+  const ticket = generation;
+  // The Pose chunk may finish loading after the first animation frame.
+  try {
+    await fx.poseReady;
+  } catch (error) {
+    if (ticket === generation) failed(error);
     return;
   }
-  sceneId = up.sceneId;
-  if (hudStatusEl) {
-    hudStatusEl.textContent = `Uploaded ${up.triCount ?? 0} tris in ${up.buildMs ?? 0} ms (${up.cudaGpu ? "RTX GPU" : "Rust CPU"})`;
-  }
-
-  onPoseCameraChange((cam) => scheduleCameraUpdate(cam));
-  resizeObserver = new ResizeObserver(() => {
-    const cam = currentPoseCamera();
-    if (cam && active) scheduleCameraUpdate(cam);
-  });
-  resizeObserver.observe(poseCanvas);
-
-  const initialCam = currentPoseCamera();
-  if (initialCam) {
-    void pumpRender(initialCam, true);
-  }
+  if (ticket !== generation) return;
+  if (!currentPoseCamera()) return failed("Pose camera is unavailable.");
+  fx.invalidateLiveRaytraceScene = invalidateLiveRaytraceScene;
+  fx.refreshLiveRaytraceScene = refreshLiveRaytraceScene;
+  await refreshLiveRaytraceScene();
 }
 
 export function toggleLiveRaytrace(): void {
-  if (active) {
-    stopLiveRaytrace();
-  } else {
-    void startLiveRaytrace();
-  }
+  if (live) stopLiveRaytrace();
+  else void startLiveRaytrace();
 }
+
+fx.stopLiveRaytrace = stopLiveRaytrace;

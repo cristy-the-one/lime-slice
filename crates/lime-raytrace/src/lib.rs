@@ -2,10 +2,13 @@
 
 pub mod cuda;
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use base64::Engine as _;
@@ -195,7 +198,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 
 fn parse_hex_color(hex: &str) -> Option<Vec3> {
     let s = hex.strip_prefix('#').unwrap_or(hex);
-    if s.len() != 6 { return None; }
+    if s.len() != 6 || !s.is_ascii() { return None; }
     let r = u8::from_str_radix(&s[0..2], 16).ok()?;
     let g = u8::from_str_radix(&s[2..4], 16).ok()?;
     let b = u8::from_str_radix(&s[4..6], 16).ok()?;
@@ -965,7 +968,23 @@ pub struct SceneData {
     pub mats: Vec<GpuMaterial>,
     pub lights: Vec<GpuLight>,
     pub subject_bounds: Aabb,
-    pub gpu: Option<ResidentGpuScene>,
+    gpu: OnceLock<Option<ResidentGpuScene>>,
+}
+
+impl SceneData {
+    fn gpu_for(&self, device: &str) -> Result<Option<&ResidentGpuScene>, String> {
+        if device == "cpu" {
+            return Ok(None);
+        }
+        // A live session can switch from CPU to GPU after upload.
+        let resident = self.gpu.get_or_init(|| {
+            ResidentGpuScene::upload(&self.nodes, &self.tris, &self.mats, &self.lights)
+        });
+        if resident.is_none() && device == "gpu" {
+            return Err("CUDA is unavailable or the scene could not fit in GPU memory. Choose Auto or CPU.".into());
+        }
+        Ok(resident.as_ref())
+    }
 }
 
 struct SessionStore {
@@ -993,6 +1012,8 @@ pub struct PartInput {
 #[serde(rename_all = "camelCase")]
 pub struct UploadSceneRequest {
     pub parts: Vec<PartInput>,
+    #[serde(default = "def_device")]
+    pub device: String,
     #[serde(default = "def_floor")]
     pub floor: String,
     #[serde(default = "def_crease")]
@@ -1021,6 +1042,8 @@ pub struct FrameRequest {
     pub eye: Option<[f32; 3]>,
     #[serde(default)]
     pub target: Option<[f32; 3]>,
+    #[serde(default)]
+    pub up: Option<[f32; 3]>,
     #[serde(default = "def_fov")]
     pub fov: f32,
     #[serde(default)]
@@ -1055,6 +1078,8 @@ pub struct OneShotRequest {
     pub eye: Option<[f32; 3]>,
     #[serde(default)]
     pub target: Option<[f32; 3]>,
+    #[serde(default)]
+    pub up: Option<[f32; 3]>,
     #[serde(default = "def_fov")]
     pub fov: f32,
     #[serde(default)]
@@ -1155,8 +1180,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<Sce
 
     let nodes = build_bvh(&mut all_tris);
     let lights = default_lights(subject_bounds);
-    let gpu = ResidentGpuScene::upload(&nodes, &all_tris, &mats, &lights);
-    Ok(SceneData { nodes, tris: all_tris, mats, lights, subject_bounds, gpu })
+    Ok(SceneData { nodes, tris: all_tris, mats, lights, subject_bounds, gpu: OnceLock::new() })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1170,6 +1194,7 @@ fn build_camera_params(
     camera: &str,
     eye_opt: Option<[f32; 3]>,
     target_opt: Option<[f32; 3]>,
+    up_opt: Option<[f32; 3]>,
     fov: f32,
     aperture: f32,
     exposure: f32,
@@ -1177,7 +1202,8 @@ fn build_camera_params(
 ) -> GpuRenderParams {
     let aspect = width as f32 / height.max(1) as f32;
     let (eye, target, world_up) = if let (Some(e), Some(t)) = (eye_opt, target_opt) {
-        (Vec3::new(e[0], e[1], e[2]), Vec3::new(t[0], t[1], t[2]), Vec3::new(0.0, 0.0, 1.0))
+        let [x, y, z] = up_opt.unwrap_or([0.0, 0.0, 1.0]);
+        (Vec3::new(e[0], e[1], e[2]), Vec3::new(t[0], t[1], t[2]), Vec3::new(x, y, z))
     } else {
         let center = scene.subject_bounds.center();
         let radius = (scene.subject_bounds.extent().len() * 0.5).max(1.0);
@@ -1198,8 +1224,13 @@ fn build_camera_params(
     let to_t = target.sub(eye);
     let focus_dist = to_t.len().max(1e-3);
     let fwd = to_t.norm();
-    let up_ref = if fwd.dot(world_up).abs() > 0.995 { Vec3::new(0.0, 1.0, 0.0) } else { world_up };
-    let right = fwd.cross(up_ref).norm();
+    // Keep Pose's roll near the poles. Only a parallel up vector needs a fallback.
+    let mut right = fwd.cross(world_up);
+    if right.len_sq() <= 1e-16 {
+        let fallback = if fwd.z.abs() > 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
+        right = fwd.cross(fallback);
+    }
+    let right = right.norm();
     let up = right.cross(fwd).norm();
     let half_h = (fov * PI / 360.0).tan();
     let half_w = half_h * aspect;
@@ -1224,17 +1255,17 @@ fn build_camera_params(
     }
 }
 
-fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> (Vec<u8>, &'static str) {
-    let want_gpu = device != "cpu";
-    if want_gpu {
-        if let Some(ref gpu) = scene.gpu {
-            let mut rgb = vec![0u8; params.width as usize * params.height as usize * 3];
-            if gpu.render(params, &mut rgb) {
-                return (rgb, "cuda-gpu");
-            }
+fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<u8>, &'static str), String> {
+    if let Some(gpu) = scene.gpu_for(device)? {
+        let mut rgb = vec![0u8; params.width as usize * params.height as usize * 3];
+        if gpu.render(params, &mut rgb) {
+            return Ok((rgb, "cuda-gpu"));
+        }
+        if device == "gpu" {
+            return Err("CUDA rendering failed. Choose Auto or CPU.".into());
         }
     }
-    (render_cpu_rgb(scene, params), "rust-cpu")
+    Ok((render_cpu_rgb(scene, params), "rust-cpu"))
 }
 
 pub fn encode_png_fast(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
@@ -1279,7 +1310,7 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
     let started = Instant::now();
     let scene = build_scene_data(&req.parts, &req.floor, req.crease)?;
     let tri_count = scene.tris.len();
-    let has_gpu = scene.gpu.is_some();
+    let has_gpu = scene.gpu_for(&req.device)?.is_some();
 
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let id = format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed));
@@ -1295,6 +1326,22 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
         "cudaGpu": has_gpu,
     })
     .to_string())
+}
+
+/// A late release from a previous viewport must not evict its replacement.
+pub fn release_scene_json(payload: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ReleaseRequest {
+        scene_id: String,
+    }
+    let req: ReleaseRequest =
+        serde_json::from_str(payload).map_err(|e| format!("Invalid scene release request: {e}"))?;
+    let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
+    if guard.as_ref().is_some_and(|s| s.id == req.scene_id) {
+        *guard = None;
+    }
+    Ok(json!({ "ok": true }).to_string())
 }
 
 pub struct RenderedFrame {
@@ -1320,9 +1367,9 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
     let started = Instant::now();
     let params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
-        &req.camera, req.eye, req.target, req.fov, req.aperture, req.exposure, req.env_strength,
+        &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device);
+    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device)?;
     let rgba = rgb_to_rgba(&rgb);
     Ok(RenderedFrame {
         rgba,
@@ -1342,9 +1389,9 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
     let h = req.height.clamp(64, 2160);
     let params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
-        &req.camera, req.eye, req.target, req.fov, req.aperture, req.exposure, req.env_strength,
+        &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device);
+    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device)?;
     let png_bytes = encode_png_fast(w, h, &rgb)?;
     let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
     let elapsed_ms = started.elapsed().as_millis() as u64;

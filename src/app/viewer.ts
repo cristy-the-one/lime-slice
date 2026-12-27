@@ -546,7 +546,10 @@ export function setStage(stage: "prepare" | "preview" | "gcode" | "model" | "pos
     beginModelVisit();
   }
   // Leaving Pose lands its last edit as one step, as leaving Model does. Pose never moves the print layout.
-  if (state.stage === "pose" && stage !== "pose") flushEdit();
+  if (state.stage === "pose" && stage !== "pose") {
+    fx.stopLiveRaytrace?.();
+    flushEdit();
+  }
   state.stage = stage;
   const settingsPanel = document.querySelector<HTMLElement>("#left");
   const posePanel = document.querySelector<HTMLElement>("#posePanel");
@@ -559,7 +562,9 @@ export function setStage(stage: "prepare" | "preview" | "gcode" | "model" | "pos
   const poseBody = document.querySelector<HTMLElement>("#poseBody");
   if (poseBody) poseBody.hidden = stage !== "pose";
   document.querySelector(".stage-tools")?.toggleAttribute("hidden", stage === "prepare" || stage === "model" || stage === "pose");
-  if (stage === "pose") void import("./pose").then(({ showPose }) => { if (state.stage === "pose") showPose(); });
+  fx.poseReady = stage === "pose" ? import("./pose").then(({ showPose }) => {
+    if (state.stage === "pose") showPose();
+  }) : undefined;
   if (stage !== "preview") session.paintUi?.stop();
   if (stage !== "prepare") {
     session.seamUi?.stop();

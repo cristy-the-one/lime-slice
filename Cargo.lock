@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "lime-alloc"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "clipper2c-sys",
  "libmimalloc-sys",
@@ -2788,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "lime-mcp-engine"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "lime-alloc",
@@ -2801,14 +2801,14 @@ dependencies = [
 
 [[package]]
 name = "lime-model"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "lime-model-load"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "libloading 0.8.9",
@@ -2820,7 +2820,7 @@ dependencies = [
 
 [[package]]
 name = "lime-model-occt"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2837,14 +2837,14 @@ dependencies = [
 
 [[package]]
 name = "lime-preview"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "ryu",
 ]
 
 [[package]]
 name = "lime-raytrace"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "png 0.18.1",
@@ -2855,14 +2855,14 @@ dependencies = [
 
 [[package]]
 name = "lime-recipe"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "lime-model-occt",
 ]
 
 [[package]]
 name = "lime-recipe-runner"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "lime-shell"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "lime-preview",
  "windows 0.61.3",
@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "lime-sim"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "faer",
  "pollster",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "lime-sim-bridge"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "lime-sim",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "lime-slice"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "lime-slice-core"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "clipper2",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "lime-slice-desktop"
-version = "9.8.0"
+version = "9.9.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",

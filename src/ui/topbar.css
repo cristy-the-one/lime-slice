@@ -124,7 +124,8 @@
 }
 
 /* The slot takes what the bar can spare; the estimate drops price, then mass, to stay whole in it. */
-.estimate-slot { flex: 0 1 252px; min-width: 104px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
+/* The time and results icon alone need 120px, even after mass and price drop away. */
+.estimate-slot { flex: 0 1 252px; min-width: 120px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
 /* Before a slice the estimate is only its dock icon, so results stay one click away. */
 .estimate-slot:has(.estimate:empty) { flex: 0 0 var(--control-h); min-width: var(--control-h); }
 /*
@@ -187,6 +188,27 @@
 
 /* Slice and Export trade the accent; one weight keeps both widths, so neither moves under the pointer. */
 .action-row .btn { font-weight: 600; }
+.rt-tool svg {
+  display: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+/* Keep both render actions reachable without pushing Slice and Export out of the window. */
+@media (max-width: 1360px) {
+  .action-row .rt-tool { padding: 0; width: var(--control-h); }
+  .rt-tool svg { display: block; }
+  .rt-tool span { display: none; }
+}
+@media (min-width: 961px) and (max-width: 1360px) {
+  .top, .action-row { gap: var(--space-1); }
+  .title-tabs .btn.mode, .top > .menu > summary { padding-inline: var(--space-1); }
+  #printerChip { min-width: 44px; }
+}
 .estimate:empty { width: var(--control-h); padding: 0; justify-content: center; }
 /* Below 1200 the stage tabs need the room; the window title still names the project. */
 @media (max-width: 1200px) and (min-width: 961px) {

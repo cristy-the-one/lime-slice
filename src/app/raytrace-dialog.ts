@@ -4,17 +4,17 @@
  * from the active lime-slice plate.
  */
 import { base64ToBytes, bytesToBase64 } from "../base64.ts";
-import { plateAssembled } from "../export-scope.ts";
 import { encodeStl } from "../mesh-place.ts";
 import { isHidden } from "../model-hidden.ts";
-import { applyPose, IDENTITY_POSE, type Affine } from "../model-space.ts";
+import { posedPositions } from "../model-space.ts";
 import { partColourOf } from "../part-colour.ts";
-import { meshSeat, modelPoseOf, plateObjectPositions, type PlateObject } from "../plate.ts";
+import type { PlateObject } from "../plate.ts";
 import { isTauri } from "../platform.ts";
+import { prefs } from "../prefs.ts";
 import { pushToast } from "../ui/toasts.ts";
-import { liveAssemblies } from "./assemblies.ts";
-import { livePlate, printFileStem } from "./files.ts";
-import { currentPoseCamera } from "./pose.ts";
+import { fx } from "./fx.ts";
+import { livePlate, objectPlacement, printFileStem } from "./files.ts";
+import { currentPoseCamera, currentPoseScene } from "./pose.ts";
 import { saveBytes } from "./save-bytes.ts";
 import { state } from "./state.ts";
 
@@ -36,6 +36,7 @@ interface RaytraceRequestPayload {
   camera: string;
   eye?: [number, number, number];
   target?: [number, number, number];
+  up?: [number, number, number];
   fov: number;
   exposure: number;
 }
@@ -48,13 +49,11 @@ interface RaytraceReply {
   elapsedMs?: number;
   engine?: string;
   device?: string;
-  log?: string;
   error?: string;
 }
 
 interface RaytraceInfo {
   available: boolean;
-  binary?: string;
   cudaDll?: boolean;
   reason?: string;
 }
@@ -90,39 +89,31 @@ const DEFAULT_PREFS: SavedRaytracePrefs = {
 };
 
 export function loadRaytracePrefs(): SavedRaytracePrefs {
-  try {
-    const raw = window.localStorage.getItem(RAYTRACE_PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    const parsed = JSON.parse(raw) as Partial<SavedRaytracePrefs>;
-    return {
-      scene: parsed.scene === "bed" || parsed.scene === "selected" ? parsed.scene : "pose",
-      engine: parsed.engine === "eevee" ? "eevee" : "cycles",
-      device: parsed.device === "gpu" || parsed.device === "cpu" ? parsed.device : "auto",
-      resolution: typeof parsed.resolution === "string" && parsed.resolution.includes("x") ? parsed.resolution : "960x720",
-      samples: typeof parsed.samples === "number" && Number.isFinite(parsed.samples) ? Math.max(1, Math.min(512, parsed.samples)) : 64,
-      bounces: typeof parsed.bounces === "number" && Number.isFinite(parsed.bounces) ? Math.max(1, Math.min(16, parsed.bounces)) : 6,
-      camera: typeof parsed.camera === "string" && parsed.camera ? parsed.camera : "pose-live",
-      floor: parsed.floor === "studio" || parsed.floor === "none" ? parsed.floor : "bed",
-      material: typeof parsed.material === "string" && parsed.material ? parsed.material : "auto",
-      fov: typeof parsed.fov === "number" && Number.isFinite(parsed.fov) ? Math.max(15, Math.min(90, parsed.fov)) : 40,
-      exposure: typeof parsed.exposure === "number" && Number.isFinite(parsed.exposure) ? Math.max(0.2, Math.min(4, parsed.exposure)) : 1.05,
-    };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
+  const parsed = prefs.getJson(RAYTRACE_PREFS_KEY) as Partial<SavedRaytracePrefs> | null;
+  if (!parsed || typeof parsed !== "object") return { ...DEFAULT_PREFS };
+  const number = (value: unknown, min: number, max: number, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+  return {
+    scene: parsed.scene === "bed" || parsed.scene === "selected" ? parsed.scene : "pose",
+    engine: parsed.engine === "eevee" ? "eevee" : "cycles",
+    device: parsed.device === "gpu" || parsed.device === "cpu" ? parsed.device : "auto",
+    resolution: parsed.resolution === "640x480" || parsed.resolution === "1280x720" || parsed.resolution === "1920x1080"
+      ? parsed.resolution : DEFAULT_PREFS.resolution,
+    samples: Math.round(number(parsed.samples, 1, 512, DEFAULT_PREFS.samples)),
+    bounces: Math.round(number(parsed.bounces, 1, 16, DEFAULT_PREFS.bounces)),
+    camera: typeof parsed.camera === "string" && parsed.camera ? parsed.camera : DEFAULT_PREFS.camera,
+    floor: parsed.floor === "studio" || parsed.floor === "none" ? parsed.floor : "bed",
+    material: typeof parsed.material === "string" && parsed.material ? parsed.material : DEFAULT_PREFS.material,
+    fov: number(parsed.fov, 15, 90, DEFAULT_PREFS.fov),
+    exposure: number(parsed.exposure, 0.2, 4, DEFAULT_PREFS.exposure),
+  };
 }
 
 export function saveRaytracePrefs(next: SavedRaytracePrefs): void {
-  try {
-    window.localStorage.setItem(RAYTRACE_PREFS_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors
-  }
+  prefs.setJson(RAYTRACE_PREFS_KEY, next);
 }
 
 let stylesMounted = false;
-let lastPngB64: string | null = null;
-let rendering = false;
 
 function ensureStyles(): void {
   if (stylesMounted) return;
@@ -133,10 +124,10 @@ function ensureStyles(): void {
       width: min(1120px, 94vw);
       max-height: 92vh;
       padding: 0;
-      border: 1px solid var(--line, #2f353d);
+      border: 1px solid var(--border);
       border-radius: 12px;
-      background: var(--surface, #171a1f);
-      color: var(--ink, #e8edf2);
+      background: var(--panel);
+      color: var(--text);
       box-shadow: 0 24px 72px rgba(0, 0, 0, 0.55);
       overflow: hidden;
     }
@@ -154,7 +145,7 @@ function ensureStyles(): void {
       align-items: center;
       justify-content: space-between;
       padding: 12px 16px;
-      border-bottom: 1px solid var(--line, #2f353d);
+      border-bottom: 1px solid var(--border);
       gap: 12px;
     }
     .rt-head h2 {
@@ -171,21 +162,23 @@ function ensureStyles(): void {
       padding: 2px 8px;
       border-radius: 999px;
       background: rgba(82, 196, 90, 0.16);
-      color: #6ce074;
+      color: var(--accent-text);
       border: 1px solid rgba(82, 196, 90, 0.35);
     }
     .rt-body {
       display: grid;
-      grid-template-columns: 270px 1fr;
-      min-height: 460px;
+      grid-template-columns: 270px minmax(0, 1fr);
+      min-height: min(460px, 55vh);
       overflow: hidden;
     }
     @media (max-width: 780px) {
-      .rt-body { grid-template-columns: 1fr; }
+      .rt-body { grid-template-columns: 1fr; grid-template-rows: minmax(150px, 1fr) minmax(100px, 1fr); }
+      .rt-foot { flex-wrap: wrap; }
+      .rt-stage img:not([hidden]) { object-fit: contain; height: 100%; }
     }
     .rt-controls {
       padding: 14px;
-      border-right: 1px solid var(--line, #2f353d);
+      border-right: 1px solid var(--border);
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -198,14 +191,14 @@ function ensureStyles(): void {
       font-size: 12px;
     }
     .rt-field label {
-      color: var(--muted, #9aa4b2);
+      color: var(--text-dim);
       font-weight: 500;
     }
     .rt-field select,
     .rt-field input {
-      background: var(--bg, #101216);
-      color: var(--ink, #e8edf2);
-      border: 1px solid var(--line, #2f353d);
+      background: var(--surface-0);
+      color: var(--text);
+      border: 1px solid var(--border);
       border-radius: 6px;
       padding: 6px 8px;
       font-size: 12px;
@@ -224,7 +217,7 @@ function ensureStyles(): void {
       padding: 14px;
       overflow: auto;
     }
-    .rt-stage img {
+    .rt-stage img:not([hidden]) {
       max-width: 100%;
       max-height: 68vh;
       border-radius: 8px;
@@ -232,7 +225,7 @@ function ensureStyles(): void {
       display: block;
     }
     .rt-placeholder {
-      color: var(--muted, #9aa4b2);
+      color: var(--text-dim);
       font-size: 13px;
       text-align: center;
       max-width: 340px;
@@ -243,12 +236,12 @@ function ensureStyles(): void {
       align-items: center;
       justify-content: space-between;
       padding: 10px 16px;
-      border-top: 1px solid var(--line, #2f353d);
+      border-top: 1px solid var(--border);
       gap: 12px;
       font-size: 12px;
     }
     .rt-status {
-      color: var(--muted, #9aa4b2);
+      color: var(--text-dim);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -299,30 +292,20 @@ function resolvePartMaterial(obj: PlateObject, materialOverride: string): string
 
 type SceneLayoutMode = "pose" | "bed" | "selected";
 
-function transformPositions(sourcePos: Float32Array, seat: number, pose: Affine): Float32Array {
-  const out = new Float32Array(sourcePos.length);
-  for (let i = 0; i + 2 < sourcePos.length; i += 3) {
-    const pt = applyPose(pose, [sourcePos[i]!, sourcePos[i + 1]!, sourcePos[i + 2]! + seat]);
-    out[i] = pt[0];
-    out[i + 1] = pt[1];
-    out[i + 2] = pt[2];
-  }
-  return out;
-}
-
 function buildPartPayload(
   obj: PlateObject,
   positions: Float32Array,
   index: number,
   materialOverride: string,
+  animation?: string,
 ): RaytracePartPayload {
   const stlBuf = encodeStl(positions, obj.name || `part-${index + 1}`);
   const mat = resolvePartMaterial(obj, materialOverride);
-  const { colour, from } = partColourOf({ part: obj.color, index });
+  const { colour, from } = partColourOf({ animation, part: obj.color, index });
   const color =
     materialOverride !== "auto"
       ? ""
-      : from === "part" || mat === "filament"
+      : from !== "palette" || mat === "filament"
         ? colour
         : "";
   return {
@@ -333,79 +316,37 @@ function buildPartPayload(
 }
 
 export function collectPlateParts(materialOverride: string, layout: SceneLayoutMode): RaytracePartPayload[] {
-  const allObjects = livePlate();
-  const visible = allObjects.filter((o) => !isHidden(o.id));
-  const objects =
-    layout === "selected"
-      ? visible.filter((o) => o.id === state.plate.selectedId)
-      : visible;
-
-  if (objects.length > 0) {
-    if (layout === "bed") {
-      const placed = plateObjectPositions(objects, state.profile.bedX, state.profile.bedY);
-      return objects.map((obj, index) => buildPartPayload(obj, placed[index]!, index, materialOverride));
-    }
-
-    // Pose (assembled design-space scene): matches Pose view and multi-part assemblies.
-    const byId = new Map(objects.map((o) => [o.id, o]));
-    const built = plateAssembled(
-      objects.map((obj) => ({ id: obj.id, modelPose: modelPoseOf(obj) })),
-      liveAssemblies(),
-    );
-    const parts: RaytracePartPayload[] = [];
-    const seen = new Set<string>();
-    built.assembly.members.forEach((member, index) => {
-      const obj = byId.get(member.object);
-      if (!obj || seen.has(obj.id)) return;
-      seen.add(obj.id);
-      const pose = built.poses.get(member.object) ?? modelPoseOf(obj) ?? IDENTITY_POSE;
-      const seat = meshSeat(obj.bytes) ?? 0;
-      const posed = transformPositions(obj.sourcePos, seat, pose);
-      if (posed.length >= 9) {
-        parts.push(buildPartPayload(obj, posed, index, materialOverride));
-      }
-    });
-    // Include any visible object not referenced in built.assembly.members
-    objects.forEach((obj, index) => {
-      if (seen.has(obj.id)) return;
-      const pose = modelPoseOf(obj) ?? IDENTITY_POSE;
-      const seat = meshSeat(obj.bytes) ?? 0;
-      const posed = transformPositions(obj.sourcePos, seat, pose);
-      if (posed.length >= 9) {
-        parts.push(buildPartPayload(obj, posed, index, materialOverride));
-      }
-    });
-    if (parts.length > 0) return parts;
+  const objects = livePlate();
+  if (layout === "bed") {
+    return objects.flatMap((obj, index) => isHidden(obj.id) || obj.sourcePos.length < 9
+      ? [] : [buildPartPayload(obj, objectPlacement(obj).positions, index, materialOverride)]);
   }
 
-  if (state.placed?.positions && state.placed.positions.length > 0) {
-    const stlBuf = encodeStl(state.placed.positions, printFileStem());
-    return [
-      {
-        stlB64: bytesToBase64(new Uint8Array(stlBuf)),
-        material: materialOverride === "auto" ? "filament" : materialOverride,
-        color: "",
-      },
-    ];
-  }
-  return [];
+  const scene = currentPoseScene();
+  const byId = new Map(objects.map((obj) => [obj.id, obj]));
+  return scene.parts.flatMap((part, index) => {
+    if (layout === "selected" && part.id !== state.plate.selectedId) return [];
+    const obj = byId.get(part.id);
+    if (!obj || part.positions.length < 9) return [];
+    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, materialOverride, scene.colors?.get(part.id))];
+  });
 }
 
 export function openRaytraceDialog(): void {
   ensureStyles();
   const existing = document.querySelector<HTMLDialogElement>("#raytraceDialog");
-  if (existing) {
-    existing.remove();
-  }
+  if (existing?.open) return;
+  existing?.remove();
 
   const dlg = document.createElement("dialog");
   dlg.id = "raytraceDialog";
   dlg.className = "raytrace-dialog";
+  dlg.setAttribute("aria-labelledby", "rtHeading");
   dlg.innerHTML = `
     <div class="rt-shell">
       <div class="rt-head">
         <h2>
-          Raytrace Studio
+          <span id="rtHeading">Raytrace Studio</span>
           <span class="rt-badge" id="rtBadge">Rust</span>
         </h2>
         <button type="button" class="btn ghost" id="rtClose" aria-label="Close">Close</button>
@@ -447,7 +388,7 @@ export function openRaytraceDialog(): void {
           <div class="rt-row">
             <div class="rt-field">
               <label for="rtSamples">Samples</label>
-              <input id="rtSamples" type="number" min="1" max="512" step="4" value="64" />
+              <input id="rtSamples" type="number" min="1" max="512" step="1" value="64" />
             </div>
             <div class="rt-field">
               <label for="rtBounces">Bounces</label>
@@ -457,8 +398,8 @@ export function openRaytraceDialog(): void {
           <div class="rt-field">
             <label for="rtCamera">Camera</label>
             <select id="rtCamera">
-              <option value="pose-live" selected>Current Pose View (Angle &amp; Distance)</option>
-              <option value="iso">Isometric (3/4 Hero)</option>
+              <option value="pose-live" selected>Current Pose View</option>
+              <option value="iso">Isometric</option>
               <option value="front">Front</option>
               <option value="back">Back</option>
               <option value="left">Left</option>
@@ -470,7 +411,7 @@ export function openRaytraceDialog(): void {
             <label for="rtFloor">Floor</label>
             <select id="rtFloor">
               <option value="bed" selected>Print Bed (PEI Grid)</option>
-              <option value="studio">Studio Cyclorama</option>
+              <option value="studio">Studio Floor</option>
               <option value="none">None (Environment Only)</option>
             </select>
           </div>
@@ -507,11 +448,11 @@ export function openRaytraceDialog(): void {
         </div>
       </div>
       <div class="rt-foot">
-        <span class="rt-status" id="rtStatus">Checking raytracer…</span>
+        <span class="rt-status" id="rtStatus" role="status">Checking raytracer…</span>
         <div class="rt-actions">
-          <button type="button" class="btn" id="rtLiveBtn" title="Keep raytracing live in Pose view as you orbit and zoom">Live Viewport</button>
+          <button type="button" class="btn" id="rtLiveBtn" title="Keep raytracing live in Pose view as you orbit and zoom" disabled>Live RT</button>
           <button type="button" class="btn" id="rtSave" disabled>Save PNG…</button>
-          <button type="button" class="btn primary" id="rtRun">Render</button>
+          <button type="button" class="btn primary" id="rtRun" disabled>Render</button>
         </div>
       </div>
     </div>
@@ -540,6 +481,9 @@ export function openRaytraceDialog(): void {
   const liveBtn = dlg.querySelector<HTMLButtonElement>("#rtLiveBtn")!;
   const closeBtn = dlg.querySelector<HTMLButtonElement>("#rtClose")!;
 
+  let lastRender: { png: string; name: string } | null = null;
+  let rendering = false;
+  let backend: RaytraceInfo | undefined;
   const saved = loadRaytracePrefs();
   sceneSel.value = saved.scene;
   engineSel.value = saved.engine;
@@ -553,99 +497,87 @@ export function openRaytraceDialog(): void {
   fovInput.value = String(saved.fov);
   expInput.value = String(saved.exposure);
 
-  const persistCurrent = () => {
-    saveRaytracePrefs({
+  const currentLayout = (): SceneLayoutMode => {
+    const v = sceneSel.value;
+    return v === "bed" || v === "selected" ? v : "pose";
+  };
+  const poseCamera = () => currentLayout() === "pose" && cameraSel.value === "pose-live" ? currentPoseCamera() : null;
+  const canSelect = state.plate.objects.some((obj) => obj.id === state.plate.selectedId);
+  sceneSel.querySelector<HTMLOptionElement>('[value="selected"]')!.disabled = !canSelect;
+  if (!canSelect && currentLayout() === "selected") sceneSel.value = "pose";
+
+  function updateControls(setStatus = true) {
+    const poseOption = cameraSel.querySelector<HTMLOptionElement>('[value="pose-live"]')!;
+    const hasView = currentLayout() === "pose" && currentPoseCamera() !== null;
+    poseOption.textContent = hasView ? "Current Pose View" : "Fit scene (isometric)";
+    const camera = poseCamera();
+    fovInput.disabled = camera !== null;
+    if (camera) fovInput.value = String(camera.fov);
+    bouncesInput.disabled = engineSel.value === "eevee";
+
+    const blocked = !backend ? "Checking raytracer…" : !backend.available ? backend.reason || "Renderer unavailable."
+      : deviceSel.value === "gpu" && !backend.cudaDll ? "CUDA unavailable. Choose Auto or CPU."
+      : !state.plate.objects.length ? "Open a project or add a part first." : "";
+    runBtn.disabled = rendering || !!blocked;
+    liveBtn.disabled = !!blocked;
+    runBtn.title = blocked || "Render this scene";
+    liveBtn.title = blocked || "Render live in Pose as you orbit and zoom";
+    if (!rendering && (blocked || (!lastRender && setStatus))) statusEl.textContent = blocked || "Ready to render.";
+  }
+
+  function settings(): SavedRaytracePrefs {
+    return {
       scene: currentLayout(),
       engine: engineSel.value === "eevee" ? "eevee" : "cycles",
       device: deviceSel.value === "gpu" || deviceSel.value === "cpu" ? deviceSel.value : "auto",
       resolution: resSel.value,
-      samples: Math.max(1, Math.min(512, Number(samplesInput.value) || 32)),
-      bounces: Math.max(1, Math.min(16, Number(bouncesInput.value) || 6)),
+      samples: Math.round(Math.max(1, Math.min(512, Number(samplesInput.value) || 32))),
+      bounces: Math.round(Math.max(1, Math.min(16, Number(bouncesInput.value) || 6))),
       camera: cameraSel.value,
       floor: floorSel.value === "studio" || floorSel.value === "none" ? floorSel.value : "bed",
       material: matSel.value,
       fov: Math.max(15, Math.min(90, Number(fovInput.value) || 40)),
       exposure: Math.max(0.2, Math.min(4, Number(expInput.value) || 1.05)),
-    });
-  };
-
-  for (const el of [sceneSel, deviceSel, resSel, samplesInput, bouncesInput, floorSel, matSel, fovInput, expInput]) {
-    el.addEventListener("change", persistCurrent);
+    };
   }
-
-  engineSel.addEventListener("change", () => {
-    samplesInput.value = engineSel.value === "eevee" ? "4" : "64";
-    persistCurrent();
+  dlg.addEventListener("change", (event) => {
+    if (event.target === engineSel) samplesInput.value = engineSel.value === "eevee" ? "4" : "64";
+    updateControls();
+    saveRaytracePrefs(settings());
   });
-
-  cameraSel.addEventListener("change", () => {
-    if (cameraSel.value === "pose-live") {
-      const live = currentPoseCamera();
-      if (live) fovInput.value = String(Math.round(live.fov));
-    }
-    persistCurrent();
-  });
-
-  const currentLayout = (): SceneLayoutMode => {
-    const v = sceneSel.value;
-    return v === "bed" || v === "selected" ? v : "pose";
-  };
+  updateControls();
 
   const runRender = async () => {
-    if (rendering) return;
-    const parts = collectPlateParts(matSel.value, currentLayout());
-    if (parts.length === 0) {
-      statusEl.textContent = "No parts on the plate. Open a sample or mesh first.";
-      pushToast("No parts on the plate to raytrace.");
-      return;
-    }
-
-    const [wStr, hStr] = resSel.value.split("x");
-    const width = Number(wStr) || 960;
-    const height = Number(hStr) || 720;
-    const engine = engineSel.value === "eevee" ? "eevee" : "cycles";
-    const device = (deviceSel.value === "gpu" || deviceSel.value === "cpu" ? deviceSel.value : "auto") as
-      | "auto"
-      | "gpu"
-      | "cpu";
-    const samples = Math.max(1, Math.min(512, Number(samplesInput.value) || 32));
-    const bounces = Math.max(1, Math.min(16, Number(bouncesInput.value) || 6));
-    const floor = (floorSel.value === "studio" || floorSel.value === "none" ? floorSel.value : "bed") as
-      | "bed"
-      | "studio"
-      | "none";
-
+    if (runBtn.disabled) return;
+    const prefs = settings();
+    const [w, h] = prefs.resolution.split("x").map(Number);
+    const width = w || 960, height = h || 720;
+    const { engine, device, samples, bounces, floor, exposure } = prefs;
+    const camera = poseCamera();
+    const name = `${printFileStem()}-${engine}.png`;
     rendering = true;
     runBtn.disabled = true;
     runBtn.textContent = "Rendering…";
-    statusEl.textContent = `Rendering ${width}×${height} (${engine}, ${samples} spp, ${parts.length} part${parts.length === 1 ? "" : "s"})…`;
-
-    const useLivePoseCam = cameraSel.value === "pose-live";
-    const liveCam = useLivePoseCam ? currentPoseCamera() : null;
-    const cameraPreset = useLivePoseCam ? "iso" : cameraSel.value;
-    const fov = liveCam ? Number(fovInput.value) || liveCam.fov : Number(fovInput.value) || 35;
-
     try {
+      const parts = collectPlateParts(prefs.material, prefs.scene);
+      if (!parts.length) {
+        statusEl.textContent = "No visible parts in this scene.";
+        return;
+      }
+      statusEl.textContent = `Rendering ${width}×${height} (${engine}, ${samples} spp, ${parts.length} part${parts.length === 1 ? "" : "s"})…`;
       const reply = await invokeRaytrace({
-        parts,
-        engine,
-        device,
-        width,
-        height,
-        samples,
-        bounces,
-        floor,
-        camera: cameraPreset,
-        ...(liveCam ? { eye: liveCam.eye, target: liveCam.target } : {}),
-        fov,
-        exposure: Number(expInput.value) || 1.05,
+        parts, engine, device, width, height, samples, bounces, floor, exposure,
+        camera: prefs.camera === "pose-live" ? "iso" : prefs.camera,
+        fov: prefs.fov,
+        ...camera,
       });
+      if (!dlg.open) return;
       if (!reply.ok || !reply.pngB64) {
         statusEl.textContent = reply.error || "Render failed.";
         pushToast(reply.error || "Raytrace failed.");
         return;
       }
-      lastPngB64 = reply.pngB64;
+      lastRender = { png: reply.pngB64, name };
       previewImg.src = `data:image/png;base64,${reply.pngB64}`;
       previewImg.hidden = false;
       placeholder.hidden = true;
@@ -654,11 +586,12 @@ export function openRaytraceDialog(): void {
       const secs = ((reply.elapsedMs ?? 0) / 1000).toFixed(2);
       statusEl.textContent = `Done in ${secs}s · ${reply.width}×${reply.height} · ${reply.engine} · ${devLabel}`;
     } catch (e) {
+      if (!dlg.open) return;
       statusEl.textContent = `Error: ${String(e)}`;
       pushToast(`Raytrace error: ${String(e)}`);
     } finally {
       rendering = false;
-      runBtn.disabled = false;
+      updateControls(false);
       runBtn.textContent = "Render";
     }
   };
@@ -666,19 +599,26 @@ export function openRaytraceDialog(): void {
   runBtn.addEventListener("click", () => void runRender());
 
   liveBtn.addEventListener("click", () => {
-    persistCurrent();
+    saveRaytracePrefs(settings());
     dlg.close();
+    if (fx.refreshLiveRaytraceScene) {
+      void fx.refreshLiveRaytraceScene();
+      return;
+    }
     void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());
   });
 
   saveBtn.addEventListener("click", () => {
     void (async () => {
-      if (!lastPngB64) return;
-      const bytes = base64ToBytes(lastPngB64);
+      if (!lastRender) return;
+      const { name, png } = lastRender;
+      const bytes = base64ToBytes(png);
       if (!bytes) return;
-      const name = `${printFileStem()}-${engineSel.value}.png`;
-      await saveBytes(bytes, name, "png", "image/png");
-      pushToast(`Saved ${name}`);
+      try {
+        if (await saveBytes(bytes, name, "png", "image/png") !== null) pushToast(`Saved ${name}`);
+      } catch (e) {
+        pushToast(`Could not save PNG: ${String(e)}`, "error");
+      }
     })();
   });
 
@@ -686,17 +626,15 @@ export function openRaytraceDialog(): void {
   dlg.addEventListener("close", () => dlg.remove());
 
   void queryInfo().then((info) => {
-    if (info.available) {
-      badge.textContent = info.cudaDll ? "Rust + CUDA GPU" : "Rust CPU";
-      statusEl.textContent = info.cudaDll
-        ? "Ready (Rust + RTX CUDA GPU detected)."
-        : "Ready (Rust multi-core CPU renderer).";
-      if (collectPlateParts(matSel.value, currentLayout()).length > 0) {
-        void runRender();
-      }
-    } else {
-      badge.textContent = "Unavailable";
-      statusEl.textContent = info.reason || "Raytracer backend not available.";
-    }
+    if (!dlg.open) return;
+    backend = info;
+    badge.textContent = !info.available ? "Unavailable" : info.cudaDll ? "CUDA GPU" : "Rust CPU";
+    const gpu = deviceSel.querySelector<HTMLOptionElement>('[value="gpu"]')!;
+    gpu.disabled = !info.cudaDll;
+    if (gpu.disabled) gpu.textContent = "CUDA GPU (unavailable)";
+    updateControls();
+    // Opening Settings on a live session must not start a second render. Large CPU
+    // renders can occupy every core for minutes, so wait for an explicit Render.
+    if (!fx.refreshLiveRaytraceScene && info.cudaDll && deviceSel.value !== "cpu") void runRender();
   });
 }

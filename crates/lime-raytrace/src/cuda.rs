@@ -1,8 +1,7 @@
 //! Dynamic FFI loader for `lime_raytrace_cuda.dll` with resident-VRAM scene handles.
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -91,23 +90,32 @@ struct CudaApi {
     scene_destroy: FnSceneDestroy,
 }
 
-unsafe impl Send for CudaApi {}
-unsafe impl Sync for CudaApi {}
-
 #[cfg(windows)]
 mod win_dl {
     use std::ffi::{c_char, c_void, CString};
-    use std::path::Path;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::PathBuf;
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     }
 
-    pub unsafe fn load(path: &Path) -> Option<*mut c_void> {
-        let s = CString::new(path.to_str()?).ok()?;
-        let h = LoadLibraryA(s.as_ptr());
+    pub unsafe fn load() -> Option<*mut c_void> {
+        // Never search the working directory or PATH, including for dependencies.
+        let path = match std::env::var_os("LIME_RAYTRACE_CUDA_DLL") {
+            Some(explicit) => PathBuf::from(explicit),
+            None => std::env::current_exe().ok()?.with_file_name("lime_raytrace_cuda.dll"),
+        };
+        if !path.is_absolute() || !path.is_file() {
+            return None;
+        }
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+        let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+        let h = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), flags);
         if h.is_null() { None } else { Some(h) }
     }
 
@@ -118,54 +126,12 @@ mod win_dl {
     }
 }
 
-fn find_cuda_dll() -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("LIME_RAYTRACE_CUDA_DLL") {
-        let p = PathBuf::from(explicit);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let dll = "lime_raytrace_cuda.dll";
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd.clone());
-        if let Some(p) = cwd.parent() {
-            roots.push(p.to_path_buf());
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        for anc in exe.ancestors().take(6) {
-            roots.push(anc.to_path_buf());
-        }
-    }
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Some(ws) = manifest_dir.parent().and_then(|p| p.parent()) {
-        roots.push(ws.to_path_buf());
-    }
-    for root in roots {
-        let c1 = root.join("crates").join("lime-raytrace").join("target").join(dll);
-        if c1.is_file() {
-            return Some(c1);
-        }
-        let c2 = root.join("target").join("release").join(dll);
-        if c2.is_file() {
-            return Some(c2);
-        }
-        let c3 = root.join(dll);
-        if c3.is_file() {
-            return Some(c3);
-        }
-    }
-    None
-}
-
 fn api() -> Option<&'static CudaApi> {
     static API: OnceLock<Option<CudaApi>> = OnceLock::new();
     API.get_or_init(|| {
         #[cfg(windows)]
         unsafe {
-            let path = find_cuda_dll()?;
-            let module = win_dl::load(&path)?;
+            let module = win_dl::load()?;
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
             let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create")?);
             let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render")?);
@@ -192,13 +158,23 @@ pub fn cuda_available() -> bool {
     }
 }
 
-/// RAII wrapper around a resident RTX CUDA scene handle in GPU VRAM.
+struct SceneHandle(*mut c_void);
+
+// SAFETY: CUDA's runtime scene can move between host threads. It cannot be
+// shared concurrently: each render may reallocate the scene's output buffer.
+unsafe impl Send for SceneHandle {}
+
+/// Keep the native handle locked through the device-to-host copy.
 pub struct ResidentGpuScene {
-    handle: *mut c_void,
+    handle: Mutex<SceneHandle>,
 }
 
-unsafe impl Send for ResidentGpuScene {}
-unsafe impl Sync for ResidentGpuScene {}
+fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(3))
+        .is_some_and(|bytes| bytes > 0 && bytes <= len)
+}
 
 impl ResidentGpuScene {
     pub fn upload(
@@ -226,21 +202,38 @@ impl ResidentGpuScene {
         if handle.is_null() {
             None
         } else {
-            Some(Self { handle })
+            Some(Self { handle: Mutex::new(SceneHandle(handle)) })
         }
     }
 
     pub fn render(&self, params: &GpuRenderParams, out_rgb: &mut [u8]) -> bool {
+        if !rgb_buffer_fits(params.width, params.height, out_rgb.len()) {
+            return false;
+        }
         let Some(a) = api() else { return false };
-        let rc = unsafe { (a.scene_render)(self.handle, params as *const _, out_rgb.as_mut_ptr()) };
+        let Ok(handle) = self.handle.lock() else { return false };
+        let rc = unsafe { (a.scene_render)(handle.0, params, out_rgb.as_mut_ptr()) };
         rc == 0
     }
 }
 
-impl Drop for ResidentGpuScene {
+impl Drop for SceneHandle {
     fn drop(&mut self) {
         if let Some(a) = api() {
-            unsafe { (a.scene_destroy)(self.handle) };
+            unsafe { (a.scene_destroy)(self.0) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_render_requires_a_complete_rgb_buffer() {
+        assert!(rgb_buffer_fits(3, 5, 45));
+        assert!(!rgb_buffer_fits(3, 5, 44));
+        assert!(!rgb_buffer_fits(0, 5, 45));
+        assert!(!rgb_buffer_fits(u32::MAX, u32::MAX, usize::MAX));
     }
 }

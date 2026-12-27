@@ -17,6 +17,13 @@ pub async fn raytrace_upload_scene(payload: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub async fn raytrace_release_scene(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || lime_raytrace::release_scene_json(&payload))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn raytrace_render_frame(payload: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let frame = lime_raytrace::render_session_rgba(&payload)?;

@@ -1,8 +1,137 @@
-//! Ultra-low-latency local HTTP server for Lime Slice real-time viewport raytracing.
-//! Keeps the BVH + triangles + materials resident in RTX CUDA VRAM between frames.
+//! Local helper for the Vite raytrace proxy. One request per connection.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+const MAX_HEADERS: u64 = 32 * 1024;
+// A scene carries base64 STL data. A frame or release carries only settings and a scene id.
+const MAX_SCENE: u64 = 256 * 1024 * 1024;
+const MAX_SETTINGS: u64 = 64 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq)]
+enum Route {
+    Info,
+    Scene,
+    Release,
+    Frame,
+    Render,
+}
+
+type HttpError = (&'static str, &'static str);
+const BAD_REQUEST: HttpError = ("400 Bad Request", "Malformed raytrace request.");
+
+fn read_error(err: io::Error) -> HttpError {
+    match err.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+            ("408 Request Timeout", "Timed out reading raytrace request.")
+        }
+        _ => BAD_REQUEST,
+    }
+}
+
+fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> {
+    let mut headers = (&mut reader).take(MAX_HEADERS);
+    let mut line = String::new();
+    headers.read_line(&mut line).map_err(read_error)?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next().ok_or(BAD_REQUEST)?;
+    let path = parts
+        .next()
+        .ok_or(BAD_REQUEST)?
+        .split('?')
+        .next()
+        .unwrap_or("");
+    let route = match (method, path.strip_prefix("/api/raytrace").unwrap_or(path)) {
+        ("GET", "/info") => Route::Info,
+        ("POST", "/scene") => Route::Scene,
+        ("POST", "/release") => Route::Release,
+        ("POST", "/frame") => Route::Frame,
+        ("POST", "/render") => Route::Render,
+        _ => return Err(("404 Not Found", "Unknown raytrace endpoint.")),
+    };
+
+    let mut length = None;
+    let mut json = false;
+    let mut host = String::new();
+    let mut origin = None;
+    loop {
+        line.clear();
+        let n = headers.read_line(&mut line).map_err(read_error)?;
+        if headers.limit() == 0 {
+            return Err((
+                "431 Request Header Fields Too Large",
+                "Raytrace headers exceed 32 KiB.",
+            ));
+        }
+        if n == 0 {
+            return Err(BAD_REQUEST);
+        }
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        let (key, value) = line.split_once(':').ok_or(BAD_REQUEST)?;
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("content-length") {
+            if length.is_some() {
+                return Err(BAD_REQUEST);
+            }
+            length = Some(value.parse::<u64>().map_err(|_| BAD_REQUEST)?);
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            return Err((
+                "400 Bad Request",
+                "Use Content-Length for raytrace requests.",
+            ));
+        } else if key.eq_ignore_ascii_case("content-type") {
+            let mime = value.split(';').next().unwrap_or("").trim();
+            json = mime.eq_ignore_ascii_case("application/json");
+        } else if key.eq_ignore_ascii_case("host") {
+            host = value.to_owned();
+        } else if key.eq_ignore_ascii_case("origin") {
+            origin = Some(value.to_owned());
+        }
+    }
+
+    // Vite preserves the browser's Host header. CLI clients need no Origin.
+    if let Some(origin) = origin {
+        let authority = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"));
+        if authority != Some(host.as_str()) {
+            return Err(("403 Forbidden", "Use the same-origin raytrace proxy."));
+        }
+    }
+    if route == Route::Info {
+        return Ok((route, String::new()));
+    }
+    if !json {
+        return Err((
+            "415 Unsupported Media Type",
+            "Send application/json to the raytracer.",
+        ));
+    }
+    let length = length.ok_or(("411 Length Required", "Missing Content-Length."))?;
+    let limit = match route {
+        Route::Scene | Route::Render => MAX_SCENE,
+        _ => MAX_SETTINGS,
+    };
+    if length > limit {
+        return Err((
+            "413 Payload Too Large",
+            "Raytrace request exceeds the size limit.",
+        ));
+    }
+    let mut body = String::new();
+    let read = reader
+        .take(length)
+        .read_to_string(&mut body)
+        .map_err(read_error)?;
+    if read as u64 != length {
+        return Err(("400 Bad Request", "Incomplete raytrace request body."));
+    }
+    Ok((route, body))
+}
 
 fn send_response(
     stream: &mut TcpStream,
@@ -12,7 +141,7 @@ fn send_response(
     body: &[u8],
 ) {
     let mut header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Expose-Headers: X-Render-Ms, X-Render-Device, X-Render-Width, X-Render-Height\r\nConnection: close\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     for (k, v) in extra_headers {
@@ -21,104 +150,144 @@ fn send_response(
     header.push_str("\r\n");
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
-    let _ = stream.flush();
+}
+
+fn send_error(stream: &mut TcpStream, status: &str, message: &str) {
+    let body = serde_json::json!({ "ok": false, "error": message }).to_string();
+    send_response(stream, status, "application/json", &[], body.as_bytes());
 }
 
 fn handle_client(mut stream: TcpStream) {
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    });
-
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line).is_err() || req_line.is_empty() {
-        return;
-    }
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("").split('?').next().unwrap_or("");
-
-    let mut content_len: usize = 0;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() {
-            return;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(TIMEOUT));
+    let _ = stream.set_write_timeout(Some(TIMEOUT));
+    let (route, body) = match read_request(BufReader::new(&stream)) {
+        Ok(request) => request,
+        Err((status, message)) => return send_error(&mut stream, status, message),
+    };
+    let reply = match route {
+        Route::Info => Ok(lime_raytrace::info_json().to_string()),
+        Route::Scene => lime_raytrace::upload_scene_json(&body),
+        Route::Release => lime_raytrace::release_scene_json(&body),
+        Route::Render => lime_raytrace::render_oneshot_json(&body),
+        Route::Frame => match lime_raytrace::render_session_rgba(&body) {
+            Ok(frame) => {
+                let headers = [
+                    ("X-Render-Ms", frame.elapsed_ms.to_string()),
+                    ("X-Render-Device", frame.device.to_string()),
+                    ("X-Render-Width", frame.width.to_string()),
+                    ("X-Render-Height", frame.height.to_string()),
+                ];
+                return send_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/octet-stream",
+                    &headers,
+                    &frame.rgba,
+                );
             }
-        }
-    }
-
-    if method == "OPTIONS" {
-        send_response(&mut stream, "204 No Content", "text/plain", &[], &[]);
-        return;
-    }
-
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 && reader.read_exact(&mut body).is_err() {
-        return;
-    }
-    let body_str = String::from_utf8_lossy(&body);
-
-    match (method, path) {
-        ("GET", "/info") | ("GET", "/api/raytrace/info") => {
-            let out = lime_raytrace::info_json().to_string();
-            send_response(&mut stream, "200 OK", "application/json", &[], out.as_bytes());
-        }
-        ("POST", "/scene") | ("POST", "/api/raytrace/scene") => {
-            match lime_raytrace::upload_scene_json(&body_str) {
-                Ok(json) => send_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes()),
-                Err(err) => {
-                    let out = serde_json::json!({ "ok": false, "error": err }).to_string();
-                    send_response(&mut stream, "400 Bad Request", "application/json", &[], out.as_bytes());
-                }
-            }
-        }
-        ("POST", "/frame") | ("POST", "/api/raytrace/frame") => {
-            match lime_raytrace::render_session_rgba(&body_str) {
-                Ok(frame) => {
-                    let headers = [
-                        ("X-Render-Ms", frame.elapsed_ms.to_string()),
-                        ("X-Render-Device", frame.device.to_string()),
-                        ("X-Render-Width", frame.width.to_string()),
-                        ("X-Render-Height", frame.height.to_string()),
-                    ];
-                    send_response(&mut stream, "200 OK", "application/octet-stream", &headers, &frame.rgba);
-                }
-                Err(err) => {
-                    let out = serde_json::json!({ "ok": false, "error": err }).to_string();
-                    send_response(&mut stream, "400 Bad Request", "application/json", &[], out.as_bytes());
-                }
-            }
-        }
-        ("POST", "/render") | ("POST", "/api/raytrace/render") => {
-            match lime_raytrace::render_oneshot_json(&body_str) {
-                Ok(json) => send_response(&mut stream, "200 OK", "application/json", &[], json.as_bytes()),
-                Err(err) => {
-                    let out = serde_json::json!({ "ok": false, "error": err }).to_string();
-                    send_response(&mut stream, "500 Internal Server Error", "application/json", &[], out.as_bytes());
-                }
-            }
-        }
-        _ => {
-            send_response(&mut stream, "404 Not Found", "text/plain", &[], b"Not Found");
-        }
+            Err(err) => Err(err),
+        },
+    };
+    match reply {
+        Ok(json) => send_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &[],
+            json.as_bytes(),
+        ),
+        Err(err) => send_error(&mut stream, "400 Bad Request", &err),
     }
 }
 
 fn main() {
-    let addr = std::env::var("LIME_RAYTRACE_ADDR").unwrap_or_else(|_| "127.0.0.1:43118".to_string());
+    let addr =
+        std::env::var("LIME_RAYTRACE_ADDR").unwrap_or_else(|_| "127.0.0.1:43118".to_string());
     let listener = TcpListener::bind(&addr).expect("bind lime-raytrace-server");
     let cuda = lime_raytrace::cuda::cuda_available();
     eprintln!("lime-raytrace-server listening on http://{addr} (cuda_gpu={cuda})");
-    for conn in listener.incoming().flatten() {
-        let _ = conn.set_nodelay(true);
-        std::thread::spawn(move || handle_client(conn));
+
+    // Bound concurrent scene uploads while allowing a release during a long render.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for conn in listener.incoming().flatten() {
+                    handle_client(conn);
+                }
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(path: &str, headers: &str, body: &str) -> Result<(Route, String), HttpError> {
+        let req =
+            format!("POST {path} HTTP/1.1\r\nHost: localhost:43117\r\n{headers}\r\n\r\n{body}");
+        read_request(req.as_bytes())
+    }
+
+    #[test]
+    fn release_accepts_both_local_and_proxied_paths() {
+        let body = r#"{"sceneId":"s7"}"#;
+        let headers = format!("Origin: http://localhost:43117\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}", body.len());
+        for path in ["/release", "/api/raytrace/release"] {
+            assert_eq!(
+                post(path, &headers, body),
+                Ok((Route::Release, body.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_cross_origin_and_non_json_posts() {
+        let headers =
+            "Origin: https://example.com\r\nContent-Type: application/json\r\nContent-Length: 2";
+        assert_eq!(
+            post("/scene", headers, "{}").unwrap_err().0,
+            "403 Forbidden"
+        );
+        assert_eq!(
+            post(
+                "/scene",
+                "Content-Type: text/plain\r\nContent-Length: 2",
+                "{}"
+            )
+            .unwrap_err()
+            .0,
+            "415 Unsupported Media Type"
+        );
+    }
+
+    #[test]
+    fn checks_declared_size_before_reading_and_rejects_truncation() {
+        for (path, limit) in [
+            ("/scene", MAX_SCENE),
+            ("/render", MAX_SCENE),
+            ("/frame", MAX_SETTINGS),
+            ("/release", MAX_SETTINGS),
+        ] {
+            let headers = format!(
+                "Content-Type: application/json\r\nContent-Length: {}",
+                limit + 1
+            );
+            assert_eq!(
+                post(path, &headers, "").unwrap_err().0,
+                "413 Payload Too Large"
+            );
+        }
+        assert_eq!(
+            post(
+                "/scene",
+                "Content-Type: application/json\r\nContent-Length: 3",
+                "{}"
+            )
+            .unwrap_err()
+            .0,
+            "400 Bad Request"
+        );
     }
 }

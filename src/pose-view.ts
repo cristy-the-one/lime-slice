@@ -112,6 +112,8 @@ export interface PoseHit { point: [number, number, number]; ray: { origin: [numb
 export interface PoseCameraState {
   eye: [number, number, number];
   target: [number, number, number];
+  /** Screen up in world coordinates, including when orbiting over a pole. */
+  up: [number, number, number];
   fov: number;
 }
 
@@ -759,17 +761,17 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   }
 
   let cameraChangeCb: ((cam: PoseCameraState) => void) | null = null;
-  let lastCamEmit = "";
+  function getCameraState(): PoseCameraState {
+    return {
+      eye: camera.position.toArray(),
+      target: controls.target.toArray(),
+      up: new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray(),
+      fov: camera.fov,
+    };
+  }
   function emitCameraChange() {
     if (!cameraChangeCb) return;
-    const key = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)};${controls.target.x.toFixed(2)},${controls.target.y.toFixed(2)},${controls.target.z.toFixed(2)};${camera.fov.toFixed(1)}`;
-    if (key === lastCamEmit) return;
-    lastCamEmit = key;
-    cameraChangeCb({
-      eye: [camera.position.x, camera.position.y, camera.position.z],
-      target: [controls.target.x, controls.target.y, controls.target.z],
-      fov: camera.fov,
-    });
+    cameraChangeCb(getCameraState());
   }
   controls.addEventListener("change", () => emitCameraChange());
 
@@ -1459,16 +1461,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     onMove(cb) { moveCb = cb; },
     cancelMove() { finishMove(true); },
     setPushed(cb) { pushed = cb; },
-    getCameraState() {
-      return {
-        eye: [camera.position.x, camera.position.y, camera.position.z],
-        target: [controls.target.x, controls.target.y, controls.target.z],
-        fov: camera.fov,
-      };
-    },
+    getCameraState,
     onCameraChange(cb) {
       cameraChangeCb = cb;
-      lastCamEmit = "";
     },
   };
 }
