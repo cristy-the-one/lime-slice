@@ -20,6 +20,8 @@ In another terminal, run `npm run dev`. Vite proxies `/api/raytrace` to the help
 
 The Windows release workflow builds `lime_raytrace_cuda.dll` with a pinned CUDA toolchain and `-arch=all-major`. The NSIS installer puts it beside the app and the workflow checks the packaged file against the build. With a compatible NVIDIA GPU and driver, **Auto** can use it without installing the CUDA Toolkit. If the CUDA build fails, the release summary flags a CPU-only installer. Other platforms use the CPU.
 
+The **Raytracer CUDA** check runs the same build with MSVC 14.44 on Windows and loads the DLL to verify its exports. A release dry run also requires a working CUDA build. For a CUDA-enabled release, look for the installer’s DLL checksum in the Windows job summary. Before publishing, test **Auto** on an NVIDIA machine with `LIME_RAYTRACE_CUDA_DLL` unset and confirm a finished render reports **CUDA GPU**.
+
 ### Build from source
 
 Use an NVIDIA GPU with a compatible driver, the CUDA Toolkit with `nvcc.exe` on PATH, and Visual Studio C++ x64 build tools with a Windows SDK. The script builds for the local GPU with a statically linked CUDA runtime. Run these commands from the repository root in PowerShell.

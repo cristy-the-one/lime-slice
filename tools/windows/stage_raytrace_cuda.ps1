@@ -4,6 +4,20 @@ param([Parameter(Mandatory)][string]$ToolchainDirectory)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# CUDA 13.3's cudafe++ crashed on the default VS 2026 runner. Use the same
+# v143 compiler AND headers as the tested VS 2022 build, just for this step.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { throw 'Visual Studio C++ build tools are missing' }
+Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=amd64 -host_arch=amd64 -vcvars_ver=14.44'
+$cl = (Get-Command cl.exe).Source
+Write-Host "CUDA host compiler: $cl"
+if ($cl -notmatch '[\\/]MSVC[\\/]14\.44\.\d+[\\/]bin[\\/]Hostx64[\\/]x64[\\/]cl\.exe$') {
+    throw "Expected the MSVC 14.44 x64 toolset, found $cl"
+}
+
 $root = New-Item -ItemType Directory -Path $ToolchainDirectory
 
 # https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.3.0.json

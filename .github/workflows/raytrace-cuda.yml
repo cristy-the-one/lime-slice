@@ -1,0 +1,26 @@
+name: Raytracer CUDA
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/raytrace-cuda.yml
+      - .github/workflows/release.yml
+      - crates/lime-raytrace/**
+      - src-tauri/tauri.cuda.json
+      - tools/windows/stage_raytrace_cuda.ps1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    name: Build and load the Windows raytracer DLL
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Use the release script on the release runner. This check is strict even
+      # though tagged builds can still ship a CPU-only installer.
+      - shell: pwsh
+        run: ./tools/windows/stage_raytrace_cuda.ps1 -ToolchainDirectory "$env:RUNNER_TEMP/lime-cuda"

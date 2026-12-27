@@ -348,11 +348,11 @@ jobs:
           ./tools/windows/stage_crt.ps1 -Dest src-tauri/resources/crt
           ./tools/windows/stage_crt.ps1 -Dest src-tauri/resources/mcp
 
-      # A missing toolkit or a failed CUDA build must not block a CPU-only release.
+      # A dry run must prove CUDA works. Tagged builds can still ship CPU-only.
       - name: Build optional raytracer DLL (Windows)
         if: matrix.label == 'windows'
         id: cuda
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.dry_run }}
         timeout-minutes: 10
         shell: pwsh
         run: ./tools/windows/stage_raytrace_cuda.ps1 -ToolchainDirectory "$env:RUNNER_TEMP/lime-cuda"
@@ -370,7 +370,6 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             if [[ "$CUDA_BUILD" == success ]]; then
               args="$args --config src-tauri/tauri.cuda.json"
-              echo "Windows raytracer includes CUDA and CPU support." >> "$GITHUB_STEP_SUMMARY"
             else
               echo "::warning::CUDA build failed. The Windows raytracer will use CPU only."
               echo "Windows raytracer is CPU-only because the CUDA build failed." >> "$GITHUB_STEP_SUMMARY"
@@ -382,14 +381,14 @@ jobs:
           fi
           echo "args=$args" >> "$GITHUB_OUTPUT"
 
-      - name: Build unsigned installers and upload them to the draft release
+      - name: Build unsigned installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # The draft job created the release, so this job only uploads to it. In a dry build the draft job did not
-          # run, the id is empty, and tauri-action builds without uploading anywhere.
-          releaseId: ${{ needs.draft.outputs.id }}
+          # Keep Windows local until the NSIS payload passes verification.
+          # Dry builds have no draft id and never upload release assets.
+          releaseId: ${{ matrix.label != 'windows' && needs.draft.outputs.id || '' }}
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
           retryAttempts: 3
@@ -406,6 +405,19 @@ jobs:
           $built = Get-FileHash 'target/raytrace-cuda/lime_raytrace_cuda.dll'
           $packed = Get-FileHash "$dest/lime_raytrace_cuda.dll"
           if ($built.Hash -ne $packed.Hash) { throw 'The packaged raytracer DLL differs from the build' }
+          "Verified the Windows installer's CUDA DLL (SHA-256 $($packed.Hash))." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the Windows installer to the draft
+        if: matrix.label == 'windows' && needs.draft.outputs.id != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: |
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID" | ConvertFrom-Json
+          if (!$release.draft) { throw 'Expected a draft release' }
+          $setup = Get-Item 'target/release/bundle/nsis/*.exe'
+          gh release upload $release.tag_name $setup.FullName --clobber
 
       # A dry build keeps what it built, so the installers can be opened and checked. A cross-built target puts its
       # bundle under target/<triple>/.
