@@ -1052,6 +1052,36 @@ struct SessionStore {
 
 static ACTIVE_SESSION: LazyLock<Mutex<Option<SessionStore>>> = LazyLock::new(|| Mutex::new(None));
 
+// Keep at most one original RGB8 still (3840² × 3 bytes). A refinish in
+// progress can finish reading its copy of the Arc after replacement or close.
+struct RawStill {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+struct StillSlot {
+    serial: u64,
+    image: Option<Arc<RawStill>>,
+}
+
+impl StillSlot {
+    fn id(&self) -> String { format!("d{}", self.serial) }
+
+    fn retain(&mut self, serial: u64, image: RawStill) -> Option<String> {
+        // A slower, older request must never evict a newer result or
+        // repopulate the slot after that result has been closed.
+        if serial <= self.serial {
+            return None;
+        }
+        self.serial = serial;
+        self.image = Some(Arc::new(image));
+        Some(self.id())
+    }
+}
+
+static LAST_STILL: Mutex<StillSlot> = Mutex::new(StillSlot { serial: 0, image: None });
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartInput {
@@ -1157,6 +1187,8 @@ pub struct OneShotRequest {
     fit: Option<Fit>,
     #[serde(default)]
     return_rgb: bool,
+    #[serde(default)]
+    retain_for_denoise: bool,
 }
 
 #[derive(Deserialize)]
@@ -1179,7 +1211,18 @@ enum Lighting {
 struct Finish {
     lighting: Lighting,
     backdrop: Option<String>,
-    denoise: bool,
+    #[serde(deserialize_with = "denoise_strength")]
+    denoise: u8,
+}
+
+fn denoise_strength<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::Bool(enabled) => Ok(if enabled { 50 } else { 0 }),
+        value => match value.as_u64() {
+            Some(strength @ 0..=100) => Ok(strength as u8),
+            _ => Err(serde::de::Error::custom("denoise must be a boolean or an integer from 0 to 100")),
+        },
+    }
 }
 
 impl Finish {
@@ -1425,15 +1468,11 @@ fn build_camera_params(
     }
 }
 
-fn render_frame(
+fn render_raw_frame(
     scene: &SceneData, mut params: GpuRenderParams, device: &str, finish: &Finish,
 ) -> Result<(Vec<u8>, &'static str), String> {
     finish.apply(&mut params)?;
-    let (mut rgb, actual) = render_rgb_with_device(scene, &params, device)?;
-    if finish.denoise {
-        denoise::denoise_rgb(&mut rgb, params.width as usize, params.height as usize);
-    }
-    Ok((rgb, actual))
+    render_rgb_with_device(scene, &params, device)
 }
 
 fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<u8>, &'static str), String> {
@@ -1518,9 +1557,16 @@ pub fn release_scene_json(payload: &str) -> Result<String, String> {
     }
     let req: ReleaseRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid scene release request: {e}"))?;
-    let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
-    if guard.as_ref().is_some_and(|s| s.id == req.scene_id) {
-        *guard = None;
+    if req.scene_id.starts_with('d') {
+        let mut slot = LAST_STILL.lock().map_err(|e| e.to_string())?;
+        if slot.id() == req.scene_id {
+            slot.image = None;
+        }
+    } else {
+        let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
+        if guard.as_ref().is_some_and(|s| s.id == req.scene_id) {
+            *guard = None;
+        }
     }
     Ok(json!({ "ok": true }).to_string())
 }
@@ -1550,8 +1596,8 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_frame(&scene, params, &req.device, &req.finish)?;
-    let rgba = rgb_to_rgba(&rgb);
+    let (rgb, device) = render_raw_frame(&scene, params, &req.device, &req.finish)?;
+    let rgba = rgb_to_rgba(&denoise::denoise_rgb(&rgb, w as usize, h as usize, req.finish.denoise));
     Ok(RenderedFrame {
         rgba,
         width: w,
@@ -1562,6 +1608,8 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
 }
 
 pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
+    static NEXT_STILL: AtomicU64 = AtomicU64::new(1);
+    let serial = NEXT_STILL.fetch_add(1, Ordering::Relaxed);
     let req: OneShotRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid render request: {e}"))?;
     let started = Instant::now();
@@ -1572,23 +1620,63 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_frame(&scene, params, &req.device, &req.finish)?;
-    let (field, bytes) = if req.return_rgb {
-        ("rgbB64", rgb)
+    let (rgb, device) = render_raw_frame(&scene, params, &req.device, &req.finish)?;
+    let (field, encoded) = if req.return_rgb {
+        let pixels = denoise::denoise_rgb(&rgb, w as usize, h as usize, req.finish.denoise);
+        ("rgbB64", base64::engine::general_purpose::STANDARD.encode(pixels))
     } else {
-        ("pngB64", encode_png_fast(w, h, &rgb)?)
+        ("pngB64", finish_png(&rgb, w, h, req.finish.denoise)?)
     };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    Ok(json!({
+    let mut reply = json!({
         "ok": true,
-        (field): encoded,
         "width": w,
         "height": h,
-        "elapsedMs": elapsed_ms,
+        "elapsedMs": started.elapsed().as_millis() as u64,
         "engine": req.engine,
         "device": device,
         "backend": "rust",
-    })
-    .to_string())
+    });
+    reply[field] = Value::String(encoded);
+    if req.retain_for_denoise && !req.return_rgb {
+        let image = RawStill { width: w, height: h, rgb };
+        let id = LAST_STILL.lock().map_err(|e| e.to_string())?.retain(serial, image);
+        if let Some(id) = id {
+            reply["denoiseId"] = Value::String(id);
+        }
+    }
+    Ok(reply.to_string())
+}
+
+fn finish_png(rgb: &[u8], w: u32, h: u32, strength: u8) -> Result<String, String> {
+    let pixels = denoise::denoise_rgb(rgb, w as usize, h as usize, strength);
+    let png = encode_png_fast(w, h, &pixels)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// Adjust a retained still without tracing or applying the previous filter again.
+pub fn refinish_json(payload: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RefinishRequest {
+        denoise_id: String,
+        #[serde(deserialize_with = "denoise_strength")]
+        denoise: u8,
+    }
+    let req: RefinishRequest =
+        serde_json::from_str(payload).map_err(|e| format!("Invalid refinish request: {e}"))?;
+    let started = Instant::now();
+    let image = {
+        let slot = LAST_STILL.lock().map_err(|e| e.to_string())?;
+        slot.image.as_ref().filter(|_| slot.id() == req.denoise_id).cloned()
+            .ok_or("Original still expired or not found. Render again to adjust denoise.")?
+    };
+    let png = finish_png(&image.rgb, image.width, image.height, req.denoise)?;
+    let mut reply = json!({
+        "ok": true,
+        "width": image.width,
+        "height": image.height,
+        "elapsedMs": started.elapsed().as_millis() as u64,
+    });
+    reply["pngB64"] = Value::String(png);
+    Ok(reply.to_string())
 }

@@ -48,3 +48,10 @@ pub async fn raytrace_render(payload: String) -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn raytrace_finish(payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || lime_raytrace::refinish_json(&payload))
+        .await
+        .map_err(|e| e.to_string())?
+}

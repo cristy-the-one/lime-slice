@@ -59,7 +59,10 @@ const raytrace = {
     bounces: { type: "integer", minimum: 1, maximum: 16, description: "Light bounces in Cycles. Default 6." },
     lighting: { enum: ["day", "evening", "night"], description: "Ambient light preset. Default day." },
     backdrop: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "#rrggbb, overrides background." },
-    denoise: { type: "boolean", description: "Reduce grain after rendering. Default off." },
+    denoise: {
+      description: "Denoising is off by default (false or 0). Use 1–49 to keep more detail, 50 or true for normal, and 51–100 for stronger smoothing.",
+      oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { type: "boolean" }],
+    },
     exposure: { type: "number", minimum: 0.1, maximum: 8, description: "Brightness multiplier." },
     floor: { enum: ["bed", "studio", "none"], description: "Default none." },
   },

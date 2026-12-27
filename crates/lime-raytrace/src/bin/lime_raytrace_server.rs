@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 const MAX_HEADERS: u64 = 32 * 1024;
-// A scene carries base64 STL data. A frame or release carries only settings and a scene id.
+// Only scene uploads and renders carry base64 STL data. The other routes take settings and an id.
 const MAX_SCENE: u64 = 256 * 1024 * 1024;
 const MAX_SETTINGS: u64 = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -17,6 +17,7 @@ enum Route {
     Release,
     Frame,
     Render,
+    Finish,
 }
 
 type HttpError = (&'static str, &'static str);
@@ -49,6 +50,7 @@ fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> 
         ("POST", "/release") => Route::Release,
         ("POST", "/frame") => Route::Frame,
         ("POST", "/render") => Route::Render,
+        ("POST", "/finish") => Route::Finish,
         _ => return Err(("404 Not Found", "Unknown raytrace endpoint.")),
     };
 
@@ -170,6 +172,7 @@ fn handle_client(mut stream: TcpStream) {
         Route::Scene => lime_raytrace::upload_scene_json(&body),
         Route::Release => lime_raytrace::release_scene_json(&body),
         Route::Render => lime_raytrace::render_oneshot_json(&body),
+        Route::Finish => lime_raytrace::refinish_json(&body),
         Route::Frame => match lime_raytrace::render_session_rgba(&body) {
             Ok(frame) => {
                 let headers = [
@@ -243,6 +246,14 @@ mod tests {
     }
 
     #[test]
+    fn finish_accepts_both_local_and_proxied_paths() {
+        let headers = "Content-Type: application/json\r\nContent-Length: 2";
+        for path in ["/finish", "/api/raytrace/finish"] {
+            assert_eq!(post(path, headers, "{}"), Ok((Route::Finish, "{}".into())));
+        }
+    }
+
+    #[test]
     fn rejects_cross_origin_and_non_json_posts() {
         let headers =
             "Origin: https://example.com\r\nContent-Type: application/json\r\nContent-Length: 2";
@@ -267,6 +278,7 @@ mod tests {
         for (path, limit) in [
             ("/scene", MAX_SCENE),
             ("/render", MAX_SCENE),
+            ("/finish", MAX_SETTINGS),
             ("/frame", MAX_SETTINGS),
             ("/release", MAX_SETTINGS),
         ] {

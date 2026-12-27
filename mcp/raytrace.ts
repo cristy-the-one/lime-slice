@@ -16,7 +16,7 @@ export interface RaytraceOptions {
   bounces?: number;
   lighting?: "day" | "evening" | "night";
   backdrop?: string;
-  denoise?: boolean;
+  denoise?: boolean | number;
   exposure?: number;
   floor?: "bed" | "studio" | "none";
 }

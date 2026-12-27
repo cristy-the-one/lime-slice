@@ -28,10 +28,11 @@ interface RaytracePartPayload {
 interface Lighting {
   lighting: "day" | "evening" | "night";
   backdrop?: string;
-  denoise: boolean;
 }
 
 interface RaytraceRequestPayload extends Lighting {
+  denoise: number;
+  retainForDenoise: boolean;
   parts: RaytracePartPayload[];
   engine: "cycles" | "eevee";
   device: "auto" | "gpu" | "cpu";
@@ -51,6 +52,7 @@ interface RaytraceRequestPayload extends Lighting {
 interface RaytraceReply {
   ok: boolean;
   pngB64?: string;
+  denoiseId?: string;
   width?: number;
   height?: number;
   elapsedMs?: number;
@@ -68,6 +70,8 @@ interface RaytraceInfo {
 const RAYTRACE_PREFS_KEY = "lime-slice-raytrace-prefs";
 
 interface SavedRaytracePrefs extends Lighting {
+  denoise: boolean;
+  denoiseStrength: number;
   scene: SceneLayoutMode;
   engine: "cycles" | "eevee";
   device: "auto" | "gpu" | "cpu";
@@ -95,6 +99,7 @@ const DEFAULT_PREFS: SavedRaytracePrefs = {
   exposure: 1.05,
   lighting: "day",
   denoise: false,
+  denoiseStrength: 50,
 };
 
 export function loadRaytracePrefs(): SavedRaytracePrefs {
@@ -117,6 +122,7 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     lighting: parsed.lighting === "night" || parsed.lighting === "evening" ? parsed.lighting : "day",
     backdrop: typeof parsed.backdrop === "string" && /^#[\da-f]{6}$/i.test(parsed.backdrop) ? parsed.backdrop : undefined,
     denoise: parsed.denoise === true,
+    denoiseStrength: Math.round(number(parsed.denoiseStrength, 1, 100, 50)),
   };
 }
 
@@ -252,6 +258,13 @@ function ensureStyles(): void {
       border-radius: 5px;
     }
     .rt-options input[type="color"]:disabled { opacity: 0.4; }
+    .rt-denoise input[type="range"] {
+      min-width: 40px;
+      flex: 1;
+      padding: 0;
+      accent-color: var(--accent);
+    }
+    .rt-denoise output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
     .rt-stage {
       position: relative;
       display: flex;
@@ -313,13 +326,30 @@ async function queryInfo(): Promise<RaytraceInfo> {
   }
 }
 
-async function invokeRaytrace(payload: RaytraceRequestPayload): Promise<RaytraceReply> {
+export async function releaseRaytraceScene(sceneId: string): Promise<void> {
+  const payload = JSON.stringify({ sceneId });
+  try {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("raytrace_release_scene", { payload });
+    } else {
+      await fetch("/api/raytrace/release", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true,
+      });
+    }
+  } catch {
+    // The local server may already have shut down.
+  }
+}
+
+async function invokeRaytrace(payload: RaytraceRequestPayload | { denoiseId: string; denoise: number }): Promise<RaytraceReply> {
+  const action = "denoiseId" in payload ? "finish" : "render";
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_render", { payload: JSON.stringify(payload) });
+    const raw = await invoke<string>("raytrace_" + action, { payload: JSON.stringify(payload) });
     return JSON.parse(raw) as RaytraceReply;
   }
-  const res = await fetch("/api/raytrace/render", {
+  const res = await fetch("/api/raytrace/" + action, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -449,13 +479,13 @@ export function openRaytraceDialog(): void {
             </div>
           </div>
           <div class="rt-options">
-            <div class="rt-options">
-              <label><input id="rtUseBackdrop" type="checkbox" />Backdrop</label>
-              <input id="rtBackdrop" type="color" value="#172038" aria-label="Backdrop colour" />
-            </div>
-            <label title="Reduce grain in finished renders and settled Live RT frames">
-              <input id="rtDenoise" type="checkbox" />Denoise
-            </label>
+            <label><input id="rtUseBackdrop" type="checkbox" />Backdrop</label>
+            <input id="rtBackdrop" type="color" value="#172038" aria-label="Backdrop colour" />
+          </div>
+          <div class="rt-options rt-denoise" title="Adjust the finished picture without retracing it. Lower values keep more detail. Toggle to compare with the original.">
+            <label><input id="rtDenoise" type="checkbox" />Denoise</label>
+            <input id="rtStrength" type="range" min="0" max="100" step="1" aria-label="Denoise strength" />
+            <output id="rtAmount" for="rtStrength"></output>
           </div>
           <div class="rt-field">
             <label for="rtMaterial">Material Override</label>
@@ -515,6 +545,8 @@ export function openRaytraceDialog(): void {
   const useBackdrop = dlg.querySelector<HTMLInputElement>("#rtUseBackdrop")!;
   const backdropInput = dlg.querySelector<HTMLInputElement>("#rtBackdrop")!;
   const denoiseInput = dlg.querySelector<HTMLInputElement>("#rtDenoise")!;
+  const strength = dlg.querySelector<HTMLInputElement>("#rtStrength")!;
+  const amount = dlg.querySelector<HTMLOutputElement>("#rtAmount")!;
   const samplesInput = dlg.querySelector<HTMLInputElement>("#rtSamples")!;
   const bouncesInput = dlg.querySelector<HTMLInputElement>("#rtBounces")!;
   const cameraSel = dlg.querySelector<HTMLSelectElement>("#rtCamera")!;
@@ -530,7 +562,9 @@ export function openRaytraceDialog(): void {
   const liveBtn = dlg.querySelector<HTMLButtonElement>("#rtLiveBtn")!;
   const closeBtn = dlg.querySelector<HTMLButtonElement>("#rtClose")!;
 
-  let lastRender: { png: string; name: string } | null = null;
+  let lastRender: { png: string; name: string; denoiseId?: string; applied: number } | null = null;
+  let previewing = false;
+  let finishing = false;
   const controls = dlg.querySelector<HTMLFieldSetElement>(".rt-controls")!;
   let rendering = false;
   let backend: RaytraceInfo | undefined;
@@ -542,7 +576,17 @@ export function openRaytraceDialog(): void {
   lightingSel.value = saved.lighting;
   useBackdrop.checked = !!saved.backdrop;
   if (saved.backdrop) backdropInput.value = saved.backdrop;
-  denoiseInput.checked = saved.denoise;
+  let preferredStrength = saved.denoiseStrength;
+  function showStrength(value: number) {
+    if (value) preferredStrength = value;
+    denoiseInput.checked = value > 0;
+    strength.valueAsNumber = value;
+    amount.value = value ? value + "%" : "Off";
+    strength.setAttribute("aria-valuetext", amount.value);
+  }
+  showStrength(saved.denoise ? preferredStrength : 0);
+  denoiseInput.addEventListener("input", () => showStrength(denoiseInput.checked ? preferredStrength : 0));
+  strength.addEventListener("input", () => showStrength(strength.valueAsNumber));
   samplesInput.value = String(saved.samples);
   bouncesInput.value = String(saved.bounces);
   cameraSel.value = saved.camera;
@@ -573,9 +617,9 @@ export function openRaytraceDialog(): void {
     const blocked = !backend ? "Checking raytracer…" : !backend.available ? backend.reason || "Renderer unavailable."
       : deviceSel.value === "gpu" && !backend.cudaDll ? "CUDA unavailable. Choose Auto or CPU."
       : !state.plate.objects.length ? "Open a project or add a part first." : "";
-    runBtn.disabled = quickBtn.disabled = liveBtn.disabled = rendering || !!blocked;
+    runBtn.disabled = quickBtn.disabled = liveBtn.disabled = rendering || finishing || !!blocked;
     controls.disabled = rendering;
-    saveBtn.disabled = rendering || !lastRender;
+    saveBtn.disabled = rendering || finishing || !lastRender;
     runBtn.title = blocked || "Render this scene";
     liveBtn.title = blocked || "Render live in Pose as you orbit and zoom";
     if (!rendering && (blocked || (!lastRender && setStatus))) statusEl.textContent = blocked || "Ready to render.";
@@ -590,6 +634,7 @@ export function openRaytraceDialog(): void {
       lighting: lightingSel.value === "night" || lightingSel.value === "evening" ? lightingSel.value : "day",
       backdrop: useBackdrop.checked ? backdropInput.value : undefined,
       denoise: denoiseInput.checked,
+      denoiseStrength: preferredStrength,
       samples: Math.round(Math.max(1, Math.min(512, Number(samplesInput.value) || 32))),
       bounces: Math.round(Math.max(1, Math.min(16, Number(bouncesInput.value) || 6))),
       camera: cameraSel.value,
@@ -599,10 +644,41 @@ export function openRaytraceDialog(): void {
       exposure: Math.max(0.2, Math.min(4, Number(expInput.value) || 1.05)),
     };
   }
+  // Only process a full still. Coalesce edits while the backend filters the original pixels.
+  async function applyDenoise() {
+    const still = lastRender;
+    if (!still?.denoiseId || previewing || rendering || finishing) return;
+    finishing = true;
+    updateControls(false);
+    try {
+      while (dlg.open && still.applied !== strength.valueAsNumber) {
+        const denoise = strength.valueAsNumber;
+        statusEl.textContent = denoise ? "Reducing grain…" : "Restoring original…";
+        const reply = await invokeRaytrace({ denoiseId: still.denoiseId, denoise });
+        if (!dlg.open) return;
+        if (!reply.ok || !reply.pngB64) throw new Error(reply.error || "Could not update the image.");
+        if (denoise !== strength.valueAsNumber) continue;
+        still.png = reply.pngB64;
+        still.applied = denoise;
+        previewImg.src = "data:image/png;base64," + still.png;
+      }
+      statusEl.textContent = still.applied ? "Denoise " + still.applied + "% · Ready to save." : "Original · Ready to save.";
+    } catch (error) {
+      if (!dlg.open) return;
+      showStrength(still.applied);
+      saveRaytracePrefs(settings());
+      statusEl.textContent = String(error);
+    } finally {
+      finishing = false;
+      updateControls(false);
+    }
+  }
+
   dlg.addEventListener("change", (event) => {
     if (event.target === engineSel) samplesInput.value = engineSel.value === "eevee" ? "4" : "64";
     updateControls();
     saveRaytracePrefs(settings());
+    if (event.target === strength || event.target === denoiseInput) void applyDenoise();
   });
   updateControls();
 
@@ -630,18 +706,23 @@ export function openRaytraceDialog(): void {
       statusEl.textContent = `Rendering ${width}×${height} (${engine}, ${samples} spp, ${parts.length} part${parts.length === 1 ? "" : "s"})…`;
       const reply = await invokeRaytrace({
         parts, engine, device, width, height, samples, bounces, floor, exposure,
-        lighting, backdrop, denoise: !quick && prefs.denoise,
+        lighting, backdrop, denoise: quick || !prefs.denoise ? 0 : prefs.denoiseStrength,
+        retainForDenoise: !quick,
         camera: prefs.camera === "pose-live" ? "iso" : prefs.camera,
         fov: prefs.fov,
         ...camera,
       });
-      if (!dlg.open) return;
+      if (!dlg.open) {
+        if (reply.denoiseId) void releaseRaytraceScene(reply.denoiseId);
+        return;
+      }
       if (!reply.ok || !reply.pngB64) {
         statusEl.textContent = reply.error || "Render failed.";
         pushToast(reply.error || "Raytrace failed.");
         return;
       }
-      if (!quick) lastRender = { png: reply.pngB64, name };
+      previewing = quick;
+      if (!quick) lastRender = { png: reply.pngB64, name, denoiseId: reply.denoiseId, applied: prefs.denoise ? prefs.denoiseStrength : 0 };
       saveBtn.textContent = quick && lastRender ? "Save last render…" : "Save PNG…";
       previewImg.src = `data:image/png;base64,${reply.pngB64}`;
       previewImg.hidden = false;
@@ -686,11 +767,12 @@ export function openRaytraceDialog(): void {
 
   closeBtn.addEventListener("click", () => dlg.close());
   dlg.addEventListener("close", () => {
+    if (lastRender?.denoiseId) void releaseRaytraceScene(lastRender.denoiseId);
     dlg.remove();
     // Live RT keeps a resident scene. Apply all edits together, including on Escape.
     if (fx.refreshLiveRaytraceScene) {
       const current = loadRaytracePrefs();
-      const liveFields = ["engine", "device", "samples", "bounces", "floor", "material", "exposure", "lighting", "backdrop", "denoise"] as const;
+      const liveFields = ["engine", "device", "samples", "bounces", "floor", "material", "exposure", "lighting", "backdrop", "denoise", "denoiseStrength"] as const;
       if (liveFields.some(key => saved[key] !== current[key])) void fx.refreshLiveRaytraceScene();
     } else if (dlg.returnValue === "live") {
       void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());

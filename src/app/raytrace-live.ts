@@ -8,7 +8,7 @@ import type { PoseCameraState } from "../pose-view.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { fx } from "./fx.ts";
 import { currentPoseCamera, onPoseCameraChange } from "./pose.ts";
-import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, saveRaytracePrefs } from "./raytrace-dialog.ts";
+import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, releaseRaytraceScene, saveRaytracePrefs } from "./raytrace-dialog.ts";
 import { frameSize, raytraceFrames } from "./raytrace-frames.ts";
 import { state } from "./state.ts";
 
@@ -80,7 +80,6 @@ async function post(path: string, body: string): Promise<Response> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-    keepalive: path === "release",
   }).catch(() => null);
   if (!res?.ok) {
     const reply = await res?.json().catch(() => null) as { error?: string } | null | undefined;
@@ -105,20 +104,6 @@ async function uploadScene(): Promise<string> {
   return reply.sceneId;
 }
 
-async function releaseScene(sceneId: string): Promise<void> {
-  const payload = JSON.stringify({ sceneId });
-  try {
-    if (isTauri()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("raytrace_release_scene", { payload });
-    } else {
-      await post("release", payload);
-    }
-  } catch {
-    // The local server may already have shut down.
-  }
-}
-
 async function renderFrame(sceneId: string, cam: PoseCameraState, width: number, height: number, refine: boolean) {
   const saved = loadRaytracePrefs();
   const engine = refine ? saved.engine : "eevee";
@@ -135,7 +120,7 @@ async function renderFrame(sceneId: string, cam: PoseCameraState, width: number,
     exposure: saved.exposure,
     lighting: saved.lighting,
     backdrop: saved.backdrop,
-    denoise: refine && saved.denoise,
+    denoise: refine && saved.denoise ? saved.denoiseStrength : 0,
     envStrength: 0.76,
   });
   const tag = refine ? `${engine} ${samples} spp` : "interactive";
@@ -209,7 +194,7 @@ function attachScene(view: LiveView, sceneId: string, ticket: number): void {
     observer.disconnect();
     onPoseCameraChange(null);
     frames.stop();
-    void releaseScene(sceneId);
+    void releaseRaytraceScene(sceneId);
   };
   status.textContent = "Rendering preview…";
   onPoseCameraChange(update);
@@ -266,7 +251,7 @@ export function refreshLiveRaytraceScene(): Promise<void> {
     if (ticket !== generation) return;
     const id = await uploadScene();
     if (ticket !== generation) {
-      await releaseScene(id);
+      await releaseRaytraceScene(id);
       return;
     }
     attachScene(view, id, ticket);

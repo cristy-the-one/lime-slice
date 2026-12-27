@@ -643,7 +643,8 @@ pub fn run() {
             raytrace::raytrace_upload_scene,
             raytrace::raytrace_release_scene,
             raytrace::raytrace_render_frame,
-            raytrace::raytrace_render
+            raytrace::raytrace_render,
+            raytrace::raytrace_finish
         ])
         .run(tauri::generate_context!())
         .expect("Lime Slice window failed to start");

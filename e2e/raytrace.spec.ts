@@ -135,7 +135,7 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
     pngB64,
   } }));
   await page.route("**/api/raytrace/scene", (route) => route.fulfill({ json: { ok: true, sceneId: "lit" } }));
-  const frames: { samples: number; denoise: boolean; lighting: string; backdrop: string }[] = [];
+  const frames: { samples: number; denoise: number; lighting: string; backdrop: string }[] = [];
   await page.route("**/api/raytrace/frame", (route) => {
     frames.push(route.request().postDataJSON());
     return route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" } });
@@ -151,23 +151,26 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
   await page.locator("#rtUseBackdrop").check();
   await page.locator("#rtBackdrop").fill("#121b32");
   await page.locator("#rtDenoise").check();
+  await expect(page.locator("#rtAmount")).toHaveText("50%");
+  await page.locator("#rtStrength").fill("72");
   await page.locator("#rtRes").selectOption("2048x2048");
   const still = page.waitForRequest("**/api/raytrace/render");
   await page.locator("#rtRun").click();
   expect((await still).postDataJSON()).toMatchObject({
-    width: 2048, height: 2048, lighting: "night", backdrop: "#121b32", denoise: true, parts: [{ glow: 8 }],
+    width: 2048, height: 2048, lighting: "night", backdrop: "#121b32", denoise: 72, parts: [{ glow: 8 }],
   });
   await page.locator("#rtClose").click();
   await page.locator("#raytraceBtn").click();
   await expect(page.locator("#rtRes")).toHaveValue("2048x2048");
+  await expect(page.locator("#rtAmount")).toHaveText("72%");
   await page.locator("#rtRes").selectOption("3840x2160");
   const full = page.waitForRequest("**/api/raytrace/render");
   await page.locator("#rtRun").click();
   expect((await full).postDataJSON()).toMatchObject({ width: 3840, height: 2160 });
   await page.locator("#rtLiveBtn").click();
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
-  expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: false, samples: 1 });
-  expect(frames.at(-1)).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: true, samples: 64 });
+  expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: 0, samples: 1 });
+  expect(frames.at(-1)).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: 72, samples: 64 });
   await page.locator("#rtLiveSettings").click();
   await page.locator("#rtEngine").selectOption("eevee");
   await page.locator("#rtLighting").selectOption("evening");
@@ -180,4 +183,49 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
   await expect(lamp).toHaveValue("0");
   await page.keyboard.press("Control+Shift+z");
   await expect(lamp).toHaveValue("8");
+});
+
+test("Denoise adjusts the original still, remembers the strength and never retraces", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("lime-slice-raytrace-prefs", JSON.stringify({ denoise: true })));
+  await page.route("**/api/raytrace/info", route => route.fulfill({ json: { available: true } }));
+  let renders = 0;
+  await page.route("**/api/raytrace/render", route => {
+    renders++;
+    expect(route.request().postDataJSON()).toMatchObject({ denoise: 50, retainForDenoise: true });
+    return route.fulfill({ json: { ok: true, pngB64, denoiseId: "still-1" } });
+  });
+  const amounts: number[] = [];
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/api/raytrace/finish", async route => {
+    const { denoiseId, denoise } = route.request().postDataJSON();
+    expect(denoiseId).toBe("still-1");
+    amounts.push(denoise);
+    if (denoise === 35) await paused;
+    await route.fulfill({ json: { ok: true, pngB64 } });
+  });
+  await page.route("**/api/raytrace/release", route => route.fulfill({ json: { ok: true } }));
+  await page.locator("#raytraceBtn").click();
+  await page.locator("#rtRun").click();
+  const save = page.locator("#rtSave");
+  await expect(save).toBeEnabled();
+  const slider = page.getByRole("slider", { name: "Denoise strength" });
+  await slider.fill("35");
+  await expect.poll(() => amounts).toEqual([35]);
+  await expect(save).toBeDisabled();
+  await slider.fill("60");
+  await slider.fill("85");
+  resume();
+  await expect(page.locator("#rtStatus")).toContainText("85%");
+  await expect(save).toBeEnabled();
+  await page.locator("#rtDenoise").uncheck();
+  await expect(page.locator("#rtStatus")).toContainText("Original");
+  await page.locator("#rtDenoise").check();
+  await expect(slider).toHaveValue("85");
+  await expect(save).toBeEnabled();
+  expect(amounts).toEqual([35, 85, 0, 85]);
+  expect(renders).toBe(1);
+  const release = page.waitForRequest("**/api/raytrace/release");
+  await page.locator("#rtClose").click();
+  expect((await release).postDataJSON()).toEqual({ sceneId: "still-1" });
 });

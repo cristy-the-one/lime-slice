@@ -26,7 +26,13 @@ const raytrace = { engine: "cycles", device: "cpu", samples: 2, bounces: 3, deno
 const view = { object: root, view: "assembly", longEdge: 64 };
 for (const tool of ["render_view", "pose_animate"]) {
   assert.equal(validateTool(tool, { raytrace }), null);
-  for (const invalid of [true, { engine: "bogus" }, { device: "cuda" }, { samples: 0 }, { bounces: 17 }, { exposure: -1 }, { denoise: 1 }, { lighting: "dawn" }, { backdrop: "red" }, { typo: true }]) {
+  for (const denoise of [false, true, 0, 1, 49, 50, 51, 100]) {
+    assert.equal(validateTool(tool, { raytrace: { denoise } }), null, `${tool} denoise ${denoise}`);
+  }
+  for (const denoise of [-1, 101, 2.5, "50", null]) {
+    assert.match(validateTool(tool, { raytrace: { denoise } }) ?? "", /denoise/);
+  }
+  for (const invalid of [true, { engine: "bogus" }, { device: "cuda" }, { samples: 0 }, { bounces: 17 }, { exposure: -1 }, { lighting: "dawn" }, { backdrop: "red" }, { typo: true }]) {
     assert.ok(validateTool(tool, { raytrace: invalid }), JSON.stringify(invalid));
   }
   assert.ok(validateTool(tool, { raytrace, longEdge: 32 }));
@@ -37,7 +43,7 @@ assert.equal((await s.call("render_view", { ...view, dims: true, raytrace })).co
 
 interface Request {
   parts: { stlB64: string; material: string; glow?: number; color: string }[];
-  fit: unknown; eye: number[]; target: number[]; up: number[]; backdrop?: string;
+  fit: unknown; eye: number[]; target: number[]; up: number[]; backdrop?: string; denoise?: boolean | number;
 }
 const requests: Request[] = [];
 const draw = (body: string) => {
@@ -63,8 +69,9 @@ for (const [field, value] of Object.entries(raytrace)) assert.equal(Reflect.get(
 helper.glow = 8;
 assert.deepEqual(raytraceAppearance(helper, 1, "brass"), { material: "nothing", color: "#ff0000", glow: 8 });
 const fit = { min: [-8, -8, -8], max: [12, 12, 12] } as const;
-const views = await s.call("render_view", { ...view, raytrace, fit, views: ["top", "front"], partColours: { Lamp: "#113355" } });
+const views = await s.call("render_view", { ...view, raytrace: { ...raytrace, denoise: 25 }, fit, views: ["top", "front"], partColours: { Lamp: "#113355" } });
 assert.equal(imagesOf(views).length, 2);
+assert.deepEqual(requests.map((request) => request.denoise), [true, 25, 25]);
 const last = requests.at(-1)!;
 assert.deepEqual(last.fit, fit);
 assert.deepEqual(last.target, [2, 2, 2]);
@@ -81,11 +88,12 @@ const sampled: AnimationResult = {
   })),
 };
 const out = { gif: "film.gif", apng: "film.png", frames: "film" };
-const options = { out, longEdge: 64, background: [17, 34, 51] as [number, number, number], raytrace };
+const options = { out, longEdge: 64, background: [17, 34, 51] as [number, number, number], raytrace: { ...raytrace, denoise: 75 } };
 requests.length = 0;
 const written = await s.writeAnimationFrames(sampled, parts, options);
 assert.ok(written.files, JSON.stringify(written));
 assert.equal(requests.length, 3);
+assert.deepEqual(requests.map((request) => request.denoise), [75, 75, 75]);
 const [opening, hidden, closing] = requests as [Request, Request, Request];
 assert.deepEqual(opening.eye, hidden.eye);
 assert.deepEqual(opening.eye, closing.eye);

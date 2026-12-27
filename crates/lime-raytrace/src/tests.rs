@@ -202,3 +202,74 @@ fn check_hidden_frame(device: &str) {
 fn hidden_film_frames_keep_the_sky_and_floor() {
     check_hidden_frame("cpu");
 }
+
+#[test]
+fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
+    let frame = |value| serde_json::from_value::<FrameRequest>(json!({ "sceneId": "s1", "denoise": value }));
+    for (value, strength) in [(json!(false), 0), (json!(true), 50), (json!(0), 0), (json!(39), 39), (json!(100), 100)] {
+        assert_eq!(frame(value).unwrap().finish.denoise, strength);
+    }
+    for value in [json!(-1), json!(101), json!(2.5), json!(null), json!("50")] {
+        assert!(frame(value.clone()).is_err());
+        let request = json!({ "parts": [], "denoise": value, "denoiseId": "d0" });
+        assert!(render_oneshot_json(&request.to_string()).unwrap_err().contains("denoise"));
+        assert!(refinish_json(&request.to_string()).unwrap_err().contains("denoise"));
+    }
+}
+
+#[test]
+fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
+    let render = |strength: Value, retain: bool, raw: bool| {
+        let request = json!({
+            "parts": [triangle()], "width": 80, "height": 64, "samples": 1, "bounces": 1,
+            "floor": "studio", "device": "cpu", "engine": "cycles",
+            "denoise": strength, "retainForDenoise": retain, "returnRgb": raw
+        });
+        serde_json::from_str::<Value>(&render_oneshot_json(&request.to_string()).unwrap()).unwrap()
+    };
+    let adjust = |id: &Value, strength: Value| {
+        refinish_json(&json!({ "denoiseId": id, "denoise": strength }).to_string())
+            .map(|reply| serde_json::from_str::<Value>(&reply).unwrap())
+    };
+    let release = |id: &Value| release_scene_json(&json!({ "sceneId": id }).to_string()).unwrap();
+
+    let first = render(json!(true), true, false);
+    let id = &first["denoiseId"];
+    assert!(id.as_str().unwrap().starts_with('d'));
+    let raw = render(json!(false), false, false);
+    assert!(raw.get("denoiseId").is_none());
+    assert!(render(json!(33), true, true).get("denoiseId").is_none());
+    assert_ne!(first["pngB64"], raw["pngB64"]);
+    for strength in [json!(100), json!(25), json!(false), json!(true)] {
+        let adjusted = adjust(id, strength.clone()).unwrap();
+        assert_eq!(adjusted["ok"], true);
+        assert_eq!(adjusted["width"], 80);
+        assert_eq!(adjusted["height"], 64);
+        assert!(adjusted["elapsedMs"].is_u64());
+        assert_eq!(adjusted["pngB64"], render(strength, false, false)["pngB64"]);
+    }
+    assert_eq!(adjust(id, json!(50)).unwrap()["pngB64"], first["pngB64"]);
+    assert_eq!(adjust(id, json!(0)).unwrap()["pngB64"], raw["pngB64"]);
+
+    let next = render(json!(0), true, false);
+    let current = &next["denoiseId"];
+    assert_ne!(current, id);
+    assert!(adjust(id, json!(50)).is_err());
+    release(id);
+    assert_eq!(adjust(current, json!(50)).unwrap()["pngB64"], first["pngB64"]);
+    release(current);
+    release(current);
+    assert!(adjust(current, json!(0)).is_err());
+}
+
+#[test]
+fn late_render_cannot_replace_or_reopen_a_newer_still() {
+    let mut slot = StillSlot { serial: 0, image: None };
+    let image = || RawStill { width: 1, height: 1, rgb: vec![0; 3] };
+    let id = slot.retain(3, image()).unwrap();
+    assert!(slot.retain(1, image()).is_none());
+    assert_eq!(slot.id(), id);
+    slot.image = None;
+    assert!(slot.retain(2, image()).is_none());
+    assert!(slot.image.is_none());
+}

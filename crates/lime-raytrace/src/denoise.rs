@@ -1,5 +1,7 @@
 //! A small bilateral filter for finished frames. Both backends produce sRGB8
 //! here, so one pass works without another trip to the GPU or a driver SDK.
+use std::borrow::Cow;
+
 use rayon::prelude::*;
 
 // Spatial weights approximate a Gaussian with a radius of two pixels.
@@ -40,21 +42,29 @@ fn guide(src: &[u8], x: usize, y: usize, stride: usize) -> &[u8] {
     &src[median..median + 3]
 }
 
-pub(crate) fn denoise_rgb(rgb: &mut [u8], width: usize, height: usize) {
-    if width == 0 || height == 0 {
-        return;
+/// Read from the original frame for every adjustment. At zero strength the
+/// PNG encoder can use the original bytes directly.
+pub(crate) fn denoise_rgb(src: &[u8], width: usize, height: usize, strength: u8) -> Cow<'_, [u8]> {
+    if strength == 0 || width == 0 || height == 0 {
+        return Cow::Borrowed(src);
     }
     let stride = width * 3;
-    debug_assert_eq!(rgb.len(), stride * height);
+    debug_assert_eq!(src.len(), stride * height);
+    // At 50 the original bilateral filter is unchanged. Above 50 widen
+    // both the spatial kernel and its colour tolerance in a single pass.
+    let blend = f32::from(strength.min(50)) / 50.;
+    let extra = f32::from(strength.saturating_sub(50)) / 50.;
+    let kernel = KERNEL.map(|k| k + extra * (6. - k) * 0.5);
+    let tolerance = 22. * (1. + extra);
     // Weight by the largest channel difference to protect saturated edges
     // (brass on painted parts, for instance), even at equal luminance.
-    let range: [f32; 256] = std::array::from_fn(|i| (-0.5 * (i as f32 / 22.).powi(2)).exp());
-    let src = rgb.to_vec();
+    let range: [f32; 256] = std::array::from_fn(|i| (-0.5 * (i as f32 / tolerance).powi(2)).exp());
+    let mut rgb = src.to_vec();
     rgb.par_chunks_exact_mut(stride)
         .enumerate()
         .for_each(|(y, row)| {
             for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
-                let guide = guide(&src, x, y, stride);
+                let guide = guide(src, x, y, stride);
                 let mut sum = [0.; 3];
                 let mut total = 0.;
                 let mut contrast = difference(pixel, guide);
@@ -66,7 +76,7 @@ pub(crate) fn denoise_rgb(rgb: &mut [u8], width: usize, height: usize) {
                     for (i, p) in neighbors.chunks_exact(3).enumerate() {
                         let d = difference(p, guide);
                         contrast = contrast.max(d);
-                        let w = KERNEL[yy + 2 - y] * KERNEL[left + i + 2 - x] * range[d as usize];
+                        let w = kernel[yy + 2 - y] * kernel[left + i + 2 - x] * range[d as usize];
                         total += w;
                         for c in 0..3 {
                             sum[c] += w * f32::from(p[c]);
@@ -76,11 +86,13 @@ pub(crate) fn denoise_rgb(rgb: &mut [u8], width: usize, height: usize) {
                 // Leave one-level dithering alone on smooth backgrounds.
                 if contrast > 1 {
                     for c in 0..3 {
-                        pixel[c] = (sum[c] / total).round() as u8;
+                        let original = f32::from(pixel[c]);
+                        pixel[c] = ((1. - blend) * original + blend * (sum[c] / total)).round() as u8;
                     }
                 }
             }
         });
+    Cow::Owned(rgb)
 }
 
 #[cfg(test)]
@@ -94,7 +106,7 @@ mod tests {
             let v = if i % 2 == 0 { 109 } else { 91 };
             pixels.extend(if i % 15 == 7 { [230, 40, 10] } else { [v; 3] });
         }
-        denoise_rgb(&mut pixels, 15, 9);
+        let pixels = denoise_rgb(&pixels, 15, 9, 50);
         for (i, p) in pixels.chunks_exact(3).enumerate() {
             if i % 15 == 7 {
                 assert_eq!(p, [230, 40, 10]);
@@ -110,15 +122,33 @@ mod tests {
         let mut pixels = [12; 11 * 7 * 3];
         let at = (3 * 11 + 5) * 3;
         pixels[at..at + 3].copy_from_slice(&[255, 98, 36]);
-        denoise_rgb(&mut pixels, 11, 7);
+        let pixels = denoise_rgb(&pixels, 11, 7, 50);
         assert!(pixels.iter().all(|&v| v < 18));
     }
 
     #[test]
     fn keeps_flat_backdrops_and_dither() {
-        let mut pixels = [21, 22, 23, 21, 23, 23, 20, 22, 23];
-        let original = pixels;
-        denoise_rgb(&mut pixels, 1, 3);
-        assert_eq!(pixels, original);
+        let pixels = [21, 22, 23, 21, 23, 23, 20, 22, 23];
+        for strength in [1, 50, 100] {
+            assert_eq!(denoise_rgb(&pixels, 1, 3, strength).as_ref(), pixels);
+        }
+    }
+
+    #[test]
+    fn strength_blends_then_smooths_wider_colour_variation_without_erasing_lines() {
+        let mut pixels = Vec::new();
+        for i in 0..15 * 9 {
+            let v = if i % 2 == 0 { 125 } else { 75 };
+            pixels.extend(if i % 15 == 7 { [0, 0, 255] } else { [v, v, 0] });
+        }
+        let sample = |strength| {
+            let filtered = denoise_rgb(&pixels, 15, 9, strength);
+            let line = (4 * 15 + 7) * 3;
+            assert_eq!(&filtered[line..line + 3], [0, 0, 255]);
+            filtered[(4 * 15 + 4) * 3]
+        };
+        assert_eq!(sample(0), 125);
+        assert!(sample(0) > sample(25) && sample(25) > sample(50));
+        assert!(sample(50) > sample(100));
     }
 }
