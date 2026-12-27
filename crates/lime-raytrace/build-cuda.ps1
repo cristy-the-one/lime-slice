@@ -1,6 +1,7 @@
 # Optional Windows backend. Keep the DLL, import library and linker files together.
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\target\raytrace-cuda')
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\target\raytrace-cuda'),
+    [ValidateSet('native', 'all-major')][string]$Architecture = 'native'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,7 @@ $dir = New-Item -ItemType Directory -Force -Path $OutputDirectory
 Push-Location -LiteralPath $dir.FullName
 try {
     & $nvcc.Source --compiler-bindir (Split-Path -Parent $compiler) --shared --cudart static `
-        -O3 -arch=native $source -o lime_raytrace_cuda.dll
+        -O3 "-arch=$Architecture" $source -o lime_raytrace_cuda.dll
     if ($LASTEXITCODE -ne 0) { throw "nvcc failed with exit code $LASTEXITCODE." }
     Write-Output (Join-Path $dir.FullName 'lime_raytrace_cuda.dll')
 } finally {
