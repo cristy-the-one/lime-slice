@@ -1,6 +1,6 @@
 /**
- * Raytrace Studio dialog — drives the Blood-lang Cycles & EEVEE raytracer
- * (with RTX CUDA GPU acceleration and Blood PoolTasks CPU fallback) directly
+ * Raytrace Studio dialog — drives the Rust Cycles & EEVEE raytracer
+ * (with RTX CUDA GPU acceleration and Rayon multi-core CPU fallback) directly
  * from the active lime-slice plate.
  */
 import { base64ToBytes, bytesToBase64 } from "../base64.ts";
@@ -406,7 +406,7 @@ export function openRaytraceDialog(): void {
       <div class="rt-head">
         <h2>
           Raytrace Studio
-          <span class="rt-badge" id="rtBadge">Blood-lang</span>
+          <span class="rt-badge" id="rtBadge">Rust</span>
         </h2>
         <button type="button" class="btn ghost" id="rtClose" aria-label="Close">Close</button>
       </div>
@@ -432,7 +432,7 @@ export function openRaytraceDialog(): void {
             <select id="rtDevice">
               <option value="auto" selected>Auto (CUDA GPU if available)</option>
               <option value="gpu">CUDA GPU (RTX)</option>
-              <option value="cpu">CPU (Blood PoolTasks)</option>
+              <option value="cpu">CPU (Rayon Multi-Core)</option>
             </select>
           </div>
           <div class="rt-field">
@@ -501,13 +501,13 @@ export function openRaytraceDialog(): void {
         </div>
         <div class="rt-stage" id="rtStage">
           <div class="rt-placeholder" id="rtPlaceholder">
-            Ready to render the current plate with Blood-lang Cycles / EEVEE.
+            Ready to render the current scene with Cycles / EEVEE.
           </div>
           <img id="rtPreview" alt="Raytraced render preview" hidden />
         </div>
       </div>
       <div class="rt-foot">
-        <span class="rt-status" id="rtStatus">Checking Blood raytracer…</span>
+        <span class="rt-status" id="rtStatus">Checking raytracer…</span>
         <div class="rt-actions">
           <button type="button" class="btn" id="rtLiveBtn" title="Keep raytracing live in Pose view as you orbit and zoom">Live Viewport</button>
           <button type="button" class="btn" id="rtSave" disabled>Save PNG…</button>
@@ -695,8 +695,8 @@ export function openRaytraceDialog(): void {
         void runRender();
       }
     } else {
-      badge.textContent = "Binary missing";
-      statusEl.textContent = info.reason || "Blood raytracer binary not found.";
+      badge.textContent = "Unavailable";
+      statusEl.textContent = info.reason || "Raytracer backend not available.";
     }
   });
 }

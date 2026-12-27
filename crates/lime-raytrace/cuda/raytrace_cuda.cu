@@ -1,5 +1,5 @@
 // CUDA GPU raytracing backend for lime-raytrace (Cycles + EEVEE).
-// Compiled to lime_raytrace_cuda.dll and invoked via Blood FFI.
+// Compiled to lime_raytrace_cuda.dll and loaded dynamically by crates/lime-raytrace.
 
 #include <cuda_runtime.h>
 #include <math.h>
@@ -12,7 +12,7 @@
 #define LIME_EXPORT extern "C"
 #endif
 
-// Flat C-ABI structs matching lime-raytrace/src/gpu.blood exactly.
+// Flat C-ABI structs matching crates/lime-raytrace/src/cuda.rs exactly.
 
 struct GpuVec3 {
     float x, y, z;

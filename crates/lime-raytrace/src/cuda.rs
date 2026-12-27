@@ -143,13 +143,17 @@ fn find_cuda_dll() -> Option<PathBuf> {
         roots.push(ws.to_path_buf());
     }
     for root in roots {
-        let c1 = root.join("lime-raytrace").join("target").join(dll);
+        let c1 = root.join("crates").join("lime-raytrace").join("target").join(dll);
         if c1.is_file() {
             return Some(c1);
         }
-        let c2 = root.join(dll);
+        let c2 = root.join("target").join("release").join(dll);
         if c2.is_file() {
             return Some(c2);
+        }
+        let c3 = root.join(dll);
+        if c3.is_file() {
+            return Some(c3);
         }
     }
     None

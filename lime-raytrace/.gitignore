@@ -1,7 +1,0 @@
-target/
-lib/
-*.dll
-*.lib
-*.exp
-*.exe
-*.png
