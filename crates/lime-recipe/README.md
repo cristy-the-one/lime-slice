@@ -255,6 +255,19 @@ that set it for that member, wherever that is, so a key with the same colour mar
 from. Half way is the middle of the two colours, channel by channel. The corpus plugin is
 `mcp/fixtures/plugins/api-1.32-fade.rs`.
 
+## Glow (API 1.33)
+
+Use the part's colour to light a raytraced scene. Set the strength from 0 (off) to 100.
+
+```rust
+s.colour(&lamp, "#ffe9a6").unwrap();
+s.glow(&lamp, 3.5).unwrap();
+```
+
+The strength is saved in the project and can be edited in Pose under **Glow**. It leaves the part's
+weight and print unchanged. A part made of `"nothing"` appears in raytraced pictures only when its glow
+is above zero. The corpus plugin is `mcp/fixtures/plugins/api-1.33-glow.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

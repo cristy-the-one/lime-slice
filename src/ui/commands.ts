@@ -262,6 +262,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-spin", label: "Spin", group: "Tools", when: ["pose"], target: '[data-pose-action="spin"]', layouts: ["desktop"], keywords: "pose spin rpm hinge turn bearing shaft" },
   { id: "pose-link", label: "Link", group: "Tools", keys: ["L"], when: ["pose"], target: '#toolRail [data-pose-tool="link"]', layouts: ["desktop"], keywords: "pose parent child chain assembly" },
   { id: "pose-glass", label: "Glass", group: "Pose", target: "[data-pose-glass]", keywords: "glass transparent see-through clear window pose look" },
+  { id: "pose-glow", label: "Glow", group: "Pose", target: "[data-pose-glow]", keywords: "glow emit light emission raytrace lamp strength" },
   { id: "pose-colour", label: "Colour", group: "Pose", target: "[data-pose-colour]", keywords: "colour color paint tint swatch part look kicad step" },
   { id: "pose-collisions", label: "Collisions", group: "Pose", when: ["pose"], target: "[data-pose-collisions]", layouts: ["desktop"], keywords: "assembly check review interference overlap measure" },
   { id: "pose-fit", label: "Meant to be tight", group: "Pose", when: ["pose"], target: "[data-pose-fit]", layouts: ["desktop"], keywords: "assembly fit pressed press glued glue threaded thread snapped snap collision ignore interference overlap" },

@@ -351,7 +351,7 @@ fn is_call(line: &str) -> bool {
 fn only_says(tool: &str, args: Option<&serde_json::Value>) -> bool {
     let words: &[&str] = match tool {
         "log" => return true,
-        "model_place" => &["colour", "fit"],
+        "model_place" => &["colour", "glow", "fit"],
         "object_place" => &["material"],
         _ => return false,
     };
@@ -712,6 +712,7 @@ mod tests {
     fn a_word_about_a_part_is_not_counted() {
         for line in [
             r##"{"id":1,"call":"model_place","args":{"object":"p","colour":"#a0b0c0"}}"##,
+            r#"{"id":1,"call":"model_place","args":{"object":"p","glow":3}}"#,
             r#"{"id":1,"call":"model_place","args":{"object":"p","fit":{"to":"q","kind":"glued"}}}"#,
             r#"{"id":1,"call":"object_place","args":{"object":"p","material":"brass"}}"#,
             r#"{"id":1,"call":"log","args":{"message":"hello"}}"#,

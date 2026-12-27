@@ -286,6 +286,10 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Glass is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";
       return null;
+    case "pose-glow":
+      if (state.stage !== "pose") return "Glow is in Pose.";
+      if (!state.plate.selectedId) return "Select a part.";
+      return null;
     case "pose-colour":
       if (state.stage !== "pose") return "Colour is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";

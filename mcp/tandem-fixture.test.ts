@@ -2,7 +2,7 @@
  * The messages a real MCP session sends the window for a small valve (review of #981: the window tests fed hand-built
  * messages, and the MCP tests a stand-in window that only runs `mirrorPlate`). A real `Session` (fake engine) builds a
  * block, a retainer and a spring, links the retainer, gives it a slide, seats the spring, travels the slide and makes the
- * retainer glass; every snapshot it sends is recorded. `e2e/tandem-session.spec.ts` feeds these same messages to the
+ * retainer glow through glass. Every snapshot is recorded. `e2e/tandem-bridge.spec.ts` feeds these same messages to the
  * window's own code and checks what the window then holds. This test fails when the session's messages drift from the
  * recorded file, so the window test always runs on what MCP sends today. `LIME_UPDATE_FIXTURES=1` writes the file again.
  */
@@ -76,7 +76,7 @@ await call("model_place", { object: retainer, to: block, x: 0, y: 0, z: 30, asse
 await call("model_place", { object: retainer, joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 20 } });
 await call("model_place", { object: spring, spring: { from: block, fromAt: [0, 0, 10], to: retainer, toAt: [0, 0, 0] } });
 await call("model_place", { object: retainer, travel: 5 });
-await call("model_place", { object: retainer, glass: true });
+await call("model_place", { object: retainer, glass: true, glow: 3.5 });
 await mirror({ test: "drain" });
 await new Promise<void>((resolve, reject) => window.close((error) => (error ? reject(error) : resolve())));
 
@@ -88,6 +88,6 @@ if (process.env.LIME_UPDATE_FIXTURES === "1" || !existsSync(FIXTURE)) {
   console.log(`tandem fixture: wrote ${recorded.length} messages`);
 } else {
   const kept = readFileSync(FIXTURE, "utf8").replaceAll("\r\n", "\n");
-  assert.equal(text, kept, "The messages a session sends the window changed: run with LIME_UPDATE_FIXTURES=1 and check e2e/tandem-session.spec.ts still passes.");
+  assert.equal(text, kept, "The messages a session sends the window changed. Run with LIME_UPDATE_FIXTURES=1 and check e2e/tandem-bridge.spec.ts still passes.");
   console.log(`tandem fixture: the session's ${recorded.length} messages match e2e/fixtures/tandem-session.json`);
 }

@@ -35,7 +35,7 @@ $out = Join-Path $PSScriptRoot '..\..\target\raytrace-cuda'
 $dll = (Resolve-Path -LiteralPath "$out\lime_raytrace_cuda.dll").Path
 $module = [System.Runtime.InteropServices.NativeLibrary]::Load($dll)
 try {
-    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_scene_create', 'lime_cuda_scene_render', 'lime_cuda_scene_destroy') {
+    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_scene_create_v2', 'lime_cuda_scene_render_v2', 'lime_cuda_scene_destroy') {
         [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($module, $symbol)
     }
 } finally {

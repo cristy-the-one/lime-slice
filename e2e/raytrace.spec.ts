@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
@@ -13,7 +15,7 @@ test("Raytrace uses the Pose camera only for the assembled scene", async ({ page
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true, cudaDll: false } }));
   await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
     ok: true, engine: "cycles", device: "rust-cpu", width: 1, height: 1,
-    pngB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    pngB64,
   } }));
   await page.locator("#tabPose").click();
   await expect(page.locator("#pose")).toHaveAttribute("data-posed", /part:/);
@@ -39,6 +41,50 @@ test("Raytrace uses the Pose camera only for the assembled scene", async ({ page
   expect(bed.eye).toBeUndefined();
   expect(bed.target).toBeUndefined();
   expect(bed.parts).toHaveLength(1);
+});
+
+test("reopening Studio previews the composition without repeating an expensive GPU render", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("lime-slice-raytrace-prefs", JSON.stringify({
+    resolution: "1920x1080", samples: 384, engine: "cycles",
+  })));
+  await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true, cudaDll: true } }));
+  await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
+    ok: true, device: "cuda-gpu", width: 1, height: 1, engine: route.request().postDataJSON().engine,
+    pngB64,
+  } }));
+  const first = page.waitForRequest("**/api/raytrace/render");
+  await page.locator("#raytraceBtn").click();
+  expect((await first).postDataJSON()).toMatchObject({ engine: "eevee", samples: 1, width: 640, height: 360 });
+  await expect(page.locator("#rtRun")).toBeEnabled();
+  await expect(page.locator("#rtSave")).toBeDisabled();
+  await expect(page.locator("#rtSamples")).toHaveValue("384");
+  const full = page.waitForRequest("**/api/raytrace/render");
+  await page.locator("#rtRun").click();
+  expect((await full).postDataJSON()).toMatchObject({ engine: "cycles", samples: 384, width: 1920, height: 1080 });
+  await expect(page.locator("#rtSave")).toBeEnabled();
+  await page.locator("#rtQuick").click();
+  await expect(page.locator("#rtSave")).toHaveText("Save last render…");
+  await expect(page.locator("#rtSave")).toBeEnabled();
+});
+
+test("a show-only part stays out of Pose and bed renders even with a material override", async ({ page }) => {
+  await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
+  await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
+  await page.locator('#objectList [data-part-material="part"]').click();
+  await page.locator('#partMaterialMenu [data-material="nothing"]').click();
+  await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
+  await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
+    ok: true, device: "rust-cpu", width: 1, height: 1, engine: "cycles",
+    pngB64,
+  } }));
+  await page.locator("#raytraceBtn").click();
+  await page.locator("#rtMaterial").selectOption("glass");
+  for (const scene of ["pose", "bed"]) {
+    await page.locator("#rtScene").selectOption(scene);
+    const request = page.waitForRequest("**/api/raytrace/render");
+    await page.locator("#rtRun").click();
+    expect((await request).postDataJSON().parts.map((p: { material: string }) => p.material)).toEqual(["glass"]);
+  }
 });
 
 test("Live RT uploads geometry changes and releases each scene when done", async ({ page }) => {
@@ -80,4 +126,58 @@ test("A missing renderer leaves Pose usable", async ({ page }) => {
   await expect(page.locator("#liveRaytraceBtn")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".rt-live-canvas")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("lights, a square finish and denoising follow the saved camera into Live RT", async ({ page }) => {
+  await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
+  await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
+    ok: true, device: "rust-cpu", engine: "cycles",
+    pngB64,
+  } }));
+  await page.route("**/api/raytrace/scene", (route) => route.fulfill({ json: { ok: true, sceneId: "lit" } }));
+  const frames: { samples: number; denoise: boolean; lighting: string; backdrop: string }[] = [];
+  await page.route("**/api/raytrace/frame", (route) => {
+    frames.push(route.request().postDataJSON());
+    return route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" } });
+  });
+  await page.route("**/api/raytrace/release", (route) => route.fulfill({ json: { ok: true } }));
+  await page.locator("#tabPose").click();
+  const lamp = page.locator('[data-pose-glow="part"]');
+  await lamp.fill("8");
+  await lamp.press("Tab");
+  await expect(lamp).toHaveValue("8");
+  await page.locator("#raytraceBtn").click();
+  await page.locator("#rtLighting").selectOption("night");
+  await page.locator("#rtUseBackdrop").check();
+  await page.locator("#rtBackdrop").fill("#121b32");
+  await page.locator("#rtDenoise").check();
+  await page.locator("#rtRes").selectOption("2048x2048");
+  const still = page.waitForRequest("**/api/raytrace/render");
+  await page.locator("#rtRun").click();
+  expect((await still).postDataJSON()).toMatchObject({
+    width: 2048, height: 2048, lighting: "night", backdrop: "#121b32", denoise: true, parts: [{ glow: 8 }],
+  });
+  await page.locator("#rtClose").click();
+  await page.locator("#raytraceBtn").click();
+  await expect(page.locator("#rtRes")).toHaveValue("2048x2048");
+  await page.locator("#rtRes").selectOption("3840x2160");
+  const full = page.waitForRequest("**/api/raytrace/render");
+  await page.locator("#rtRun").click();
+  expect((await full).postDataJSON()).toMatchObject({ width: 3840, height: 2160 });
+  await page.locator("#rtLiveBtn").click();
+  await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
+  expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: false, samples: 1 });
+  expect(frames.at(-1)).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: true, samples: 64 });
+  await page.locator("#rtLiveSettings").click();
+  await page.locator("#rtEngine").selectOption("eevee");
+  await page.locator("#rtLighting").selectOption("evening");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#rtLiveEngine")).toHaveValue("eevee");
+  await expect(page.locator("#rtLiveStatus")).toContainText("eevee 4 spp");
+  expect(frames.at(-1)).toMatchObject({ lighting: "evening", samples: 4 });
+  await page.locator("#rtLiveExit").click();
+  await page.keyboard.press("Control+z");
+  await expect(lamp).toHaveValue("0");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(lamp).toHaveValue("8");
 });

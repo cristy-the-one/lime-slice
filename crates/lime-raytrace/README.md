@@ -8,6 +8,29 @@ The two modes are independent Lime Slice implementations inspired by Blender. Th
 
 The Tauri desktop app runs the renderer in process. Open **Raytrace** in the toolbar or **Live RT** in Pose.
 
+### Light and render a scene
+
+1. In Pose, select a lamp, set its colour and turn up **Glow**. Start around 3.5. Zero turns it off and 100 is the maximum. A part made of `"nothing"` stays out of raytraced views until it glows, even if marked as glass. Glowing helpers render as luminous surfaces. Direct shadow rays treat glass as opaque.
+2. Open **Raytrace** and choose **Day**, **Evening** or **Night**. **Backdrop** changes the visible sky colour independently of the light on the model. The gradient uses stable dither to soften bands.
+3. **Preview** checks the framing with one EEVEE sample at up to 640 × 480. Studio runs this preview automatically when CUDA is available and Live RT is off, unless you chose CPU. Use **Render** for the selected size and sample count, including square 1080 or 2048 and 4K. You can still save the last full PNG after trying another preview.
+4. **Denoise** reduces bright specks and grain with a built-in edge-aware filter. It runs after a still or a refined Live RT frame on either device. Turn it off to compare fine details. It requires no additional runtime.
+
+For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.5)`. Add the following option to `render_view` or `pose_animate`. Omit it for raster output. These tools render square images with `longEdge` from 64 to 1024. For a film, also supply `out` with `gif`, `apng` or `frames`. You can cancel a running job with `slice_cancel`.
+
+```json
+{
+  "raytrace": {
+    "engine": "cycles",
+    "device": "auto",
+    "lighting": "night",
+    "samples": 64,
+    "denoise": true
+  }
+}
+```
+
+### Browser development
+
 For browser development, run the helper from the repository root in one terminal.
 
 ```powershell
@@ -28,6 +51,8 @@ Use an NVIDIA GPU with a compatible driver, the CUDA Toolkit with `nvcc.exe` on 
 .\crates\lime-raytrace\build-cuda.ps1
 $env:LIME_RAYTRACE_CUDA_DLL = (Resolve-Path .\target\raytrace-cuda\lime_raytrace_cuda.dll).Path
 ```
+
+Rebuild the DLL when upgrading from v9.9.0. Mesh lights require the v2 scene functions. A v1 DLL will leave Auto on CPU.
 
 Start the desktop app or helper from that shell. The loader reads the absolute DLL path once per process. If the variable is unset, it looks for `lime_raytrace_cuda.dll` beside the executable. Use only a trusted build from the matching source revision.
 

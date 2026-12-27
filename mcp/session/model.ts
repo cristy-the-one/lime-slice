@@ -53,7 +53,7 @@ import { eventLoopTurn } from "../animation-run.ts";
 import { modelMass } from "./mass.ts";
 import { openMesh } from "./open-mesh.ts";
 import { usuallyBought } from "../../src/bought-part.ts";
-import { COLOUR_REFUSAL, readPartColour } from "../../src/part-colour.ts";
+import { COLOUR_REFUSAL, GLOW_REFUSAL, isGlow, readPartColour } from "../../src/part-colour.ts";
 import { boughtReply, setDontPrint } from "./plate.ts";
 import { assemblyCheck } from "./together.ts";
 import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
@@ -73,11 +73,12 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
       return compact;
     };
     // Contact in poses (docs/plan-contact-poses.md): drive the joint until it touches. It may ask the kernel, so it waits.
+    const looks = input.glass !== undefined || input.colour !== undefined || input.glow !== undefined;
     if (input.until !== undefined) {
-      if (input.glass !== undefined || input.colour !== undefined) return refuse("conflicting-arguments", "Give until on its own: it drives the part's joint and sets nothing else.");
+      if (looks) return refuse("conflicting-arguments", "Give until on its own: it drives the part's joint and sets nothing else.");
       return s.placeUntil(obj, input).then(compacted);
     }
-    if (input.glass !== undefined || input.colour !== undefined) return compacted(placeLooks(s, obj, input));
+    if (looks) return compacted(placeLooks(s, obj, input));
     return compacted(s.modelPlace(obj, input));
   },
   model_probe: (s, obj, input) => {
@@ -112,33 +113,36 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
 };
 
 /**
- * `model_place {glass}` and `{colour}`, the part's looks: drawn see-through in Pose and renders (or opaque again), and its display
- * colour (`#rrggbb`, or null for none; docs/plan-kicad-parts.md D1). Alone they are one Undo step; with the pose's own
- * numbers the pose is placed first, and its step takes the looks back too. Neither is read by the slice.
+ * Glass, colour and glow share one Undo step. When combined with a move, the move's step takes the looks back too.
  */
 function placeLooks(s: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
   if (input.glass !== undefined && typeof input.glass !== "boolean") return refuse("bad-argument", "glass is true or false.");
   const colour = input.colour === undefined ? undefined : input.colour === null ? null : readPartColour(input.colour);
   if (input.colour !== undefined && input.colour !== null && !colour) return refuse("bad-argument", COLOUR_REFUSAL);
-  const { glass, colour: _colour, ...rest } = input;
+  const { glass, glow, colour: _colour, ...rest } = input;
+  if (glow !== undefined && !isGlow(glow)) return refuse("bad-argument", GLOW_REFUSAL);
   const others = Object.keys(rest).filter((key) => key !== "object" && key !== "reply" && key !== "compact" && rest[key] !== undefined);
   let reply: Record<string, unknown> = { ok: true, object: obj.id };
   const glassChanges = typeof glass === "boolean" && (obj.glass === true) !== glass;
   const colourChanges = colour !== undefined && (obj.color ?? null) !== colour;
+  const glowChanges = glow !== undefined && (obj.glow ?? 0) !== glow;
   if (others.length > 0) {
     reply = s.modelPlace(obj, rest);
     if (reply.ok !== true) return reply;
-  } else if (glassChanges || colourChanges) s.remember(colourChanges ? "Colour" : "Glass");
+  } else if (glassChanges || colourChanges || glowChanges) s.remember(colourChanges ? "Colour" : glassChanges ? "Glass" : "Glow");
   if (glass === true) obj.glass = true;
   else if (glass === false) delete obj.glass;
+  // An explicit zero also clears a previous glow when a recipe takes over its old part.
+  if (glow !== undefined) obj.glow = glow;
   if (colour) obj.color = colour;
   else if (colour === null) delete obj.color;
   s.autosaveDirty = true;
   const notes: string[] = [];
   if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose and in renders." : "Drawn opaque.");
+  if (glow !== undefined) notes.push(glow ? `Glow strength ${glow} in raytraced views.` : "Glow off.");
   if (colour !== undefined) notes.push(colour ? `Drawn ${colour} in Pose, renders and frames, and written so in every export.` : "No colour of its own: it takes the palette.");
   notes.push("Printing is not changed.");
-  return { ...reply, ...(typeof glass === "boolean" ? { glass } : {}), ...(colour !== undefined ? { colour } : {}), ...(others.length === 0 ? { note: notes.join(" ") } : {}) };
+  return { ...reply, ...(typeof glass === "boolean" ? { glass } : {}), ...(glow !== undefined ? { glow } : {}), ...(colour !== undefined ? { colour } : {}), ...(others.length === 0 ? { note: notes.join(" ") } : {}) };
 }
 
 /**

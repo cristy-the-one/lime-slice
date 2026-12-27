@@ -50,6 +50,16 @@ pub struct GpuLight {
     pub cr: f32, pub cg: f32, pub cb: f32,
     pub intensity: f32,
     pub radius: f32,
+    // A nonempty face range makes this a mesh light. Its intensity is its area.
+    pub first: u32,
+    pub count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GpuEmitterFace {
+    pub triangle: u32,
+    pub cumulative_area: f32,
 }
 
 #[repr(C)]
@@ -71,6 +81,8 @@ pub struct GpuRenderParams {
     pub half_h: f32,
     pub lens_radius: f32,
     pub focus_dist: f32,
+    pub light_tint: [f32; 3],
+    pub backdrop: [f32; 3],
 }
 
 type FnAvailable = unsafe extern "C" fn() -> i32;
@@ -79,6 +91,7 @@ type FnSceneCreate = unsafe extern "C" fn(
     *const GpuTriangle, u64,
     *const GpuMaterial, u64,
     *const GpuLight, u64,
+    *const GpuEmitterFace, u64,
 ) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
 type FnSceneDestroy = unsafe extern "C" fn(*mut c_void);
@@ -133,8 +146,9 @@ fn api() -> Option<&'static CudaApi> {
         unsafe {
             let module = win_dl::load()?;
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
-            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create")?);
-            let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render")?);
+            // Both the scene inputs and per-frame parameters changed in v2.
+            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v2")?);
+            let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v2")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
             Some(CudaApi {
                 available,
@@ -177,11 +191,12 @@ fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
 }
 
 impl ResidentGpuScene {
-    pub fn upload(
+    pub(crate) fn upload(
         nodes: &[GpuBvhNode],
         tris: &[GpuTriangle],
         mats: &[GpuMaterial],
         lights: &[GpuLight],
+        faces: &[GpuEmitterFace],
     ) -> Option<Self> {
         let a = api()?;
         if unsafe { (a.available)() == 0 } {
@@ -197,6 +212,8 @@ impl ResidentGpuScene {
                 mats.len() as u64,
                 lights.as_ptr(),
                 lights.len() as u64,
+                faces.as_ptr(),
+                faces.len() as u64,
             )
         };
         if handle.is_null() {

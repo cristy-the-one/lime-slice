@@ -550,6 +550,8 @@ async function syncLinked(this: Session, obj: PlateObject): Promise<void> {
     else delete copy.sheet;
     if (obj.glass) copy.glass = true;
     else delete copy.glass;
+    if (obj.glow) copy.glow = obj.glow;
+    else delete copy.glow;
     if (obj.color) copy.color = obj.color;
     else delete copy.color;
     if (obj.dontPrint) copy.dontPrint = true;

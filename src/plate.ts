@@ -17,6 +17,7 @@ import type { ChainLink, JointLimits } from "./chain.ts";
 import { packMesh, unpackMesh, type PackedMesh } from "./mesh-pack.ts";
 import { meshKeyHex } from "./slice-action.ts";
 import type { PartMaterial } from "./part-material.ts";
+import { isGlow } from "./part-colour.ts";
 import { copyLimits, saneChains } from "./chain.ts";
 import { layFlatMatrix } from "./bed-rest.ts";
 import type { SavedTree } from "./model-tree-file.ts";
@@ -144,6 +145,8 @@ export interface PlateFileObject {
   sheet?: true;
   /** A part of glass, drawn see-through in Pose (`PlateObject.glass`). Omitted otherwise; an older app ignores it and drops it on the next save. */
   glass?: true;
+  /** Light emitted in raytraced views. Absent when off. */
+  glow?: number;
   /** The part's display colour, `#rrggbb` (`PlateObject.color`). Omitted when it has none; an older app ignores it and drops it on the next save. */
   color?: string;
   /** "Don't print" (`PlateObject.dontPrint`). Omitted when the part prints; an older app ignores it and prints the part. */
@@ -198,6 +201,8 @@ export interface PlateObject {
   sheet?: true;
   /** This part is glass: Pose, renders and animation frames draw it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
   glass?: true;
+  /** Raytrace emission in the part's colour, from zero (off, omitted) to 100. */
+  glow?: number;
   /**
    * The part's display colour, `#rrggbb` sRGB (docs/plan-kicad-parts.md D1, D2): Pose, renders, animation frames and every
    * export draw or write it, unless a call or a kept animation colours the part itself (D3). Drawing only, the slice
@@ -247,6 +252,7 @@ export interface PlateSnapObject {
   jointLimits?: JointLimits;
   sheet?: true;
   glass?: true;
+  glow?: number;
   color?: string;
   dontPrint?: true;
   material?: PartMaterial;
@@ -549,6 +555,7 @@ export function plateFileIsVersion2(objects: {
   sim?: unknown;
   sheet?: true;
   glass?: true;
+  glow?: number;
   color?: string;
   dontPrint?: true;
   material?: PartMaterial;
@@ -570,6 +577,7 @@ export function plateFileIsVersion2(objects: {
     // --- Organic surfaces S4: a lone object marked an open sheet keeps the mark (a version 1 file has no object row).
     one?.sheet === true ||
     one?.glass === true ||
+    (one?.glow ?? 0) > 0 ||
     typeof one?.color === "string" ||
     one?.dontPrint === true ||
     one?.material !== undefined
@@ -786,6 +794,7 @@ export function addedCopy(plate: PlateState): PlateState | null {
     modelPose: duplicatePose(modelPoseOf(source), boxUnder(boundsOf(source.sourcePos), meshToModel(source))),
     ...(source.pivot ? { pivot: [...source.pivot] as [number, number, number] } : {}),
     ...(source.glass ? { glass: true as const } : {}),
+    ...(source.glow ? { glow: source.glow } : {}),
     ...(source.color ? { color: source.color } : {}),
     ...(source.dontPrint ? { dontPrint: true as const } : {}),
     ...(source.material !== undefined ? { material: source.material } : {}),
@@ -871,11 +880,16 @@ export function freshObject(id: string, name: string, mesh: IncomingMesh): Plate
   };
 }
 
-/**
- * The other half of a split. It keeps the selected object's pose, so a cut
- * through a plate does not park the second piece beside the first.
- * Selection stays on the piece that was already on the plate.
- */
+/** A raytraced light belongs to the part. Clearing it restores the original file shape. */
+export function withGlow(plate: PlateState, id: string, glow: number): PlateState {
+  const part = plate.objects.find((item) => item.id === id);
+  if (!part || !isGlow(glow) || (part.glow ?? 0) === glow) return plate;
+  const next = { ...part };
+  if (glow) next.glow = glow;
+  else delete next.glow;
+  return { ...plate, objects: plate.objects.map((item) => item === part ? next : item) };
+}
+
 /**
  * The parts `ids` with the display colour `color` (`#rrggbb`), or none when it is null (docs/plan-kicad-parts.md D1).
  * The same plate when nothing changes.
@@ -907,6 +921,7 @@ export function withSheet(plate: PlateState, id: string, sheet: boolean | undefi
   return { ...plate, objects };
 }
 
+/** A split keeps the selected part's placement and selection. */
 export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | null {
   const parent = plate.objects.find((obj) => obj.id === plate.selectedId);
   if (!parent) return null;
@@ -932,6 +947,7 @@ export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | 
     ...(parent.workplane ? { workplane: copyWorkplane(parent.workplane) } : {}),
     ...(parent.dontPrint ? { dontPrint: true as const } : {}),
     ...(parent.material !== undefined ? { material: parent.material } : {}),
+    ...(parent.glow ? { glow: parent.glow } : {}),
     // A piece of a coloured part is the same colour (docs/plan-kicad-parts.md, section 3).
     ...(parent.color ? { color: parent.color } : {}),
   };
@@ -1080,6 +1096,7 @@ export function snapPlate(plate: PlateState): PlateSnap {
       ...(obj.jointLimits ? { jointLimits: { ...(obj.jointLimits.x ? { x: [...obj.jointLimits.x] as [number, number] } : {}), ...(obj.jointLimits.y ? { y: [...obj.jointLimits.y] as [number, number] } : {}), ...(obj.jointLimits.z ? { z: [...obj.jointLimits.z] as [number, number] } : {}) } } : {}),
       ...(obj.sheet ? { sheet: true as const } : {}),
       ...(obj.glass ? { glass: true as const } : {}),
+      ...(obj.glow ? { glow: obj.glow } : {}),
       ...(obj.color ? { color: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true as const } : {}),
       ...(obj.material !== undefined ? { material: obj.material } : {}),
@@ -1120,6 +1137,7 @@ export function revivePlate(snap: PlateSnap): PlateState | null {
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.glow ? { glow: row.glow } : {}),
       ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
       ...(row.material !== undefined ? { material: row.material } : {}),
@@ -1158,6 +1176,7 @@ export function assemblePlate(rows: Array<PlateFileObject & { bytes: ArrayBuffer
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.glow ? { glow: row.glow } : {}),
       ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
       ...(row.material !== undefined ? { material: row.material } : {}),
@@ -1562,6 +1581,8 @@ export function replaceWithShells(plate: PlateState, id: string, worlds: readonl
       ...(parent.sheet ? { sheet: true as const } : {}),
       ...(parent.dontPrint ? { dontPrint: true as const } : {}),
       ...(parent.material !== undefined ? { material: parent.material } : {}),
+      ...(parent.glow ? { glow: parent.glow } : {}),
+      ...(parent.color ? { color: parent.color } : {}),
     };
     setMeshSeat(piece.bytes, 0);
     hold(piece);
@@ -1621,6 +1642,7 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
       ...(parent.frame ? { frame: parent.frame } : {}),
       ...(parent.dontPrint ? { dontPrint: true as const } : {}),
       ...(parent.material !== undefined ? { material: parent.material } : {}),
+      ...(parent.glow ? { glow: parent.glow } : {}),
       // A piece opened from an import takes its solid's colour; Separate keeps the part's own (milestone 1).
       ...(piece.color ?? parent.color ? { color: piece.color ?? parent.color } : {}),
     };

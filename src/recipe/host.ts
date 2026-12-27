@@ -52,14 +52,14 @@ export interface RecipeLimits {
 }
 
 /**
- * A call that only says something of a part or to the person: a colour, a material, a fit, a line of the log. It builds
+ * A call that only says something of a part or to the person: a colour, glow, material, fit or line of the log. It builds
  * nothing and takes no time, and a model of many parts makes hundreds, so it is not counted against `maxCalls`. The
  * runner crate counts by the same rule (`only_says`).
  */
 export function onlySays(tool: string, args: Record<string, unknown>): boolean {
   if (tool === "log") return true;
   const said = Object.keys(args).filter((key) => key !== "object");
-  const words = tool === "model_place" ? ["colour", "fit"] : tool === "object_place" ? ["material"] : [];
+  const words = tool === "model_place" ? ["colour", "glow", "fit"] : tool === "object_place" ? ["material"] : [];
   return said.length > 0 && said.every((key) => words.includes(key));
 }
 

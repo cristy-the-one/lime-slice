@@ -162,6 +162,19 @@ const SMOOTH_DEG = 35;
 
 export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec, longEdge = 768, ghost?: Float32Array, options: RenderOptions = {}): { png: Uint8Array; width: number; height: number; rgb?: Uint8Array; dims?: DimRow[] } {
   const { raw, width, height, transparent, rgbPixels, dimRows } = rasterize(positions, camera, longEdge, ghost, options, false);
+  const png = pngRows(raw, width, height, transparent);
+  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
+}
+
+/** Reuse the film's RGB pixels for numbered frames without rendering the same image twice. */
+export function pngFromRgb(rgb: Uint8Array, width: number, height: number): Uint8Array {
+  const stride = 3 * width;
+  const rows = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) rows.set(rgb.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  return pngRows(rows, width, height, false);
+}
+
+function pngRows(raw: Uint8Array, width: number, height: number, transparent: boolean): Uint8Array {
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
   view.setUint32(0, width);
@@ -176,7 +189,7 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
     png.set(part, offset);
     offset += part.length;
   }
-  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
+  return png;
 }
 
 /** Opaque frames for GIF-only exports. Avoid a second pixel buffer and deflating a throwaway PNG. */

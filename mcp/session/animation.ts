@@ -5,12 +5,14 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { boxUnder, seatLift } from "../../src/model-space.ts";
 import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
 import { forShow } from "../../src/part-material.ts";
+import { visibleInRender } from "../../src/raytrace-part.ts";
 import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { runAnimation } from "../animation-run.ts";
 import { GIF_END, gifHead } from "../animation-gif.ts";
 import { frameBackground, hexRgb } from "../frame-draw.ts";
 import { drawFrames, type FrameJob, frameWorkers } from "../frame-pool.ts";
+import { RaytraceError, raytraceFrames, type RaytraceOptions } from "../raytrace.ts";
 import { BACKGROUND, readBackground, readCamera } from "../render.ts";
 import { listExtra, parsePlugin, pluginsDir, readPlugin, slugOf, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
@@ -27,6 +29,9 @@ import { isPartPattern, partsMatching, patternMissWarning, patternsFirst } from 
 import type { Session } from "../session.ts";
 
 async function poseAnimate(this: Session, input: Record<string, unknown>, meta?: CallMeta): Promise<Record<string, unknown>> {
+  const raytrace = input.raytrace as RaytraceOptions | undefined;
+  const out = input.out as { gif?: string; apng?: string; frames?: string } | undefined;
+  if (raytrace && !out?.gif && !out?.apng && !out?.frames) return refuse("missing-argument", "Raytracing needs out with gif, apng or frames.");
   let requested = typeof input.object === "string" ? input.object : "";
   if (requested !== "") {
     const resolved = resolvePartRef(this.objects, requested);
@@ -37,7 +42,8 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   if (!obj) return refuse("no-mesh", "Choose an assembly member first.", undefined, NEXT.mesh);
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("bad-assembly", "That part does not belong to an assembly.");
-  const asked = input.background === undefined ? undefined : readBackground(input.background);
+  const backdrop = raytrace?.backdrop ?? input.background;
+  const asked = backdrop === undefined ? undefined : readBackground(backdrop);
   if (asked && "reason" in asked) return refuse("bad-argument", asked.reason);
   const choices = [input.source, input.path, input.plugin].filter((value) => typeof value === "string").length + (input.buildSteps === true ? 1 : 0);
   if (choices !== 1) return refuse("conflicting-arguments", "Pass exactly one of source, path, plugin or buildSteps.");
@@ -119,7 +125,6 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   const seen = new Set<string>();
   const warnings = [...planned.warnings, ...result.skipped.map((reason) => ({ reason })), ...sampled.warnings].filter((warning) => !seen.has(warning.reason) && !!seen.add(warning.reason));
   const timing = frameTiming(sampled);
-  const out = input.out as { gif?: string; apng?: string; frames?: string } | undefined;
   // Checked already: the tool's by readBackground above, the script's by sampleAnimation.
   const scripted = result.background ? readBackground(result.background) : undefined;
   // The call's background is every frame's, over any the keys set.
@@ -139,7 +144,8 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     return this.keepAnimation(keep, source, typeof input.plugin === "string" ? input.plugin : typeof input.name === "string" ? slugOf(input.name) : undefined, result.used, params, typeof input.name === "string" && input.fromProject !== true ? input.name : undefined, result.colourOnly);
   };
   if (!out) return finish({ ...summary, ...(await keepNow()), rig: rig.map(({ name, parent, joint, aligned }) => ({ name, parent, joint, ...(aligned === undefined ? {} : { aligned }) })) });
-  const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, longEdge: input.longEdge, background, ...looks }, meta);
+  const trace = raytrace && { ...raytrace, backdrop: (backdrop ?? result.background) as string | undefined };
+  const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, longEdge: input.longEdge, background, raytrace: trace, ...looks }, meta);
   if ("ok" in written) return written;
   const kept = await keepNow();
   const keptAs = "kept" in kept ? kept.kept as { id: string } : undefined;
@@ -180,14 +186,19 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
  * drawn at a time on worker threads (mcp/frame-pool.ts); this thread writes them, in order.
  * Shared by pose_animate and motion_run. `background` is that of a frame with none of its own.
  */
-async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number] } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
+async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number]; raytrace?: RaytraceOptions } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
   const out = options.out;
   if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   if (!sampled.bounds) return refuse("no-mesh", "The assembly has no renderable geometry.");
   const read = readCamera(options.camera ?? "iso");
   if ("reason" in read) return refuse("bad-view", read.reason);
   const edge = typeof options.longEdge === "number" ? options.longEdge : 640;
-  const fit = Array.isArray(options.fit) ? partsBox(sampled, parts, options.fit) : options.fit ?? sampled.bounds;
+  const rows = options.raytrace && parts.map((part) => this.find(part.object)!);
+  const visible = rows?.filter(visibleInRender);
+  if (visible?.length === 0) return refuse("no-mesh", "There are no visible parts to raytrace.");
+  const autoFit = visible && visible.length < parts.length ? visible.map((row) => row.id) : sampled.bounds;
+  const frame = options.fit ?? autoFit;
+  const fit = Array.isArray(frame) ? partsBox(sampled, parts, frame) : frame;
   if (!fit) return refuse("no-mesh", "The parts fit names have no renderable geometry.");
   const apngPath = out.apng ? resolveWrite(out.apng, out.apng.toLowerCase().endsWith(".apng") ? ".apng" : ".png") : undefined;
   const gifPath = out.gif ? resolveWrite(out.gif, ".gif") : undefined;
@@ -221,7 +232,11 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
     if (apngPath) { apng = openSync(partial(apngPath), "w"); written.push(partial(apngPath)); }
     if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); writeSync(gif, gifHead(edge, edge, headBackground)); }
     let i = 0;
-    for await (const bytes of drawFrames(job, frameWorkers(job), meta?.signal)) {
+    const stream = options.raytrace && rows
+      ? raytraceFrames(this.engine, job, rows, options.raytrace, meta?.signal)
+      : drawFrames(job, frameWorkers(job), meta?.signal);
+    if (options.raytrace) this.noteStage(`Raytracing frame 1/${drawCount}`, 0);
+    for await (const bytes of stream) {
       if (files[i]) {
         written.push(partial(files[i]!));
         writeFileSync(partial(files[i]!), bytes.png!);
@@ -237,6 +252,8 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
     for (const path of written) renameSync(path, path.slice(0, -".partial".length));
   } catch (err) {
     clean();
+    if (meta?.signal?.aborted) return refuse("cancelled", "The animation was cancelled. No file was written.");
+    if (err instanceof RaytraceError) return refuse("bad-view", err.message);
     throw err;
   }
   return { files: { ...(gifPath ? { gif: gifPath } : {}), ...(gifPath && loopCount !== sampled.frames.length ? { gifFrames: loopCount } : {}), ...(apngPath ? { apng: apngPath, apngFrames: loopCount } : {}), ...(out.frames ? { frames: out.frames, count: files.length } : {}) } };

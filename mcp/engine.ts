@@ -107,6 +107,8 @@ export interface Engine {
   pareto(body: string): string | Promise<string>;
   /** One sliced stress study: the same JSON `lime_sim_bridge::study_json` reads. */
   simStudy(body: string): string | Promise<string>;
+  /** One raytraced still or animation frame, optional on older engines. */
+  raytrace?(body: string, signal?: AbortSignal): string | Promise<string>;
   /**
    * Auto ribs (`lime_sim_bridge::ribs`): start a plan as a job from `ribWall`'s request plus rules, goal and options
    * (`{id}` or `{error}`); poll it for its stage, fraction, the progress events since the last poll and, once done, the
@@ -145,6 +147,7 @@ type NativeExports = {
   calibrate?: (body: string) => string;
   pareto?: (body: string) => string;
   simStudy?: (body: string) => string;
+  raytrace?: (body: string) => string;
   ribPlanStart?: (body: string) => string;
   ribPlanPoll?: (id: string) => string;
   ribPlanCancel?: (id: string) => string;
@@ -157,6 +160,7 @@ type NativeExports = {
 export const NO_RIB_PLANNER = "Rebuild the in-process engine. This one has no rib planner.";
 /** What an engine built before SketchUp files answers. */
 export const NO_SKP_READER = "Rebuild the in-process engine. This one does not read SketchUp files.";
+export const NO_RAYTRACER = "This MCP engine has no raytracer. Update Lime Slice or rebuild lime-mcp-engine.";
 
 export function engineLibraryName(): string {
   if (process.platform === "win32") return "lime_mcp_engine.dll";
@@ -271,6 +275,7 @@ export function loadNativeEngine(root: string, expectVersion?: string): Engine &
     calibrate: (body) => native.calibrate?.(body) ?? JSON.stringify({ error: "Rebuild the in-process engine. This one has no calibration." }),
     pareto: (body) => native.pareto?.(body) ?? JSON.stringify({ error: "Rebuild the in-process engine. This one has no blend comparison." }),
     simStudy: (body) => native.simStudy?.(body) ?? JSON.stringify({ ok: false, reason: "Rebuild the in-process engine. This one has no stress study." }),
+    raytrace: native.raytrace,
     ribPlanStart: (body) => native.ribPlanStart?.(body) ?? JSON.stringify({ error: NO_RIB_PLANNER }),
     ribPlanPoll: (id) => native.ribPlanPoll?.(id) ?? JSON.stringify({ error: NO_RIB_PLANNER }),
     ribPlanCancel: (id) => native.ribPlanCancel?.(id) ?? JSON.stringify({ ok: false, error: NO_RIB_PLANNER }),
@@ -330,7 +335,7 @@ function reapOnExit(): void {
  * process; its memory goes with it. A load failure fails the calls waiting on
  * it, and the next call starts a fresh process, so an engine built or installed
  * later is found without reconnecting the client.
- * `role` is "slice", "model" or "preview": a stuck one is replaced without dropping the others.
+ * Each role can be restarted without dropping the others.
  * The child's stdout goes to this process's stderr, because stdout is the protocol.
  */
 class EngineWorker {
@@ -340,10 +345,10 @@ class EngineWorker {
   private pending = new Map<number, WorkerCall>();
   private failed: Error | null = null;
   private readonly root: string;
-  private readonly role: "slice" | "model" | "preview";
+  private readonly role: "slice" | "model" | "preview" | "raytrace";
   private readonly capMb: number;
 
-  constructor(root: string, role: "slice" | "model" | "preview") {
+  constructor(root: string, role: EngineWorker["role"]) {
     this.root = root;
     this.role = role;
     this.capMb = engineCapMb(role);
@@ -497,6 +502,8 @@ export function loadEngineWorker(root: string): Engine {
   const slice = new EngineWorker(root, "slice");
   const model = new EngineWorker(root, "model");
   const preview = new EngineWorker(root, "preview");
+  const renderer = new EngineWorker(root, "raytrace");
+  let renderQueue = Promise.resolve();
   return {
     version: () => slice.call("version") as Promise<string>,
     occt: () => slice.call("occt").then((value) => value === true) as Promise<boolean>,
@@ -511,6 +518,27 @@ export function loadEngineWorker(root: string): Engine {
     calibrate: (body) => slice.call("calibrate", body) as Promise<string>,
     pareto: (body) => slice.call("pareto", body) as Promise<string>,
     simStudy: (body) => slice.call("simStudy", body) as Promise<string>,
+    async raytrace(body, signal) {
+      // Queue in the parent, so killing a running native call never drops another request waiting in the same worker.
+      signal?.throwIfAborted();
+      let active = false;
+      const task = renderQueue.then(() => {
+        signal?.throwIfAborted();
+        active = true;
+        return renderer.call("raytrace", body) as Promise<string>;
+      });
+      const finish = () => { active = false; };
+      renderQueue = task.then(finish, finish);
+      if (!signal) return task;
+      return new Promise<string>((resolve, reject) => {
+        const cancel = () => {
+          if (active) renderer.restart();
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        void task.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+      });
+    },
     // The planner runs on a thread of its own in the slicer's process: start, poll and cancel each answer at once.
     ribPlanStart: (body) => slice.call("ribPlanStart", body) as Promise<string>,
     ribPlanPoll: (id) => slice.call("ribPlanPoll", id) as Promise<string>,

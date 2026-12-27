@@ -327,6 +327,7 @@ function fileObjects({ trees, tools, pieces }: Awaited<ReturnType<typeof history
     }
     if (obj.sheet) row.sheet = true;
     if (obj.glass) row.glass = true;
+    if (obj.glow) row.glow = obj.glow;
     if (obj.color) row.color = obj.color;
     if (obj.dontPrint) row.dontPrint = true;
     if (obj.material !== undefined) row.material = obj.material;

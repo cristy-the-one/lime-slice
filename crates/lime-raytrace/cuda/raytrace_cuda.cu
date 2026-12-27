@@ -53,6 +53,18 @@ struct GpuLight {
     float cr, cg, cb;
     float intensity;
     float radius;
+    uint32_t first, count;
+};
+
+struct GpuEmitterFace {
+    uint32_t triangle;
+    float cumulative_area;
+};
+
+struct LightSet {
+    const GpuLight* lights;
+    uint32_t count;
+    const GpuEmitterFace* faces;
 };
 
 struct GpuRenderParams {
@@ -72,6 +84,8 @@ struct GpuRenderParams {
     float half_h;
     float lens_radius;
     float focus_dist;
+    float light_tint[3];
+    float backdrop[3];
 };
 
 // ---------------- Device vector math ----------------
@@ -349,7 +363,14 @@ __device__ bool bvh_occluded(
 
 // ---------------- Principled BSDF & Environment ----------------
 
-__device__ f3 sample_env(f3 dir, float strength) {
+__device__ __forceinline__ f3 light_tint(const GpuRenderParams& p) {
+    return mk3(p.light_tint[0], p.light_tint[1], p.light_tint[2]);
+}
+
+__device__ f3 sample_env(f3 dir, const GpuRenderParams& p, bool primary = false) {
+    if (primary && p.backdrop[0] >= 0.0f) {
+        return mk3(p.backdrop[0], p.backdrop[1], p.backdrop[2]);
+    }
     f3 d = norm3(dir);
     float t = clampf(d.z * 0.5f + 0.5f, 0.0f, 1.0f);
     f3 ground = mk3(0.05f, 0.055f, 0.065f);
@@ -364,7 +385,7 @@ __device__ f3 sample_env(f3 dir, float strength) {
     f3 acc = add3(base, scale3(mk3(1.0f, 0.96f, 0.90f), powf(top_dot, 22.0f) * 3.2f));
     acc = add3(acc, scale3(mk3(0.75f, 0.88f, 1.0f), powf(fill_dot, 16.0f) * 1.4f));
     acc = add3(acc, scale3(mk3(0.95f, 0.98f, 1.0f), powf(rim_dot, 28.0f) * 1.8f));
-    return scale3(acc, strength);
+    return mul3(scale3(acc, p.env_strength), light_tint(p));
 }
 
 __device__ f3 surface_albedo(const GpuMaterial& m, f3 pt) {
@@ -460,16 +481,63 @@ __device__ bool refract_vec(f3 uv, f3 n, float eta, f3& out) {
     return true;
 }
 
+// Keep the sampling distribution in sync with mesh_light in lib.rs.
+constexpr uint32_t STUDIO_LIGHTS = 3;
+
+__device__ __forceinline__ float lamp_weight(const GpuLight& lt, f3 orig) {
+    f3 d = sub3(mk3(lt.px, lt.py, lt.pz), orig);
+    return lt.intensity * fmaxf(lt.cr, fmaxf(lt.cg, lt.cb)) / (len_sq3(d) + lt.radius * lt.radius);
+}
+
+__device__ f3 mesh_light(
+    const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
+    LightSet set, const Hit& hit, f3 orig, uint64_t& rng
+) {
+    float total = 0.0f;
+    for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) total += lamp_weight(set.lights[i], orig);
+    if (total <= 0.0f) return splat3(0.0f);
+    float pick = total * rng_next(rng);
+    uint32_t selected = STUDIO_LIGHTS;
+    for (; selected + 1 < set.count; ++selected) {
+        pick -= lamp_weight(set.lights[selected], orig);
+        if (pick <= 0.0f) break;
+    }
+    const GpuLight& lt = set.lights[selected];
+    float area = rng_next(rng) * lt.intensity;
+    uint32_t lo = lt.first, hi = lo + lt.count - 1;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (set.faces[mid].cumulative_area < area) lo = mid + 1;
+        else hi = mid;
+    }
+    const GpuTriangle& t = tris[set.faces[lo].triangle];
+    float u = sqrtf(rng_next(rng));
+    float v = u * rng_next(rng);
+    f3 point = add3(add3(scale3(mk3(t.v0x, t.v0y, t.v0z), 1.0f - u),
+                         scale3(mk3(t.v1x, t.v1y, t.v1z), u - v)),
+                    scale3(mk3(t.v2x, t.v2y, t.v2z), v));
+    f3 delta = sub3(point, orig);
+    float d2 = len_sq3(delta);
+    if (d2 <= 1e-6f) return splat3(0.0f);
+    Ray ray = make_ray(orig, delta);
+    float cosines = fmaxf(0.0f, dot3(hit.normal, ray.dir)) * fabsf(dot3(mk3(t.gnx, t.gny, t.gnz), ray.dir));
+    if (cosines <= 0.0f || bvh_occluded(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f)) {
+        return splat3(0.0f);
+    }
+    float inverse_pdf = lt.intensity * total / lamp_weight(lt, orig);
+    return scale3(mk3(lt.cr, lt.cg, lt.cb), cosines * inverse_pdf / d2);
+}
+
 __device__ f3 direct_lighting(
     const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
-    const GpuLight* lights, uint32_t light_count,
+    LightSet set, const GpuRenderParams& p,
     const Hit& hit, const GpuMaterial& mat, f3 albedo, f3 v, uint64_t& rng
 ) {
     f3 total = splat3(0.0f);
     f3 orig = add3(hit.point, scale3(hit.geo_normal, 1e-3f));
 
-    for (uint32_t i = 0; i < light_count; ++i) {
-        const GpuLight& lt = lights[i];
+    for (uint32_t i = 0; i < STUDIO_LIGHTS && i < set.count; ++i) {
+        const GpuLight& lt = set.lights[i];
         f3 lp = mk3(lt.px, lt.py, lt.pz);
         Onb lb = make_onb(norm3(sub3(lp, orig)));
         float dx, dy;
@@ -489,6 +557,12 @@ __device__ f3 direct_lighting(
             total = add3(total, mul3(bsdf, rad));
         }
     }
+    total = mul3(total, light_tint(p));
+    if (set.count > STUDIO_LIGHTS) {
+        float diffuse = (1.0f - mat.metallic) * (1.0f - mat.transmission) / PI_F;
+        f3 irr = mesh_light(nodes, node_count, tris, mats, set, hit, orig, rng);
+        total = add3(total, scale3(mul3(irr, albedo), diffuse));
+    }
     return total;
 }
 
@@ -496,27 +570,29 @@ __device__ f3 trace_cycles(
     const GpuRenderParams& p,
     const GpuBvhNode* nodes, uint32_t node_count,
     const GpuTriangle* tris, const GpuMaterial* mats,
-    const GpuLight* lights, uint32_t light_count,
+    LightSet set,
     Ray ray, uint64_t& rng
 ) {
     f3 radiance = splat3(0.0f);
     f3 throughput = splat3(1.0f);
+    bool sampled_diffuse = false;
 
     for (uint32_t bounce = 0; bounce <= p.max_bounces; ++bounce) {
         Hit hit;
         if (!bvh_intersect(nodes, node_count, tris, mats, ray, 1e-3f, 1e18f, hit)) {
-            radiance = add3(radiance, mul3(throughput, sample_env(ray.dir, p.env_strength)));
+            radiance = add3(radiance, mul3(throughput, sample_env(ray.dir, p, bounce == 0)));
             break;
         }
         const GpuMaterial& mat = mats[hit.mat_id];
         f3 albedo = surface_albedo(mat, hit.point);
         f3 v = neg3(ray.dir);
         f3 emit = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
-        if (max_comp3(emit) > 0.0f) {
+        if (!sampled_diffuse && max_comp3(emit) > 0.0f) {
             radiance = add3(radiance, mul3(throughput, emit));
         }
+        sampled_diffuse = false;
         if (mat.transmission < 0.85f) {
-            f3 dir_l = direct_lighting(nodes, node_count, tris, mats, lights, light_count, hit, mat, albedo, v, rng);
+            f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, rng);
             radiance = add3(radiance, mul3(throughput, clamp_max3(dir_l, 12.0f)));
         }
         if (bounce >= p.max_bounces) break;
@@ -559,6 +635,7 @@ __device__ f3 trace_cycles(
                     float vdh = fmaxf(1e-5f, dot3(v, h));
                     weight = scale3(fresnel_schlick(vdh, f0), 1.0f / spec_prob);
                 } else {
+                    sampled_diffuse = mat.transmission < 0.85f;
                     Onb basis = make_onb(hit.normal);
                     next_dir = norm3(onb_world(basis, sample_cosine_hemi(rng)));
                     weight = scale3(albedo, (1.0f - mat.metallic) / (1.0f - spec_prob));
@@ -582,12 +659,12 @@ __device__ f3 trace_eevee(
     const GpuRenderParams& p,
     const GpuBvhNode* nodes, uint32_t node_count,
     const GpuTriangle* tris, const GpuMaterial* mats,
-    const GpuLight* lights, uint32_t light_count,
+    LightSet set,
     Ray primary, uint64_t& rng
 ) {
     Hit hit;
     if (!bvh_intersect(nodes, node_count, tris, mats, primary, 1e-3f, 1e18f, hit)) {
-        return sample_env(primary.dir, p.env_strength);
+        return sample_env(primary.dir, p, true);
     }
     const GpuMaterial& mat = mats[hit.mat_id];
     f3 albedo = surface_albedo(mat, hit.point);
@@ -596,7 +673,7 @@ __device__ f3 trace_eevee(
 
     f3 color = add3(
         mk3(mat.emit_r, mat.emit_g, mat.emit_b),
-        direct_lighting(nodes, node_count, tris, mats, lights, light_count, hit, mat, albedo, v, rng)
+        direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, rng)
     );
 
     Onb basis = make_onb(hit.normal);
@@ -608,7 +685,7 @@ __device__ f3 trace_eevee(
         }
     }
     float ao = 0.22f + 0.78f * ao_open;
-    f3 env_amb = sample_env(hit.normal, p.env_strength);
+    f3 env_amb = sample_env(hit.normal, p);
     color = add3(color, scale3(mul3(albedo, env_amb), (1.0f - mat.metallic) * (1.0f - mat.transmission) * ao * 0.55f));
 
     float refl_str = fmaxf(mat.metallic, fmaxf(mat.clearcoat * 0.6f, (1.0f - mat.roughness) * 0.35f));
@@ -620,11 +697,11 @@ __device__ f3 trace_eevee(
         if (bvh_intersect(nodes, node_count, tris, mats, rray, 1e-3f, 1e18f, rh)) {
             const GpuMaterial& rmat = mats[rh.mat_id];
             f3 ralb = surface_albedo(rmat, rh.point);
-            f3 rd = direct_lighting(nodes, node_count, tris, mats, lights, light_count, rh, rmat, ralb, neg3(rray.dir), rng);
-            f3 ra = scale3(mul3(ralb, sample_env(rh.normal, p.env_strength)), 0.35f);
+            f3 rd = direct_lighting(nodes, node_count, tris, mats, set, p, rh, rmat, ralb, neg3(rray.dir), rng);
+            f3 ra = scale3(mul3(ralb, sample_env(rh.normal, p)), 0.35f);
             rcol = add3(mk3(rmat.emit_r, rmat.emit_g, rmat.emit_b), add3(rd, ra));
         } else {
-            rcol = sample_env(rdir, p.env_strength);
+            rcol = sample_env(rdir, p);
         }
         float ndv = clampf(dot3(hit.normal, v), 0.0f, 1.0f);
         f3 f0 = lerp3(splat3(0.04f), albedo, mat.metallic);
@@ -643,22 +720,22 @@ __device__ f3 trace_eevee(
         if (bvh_intersect(nodes, node_count, tris, mats, tray, 1e-3f, 1e18f, th)) {
             const GpuMaterial& tmat = mats[th.mat_id];
             f3 talb = surface_albedo(tmat, th.point);
-            f3 td = direct_lighting(nodes, node_count, tris, mats, lights, light_count, th, tmat, talb, neg3(tray.dir), rng);
-            f3 ta = scale3(mul3(talb, sample_env(th.normal, p.env_strength)), 0.45f);
+            f3 td = direct_lighting(nodes, node_count, tris, mats, set, p, th, tmat, talb, neg3(tray.dir), rng);
+            f3 ta = scale3(mul3(talb, sample_env(th.normal, p)), 0.45f);
             behind = add3(mk3(tmat.emit_r, tmat.emit_g, tmat.emit_b), add3(td, ta));
         } else {
-            behind = sample_env(tdir, p.env_strength);
+            behind = sample_env(tdir, p);
         }
         color = add3(color, scale3(mul3(behind, albedo), mat.transmission));
     }
     return (isfinite(color.x) && isfinite(color.y) && isfinite(color.z)) ? color : splat3(0.0f);
 }
 
-__device__ __forceinline__ uint8_t to_srgb_u8(float x) {
+__device__ __forceinline__ uint8_t to_srgb_u8(float x, float threshold) {
     float v = fmaxf(0.0f, x);
     float mapped = clampf((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), 0.0f, 1.0f);
     float s = mapped <= 0.0031308f ? 12.92f * mapped : (1.055f * powf(mapped, 1.0f / 2.4f) - 0.055f);
-    return (uint8_t)clampf(s * 255.0f + 0.5f, 0.0f, 255.0f);
+    return (uint8_t)clampf(s * 255.0f + threshold, 0.0f, 255.0f);
 }
 
 __global__ void render_kernel(
@@ -666,7 +743,7 @@ __global__ void render_kernel(
     const GpuBvhNode* nodes, uint32_t node_count,
     const GpuTriangle* tris,
     const GpuMaterial* mats,
-    const GpuLight* lights, uint32_t light_count,
+    LightSet set,
     uint8_t* out_rgb
 ) {
     uint32_t x = blockIdx.x * blockDim.x + threadIdx.x;
@@ -706,16 +783,17 @@ __global__ void render_kernel(
         }
 
         f3 col = (p.engine == 0)
-            ? trace_cycles(p, nodes, node_count, tris, mats, lights, light_count, ray, rng)
-            : trace_eevee(p, nodes, node_count, tris, mats, lights, light_count, ray, rng);
+            ? trace_cycles(p, nodes, node_count, tris, mats, set, ray, rng)
+            : trace_eevee(p, nodes, node_count, tris, mats, set, ray, rng);
         acc = add3(acc, col);
     }
 
     f3 exposed = scale3(acc, p.exposure / (float)samples);
     size_t idx = ((size_t)y * (size_t)p.width + (size_t)x) * 3;
-    out_rgb[idx + 0] = to_srgb_u8(exposed.x);
-    out_rgb[idx + 1] = to_srgb_u8(exposed.y);
-    out_rgb[idx + 2] = to_srgb_u8(exposed.z);
+    float threshold = ((float)(rng_seed(seed) >> 48) + 0.5f) / 65536.0f;
+    out_rgb[idx + 0] = to_srgb_u8(exposed.x, threshold);
+    out_rgb[idx + 1] = to_srgb_u8(exposed.y, threshold);
+    out_rgb[idx + 2] = to_srgb_u8(exposed.z, threshold);
 }
 
 // ---------------- Exported C-ABI ----------------
@@ -726,61 +804,8 @@ LIME_EXPORT int32_t lime_cuda_available(void) {
     return (err == cudaSuccess && count > 0) ? 1 : 0;
 }
 
-LIME_EXPORT int32_t lime_cuda_render(
-    const GpuRenderParams* params,
-    const GpuBvhNode* nodes, uint64_t node_count,
-    const GpuTriangle* tris, uint64_t tri_count,
-    const GpuMaterial* mats, uint64_t mat_count,
-    const GpuLight* lights, uint64_t light_count,
-    uint8_t* out_rgb
-) {
-    if (!params || !out_rgb || params->width == 0 || params->height == 0) return -1;
-    if (lime_cuda_available() == 0) return -2;
-
-    GpuBvhNode* d_nodes = nullptr;
-    GpuTriangle* d_tris = nullptr;
-    GpuMaterial* d_mats = nullptr;
-    GpuLight* d_lights = nullptr;
-    uint8_t* d_rgb = nullptr;
-
-    size_t nodes_sz = (size_t)node_count * sizeof(GpuBvhNode);
-    size_t tris_sz = (size_t)tri_count * sizeof(GpuTriangle);
-    size_t mats_sz = (size_t)mat_count * sizeof(GpuMaterial);
-    size_t lights_sz = (size_t)light_count * sizeof(GpuLight);
-    size_t rgb_sz = (size_t)params->width * (size_t)params->height * 3;
-
-    int32_t status = 0;
-    if (nodes_sz > 0 && cudaMalloc(&d_nodes, nodes_sz) != cudaSuccess) status = -3;
-    if (status == 0 && tris_sz > 0 && cudaMalloc(&d_tris, tris_sz) != cudaSuccess) status = -4;
-    if (status == 0 && mats_sz > 0 && cudaMalloc(&d_mats, mats_sz) != cudaSuccess) status = -5;
-    if (status == 0 && lights_sz > 0 && cudaMalloc(&d_lights, lights_sz) != cudaSuccess) status = -6;
-    if (status == 0 && cudaMalloc(&d_rgb, rgb_sz) != cudaSuccess) status = -7;
-
-    if (status == 0 && nodes_sz > 0 && cudaMemcpy(d_nodes, nodes, nodes_sz, cudaMemcpyHostToDevice) != cudaSuccess) status = -8;
-    if (status == 0 && tris_sz > 0 && cudaMemcpy(d_tris, tris, tris_sz, cudaMemcpyHostToDevice) != cudaSuccess) status = -9;
-    if (status == 0 && mats_sz > 0 && cudaMemcpy(d_mats, mats, mats_sz, cudaMemcpyHostToDevice) != cudaSuccess) status = -10;
-    if (status == 0 && lights_sz > 0 && cudaMemcpy(d_lights, lights, lights_sz, cudaMemcpyHostToDevice) != cudaSuccess) status = -11;
-
-    if (status == 0) {
-        dim3 block(16, 16);
-        dim3 grid((params->width + block.x - 1) / block.x, (params->height + block.y - 1) / block.y);
-        render_kernel<<<grid, block>>>(
-            *params, d_nodes, (uint32_t)node_count, d_tris, d_mats, d_lights, (uint32_t)light_count, d_rgb
-        );
-        if (cudaGetLastError() != cudaSuccess) status = -12;
-        if (status == 0 && cudaDeviceSynchronize() != cudaSuccess) status = -13;
-        if (status == 0 && cudaMemcpy(out_rgb, d_rgb, rgb_sz, cudaMemcpyDeviceToHost) != cudaSuccess) status = -14;
-    }
-
-    if (d_nodes) cudaFree(d_nodes);
-    if (d_tris) cudaFree(d_tris);
-    if (d_mats) cudaFree(d_mats);
-    if (d_lights) cudaFree(d_lights);
-    if (d_rgb) cudaFree(d_rgb);
-    return status;
-}
-
-// ---------------- Persistent Resident-VRAM Scene API (for real-time viewport) ----------------
+// The Rust one-shot and Live paths both use this resident-scene API.
+// Version the changed signatures so an old app cannot upload incompatible structs.
 
 struct ResidentCudaScene {
     GpuBvhNode* d_nodes;
@@ -791,15 +816,17 @@ struct ResidentCudaScene {
     uint32_t mat_count;
     GpuLight* d_lights;
     uint32_t light_count;
+    GpuEmitterFace* d_faces;
     uint8_t* d_rgb;
     size_t rgb_cap;
 };
 
-LIME_EXPORT void* lime_cuda_scene_create(
+LIME_EXPORT void* lime_cuda_scene_create_v2(
     const GpuBvhNode* nodes, uint64_t node_count,
     const GpuTriangle* tris, uint64_t tri_count,
     const GpuMaterial* mats, uint64_t mat_count,
-    const GpuLight* lights, uint64_t light_count
+    const GpuLight* lights, uint64_t light_count,
+    const GpuEmitterFace* faces, uint64_t face_count
 ) {
     if (lime_cuda_available() == 0) return nullptr;
     ResidentCudaScene* s = new ResidentCudaScene();
@@ -811,6 +838,7 @@ LIME_EXPORT void* lime_cuda_scene_create(
     s->mat_count = (uint32_t)mat_count;
     s->d_lights = nullptr;
     s->light_count = (uint32_t)light_count;
+    s->d_faces = nullptr;
     s->d_rgb = nullptr;
     s->rgb_cap = 0;
 
@@ -818,25 +846,28 @@ LIME_EXPORT void* lime_cuda_scene_create(
     size_t tris_sz = (size_t)tri_count * sizeof(GpuTriangle);
     size_t mats_sz = (size_t)mat_count * sizeof(GpuMaterial);
     size_t lights_sz = (size_t)light_count * sizeof(GpuLight);
+    size_t faces_sz = (size_t)face_count * sizeof(GpuEmitterFace);
 
     bool ok = true;
     if (nodes_sz > 0) ok = ok && (cudaMalloc(&s->d_nodes, nodes_sz) == cudaSuccess) && (cudaMemcpy(s->d_nodes, nodes, nodes_sz, cudaMemcpyHostToDevice) == cudaSuccess);
     if (tris_sz > 0) ok = ok && (cudaMalloc(&s->d_tris, tris_sz) == cudaSuccess) && (cudaMemcpy(s->d_tris, tris, tris_sz, cudaMemcpyHostToDevice) == cudaSuccess);
     if (mats_sz > 0) ok = ok && (cudaMalloc(&s->d_mats, mats_sz) == cudaSuccess) && (cudaMemcpy(s->d_mats, mats, mats_sz, cudaMemcpyHostToDevice) == cudaSuccess);
     if (lights_sz > 0) ok = ok && (cudaMalloc(&s->d_lights, lights_sz) == cudaSuccess) && (cudaMemcpy(s->d_lights, lights, lights_sz, cudaMemcpyHostToDevice) == cudaSuccess);
+    if (faces_sz > 0) ok = ok && (cudaMalloc(&s->d_faces, faces_sz) == cudaSuccess) && (cudaMemcpy(s->d_faces, faces, faces_sz, cudaMemcpyHostToDevice) == cudaSuccess);
 
     if (!ok) {
         if (s->d_nodes) cudaFree(s->d_nodes);
         if (s->d_tris) cudaFree(s->d_tris);
         if (s->d_mats) cudaFree(s->d_mats);
         if (s->d_lights) cudaFree(s->d_lights);
+        if (s->d_faces) cudaFree(s->d_faces);
         delete s;
         return nullptr;
     }
     return (void*)s;
 }
 
-LIME_EXPORT int32_t lime_cuda_scene_render(
+LIME_EXPORT int32_t lime_cuda_scene_render_v2(
     void* handle,
     const GpuRenderParams* params,
     uint8_t* out_rgb
@@ -854,7 +885,8 @@ LIME_EXPORT int32_t lime_cuda_scene_render(
     dim3 block(16, 16);
     dim3 grid((params->width + block.x - 1) / block.x, (params->height + block.y - 1) / block.y);
     render_kernel<<<grid, block>>>(
-        *params, s->d_nodes, s->node_count, s->d_tris, s->d_mats, s->d_lights, s->light_count, s->d_rgb
+        *params, s->d_nodes, s->node_count, s->d_tris, s->d_mats,
+        LightSet{s->d_lights, s->light_count, s->d_faces}, s->d_rgb
     );
     if (cudaGetLastError() != cudaSuccess) return -12;
     if (cudaDeviceSynchronize() != cudaSuccess) return -13;
@@ -869,6 +901,7 @@ LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
     if (s->d_tris) cudaFree(s->d_tris);
     if (s->d_mats) cudaFree(s->d_mats);
     if (s->d_lights) cudaFree(s->d_lights);
+    if (s->d_faces) cudaFree(s->d_faces);
     if (s->d_rgb) cudaFree(s->d_rgb);
     delete s;
 }

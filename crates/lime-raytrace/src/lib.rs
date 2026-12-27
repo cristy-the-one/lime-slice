@@ -1,6 +1,7 @@
 //! High-speed Cycles & EEVEE raytracer for Lime Slice (Rust + Rayon CPU + resident RTX CUDA GPU).
 
 pub mod cuda;
+mod denoise;
 
 #[cfg(test)]
 mod tests;
@@ -16,7 +17,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::cuda::{GpuBvhNode, GpuLight, GpuMaterial, GpuRenderParams, GpuTriangle, ResidentGpuScene};
+use crate::cuda::{GpuBvhNode, GpuEmitterFace, GpuLight, GpuMaterial, GpuRenderParams, GpuTriangle, ResidentGpuScene};
 
 // ---------------- Fast f32 Vec3 & Math ----------------
 
@@ -210,11 +211,11 @@ fn parse_hex_color(hex: &str) -> Option<Vec3> {
 }
 
 #[inline(always)]
-fn to_srgb_u8(x: f32) -> u8 {
+fn to_srgb_u8(x: f32, threshold: f32) -> u8 {
     let v = x.max(0.0);
     let mapped = ((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0);
     let s = if mapped <= 0.0031308 { 12.92 * mapped } else { 1.055 * mapped.powf(1.0 / 2.4) - 0.055 };
-    (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    (s * 255.0 + threshold).clamp(0.0, 255.0) as u8
 }
 
 // ---------------- Materials (matching lime-slice presets) ----------------
@@ -265,9 +266,9 @@ fn material_preset(name: &str) -> GpuMaterial {
         },
         "nothing" => GpuMaterial {
             base_r: 0.95, base_g: 0.35, base_b: 0.05,
-            metallic: 0.0, roughness: 0.25, ior: 1.3, transmission: 0.5,
+            metallic: 0.0, roughness: 0.5, ior: 1.3, transmission: 0.0,
             clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.6, emit_g: 0.22, emit_b: 0.03, is_bed_grid: 0,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
         },
         _ => GpuMaterial {
             base_r: 0.11, base_g: 0.48, base_b: 0.14,
@@ -671,7 +672,10 @@ fn bvh_occluded(nodes: &[GpuBvhNode], tris: &[GpuTriangle], mats: &[GpuMaterial]
     false
 }
 
-fn sample_env(dir: Vec3, strength: f32) -> Vec3 {
+fn sample_env(dir: Vec3, p: &GpuRenderParams, primary: bool) -> Vec3 {
+    if primary && p.backdrop[0] >= 0.0 {
+        return Vec3::new(p.backdrop[0], p.backdrop[1], p.backdrop[2]);
+    }
     let d = dir.norm();
     let t = (d.z * 0.5 + 0.5).clamp(0.0, 1.0);
     let ground = Vec3::new(0.05, 0.055, 0.065);
@@ -684,7 +688,12 @@ fn sample_env(dir: Vec3, strength: f32) -> Vec3 {
     base.add(Vec3::new(1.0, 0.96, 0.90).scale(top))
         .add(Vec3::new(0.75, 0.88, 1.0).scale(fill))
         .add(Vec3::new(0.95, 0.98, 1.0).scale(rim))
-        .scale(strength)
+        .scale(p.env_strength)
+        .mul(light_tint(p))
+}
+
+fn light_tint(p: &GpuRenderParams) -> Vec3 {
+    Vec3::new(p.light_tint[0], p.light_tint[1], p.light_tint[2])
 }
 
 fn surface_albedo(m: &GpuMaterial, pt: Vec3) -> Vec3 {
@@ -763,10 +772,46 @@ fn refract_vec(uv: Vec3, n: Vec3, eta: f32) -> Option<Vec3> {
     Some(r_perp.add(r_par).norm())
 }
 
-fn direct_lighting(scene: &SceneData, hit: &Hit, mat: &GpuMaterial, albedo: Vec3, v: Vec3, rng: &mut u64) -> Vec3 {
+// Importance-sample one glowing part by apparent size and radiance, then sample
+// its actual surface uniformly by area. This adds at most one shadow ray per hit.
+fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Vec3 {
+    let lamps = &scene.lights[STUDIO_LIGHTS..];
+    let weight = |lt: &GpuLight| {
+        let d = Vec3::new(lt.px, lt.py, lt.pz).sub(orig);
+        lt.intensity * lt.cr.max(lt.cg).max(lt.cb) / (d.len_sq() + lt.radius * lt.radius)
+    };
+    let total: f32 = lamps.iter().map(weight).sum();
+    if total <= 0.0 { return Vec3::default(); }
+    let mut pick = total * rng_next(rng);
+    let lt = lamps.iter().find(|lt| {
+        pick -= weight(lt);
+        pick <= 0.0
+    }).unwrap_or(&lamps[lamps.len() - 1]);
+    let faces = &scene.faces[lt.first as usize..(lt.first + lt.count) as usize];
+    let area = rng_next(rng) * lt.intensity;
+    let index = faces.partition_point(|f| f.cumulative_area < area).min(faces.len() - 1);
+    let t = &scene.tris[faces[index].triangle as usize];
+    let u = rng_next(rng).sqrt();
+    let v = u * rng_next(rng);
+    let point = Vec3::new(t.v0x, t.v0y, t.v0z).scale(1.0 - u)
+        .add(Vec3::new(t.v1x, t.v1y, t.v1z).scale(u - v))
+        .add(Vec3::new(t.v2x, t.v2y, t.v2z).scale(v));
+    let delta = point.sub(orig);
+    let d2 = delta.len_sq();
+    if d2 <= 1e-6 { return Vec3::default(); }
+    let ray = Ray::new(orig, delta);
+    let cos = hit.normal.dot(ray.dir).max(0.0) * Vec3::new(t.gnx, t.gny, t.gnz).dot(ray.dir).abs();
+    if cos <= 0.0 || bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, d2.sqrt() - 2e-3) {
+        return Vec3::default();
+    }
+    let inverse_pdf = lt.intensity * total / weight(lt);
+    Vec3::new(lt.cr, lt.cg, lt.cb).scale(cos * inverse_pdf / d2)
+}
+
+fn direct_lighting(scene: &SceneData, p: &GpuRenderParams, hit: &Hit, mat: &GpuMaterial, albedo: Vec3, v: Vec3, rng: &mut u64) -> Vec3 {
     let mut total = Vec3::default();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
-    for lt in &scene.lights {
+    for lt in scene.lights.iter().take(STUDIO_LIGHTS) {
         let lp = Vec3::new(lt.px, lt.py, lt.pz);
         let lb = Onb::from_normal(lp.sub(orig).norm());
         let (dx, dy) = sample_disk(rng);
@@ -783,24 +828,33 @@ fn direct_lighting(scene: &SceneData, hit: &Hit, mat: &GpuMaterial, albedo: Vec3
             total = total.add(bsdf.mul(rad));
         }
     }
+    total = total.mul(light_tint(p));
+    // Sample only the diffuse lobe here. Glossy and glass paths already see
+    // emission through their reflection/refraction rays.
+    if !scene.faces.is_empty() {
+        let diffuse = (1.0 - mat.metallic) * (1.0 - mat.transmission) * FRAC_1_PI;
+        total = total.add(mesh_light(scene, hit, orig, rng).mul(albedo).scale(diffuse));
+    }
     total
 }
 
 fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &mut u64) -> Vec3 {
     let mut radiance = Vec3::default();
     let mut throughput = Vec3::splat(1.0);
+    let mut sampled_diffuse = false;
     for bounce in 0..=p.max_bounces {
         let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
-            radiance = radiance.add(throughput.mul(sample_env(ray.dir, p.env_strength)));
+            radiance = radiance.add(throughput.mul(sample_env(ray.dir, p, bounce == 0)));
             break;
         };
         let mat = &scene.mats[hit.mat_id as usize];
         let albedo = surface_albedo(mat, hit.point);
         let v = ray.dir.neg();
         let emit = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b);
-        if emit.max_comp() > 0.0 { radiance = radiance.add(throughput.mul(emit)); }
+        if !sampled_diffuse && emit.max_comp() > 0.0 { radiance = radiance.add(throughput.mul(emit)); }
+        sampled_diffuse = false;
         if mat.transmission < 0.85 {
-            let dl = direct_lighting(scene, &hit, mat, albedo, v, rng).clamp_max(12.0);
+            let dl = direct_lighting(scene, p, &hit, mat, albedo, v, rng).clamp_max(12.0);
             radiance = radiance.add(throughput.mul(dl));
         }
         if bounce >= p.max_bounces { break; }
@@ -835,6 +889,7 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
                     let vdh = v.dot(h).max(1e-5);
                     (d, fresnel_schlick(vdh, f0).scale(1.0 / spec_prob), false)
                 } else {
+                    sampled_diffuse = mat.transmission < 0.85;
                     let d = Onb::from_normal(hit.normal).to_world(sample_cosine_hemi(rng)).norm();
                     (d, albedo.scale((1.0 - mat.metallic) / (1.0 - spec_prob)), false)
                 }
@@ -855,14 +910,14 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
 
 fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &mut u64) -> Vec3 {
     let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &primary, 1e-3, 1e18) else {
-        return sample_env(primary.dir, p.env_strength);
+        return sample_env(primary.dir, p, true);
     };
     let mat = &scene.mats[hit.mat_id as usize];
     let albedo = surface_albedo(mat, hit.point);
     let v = primary.dir.neg();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
     let mut color = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b)
-        .add(direct_lighting(scene, &hit, mat, albedo, v, rng));
+        .add(direct_lighting(scene, p, &hit, mat, albedo, v, rng));
 
     let basis = Onb::from_normal(hit.normal);
     let mut ao_open = 0.0f32;
@@ -874,7 +929,7 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
     }
     let ao = 0.22 + 0.78 * ao_open;
     color = color.add(
-        albedo.mul(sample_env(hit.normal, p.env_strength))
+        albedo.mul(sample_env(hit.normal, p, false))
             .scale((1.0 - mat.metallic) * (1.0 - mat.transmission) * ao * 0.55),
     );
 
@@ -886,10 +941,10 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
             let rm = &scene.mats[rh.mat_id as usize];
             let ra = surface_albedo(rm, rh.point);
             Vec3::new(rm.emit_r, rm.emit_g, rm.emit_b)
-                .add(direct_lighting(scene, &rh, rm, ra, rray.dir.neg(), rng))
-                .add(ra.mul(sample_env(rh.normal, p.env_strength)).scale(0.35))
+                .add(direct_lighting(scene, p, &rh, rm, ra, rray.dir.neg(), rng))
+                .add(ra.mul(sample_env(rh.normal, p, false)).scale(0.35))
         } else {
-            sample_env(rdir, p.env_strength)
+            sample_env(rdir, p, false)
         };
         let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
         color = color.add(rcol.mul(fresnel_schlick(hit.normal.dot(v).clamp(0.0, 1.0), f0)).scale(1.0 - mat.roughness * 0.7));
@@ -903,10 +958,10 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
             let tm = &scene.mats[th.mat_id as usize];
             let ta = surface_albedo(tm, th.point);
             Vec3::new(tm.emit_r, tm.emit_g, tm.emit_b)
-                .add(direct_lighting(scene, &th, tm, ta, tray.dir.neg(), rng))
-                .add(ta.mul(sample_env(th.normal, p.env_strength)).scale(0.45))
+                .add(direct_lighting(scene, p, &th, tm, ta, tray.dir.neg(), rng))
+                .add(ta.mul(sample_env(th.normal, p, false)).scale(0.45))
         } else {
-            sample_env(tdir, p.env_strength)
+            sample_env(tdir, p, false)
         };
         color = color.add(behind.mul(albedo).scale(mat.transmission));
     }
@@ -952,9 +1007,11 @@ fn render_cpu_rgb(scene: &SceneData, p: &GpuRenderParams) -> Vec<u8> {
             }
             let exposed = acc.scale(p.exposure / samples as f32);
             let base = x * 3;
-            row[base] = to_srgb_u8(exposed.x);
-            row[base + 1] = to_srgb_u8(exposed.y);
-            row[base + 2] = to_srgb_u8(exposed.z);
+            // Stochastic rounding, fixed in screen space and shared across RGB.
+            let threshold = ((rng_seed(seed) >> 48) as f32 + 0.5) / 65536.0;
+            row[base] = to_srgb_u8(exposed.x, threshold);
+            row[base + 1] = to_srgb_u8(exposed.y, threshold);
+            row[base + 2] = to_srgb_u8(exposed.z, threshold);
         }
     });
     rgb
@@ -967,6 +1024,7 @@ pub struct SceneData {
     pub tris: Vec<GpuTriangle>,
     pub mats: Vec<GpuMaterial>,
     pub lights: Vec<GpuLight>,
+    faces: Vec<GpuEmitterFace>,
     pub subject_bounds: Aabb,
     gpu: OnceLock<Option<ResidentGpuScene>>,
 }
@@ -978,7 +1036,7 @@ impl SceneData {
         }
         // A live session can switch from CPU to GPU after upload.
         let resident = self.gpu.get_or_init(|| {
-            ResidentGpuScene::upload(&self.nodes, &self.tris, &self.mats, &self.lights)
+            ResidentGpuScene::upload(&self.nodes, &self.tris, &self.mats, &self.lights, &self.faces)
         });
         if resident.is_none() && device == "gpu" {
             return Err("CUDA is unavailable or the scene could not fit in GPU memory. Choose Auto or CPU.".into());
@@ -1002,6 +1060,8 @@ pub struct PartInput {
     pub material: String,
     #[serde(default)]
     pub color: String,
+    #[serde(default)]
+    pub glow: f32,
     #[serde(default = "def_neg")]
     pub roughness: f32,
     #[serde(default = "def_neg")]
@@ -1052,6 +1112,8 @@ pub struct FrameRequest {
     pub exposure: f32,
     #[serde(default = "def_env")]
     pub env_strength: f32,
+    #[serde(flatten)]
+    finish: Finish,
 }
 
 #[derive(Deserialize)]
@@ -1090,6 +1152,55 @@ pub struct OneShotRequest {
     pub env_strength: f32,
     #[serde(default = "def_crease")]
     pub crease: f32,
+    #[serde(flatten)]
+    finish: Finish,
+    fit: Option<Fit>,
+    #[serde(default)]
+    return_rgb: bool,
+}
+
+#[derive(Deserialize)]
+struct Fit {
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Lighting {
+    #[default]
+    Day,
+    Evening,
+    Night,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Finish {
+    lighting: Lighting,
+    backdrop: Option<String>,
+    denoise: bool,
+}
+
+impl Finish {
+    fn apply(&self, p: &mut GpuRenderParams) -> Result<(), String> {
+        p.light_tint = match self.lighting {
+            Lighting::Day => [1.0; 3],
+            Lighting::Evening => [0.62, 0.30, 0.16],
+            Lighting::Night => [0.035, 0.06, 0.14],
+        };
+        if let Some(hex) = &self.backdrop {
+            let c = parse_hex_color(hex).ok_or("Backdrop must be a colour like #224466.")?;
+            // Invert the filmic curve so the requested swatch survives exposure
+            // while antialiased boundary pixels still blend in scene-linear space.
+            p.backdrop = [c.x, c.y, c.z].map(|v| {
+                let a = 2.51 - 2.43 * v;
+                let b = 0.59 * v - 0.03;
+                (b + (b * b + 4.0 * a * 0.14 * v).sqrt()) / (2.0 * a * p.exposure)
+            });
+        }
+        Ok(())
+    }
 }
 
 fn def_mat() -> String { "filament".to_string() }
@@ -1107,20 +1218,62 @@ fn def_fov() -> f32 { 36.0 }
 fn def_exp() -> f32 { 1.05 }
 fn def_env() -> f32 { 0.76 }
 
+const STUDIO_LIGHTS: usize = 3;
+
+// Build after BVH partitioning, which changes triangle indices. Each material
+// belongs to exactly one part, even when two parts share the same preset.
+fn add_mesh_lights(lights: &mut Vec<GpuLight>, tris: &[GpuTriangle], mats: &[GpuMaterial]) -> Vec<GpuEmitterFace> {
+    let mut faces = Vec::new();
+    if !mats.iter().any(|m| m.emit_r.max(m.emit_g).max(m.emit_b) > 0.0) {
+        return faces;
+    }
+    let mut by_part = vec![Vec::new(); mats.len()];
+    for (i, t) in tris.iter().enumerate() {
+        let m = &mats[t.mat_id as usize];
+        if m.emit_r.max(m.emit_g).max(m.emit_b) > 0.0 {
+            by_part[t.mat_id as usize].push(i);
+        }
+    }
+    for (indices, m) in by_part.into_iter().zip(mats) {
+        let mut bounds = Aabb::empty();
+        let mut area = 0.0;
+        let first = faces.len() as u32;
+        for i in indices {
+            let t = &tris[i];
+            let a = Vec3::new(t.v0x, t.v0y, t.v0z);
+            let b = Vec3::new(t.v1x, t.v1y, t.v1z);
+            let c = Vec3::new(t.v2x, t.v2y, t.v2z);
+            area += b.sub(a).cross(c.sub(a)).len() * 0.5;
+            bounds = bounds.grow_box(tri_bounds(t));
+            faces.push(GpuEmitterFace { triangle: i as u32, cumulative_area: area });
+        }
+        if area > 0.0 {
+            let c = bounds.center();
+            lights.push(GpuLight {
+                px: c.x, py: c.y, pz: c.z, cr: m.emit_r, cg: m.emit_g, cb: m.emit_b,
+                intensity: area, radius: (area / (4.0 * PI)).sqrt(),
+                first, count: faces.len() as u32 - first,
+            });
+        }
+    }
+    faces
+}
+
 fn default_lights(bounds: Aabb) -> Vec<GpuLight> {
     let c = bounds.center();
     let r = (bounds.extent().len() * 0.5).max(10.0);
     let d = r * 3.2;
     let p = d * d;
     vec![
-        GpuLight { px: c.x + d * 0.72, py: c.y - d * 0.65, pz: c.z + d * 0.92, cr: 1.0, cg: 0.95, cb: 0.88, intensity: p * 2.6, radius: r * 0.45 },
-        GpuLight { px: c.x - d * 0.95, py: c.y - d * 0.45, pz: c.z + d * 0.52, cr: 0.76, cg: 0.88, cb: 1.0, intensity: p * 1.15, radius: r * 0.70 },
-        GpuLight { px: c.x - d * 0.35, py: c.y + d * 0.95, pz: c.z + d * 0.78, cr: 0.95, cg: 0.98, cb: 1.0, intensity: p * 1.65, radius: r * 0.35 },
+        GpuLight { px: c.x + d * 0.72, py: c.y - d * 0.65, pz: c.z + d * 0.92, cr: 1.0, cg: 0.95, cb: 0.88, intensity: p * 2.6, radius: r * 0.45, first: 0, count: 0 },
+        GpuLight { px: c.x - d * 0.95, py: c.y - d * 0.45, pz: c.z + d * 0.52, cr: 0.76, cg: 0.88, cb: 1.0, intensity: p * 1.15, radius: r * 0.70, first: 0, count: 0 },
+        GpuLight { px: c.x - d * 0.35, py: c.y + d * 0.95, pz: c.z + d * 0.78, cr: 0.95, cg: 0.98, cb: 1.0, intensity: p * 1.65, radius: r * 0.35, first: 0, count: 0 },
     ]
 }
 
-fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<SceneData, String> {
-    if parts.is_empty() {
+fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> {
+    // A film may hide every part for a frame. Its fixed bounds still place the camera and floor.
+    if parts.is_empty() && fit.is_none() {
         return Err("No parts on the plate to render.".to_string());
     }
     let mut mats = Vec::with_capacity(parts.len() + 1);
@@ -1131,6 +1284,10 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<Sce
                 m.base_r = c.x; m.base_g = c.y; m.base_b = c.z;
             }
         }
+        let glow = p.glow.clamp(0.0, 100.0);
+        m.emit_r = m.base_r * glow;
+        m.emit_g = m.base_g * glow;
+        m.emit_b = m.base_b * glow;
         if p.roughness >= 0.0 { m.roughness = p.roughness.clamp(0.02, 1.0); }
         if p.metallic >= 0.0 { m.metallic = p.metallic.clamp(0.0, 1.0); }
         mats.push(m);
@@ -1160,10 +1317,17 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<Sce
         }
         all_tris.extend(part_tris);
     }
-    if all_tris.is_empty() {
+    if all_tris.is_empty() && !parts.is_empty() {
         return Err("Scene contained zero valid triangles.".to_string());
     }
 
+    if let Some(Fit { min: [x, y, z], max: [u, v, w] }) = fit {
+        let bounds = Aabb { lo: Vec3::new(x, y, z), hi: Vec3::new(u, v, w) };
+        if !bounds.center().is_finite() || !bounds.extent().len_sq().is_finite() || x > u || y > v || z > w {
+            return Err("Invalid frame bounds.".into());
+        }
+        subject_bounds = bounds;
+    }
     if floor == "bed" || floor == "studio" {
         let floor_id = mats.len() as u32;
         mats.push(if floor == "bed" { print_bed_mat() } else { studio_floor_mat() });
@@ -1179,8 +1343,9 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<Sce
     }
 
     let nodes = build_bvh(&mut all_tris);
-    let lights = default_lights(subject_bounds);
-    Ok(SceneData { nodes, tris: all_tris, mats, lights, subject_bounds, gpu: OnceLock::new() })
+    let mut lights = default_lights(subject_bounds);
+    let faces = add_mesh_lights(&mut lights, &all_tris, &mats);
+    Ok(SceneData { nodes, tris: all_tris, mats, lights, faces, subject_bounds, gpu: OnceLock::new() })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1207,7 +1372,10 @@ fn build_camera_params(
     } else {
         let center = scene.subject_bounds.center();
         let radius = (scene.subject_bounds.extent().len() * 0.5).max(1.0);
-        let fit = (radius / (fov * PI / 360.0).sin()) * 1.18;
+        // The narrower side sets the framing distance for preset views.
+        let half_angle = fov * PI / 360.0;
+        let limiting_angle = if aspect < 1.0 { (half_angle.tan() * aspect).atan() } else { half_angle };
+        let fit = (radius / limiting_angle.sin()) * 1.18;
         let dir = match camera {
             "front" => Vec3::new(0.0, -1.0, 0.14).norm(),
             "back" => Vec3::new(0.0, 1.0, 0.14).norm(),
@@ -1252,7 +1420,20 @@ fn build_camera_params(
         half_h,
         lens_radius: aperture * 0.5,
         focus_dist,
+        light_tint: [1.0; 3],
+        backdrop: [-1.0; 3],
     }
+}
+
+fn render_frame(
+    scene: &SceneData, mut params: GpuRenderParams, device: &str, finish: &Finish,
+) -> Result<(Vec<u8>, &'static str), String> {
+    finish.apply(&mut params)?;
+    let (mut rgb, actual) = render_rgb_with_device(scene, &params, device)?;
+    if finish.denoise {
+        denoise::denoise_rgb(&mut rgb, params.width as usize, params.height as usize);
+    }
+    Ok((rgb, actual))
 }
 
 fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<u8>, &'static str), String> {
@@ -1308,7 +1489,7 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
     let req: UploadSceneRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid scene upload request: {e}"))?;
     let started = Instant::now();
-    let scene = build_scene_data(&req.parts, &req.floor, req.crease)?;
+    let scene = build_scene_data(&req.parts, &req.floor, req.crease, None)?;
     let tri_count = scene.tris.len();
     let has_gpu = scene.gpu_for(&req.device)?.is_some();
 
@@ -1363,13 +1544,13 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
         }
     };
     let w = req.width.clamp(64, 3840);
-    let h = req.height.clamp(64, 2160);
+    let h = req.height.clamp(64, 3840);
     let started = Instant::now();
     let params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device)?;
+    let (rgb, device) = render_frame(&scene, params, &req.device, &req.finish)?;
     let rgba = rgb_to_rgba(&rgb);
     Ok(RenderedFrame {
         rgba,
@@ -1384,20 +1565,24 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
     let req: OneShotRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid render request: {e}"))?;
     let started = Instant::now();
-    let scene = build_scene_data(&req.parts, &req.floor, req.crease)?;
+    let scene = build_scene_data(&req.parts, &req.floor, req.crease, req.fit)?;
     let w = req.width.clamp(64, 3840);
-    let h = req.height.clamp(64, 2160);
+    let h = req.height.clamp(64, 3840);
     let params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device)?;
-    let png_bytes = encode_png_fast(w, h, &rgb)?;
-    let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    let (rgb, device) = render_frame(&scene, params, &req.device, &req.finish)?;
+    let (field, bytes) = if req.return_rgb {
+        ("rgbB64", rgb)
+    } else {
+        ("pngB64", encode_png_fast(w, h, &rgb)?)
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     let elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(json!({
         "ok": true,
-        "pngB64": png_b64,
+        (field): encoded,
         "width": w,
         "height": h,
         "elapsedMs": elapsed_ms,

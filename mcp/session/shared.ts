@@ -272,6 +272,8 @@ export interface PlateObject {
   sheet?: true;
   /** A part of glass: Pose, renders and animation frames draw it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
   glass?: true;
+  /** Light emitted in raytraced views, in the part's colour. */
+  glow?: number;
   /**
    * The part's display colour, `#rrggbb` (`PlateObject.color` in the app, docs/plan-kicad-parts.md D1): renders, frames
    * and every export use it unless the call or a kept animation colours the part itself. `model_place {colour}` and
@@ -522,6 +524,7 @@ export interface SnapObject {
   frame?: ObjectFrame;
   workplane: Workplane;
   glass?: true;
+  glow?: number;
   color?: string;
   dontPrint?: true;
   material?: PartMaterial;

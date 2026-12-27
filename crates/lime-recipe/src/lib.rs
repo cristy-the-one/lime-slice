@@ -526,7 +526,8 @@ pub struct Part {
 /// 1.32: colours that run. `anim::Pose::fade` has a key's colours run there from the last key's, as an angle does, in
 /// place of the cut a key makes; `anim::Pose::background` sets the frames' background at a key, a cut or a fade the same
 /// way. A key that uses neither sends the call it always sent.
-pub const API: (u32, u32) = (1, 32);
+/// 1.33: `Session::glow` gives a part a light strength for raytraced views.
+pub const API: (u32, u32) = (1, 33);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1798,6 +1799,13 @@ impl Session {
     #[track_caller]
     pub fn colour(&mut self, part: &Part, hex: &str) -> Result<Json, Refusal> {
         self.call("model_place", Json::obj().set("object", part.object.as_str()).set("colour", hex))
+    }
+
+    /// Makes a part this run created emit light in its colour in raytraced views (API 1.33).
+    /// The strength ranges from 0 (off) to 100. It changes neither the print nor the weight.
+    #[track_caller]
+    pub fn glow(&mut self, part: &Part, strength: f64) -> Result<Json, Refusal> {
+        self.call("model_place", Json::obj().set("object", part.object.as_str()).set("glow", strength))
     }
 
     /// Says what `part` is made of (API 1.29): `object_place {object: part, material}`. A name (`"steel"`, `"stainless
@@ -7822,7 +7830,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 32));
+        assert_eq!(API, (1, 33));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.

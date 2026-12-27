@@ -133,6 +133,9 @@ async function renderFrame(sceneId: string, cam: PoseCameraState, width: number,
     up: cam.up,
     fov: cam.fov,
     exposure: saved.exposure,
+    lighting: saved.lighting,
+    backdrop: saved.backdrop,
+    denoise: refine && saved.denoise,
     envStrength: 0.76,
   });
   const tag = refine ? `${engine} ${samples} spp` : "interactive";
