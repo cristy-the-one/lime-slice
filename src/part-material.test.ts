@@ -1,7 +1,7 @@
 /** What a part is made of (docs/plan-build-wins.md, W3): the words, the plate's copies, the files and the live link. */
 import { strict as assert } from "node:assert";
 
-import { bridgeHumanChanges, bridgeMaterial, bridgeServerBaseline, bridgeTouched, type BridgeMessage, type MirrorObject } from "./bridge.ts";
+import { bridgeGlow, bridgeHumanChanges, bridgeMaterial, bridgeServerBaseline, bridgeTouched, type BridgeMessage, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX } from "./mesh-place.ts";
 import { askedMaterial, densityOf, forShow, MATERIALS, materialName, materialPhrase, movingDensityOf, readPartMaterial, withMaterial, type PartMaterial } from "./part-material.ts";
 import { AppRecipeCalls, type AppEngine, type AppRunEnv } from "./recipe/app-calls.ts";
@@ -53,6 +53,14 @@ assert.deepEqual([...bridgeMaterial(message(row("p", "")), [here("p", "brass")],
 assert.deepEqual([...bridgeMaterial(message(row("new", 7.2)), [], sent)], [["new", 7.2]], "a new part brings its own");
 assert.deepEqual([...bridgeMaterial(message(row("p")), [here("p", "brass")], sent)], [], "an older server sends none");
 
+const light = (glow: number) => message(Object.assign(row("p", "nothing"), { glow }));
+const unlit = bridgeServerBaseline(light(0));
+const glowing = [{ ...here("p", "nothing"), glow: 3.5 }];
+assert.deepEqual([...bridgeGlow(light(3.5), [], null)], [["p", 3.5]], "a new part can emit light");
+assert.deepEqual([...bridgeGlow(light(0), glowing, unlit)], [], "a local change survives unrelated MCP edits");
+assert.deepEqual([...bridgeGlow(light(0), glowing, bridgeServerBaseline(light(3.5)))], [["p", 0]], "MCP can turn it off");
+assert.deepEqual([...bridgeGlow(message(row("p")), glowing, unlit)], [], "older servers leave lights unchanged");
+
 // The person's choice is a change of theirs, which tandem_pull brings over.
 const touch = (material?: PartMaterial) => ({ id: "p", name: "p", orient: [...ID_MATRIX], partScale: 1, centered: true, offset: { x: 0, y: 0, z: 0 }, ...(material === undefined ? {} : { material }) });
 assert.deepEqual(bridgeTouched([touch()], [touch("steel")]), ["p"]);
@@ -77,6 +85,15 @@ assert.deepEqual(bridgeHumanChanges([here("p", "steel")], sent, new Set()), [], 
   assert.equal(run.all[0]!.material, "steel", "a refusal changes nothing");
   await call("object_place", { object, material: "filament" });
   assert.equal(run.all[0]!.material, undefined);
+  await call("object_place", { object, material: "nothing" });
+  const lamp = await call("model_place", { object, colour: "#ffe9a6", glow: 3.5 });
+  assert.equal((lamp as { result?: { glow?: number } }).result?.glow, 3.5, JSON.stringify(lamp));
+  assert.deepEqual([run.all[0]!.material, run.all[0]!.color, run.all[0]!.glow, run.all[0]!.placed], ["nothing", "#ffe9a6", 3.5, false]);
+  const invalidGlow = await call("model_place", { object, colour: "#000000", glow: -1 });
+  assert.equal(invalidGlow.ok, false);
+  assert.deepEqual([run.all[0]!.color, run.all[0]!.glow], ["#ffe9a6", 3.5], "a refused glow leaves the colour alone too");
+  await call("model_place", { object, glow: 0 });
+  assert.equal(run.all[0]!.glow, undefined);
 }
 
 console.log("part-material: ok");

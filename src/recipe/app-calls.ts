@@ -16,7 +16,7 @@
  */
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
 import { usuallyBought } from "../bought-part.ts";
-import { COLOUR_REFUSAL, readPartColour } from "../part-colour.ts";
+import { COLOUR_REFUSAL, GLOW_REFUSAL, isGlow, readPartColour } from "../part-colour.ts";
 import { askedMaterial, FILAMENT, type PartMaterial } from "../part-material.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
@@ -149,6 +149,8 @@ export interface RunPart {
   dontPrint?: boolean;
   /** A made part's display colour, `#rrggbb` (`model_place {colour}`, `s.colour`); the window stores it on the plate object. */
   color?: string;
+  /** Light emitted by this part in raytraced views (`s.glow`). */
+  glow?: number;
   /** What a made part is of (`object_place {material}`, `s.material`); the window stores it on the plate object. */
   material?: PartMaterial;
   /** The part and step a split or a split to print cut it off at. */
@@ -608,19 +610,21 @@ export class AppRecipeCalls {
    */
   private modelPlace(p: RunPart, input: Body): Body {
     if (input.until !== undefined) return { ok: false, reason: "until asks the kernel where parts touch, which a plugin run in the app does not do yet. Give the angle or travel, or run the plugin over MCP." };
-    // A made part's display colour (docs/plan-kicad-parts.md D1), as MCP's model_place {colour} sets it. Alone it moves nothing.
-    if (input.colour !== undefined) {
-      const color = input.colour === null ? null : readPartColour(input.colour);
-      if (color === null && input.colour !== null) return { ok: false, reason: COLOUR_REFUSAL };
-      if (color) p.color = color;
-      else delete p.color;
-      const { colour: _colour, ...rest } = input;
-      const others = Object.keys(rest).filter((key) => key !== "object" && key !== "reply" && key !== "compact" && rest[key] !== undefined);
-      if (others.length === 0) return { ok: true, object: p.id, colour: color };
-      const placed = this.written(placeEdit(this.assemblyWorld(), { id: p.id, name: p.name, modelPose: p.modelPose, ...(p.frame ? { frame: p.frame } : {}), tree: p.tree }, rest));
-      return placed.ok === false ? placed : { ...placed, colour: color };
-    }
-    return this.written(placeEdit(this.assemblyWorld(), { id: p.id, name: p.name, modelPose: p.modelPose, ...(p.frame ? { frame: p.frame } : {}), tree: p.tree }, input));
+    // Apply appearance only once any move in the same call has succeeded.
+    const { colour, glow, ...rest } = input;
+    const color = colour === undefined ? undefined : readPartColour(colour);
+    if (color === null && colour !== null) return { ok: false, reason: COLOUR_REFUSAL };
+    if (glow !== undefined && !isGlow(glow)) return { ok: false, reason: GLOW_REFUSAL };
+    const move = Object.keys(rest).some((key) => key !== "object" && key !== "reply" && key !== "compact" && rest[key] !== undefined);
+    const reply = move || (colour === undefined && glow === undefined)
+      ? this.written(placeEdit(this.assemblyWorld(), { id: p.id, name: p.name, modelPose: p.modelPose, ...(p.frame ? { frame: p.frame } : {}), tree: p.tree }, rest))
+      : { ok: true, object: p.id };
+    if (reply.ok === false) return reply;
+    if (color) p.color = color;
+    else if (color === null) delete p.color;
+    if (glow) p.glow = glow;
+    else if (glow === 0) delete p.glow;
+    return { ...reply, ...(color !== undefined ? { colour: color } : {}), ...(glow !== undefined ? { glow } : {}) };
   }
 
   /** What an assembly edit reads of this run: its made parts, as they stand now, and the run's assemblies. */

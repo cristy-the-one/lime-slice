@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 base64 = "0.22"
 lime-alloc = { path = "../lime-alloc" }
 lime-model-load = { path = "../lime-model-load" }
+lime-raytrace = { path = "../lime-raytrace" }
 lime-sim = { path = "../lime-sim" }
 lime-sim-bridge = { path = "../lime-sim-bridge", features = ["gpu"] }
 lime-slice-core = { path = "../lime-slice-core" }

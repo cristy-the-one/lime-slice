@@ -4,9 +4,10 @@
  * A load failure is sent as id -1. The parent kills this process to stop a call that runs too long.
  */
 import { writeSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { type Engine, loadNativeEngine, MEMORY_CAP_MARK, withMesh } from "./engine.ts";
+import { type Engine, loadNativeEngine, MEMORY_CAP_MARK, NO_RAYTRACER, withMesh } from "./engine.ts";
 import { appVersion } from "./version.ts";
 
 if (!process.send) throw new Error("The engine process needs an IPC channel.");
@@ -47,6 +48,11 @@ if (capMb > 0 && process.memoryUsage.rss() / 1048576 > capMb) {
 let engine: Engine & { path: string; installed: boolean };
 try {
   engine = loadNativeEngine(String(process.env.LIME_MCP_ENGINE_ROOT ?? ""), appVersion());
+  // The host executable is Node. The optional CUDA library ships beside the app, one level above mcp/.
+  if (process.env.LIME_MCP_ENGINE_ROLE === "raytrace" && process.env.LIME_RAYTRACE_CUDA_DLL === undefined) {
+    const installed = engine.installed || (import.meta.url.endsWith(".mjs") && !process.env.LIME_MCP_ENGINE);
+    process.env.LIME_RAYTRACE_CUDA_DLL = resolve(dirname(engine.path), installed ? ".." : ".", "lime_raytrace_cuda.dll");
+  }
 } catch (err) {
   send({ id: -1, ok: false, error: err instanceof Error ? err.message : "The in-process engine did not load." });
   process.exit(1);
@@ -108,6 +114,10 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         break;
       case "simStudy":
         result = engine.simStudy(msg.arg) as string;
+        break;
+      case "raytrace":
+        if (!engine.raytrace) throw new Error(NO_RAYTRACER);
+        result = engine.raytrace(msg.arg) as string;
         break;
       case "ribPlanStart":
         result = engine.ribPlanStart!(msg.arg) as string;

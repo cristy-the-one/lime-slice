@@ -54,7 +54,8 @@ function startWorkJob(this: Session, name: string, input: Record<string, unknown
   // changes a part. model_check {sweep} stops between angles and puts the poses back; model_place {until} stops between
   // poses before it moves anything. A SketchUp file's read stops at the engine's next definition and lands nothing.
   const stoppable = (name === "mesh_import" && /\.skp$/i.test(String(input.path ?? ""))) || name === "plan_run" || name === "recipe_run" || name === "ribs_plan" || name === "model_apply_batch" || name === "model_build" || name === "pose_animate" || name === "motion_run" || (name === "model_apply" && isComposite((input.op as { kind?: unknown } | undefined)?.kind))
-    || (name === "model_check" && input.sweep !== undefined) || (name === "model_place" && input.until !== undefined);
+    || (name === "model_check" && input.sweep !== undefined) || (name === "model_place" && input.until !== undefined)
+    || (name === "render_view" && input.raytrace !== undefined);
   const job: WorkJob = { handle: ctx.planJob ?? `job_${this.jobSeq}`, tool: name, ...(object ? { object } : {}), started, ctx, stop, stoppable, done: false, settled: Promise.resolve() };
   job.settled = work.then((value) => {
     job.result = value;
@@ -79,7 +80,7 @@ function workReply(this: Session, job: WorkJob): Record<string, unknown> {
     // loop goes on to wait for the slice; the background job is named beside it.
     if (typeof result.job === "string") return { ...result, workJob: job.handle, tool: job.tool };
     // Progress a wait has not read yet (a rib plan's last events) comes with the result, once.
-    return { ...result, ...(job.ctx.progress && result.ok === true ? job.ctx.progress() : {}), job: job.handle, status: "done", tool: job.tool };
+    return withImages({ ...result, ...(job.ctx.progress && result.ok === true ? job.ctx.progress() : {}), job: job.handle, status: "done", tool: job.tool }, imagesOf(result));
   }
   return {
     ok: true,

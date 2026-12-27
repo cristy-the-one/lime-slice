@@ -2793,6 +2793,7 @@ dependencies = [
  "base64 0.22.1",
  "lime-alloc",
  "lime-model-load",
+ "lime-raytrace",
  "lime-sim",
  "lime-sim-bridge",
  "lime-slice-core",

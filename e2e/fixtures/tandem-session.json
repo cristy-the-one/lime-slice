@@ -57,6 +57,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -156,6 +157,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -201,6 +203,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -300,6 +303,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -345,6 +349,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -390,6 +395,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",
@@ -495,6 +501,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -541,6 +548,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -586,6 +594,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",
@@ -677,6 +686,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -723,6 +733,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -768,6 +779,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",
@@ -875,6 +887,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -921,6 +934,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -967,6 +981,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",
@@ -1122,6 +1137,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -1168,6 +1184,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -1214,6 +1231,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",
@@ -1369,6 +1387,7 @@
       ]
      },
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -1415,6 +1434,7 @@
      },
      "frame": "part",
      "glass": true,
+     "glow": 3.5,
      "color": "",
      "dontPrint": false,
      "material": "",
@@ -1461,6 +1481,7 @@
      },
      "frame": "part",
      "glass": false,
+     "glow": 0,
      "color": "",
      "dontPrint": true,
      "material": "",

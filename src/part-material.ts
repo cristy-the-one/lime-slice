@@ -5,7 +5,7 @@
  *
  * "nothing" is a part for show: a beam of light, a flame, the hand that turns a crank. It weighs nothing and is in
  * nobody's way, so the crossing checks, "Can it go together?", the build steps and their parts list leave it out
- * (`forShow`). Pose, pictures and animations draw it like any other.
+ * (`forShow`). Pose and raster views draw it like any other. Raytraced views include it only when it glows.
  */
 
 /** Densities in g/cm³ of what is usually sold: plain carbon steel, 304, CuZn39Pb3, window glass, beech, nitrile. */

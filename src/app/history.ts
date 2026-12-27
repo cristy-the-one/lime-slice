@@ -66,8 +66,8 @@ export function pendingTouched(): string[] {
  * `posed` names the objects whose place in Model's shared space (or glass) MCP changed, `switched` those whose Don't print it changed, `weighed` those whose material: every step takes that too.
  * `assemblies`, when MCP changed them, merges MCP's into each step's own the way the window's were merged.
  */
-export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>, more: { posed?: ReadonlySet<string>; switched?: ReadonlySet<string>; weighed?: ReadonlySet<string>; assemblies?: (old: NonNullable<EditSnap["assemblies"]>) => NonNullable<EditSnap["assemblies"]> } = {}) {
-  const { posed, switched, weighed, assemblies } = more;
+export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>, more: { posed?: ReadonlySet<string>; switched?: ReadonlySet<string>; weighed?: ReadonlySet<string>; lit?: ReadonlySet<string>; assemblies?: (old: NonNullable<EditSnap["assemblies"]>) => NonNullable<EditSnap["assemblies"]> } = {}) {
+  const { posed, switched, weighed, lit, assemblies } = more;
   if (set.size === 0 && removed.size === 0 && !assemblies) return;
   const rebase = (snap: EditSnap | null) => {
     // Each step's own assemblies, merged with MCP's as the window's were: the person's assemblies there stay.
@@ -95,6 +95,10 @@ export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"]
         if (weighed?.has(row.id)) {
           if (next.row.material !== undefined) moved.material = next.row.material;
           else delete moved.material;
+        }
+        if (lit?.has(row.id)) {
+          if (next.row.glow) moved.glow = next.row.glow;
+          else delete moved.glow;
         }
         // An assembly edit from MCP moved its place in Model's shared space: no step of the person's takes that back.
         if (!posed?.has(row.id)) return moved;

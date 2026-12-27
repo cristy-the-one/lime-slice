@@ -8,6 +8,7 @@
  * interrupt it.
  */
 import { base64ToBytes } from "./base64.ts";
+import { isGlow } from "./part-colour.ts";
 import type { Mat3 } from "./mesh-place.ts";
 import type { Affine, ObjectFrame } from "./model-space.ts";
 import { boxesOverlapXY, parkClear, placeObject, type PlateFileObject, type PlateObject } from "./plate.ts";
@@ -48,6 +49,8 @@ export interface BridgePlateRow {
   /** Whether Pose draws the part see-through (`model_place {glass}`). A server since the live mirror always sends it; an
    * older one sends none, and the window keeps what it has. */
   glass?: boolean;
+  /** Raytrace light strength. Zero clears it. Older servers leave it out. */
+  glow?: number;
   /**
    * The part's display colour (`model_place {colour}`), `#rrggbb`, or `""` for none. A server since part colours always
    * sends it; an older one sends none, and the window keeps what it has.
@@ -271,6 +274,7 @@ export interface MirrorObject<T = unknown> {
   dontPrint?: boolean;
   /** What the part is made of, `""` for the filament: carried and merged as `dontPrint` is (`bridgeMaterial`). */
   material?: string | number;
+  glow?: number;
   extra: T | null;
 }
 
@@ -632,6 +636,7 @@ export function bridgeServerBaseline(message: BridgeMessage): Map<string, Mirror
       ...(pose ? { model: { pose, ...(row.frame === "part" ? { frame: "part" as const } : {}) } } : {}),
       ...(typeof row.dontPrint === "boolean" ? { dontPrint: row.dontPrint } : {}),
       ...(isMaterialWord(row.material) ? { material: row.material } : {}),
+      ...(isGlow(row.glow) ? { glow: row.glow } : {}),
       extra: null,
     }];
   }));
@@ -670,12 +675,17 @@ export function bridgeMaterial<T>(message: BridgeMessage, current: readonly Mirr
   return changedByMcp(message, current, baseline, (row) => (isMaterialWord(row.material) ? row.material : undefined), "");
 }
 
+/** Only explicit changes from MCP replace the strength set in the window. Zero turns it off. */
+export function bridgeGlow<T>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null): Map<string, number> {
+  return changedByMcp(message, current, baseline, (row) => isGlow(row.glow) ? row.glow : undefined, 0);
+}
+
 function isMaterialWord(value: unknown): value is string | number {
   return typeof value === "string" || typeof value === "number";
 }
 
 /** One field of the parts, where MCP changed it since it last sent it. `none` is the value of a part that has none. */
-function changedByMcp<T, V>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null, read: (row: { dontPrint?: boolean; material?: string | number }) => V | undefined, none: V): Map<string, V> {
+function changedByMcp<T, V>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null, read: (row: Pick<BridgePlateRow, "dontPrint" | "material" | "glow">) => V | undefined, none: V): Map<string, V> {
   const here = new Map(current.map((row) => [row.id, read(row) ?? none]));
   const out = new Map<string, V>();
   for (const row of message.plate ?? []) {

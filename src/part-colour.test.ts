@@ -6,12 +6,13 @@
 import { strict as assert } from "node:assert";
 
 import { ID_MATRIX, type RigidPose } from "./mesh-place.ts";
-import { addedCopy, addedMesh, addedSplit, oneObjectPlate, plateFileIsVersion2, revivePlate, slicePlateFields, snapPlate, withColor, type PlateState } from "./plate.ts";
+import { addedCopy, addedMesh, addedSplit, oneObjectPlate, plateFileIsVersion2, revivePlate, slicePlateFields, snapPlate, withColor, withGlow, type PlateState } from "./plate.ts";
 import * as THREE from "three";
 import {
   colourRgb,
   GLASS,
   glassRgb,
+  isGlow,
   isPartColour,
   paletteColour,
   paletteWarning,
@@ -82,6 +83,20 @@ const pose = (): RigidPose => ({ rotation: [...ID_MATRIX] as RigidPose["rotation
 const sent = (state: PlateState) => JSON.stringify(slicePlateFields(state.objects, pose, tree));
 assert.equal(sent(coloured), sent(plate), "a colour changes no byte of the slice request");
 
+// Glow has the same lifetime. Fractional strengths survive and switching it off removes the field.
+const lit = withGlow(coloured, b, 3.5);
+assert.equal(withGlow(lit, b, 3.5), lit);
+assert.equal(withGlow(lit, b, 101), lit);
+assert.deepEqual(snapPlate(withGlow(lit, b, 0)), snapPlate(coloured));
+assert.ok([0, 0.1, 100].every(isGlow));
+assert.ok(![-1, 100.1, NaN, Infinity, "3", null].some(isGlow));
+assert.equal(plateFileIsVersion2([{ name: "a", mesh: { name: "a" }, glow: 3.5 }]), true);
+assert.equal(plateFileIsVersion2([{ name: "a", mesh: { name: "a" }, glow: 0 }]), false);
+assert.equal(revivePlate(snapPlate(lit))?.objects.find((obj) => obj.id === b)?.glow, 3.5);
+assert.equal(addedCopy({ ...lit, selectedId: b })!.objects.at(-1)?.glow, 3.5);
+assert.equal(addedSplit({ ...lit, selectedId: b }, mesh("half"))!.objects.at(-1)?.glow, 3.5);
+assert.equal(sent(lit), sent(plate), "a light changes no byte of the slice request");
+
 // --- A project saves and reopens it; a file from before, or one with a damaged colour, reads without it.
 const stl = new Uint8Array(84);
 const placement = { orient: [1, 0, 0, 0, 1, 0, 0, 0, 1] as LimeProject["placement"]["orient"], scale: 1, centered: true, offset: { x: 0, y: 0, z: 0 }, stepTolerance: 0.05 };
@@ -95,25 +110,33 @@ const project: LimeProject = {
   profile: defaultProfile(),
   level: "simple",
   supportEdits: [],
-  objects: [object("a"), object("b", "#1c1c1e")],
+  objects: [object("a"), { ...object("b", "#1c1c1e"), glow: 3.5, material: "nothing", glass: true }],
 };
 const text = await encodeProject(project);
 const reopened = await decodeProject(text);
 assert.ok(reopened.ok);
+const light = reopened.project.objects?.[1];
+assert.deepEqual([light?.glow, light?.material, light?.glass], [3.5, "nothing", true]);
 assert.deepEqual(reopened.project.objects?.map((row) => row.color), [undefined, "#1c1c1e"], "saved and reopened, each part keeps its own");
 const doc = await plainDocument(text);
 const docRows = doc.objects as Record<string, unknown>[];
 assert.equal(docRows[1]!.color, "#1c1c1e", "the file's key is color, the value #rrggbb");
 assert.equal("color" in docRows[0]!, false);
+assert.equal("glow" in docRows[0]!, false);
+assert.equal(docRows[1]!.glow, 3.5);
 const version = doc.version;
 delete docRows[1]!.color;
+delete docRows[1]!.glow;
 const older = await decodeProject(JSON.stringify(doc));
 assert.ok(older.ok, "a file from before part colours opens");
 assert.ok(older.project.objects?.every((row) => row.color === undefined), "and has no colour");
 docRows[1]!.color = "black";
+docRows[1]!.glow = 101;
+assert.equal(older.project.objects?.[1]?.glow, undefined, "a legacy glass ball made of nothing is unlit");
 const damaged = await decodeProject(JSON.stringify(doc));
 assert.ok(damaged.ok, "a damaged colour does not stop the file");
 assert.equal(damaged.project.objects?.[1]?.color, undefined, "and is left out");
+assert.equal(damaged.project.objects?.[1]?.glow, undefined);
 assert.equal((await plainDocument(await encodeProject(reopened.project))).version, version, "the project version stays");
 
 // Glass: the renders' colour is the one three.js mixes for Pose (`paintGlass` in src/pose-view.ts).

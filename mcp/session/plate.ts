@@ -116,6 +116,7 @@ function snapObject(this: Session, obj: PlateObject): SnapObject {
     ...(obj.note ? { note: obj.note } : {}),
     ...(obj.frame ? { frame: obj.frame } : {}),
     ...(obj.glass ? { glass: true as const } : {}),
+    ...(obj.glow ? { glow: obj.glow } : {}),
     ...(obj.color ? { color: obj.color } : {}),
     ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     ...(obj.material !== undefined ? { material: obj.material } : {}),
@@ -181,6 +182,8 @@ function install(this: Session, snap: PlateSnap): void {
       kept.frame = row.frame;
       if (row.glass) kept.glass = true;
       else delete kept.glass;
+      if (row.glow) kept.glow = row.glow;
+      else delete kept.glow;
       if (row.color) kept.color = row.color;
       else delete kept.color;
       if (row.dontPrint) kept.dontPrint = true;
@@ -445,6 +448,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...(fitsOfPart(group, obj.id).length ? { fits: fitsOfPart(group, obj.id).map(({ fit, other }) => ({ to: other, name: shownName(this.find(other)?.name ?? other), kind: fit.kind })) } : {}),
       scalePercent: obj.scale * 100,
       ...(obj.glass ? { glass: true } : {}),
+      ...(obj.glow ? { glow: obj.glow } : {}),
       ...(obj.color ? { colour: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true } : {}),
       ...(obj.material !== undefined ? { material: obj.material } : {}),
@@ -797,6 +801,7 @@ function objectDuplicate(this: Session, input: Record<string, unknown>): Record<
       ...(source.sim ? { sim: cloneStudy(source.sim) } : {}),
       ...(source.pivot ? { pivot: [...source.pivot] as Vec3 } : {}),
       ...(source.glass ? { glass: true as const } : {}),
+      ...(source.glow ? { glow: source.glow } : {}),
       ...(source.color ? { color: source.color } : {}),
       ...(source.dontPrint ? { dontPrint: true as const } : {}),
       ...(source.material !== undefined ? { material: source.material } : {}),

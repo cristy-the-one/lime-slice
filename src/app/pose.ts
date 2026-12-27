@@ -8,8 +8,8 @@ import { modelTrees } from "./model-trees.ts";
 import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
 import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turnDir, type Affine } from "../model-space.ts";
-import { meshSeat, meshToModel, modelPoseOf, withColor } from "../plate.ts";
-import { readPartColour } from "../part-colour.ts";
+import { meshSeat, meshToModel, modelPoseOf, withColor, withGlow, type PlateObject } from "../plate.ts";
+import { GLOW_REFUSAL, isGlow, MAX_GLOW, readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { densityOf, forShow, materialPhrase } from "../part-material.ts";
@@ -216,6 +216,7 @@ export function currentBearingUnwrap(): ReadonlyMap<string, number> { return bea
 // Only hold references to the meshes the viewport already draws, never a second copy of the plate.
 type RenderScene = Pick<PoseScene, "parts" | "colors" | "partColors" | "glass">;
 let shownScene: RenderScene | undefined;
+let shownFinishes: Pick<PlateObject, "id" | "material" | "glow">[] = [];
 
 export function currentPoseScene(): RenderScene {
   if (state.stage === "pose" && shownScene) return shownScene;
@@ -233,11 +234,18 @@ export function onPoseCameraChange(cb: ((cam: PoseCameraState) => void) | null):
 
 function showScene(next: PoseScene) {
   const previous = shownScene;
+  // The Three.js scene omits both fields. Keep a small snapshot across animation frames.
+  const objects = state.plate.objects;
+  const finishesChanged = shownFinishes.length !== objects.length || objects.some((part, at) => {
+    const old = shownFinishes[at]!;
+    return old.id !== part.id || old.material !== part.material || old.glow !== part.glow;
+  });
+  if (finishesChanged) shownFinishes = objects.map(({ id, material, glow }) => ({ id, material, glow }));
   shownScene = next;
   view!.setScene(next);
   // A change of selection or tool redraws Pose but doesn't change the render.
   if (!fx.invalidateLiveRaytraceScene || !previous) return;
-  if (previous.parts.length === next.parts.length && next.parts.every((part, i) => {
+  if (!finishesChanged && previous.parts.length === next.parts.length && next.parts.every((part, i) => {
     const old = previous.parts[i]!;
     return old.id === part.id && old.positions === part.positions && samePose(old.matrix, part.matrix)
       && previous.colors?.get(part.id) === next.colors?.get(part.id)
@@ -1769,6 +1777,7 @@ function fillPanel(panel: HTMLElement): void {
   const assemblies = liveAssemblies();
   glassCard(panel);
   colourCard(panel);
+  glowCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
   if (assemblies.some((assembly) => assembly.members.length > 1)) {
@@ -3403,6 +3412,27 @@ function colourCard(panel: HTMLElement): void {
   row.dataset.tip = !part ? "Select a part." : "The part's colour: drawn here, in renders and animation frames, and written into every STEP, glb, 3MF and OBJ. The print is not changed.";
   row.append(controls); panel.append(row);
 }
+function glowCard(panel: HTMLElement): void {
+  const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
+  const row = document.createElement("label");
+  row.className = "pose-field";
+  addText(row, "span", "Glow");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "0";
+  input.max = String(MAX_GLOW);
+  input.step = "any";
+  input.value = String(part?.glow ?? 0);
+  input.dataset.poseGlow = part?.id ?? "";
+  input.disabled = !part;
+  input.setAttribute("aria-label", part ? `Glow: ${part.name}` : "Glow");
+  row.dataset.tip = part
+    ? `Emit light in this part’s colour in Raytrace Studio and Live RT. Set the strength from 0 (off) to ${MAX_GLOW}. Printing stays the same.`
+    : "Select a part.";
+  row.append(input);
+  panel.append(row);
+}
+
 /** One Undo step: the part's colour, `#rrggbb`, or none. */
 function setColour(id: string, color: string | null): void {
   const part = state.plate.objects.find((item) => item.id === id);
@@ -3431,6 +3461,23 @@ function panelChange(event: Event): void {
   const input = event.target as HTMLInputElement | HTMLSelectElement;
   if (input.dataset.poseGlass && input instanceof HTMLInputElement) {
     setGlass(input.dataset.poseGlass, input.checked);
+    return;
+  }
+  if (input.dataset.poseGlow && input instanceof HTMLInputElement) {
+    const glow = input.valueAsNumber;
+    if (!isGlow(glow)) {
+      message = GLOW_REFUSAL;
+      renderPanel();
+      return;
+    }
+    const plate = withGlow(state.plate, input.dataset.poseGlow, glow);
+    if (plate === state.plate) return;
+    noteEdit();
+    state.plate = plate;
+    markProjectDirty();
+    flushEdit();
+    message = "";
+    syncPose();
     return;
   }
   if (input.dataset.poseColour && input instanceof HTMLInputElement) {

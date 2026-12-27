@@ -872,6 +872,7 @@ test("a real MCP session's messages build the same valve in the window: parts, l
   await page.locator("#tabPose").click();
   await page.locator(`#posePanel [data-object="${retainer}"]`).click();
   await expect(page.locator(`[data-pose-glass="${retainer}"]`)).toBeChecked();
+  await expect(page.locator(`[data-pose-glow="${retainer}"]`)).toHaveValue("3.5");
   await page.locator("[data-pose-tool='joint']").click();
   await expect(page.locator("#posePanel [data-pose-field='kind']")).toHaveValue("slide");
   expect(warnings).toEqual([]);

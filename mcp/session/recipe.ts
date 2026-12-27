@@ -32,7 +32,7 @@ import { queueSummary, RecipeQueue, replayNote, type QueuedOp, type QueueReplay 
 import { anyProvenance, estimatedSentence, paramRows } from "../../src/recipe/provenance.ts";
 import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from "../../src/recipe/strict.ts";
 import type { Resolved } from "../../src/recipe/ingredients.ts";
-import { builtText, unreadKeys } from "../../src/recipe/host.ts";
+import { builtText, onlySays, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { callsNear, DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
@@ -624,8 +624,9 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       return { ok: false, error: typeof reason === "string" ? reason : typeof failedStep === "string" ? failedStep : `${site.tool} was refused.`, extra };
     }
     const target = typeof site.args.object === "string" ? site.args.object : this.selected;
-    if (site.tool === "object_place") placed.add(target);
-    if (site.tool === "model_place") {
+    // A rerun that sets a material, colour or glow leaves the part where the person placed it.
+    if (site.tool === "object_place" && !onlySays(site.tool, site.args)) placed.add(target);
+    if (site.tool === "model_place" && !onlySays(site.tool, site.args)) {
       if (Array.isArray(site.args.objects)) {
         for (const id of site.args.objects) if (typeof id === "string") modelPlaced.add(id);
       } else modelPlaced.add(target);
@@ -1416,6 +1417,7 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   // A colour the run set (s.colour) is the recipe's and stands; a part the recipe does not colour keeps the one it had,
   // set by hand or by an earlier run (docs/plan-kicad-parts.md, section 3).
   if (!made.color && old.color) made.color = old.color;
+  if (made.glow === undefined && old.glow) made.glow = old.glow;
   // What it is made of, the same.
   if (made.material === undefined && old.material !== undefined) made.material = old.material;
   if (keepPlace) {
@@ -1443,6 +1445,7 @@ async function keepOwn(this: Session, oldId: string, newId: string, place: boole
   if (!old?.tree || !made || !ran || !now) return;
   old.tree = markedRun(old.tree, ran.ids, now.id, now.stamp ?? null);
   if (made.color) old.color = made.color;
+  if (made.glow !== undefined) old.glow = made.glow;
   if (place) {
     old.orient = [...made.orient] as Mat3;
     old.scale = made.scale;

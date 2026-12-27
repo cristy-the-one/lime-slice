@@ -1,0 +1,43 @@
+{
+  "run": {},
+  "api": "1.33",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 60,
+        "dy": 8,
+        "dz": 4,
+        "name": "Lamp"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_1",
+        "colour": "#ffe9a6"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_1",
+        "glow": 3.5
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-30,-4,0],\"size\":[60,8,4],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 1920,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "strength": 3.5
+  },
+  "log": []
+}

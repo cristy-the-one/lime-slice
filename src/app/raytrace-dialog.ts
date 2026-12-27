@@ -7,7 +7,7 @@ import { base64ToBytes, bytesToBase64 } from "../base64.ts";
 import { encodeStl } from "../mesh-place.ts";
 import { isHidden } from "../model-hidden.ts";
 import { posedPositions } from "../model-space.ts";
-import { partColourOf } from "../part-colour.ts";
+import { raytraceAppearance, visibleInRender } from "../raytrace-part.ts";
 import type { PlateObject } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
@@ -22,9 +22,17 @@ interface RaytracePartPayload {
   stlB64: string;
   material: string;
   color: string;
+  glow?: number;
 }
 
-interface RaytraceRequestPayload {
+interface Lighting {
+  lighting: "day" | "evening" | "night";
+  backdrop?: string;
+}
+
+interface RaytraceRequestPayload extends Lighting {
+  denoise: number;
+  retainForDenoise: boolean;
   parts: RaytracePartPayload[];
   engine: "cycles" | "eevee";
   device: "auto" | "gpu" | "cpu";
@@ -44,6 +52,7 @@ interface RaytraceRequestPayload {
 interface RaytraceReply {
   ok: boolean;
   pngB64?: string;
+  denoiseId?: string;
   width?: number;
   height?: number;
   elapsedMs?: number;
@@ -60,7 +69,9 @@ interface RaytraceInfo {
 
 const RAYTRACE_PREFS_KEY = "lime-slice-raytrace-prefs";
 
-interface SavedRaytracePrefs {
+interface SavedRaytracePrefs extends Lighting {
+  denoise: boolean;
+  denoiseStrength: number;
   scene: SceneLayoutMode;
   engine: "cycles" | "eevee";
   device: "auto" | "gpu" | "cpu";
@@ -86,6 +97,9 @@ const DEFAULT_PREFS: SavedRaytracePrefs = {
   material: "auto",
   fov: 40,
   exposure: 1.05,
+  lighting: "day",
+  denoise: false,
+  denoiseStrength: 50,
 };
 
 export function loadRaytracePrefs(): SavedRaytracePrefs {
@@ -97,8 +111,7 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     scene: parsed.scene === "bed" || parsed.scene === "selected" ? parsed.scene : "pose",
     engine: parsed.engine === "eevee" ? "eevee" : "cycles",
     device: parsed.device === "gpu" || parsed.device === "cpu" ? parsed.device : "auto",
-    resolution: parsed.resolution === "640x480" || parsed.resolution === "1280x720" || parsed.resolution === "1920x1080"
-      ? parsed.resolution : DEFAULT_PREFS.resolution,
+    resolution: parsed.resolution && RESOLUTIONS.has(parsed.resolution) ? parsed.resolution : DEFAULT_PREFS.resolution,
     samples: Math.round(number(parsed.samples, 1, 512, DEFAULT_PREFS.samples)),
     bounces: Math.round(number(parsed.bounces, 1, 16, DEFAULT_PREFS.bounces)),
     camera: typeof parsed.camera === "string" && parsed.camera ? parsed.camera : DEFAULT_PREFS.camera,
@@ -106,8 +119,23 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     material: typeof parsed.material === "string" && parsed.material ? parsed.material : DEFAULT_PREFS.material,
     fov: number(parsed.fov, 15, 90, DEFAULT_PREFS.fov),
     exposure: number(parsed.exposure, 0.2, 4, DEFAULT_PREFS.exposure),
+    lighting: parsed.lighting === "night" || parsed.lighting === "evening" ? parsed.lighting : "day",
+    backdrop: typeof parsed.backdrop === "string" && /^#[\da-f]{6}$/i.test(parsed.backdrop) ? parsed.backdrop : undefined,
+    denoise: parsed.denoise === true,
+    denoiseStrength: Math.round(number(parsed.denoiseStrength, 1, 100, 50)),
   };
 }
+
+const RESOLUTIONS = new Map([
+  ["640x480", "640 × 480 · Fast"],
+  ["960x720", "960 × 720 · Studio"],
+  ["1280x720", "1280 × 720 · HD"],
+  ["1920x1080", "1920 × 1080 · Full HD"],
+  ["2560x1440", "2560 × 1440 · QHD"],
+  ["3840x2160", "3840 × 2160 · 4K"],
+  ["1080x1080", "1080 × 1080 · Square"],
+  ["2048x2048", "2048 × 2048 · Square"],
+]);
 
 export function saveRaytracePrefs(next: SavedRaytracePrefs): void {
   prefs.setJson(RAYTRACE_PREFS_KEY, next);
@@ -167,7 +195,7 @@ function ensureStyles(): void {
     }
     .rt-body {
       display: grid;
-      grid-template-columns: 270px minmax(0, 1fr);
+      grid-template-columns: 288px minmax(0, 1fr);
       min-height: min(460px, 55vh);
       overflow: hidden;
     }
@@ -177,14 +205,18 @@ function ensureStyles(): void {
       .rt-stage img:not([hidden]) { object-fit: contain; height: 100%; }
     }
     .rt-controls {
+      min-width: 0;
+      margin: 0;
+      border: 0;
       padding: 14px;
       border-right: 1px solid var(--border);
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
     .rt-field {
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -195,7 +227,8 @@ function ensureStyles(): void {
       font-weight: 500;
     }
     .rt-field select,
-    .rt-field input {
+    .rt-field input:not([type="checkbox"]) {
+      min-width: 0;
       background: var(--surface-0);
       color: var(--text);
       border: 1px solid var(--border);
@@ -205,9 +238,33 @@ function ensureStyles(): void {
     }
     .rt-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
     }
+    .rt-options, .rt-options label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .rt-options { justify-content: space-between; }
+    .rt-options input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+    .rt-options input[type="color"] {
+      width: 34px;
+      height: 24px;
+      padding: 1px 3px;
+      background: var(--surface-0);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+    }
+    .rt-options input[type="color"]:disabled { opacity: 0.4; }
+    .rt-denoise input[type="range"] {
+      min-width: 40px;
+      flex: 1;
+      padding: 0;
+      accent-color: var(--accent);
+    }
+    .rt-denoise output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
     .rt-stage {
       position: relative;
       display: flex;
@@ -269,25 +326,35 @@ async function queryInfo(): Promise<RaytraceInfo> {
   }
 }
 
-async function invokeRaytrace(payload: RaytraceRequestPayload): Promise<RaytraceReply> {
+export async function releaseRaytraceScene(sceneId: string): Promise<void> {
+  const payload = JSON.stringify({ sceneId });
+  try {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("raytrace_release_scene", { payload });
+    } else {
+      await fetch("/api/raytrace/release", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true,
+      });
+    }
+  } catch {
+    // The local server may already have shut down.
+  }
+}
+
+async function invokeRaytrace(payload: RaytraceRequestPayload | { denoiseId: string; denoise: number }): Promise<RaytraceReply> {
+  const action = "denoiseId" in payload ? "finish" : "render";
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_render", { payload: JSON.stringify(payload) });
+    const raw = await invoke<string>("raytrace_" + action, { payload: JSON.stringify(payload) });
     return JSON.parse(raw) as RaytraceReply;
   }
-  const res = await fetch("/api/raytrace/render", {
+  const res = await fetch("/api/raytrace/" + action, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   return (await res.json()) as RaytraceReply;
-}
-
-function resolvePartMaterial(obj: PlateObject, materialOverride: string): string {
-  if (materialOverride !== "auto") return materialOverride;
-  if (obj.glass) return "glass";
-  if (typeof obj.material === "string") return obj.material;
-  return "filament";
 }
 
 type SceneLayoutMode = "pose" | "bed" | "selected";
@@ -300,25 +367,16 @@ function buildPartPayload(
   animation?: string,
 ): RaytracePartPayload {
   const stlBuf = encodeStl(positions, obj.name || `part-${index + 1}`);
-  const mat = resolvePartMaterial(obj, materialOverride);
-  const { colour, from } = partColourOf({ animation, part: obj.color, index });
-  const color =
-    materialOverride !== "auto"
-      ? ""
-      : from !== "palette" || mat === "filament"
-        ? colour
-        : "";
   return {
     stlB64: bytesToBase64(new Uint8Array(stlBuf)),
-    material: mat,
-    color,
+    ...raytraceAppearance(obj, index, materialOverride, animation),
   };
 }
 
 export function collectPlateParts(materialOverride: string, layout: SceneLayoutMode): RaytracePartPayload[] {
   const objects = livePlate();
   if (layout === "bed") {
-    return objects.flatMap((obj, index) => isHidden(obj.id) || obj.sourcePos.length < 9
+    return objects.flatMap((obj, index) => isHidden(obj.id) || !visibleInRender(obj) || obj.sourcePos.length < 9
       ? [] : [buildPartPayload(obj, objectPlacement(obj).positions, index, materialOverride)]);
   }
 
@@ -327,7 +385,7 @@ export function collectPlateParts(materialOverride: string, layout: SceneLayoutM
   return scene.parts.flatMap((part, index) => {
     if (layout === "selected" && part.id !== state.plate.selectedId) return [];
     const obj = byId.get(part.id);
-    if (!obj || part.positions.length < 9) return [];
+    if (!obj || !visibleInRender(obj) || part.positions.length < 9) return [];
     return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, materialOverride, scene.colors?.get(part.id))];
   });
 }
@@ -352,7 +410,7 @@ export function openRaytraceDialog(): void {
         <button type="button" class="btn ghost" id="rtClose" aria-label="Close">Close</button>
       </div>
       <div class="rt-body">
-        <div class="rt-controls">
+        <fieldset class="rt-controls" aria-label="Render settings">
           <div class="rt-field">
             <label for="rtScene">Scene</label>
             <select id="rtScene">
@@ -378,12 +436,7 @@ export function openRaytraceDialog(): void {
           </div>
           <div class="rt-field">
             <label for="rtRes">Resolution</label>
-            <select id="rtRes">
-              <option value="640x480">640 × 480 (Fast)</option>
-              <option value="960x720" selected>960 × 720 (Studio)</option>
-              <option value="1280x720">1280 × 720 (HD 720p)</option>
-              <option value="1920x1080">1920 × 1080 (Full HD)</option>
-            </select>
+            <select id="rtRes"></select>
           </div>
           <div class="rt-row">
             <div class="rt-field">
@@ -407,13 +460,32 @@ export function openRaytraceDialog(): void {
               <option value="top">Top</option>
             </select>
           </div>
-          <div class="rt-field">
-            <label for="rtFloor">Floor</label>
-            <select id="rtFloor">
-              <option value="bed" selected>Print Bed (PEI Grid)</option>
-              <option value="studio">Studio Floor</option>
-              <option value="none">None (Environment Only)</option>
-            </select>
+          <div class="rt-row">
+            <div class="rt-field">
+              <label for="rtLighting">Lighting</label>
+              <select id="rtLighting">
+                <option value="day">Day</option>
+                <option value="evening">Evening</option>
+                <option value="night">Night</option>
+              </select>
+            </div>
+            <div class="rt-field">
+              <label for="rtFloor">Floor</label>
+              <select id="rtFloor">
+                <option value="bed" selected>Print bed</option>
+                <option value="studio">Studio</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </div>
+          <div class="rt-options">
+            <label><input id="rtUseBackdrop" type="checkbox" />Backdrop</label>
+            <input id="rtBackdrop" type="color" value="#172038" aria-label="Backdrop colour" />
+          </div>
+          <div class="rt-options rt-denoise" title="Adjust the finished picture without retracing it. Lower values keep more detail. Toggle to compare with the original.">
+            <label><input id="rtDenoise" type="checkbox" />Denoise</label>
+            <input id="rtStrength" type="range" min="0" max="100" step="1" aria-label="Denoise strength" />
+            <output id="rtAmount" for="rtStrength"></output>
           </div>
           <div class="rt-field">
             <label for="rtMaterial">Material Override</label>
@@ -439,10 +511,10 @@ export function openRaytraceDialog(): void {
               <input id="rtExposure" type="number" min="0.2" max="4" step="0.05" value="1.05" />
             </div>
           </div>
-        </div>
+        </fieldset>
         <div class="rt-stage" id="rtStage">
           <div class="rt-placeholder" id="rtPlaceholder">
-            Ready to render the current scene with Cycles / EEVEE.
+            Preview the lighting or render at the selected resolution.
           </div>
           <img id="rtPreview" alt="Raytraced render preview" hidden />
         </div>
@@ -451,6 +523,7 @@ export function openRaytraceDialog(): void {
         <span class="rt-status" id="rtStatus" role="status">Checking raytracer…</span>
         <div class="rt-actions">
           <button type="button" class="btn" id="rtLiveBtn" title="Keep raytracing live in Pose view as you orbit and zoom" disabled>Live RT</button>
+          <button type="button" class="btn" id="rtQuick" title="Check framing and lighting with a one-sample EEVEE preview" disabled>Preview</button>
           <button type="button" class="btn" id="rtSave" disabled>Save PNG…</button>
           <button type="button" class="btn primary" id="rtRun" disabled>Render</button>
         </div>
@@ -467,6 +540,13 @@ export function openRaytraceDialog(): void {
   const engineSel = dlg.querySelector<HTMLSelectElement>("#rtEngine")!;
   const deviceSel = dlg.querySelector<HTMLSelectElement>("#rtDevice")!;
   const resSel = dlg.querySelector<HTMLSelectElement>("#rtRes")!;
+  for (const [value, label] of RESOLUTIONS) resSel.add(new Option(label, value));
+  const lightingSel = dlg.querySelector<HTMLSelectElement>("#rtLighting")!;
+  const useBackdrop = dlg.querySelector<HTMLInputElement>("#rtUseBackdrop")!;
+  const backdropInput = dlg.querySelector<HTMLInputElement>("#rtBackdrop")!;
+  const denoiseInput = dlg.querySelector<HTMLInputElement>("#rtDenoise")!;
+  const strength = dlg.querySelector<HTMLInputElement>("#rtStrength")!;
+  const amount = dlg.querySelector<HTMLOutputElement>("#rtAmount")!;
   const samplesInput = dlg.querySelector<HTMLInputElement>("#rtSamples")!;
   const bouncesInput = dlg.querySelector<HTMLInputElement>("#rtBounces")!;
   const cameraSel = dlg.querySelector<HTMLSelectElement>("#rtCamera")!;
@@ -477,11 +557,15 @@ export function openRaytraceDialog(): void {
   const previewImg = dlg.querySelector<HTMLImageElement>("#rtPreview")!;
   const placeholder = dlg.querySelector<HTMLDivElement>("#rtPlaceholder")!;
   const runBtn = dlg.querySelector<HTMLButtonElement>("#rtRun")!;
+  const quickBtn = dlg.querySelector<HTMLButtonElement>("#rtQuick")!;
   const saveBtn = dlg.querySelector<HTMLButtonElement>("#rtSave")!;
   const liveBtn = dlg.querySelector<HTMLButtonElement>("#rtLiveBtn")!;
   const closeBtn = dlg.querySelector<HTMLButtonElement>("#rtClose")!;
 
-  let lastRender: { png: string; name: string } | null = null;
+  let lastRender: { png: string; name: string; denoiseId?: string; applied: number } | null = null;
+  let previewing = false;
+  let finishing = false;
+  const controls = dlg.querySelector<HTMLFieldSetElement>(".rt-controls")!;
   let rendering = false;
   let backend: RaytraceInfo | undefined;
   const saved = loadRaytracePrefs();
@@ -489,6 +573,20 @@ export function openRaytraceDialog(): void {
   engineSel.value = saved.engine;
   deviceSel.value = saved.device;
   resSel.value = saved.resolution;
+  lightingSel.value = saved.lighting;
+  useBackdrop.checked = !!saved.backdrop;
+  if (saved.backdrop) backdropInput.value = saved.backdrop;
+  let preferredStrength = saved.denoiseStrength;
+  function showStrength(value: number) {
+    if (value) preferredStrength = value;
+    denoiseInput.checked = value > 0;
+    strength.valueAsNumber = value;
+    amount.value = value ? value + "%" : "Off";
+    strength.setAttribute("aria-valuetext", amount.value);
+  }
+  showStrength(saved.denoise ? preferredStrength : 0);
+  denoiseInput.addEventListener("input", () => showStrength(denoiseInput.checked ? preferredStrength : 0));
+  strength.addEventListener("input", () => showStrength(strength.valueAsNumber));
   samplesInput.value = String(saved.samples);
   bouncesInput.value = String(saved.bounces);
   cameraSel.value = saved.camera;
@@ -514,12 +612,14 @@ export function openRaytraceDialog(): void {
     fovInput.disabled = camera !== null;
     if (camera) fovInput.value = String(camera.fov);
     bouncesInput.disabled = engineSel.value === "eevee";
+    backdropInput.disabled = !useBackdrop.checked;
 
     const blocked = !backend ? "Checking raytracer…" : !backend.available ? backend.reason || "Renderer unavailable."
       : deviceSel.value === "gpu" && !backend.cudaDll ? "CUDA unavailable. Choose Auto or CPU."
       : !state.plate.objects.length ? "Open a project or add a part first." : "";
-    runBtn.disabled = rendering || !!blocked;
-    liveBtn.disabled = !!blocked;
+    runBtn.disabled = quickBtn.disabled = liveBtn.disabled = rendering || finishing || !!blocked;
+    controls.disabled = rendering;
+    saveBtn.disabled = rendering || finishing || !lastRender;
     runBtn.title = blocked || "Render this scene";
     liveBtn.title = blocked || "Render live in Pose as you orbit and zoom";
     if (!rendering && (blocked || (!lastRender && setStatus))) statusEl.textContent = blocked || "Ready to render.";
@@ -531,6 +631,10 @@ export function openRaytraceDialog(): void {
       engine: engineSel.value === "eevee" ? "eevee" : "cycles",
       device: deviceSel.value === "gpu" || deviceSel.value === "cpu" ? deviceSel.value : "auto",
       resolution: resSel.value,
+      lighting: lightingSel.value === "night" || lightingSel.value === "evening" ? lightingSel.value : "day",
+      backdrop: useBackdrop.checked ? backdropInput.value : undefined,
+      denoise: denoiseInput.checked,
+      denoiseStrength: preferredStrength,
       samples: Math.round(Math.max(1, Math.min(512, Number(samplesInput.value) || 32))),
       bounces: Math.round(Math.max(1, Math.min(16, Number(bouncesInput.value) || 6))),
       camera: cameraSel.value,
@@ -540,24 +644,59 @@ export function openRaytraceDialog(): void {
       exposure: Math.max(0.2, Math.min(4, Number(expInput.value) || 1.05)),
     };
   }
+  // Only process a full still. Coalesce edits while the backend filters the original pixels.
+  async function applyDenoise() {
+    const still = lastRender;
+    if (!still?.denoiseId || previewing || rendering || finishing) return;
+    finishing = true;
+    updateControls(false);
+    try {
+      while (dlg.open && still.applied !== strength.valueAsNumber) {
+        const denoise = strength.valueAsNumber;
+        statusEl.textContent = denoise ? "Reducing grain…" : "Restoring original…";
+        const reply = await invokeRaytrace({ denoiseId: still.denoiseId, denoise });
+        if (!dlg.open) return;
+        if (!reply.ok || !reply.pngB64) throw new Error(reply.error || "Could not update the image.");
+        if (denoise !== strength.valueAsNumber) continue;
+        still.png = reply.pngB64;
+        still.applied = denoise;
+        previewImg.src = "data:image/png;base64," + still.png;
+      }
+      statusEl.textContent = still.applied ? "Denoise " + still.applied + "% · Ready to save." : "Original · Ready to save.";
+    } catch (error) {
+      if (!dlg.open) return;
+      showStrength(still.applied);
+      saveRaytracePrefs(settings());
+      statusEl.textContent = String(error);
+    } finally {
+      finishing = false;
+      updateControls(false);
+    }
+  }
+
   dlg.addEventListener("change", (event) => {
     if (event.target === engineSel) samplesInput.value = engineSel.value === "eevee" ? "4" : "64";
     updateControls();
     saveRaytracePrefs(settings());
+    if (event.target === strength || event.target === denoiseInput) void applyDenoise();
   });
   updateControls();
 
-  const runRender = async () => {
+  const runRender = async (quick = false) => {
     if (runBtn.disabled) return;
     const prefs = settings();
     const [w, h] = prefs.resolution.split("x").map(Number);
-    const width = w || 960, height = h || 720;
-    const { engine, device, samples, bounces, floor, exposure } = prefs;
+    const scale = quick ? Math.min(640 / w, 480 / h, 1) : 1;
+    const width = Math.round(w * scale), height = Math.round(h * scale);
+    const engine = quick ? "eevee" : prefs.engine;
+    const samples = quick ? 1 : prefs.samples;
+    const { device, bounces, floor, exposure, lighting, backdrop } = prefs;
     const camera = poseCamera();
     const name = `${printFileStem()}-${engine}.png`;
     rendering = true;
-    runBtn.disabled = true;
-    runBtn.textContent = "Rendering…";
+    updateControls();
+    const active = quick ? quickBtn : runBtn;
+    active.textContent = quick ? "Previewing…" : "Rendering…";
     try {
       const parts = collectPlateParts(prefs.material, prefs.scene);
       if (!parts.length) {
@@ -567,24 +706,32 @@ export function openRaytraceDialog(): void {
       statusEl.textContent = `Rendering ${width}×${height} (${engine}, ${samples} spp, ${parts.length} part${parts.length === 1 ? "" : "s"})…`;
       const reply = await invokeRaytrace({
         parts, engine, device, width, height, samples, bounces, floor, exposure,
+        lighting, backdrop, denoise: quick || !prefs.denoise ? 0 : prefs.denoiseStrength,
+        retainForDenoise: !quick,
         camera: prefs.camera === "pose-live" ? "iso" : prefs.camera,
         fov: prefs.fov,
         ...camera,
       });
-      if (!dlg.open) return;
+      if (!dlg.open) {
+        if (reply.denoiseId) void releaseRaytraceScene(reply.denoiseId);
+        return;
+      }
       if (!reply.ok || !reply.pngB64) {
         statusEl.textContent = reply.error || "Render failed.";
         pushToast(reply.error || "Raytrace failed.");
         return;
       }
-      lastRender = { png: reply.pngB64, name };
+      previewing = quick;
+      if (!quick) lastRender = { png: reply.pngB64, name, denoiseId: reply.denoiseId, applied: prefs.denoise ? prefs.denoiseStrength : 0 };
+      saveBtn.textContent = quick && lastRender ? "Save last render…" : "Save PNG…";
       previewImg.src = `data:image/png;base64,${reply.pngB64}`;
       previewImg.hidden = false;
       placeholder.hidden = true;
-      saveBtn.disabled = false;
       const devLabel = reply.device === "cuda-gpu" ? "CUDA GPU" : "Rust CPU";
       const secs = ((reply.elapsedMs ?? 0) / 1000).toFixed(2);
-      statusEl.textContent = `Done in ${secs}s · ${reply.width}×${reply.height} · ${reply.engine} · ${devLabel}`;
+      statusEl.textContent = quick
+        ? `Preview · ${reply.width}×${reply.height} · ${devLabel} · Render to save a PNG`
+        : `Done in ${secs}s · ${reply.width}×${reply.height} · ${reply.engine} · ${devLabel}`;
     } catch (e) {
       if (!dlg.open) return;
       statusEl.textContent = `Error: ${String(e)}`;
@@ -592,20 +739,16 @@ export function openRaytraceDialog(): void {
     } finally {
       rendering = false;
       updateControls(false);
-      runBtn.textContent = "Render";
+      active.textContent = quick ? "Preview" : "Render";
     }
   };
 
   runBtn.addEventListener("click", () => void runRender());
+  quickBtn.addEventListener("click", () => void runRender(true));
 
   liveBtn.addEventListener("click", () => {
     saveRaytracePrefs(settings());
-    dlg.close();
-    if (fx.refreshLiveRaytraceScene) {
-      void fx.refreshLiveRaytraceScene();
-      return;
-    }
-    void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());
+    dlg.close("live");
   });
 
   saveBtn.addEventListener("click", () => {
@@ -623,7 +766,18 @@ export function openRaytraceDialog(): void {
   });
 
   closeBtn.addEventListener("click", () => dlg.close());
-  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("close", () => {
+    if (lastRender?.denoiseId) void releaseRaytraceScene(lastRender.denoiseId);
+    dlg.remove();
+    // Live RT keeps a resident scene. Apply all edits together, including on Escape.
+    if (fx.refreshLiveRaytraceScene) {
+      const current = loadRaytracePrefs();
+      const liveFields = ["engine", "device", "samples", "bounces", "floor", "material", "exposure", "lighting", "backdrop", "denoise", "denoiseStrength"] as const;
+      if (liveFields.some(key => saved[key] !== current[key])) void fx.refreshLiveRaytraceScene();
+    } else if (dlg.returnValue === "live") {
+      void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());
+    }
+  });
 
   void queryInfo().then((info) => {
     if (!dlg.open) return;
@@ -633,8 +787,7 @@ export function openRaytraceDialog(): void {
     gpu.disabled = !info.cudaDll;
     if (gpu.disabled) gpu.textContent = "CUDA GPU (unavailable)";
     updateControls();
-    // Opening Settings on a live session must not start a second render. Large CPU
-    // renders can occupy every core for minutes, so wait for an explicit Render.
-    if (!fx.refreshLiveRaytraceScene && info.cudaDll && deviceSel.value !== "cpu") void runRender();
+    // Never replay a costly saved render on open. Preview only on an idle GPU.
+    if (!fx.refreshLiveRaytraceScene && info.cudaDll && deviceSel.value !== "cpu") void runRender(true);
   });
 }

@@ -114,13 +114,35 @@ assert.deepEqual(engine.lastSlice, request, "the same request");
 // And the grams of a print are not offered as a brass part's.
 assert.equal((await call("model_mass", { object: bob, part: true })).sliced, undefined);
 
+// --- Glow can accompany colour and glass or change alone. The older glass shell of "nothing" starts dark.
+assert.equal((await call("object_place", { object: frame, material: "nothing" })).ok, true);
+assert.equal((await call("model_place", { object: frame, glass: true })).ok, true);
+assert.equal("glow" in (await rowOf(frame)), false);
+for (const glow of [-1, 101, "2", true]) assert.notEqual(validateTool("model_place", { object: frame, glow }), null, String(glow));
+for (const glow of [0, 3.5, 100]) assert.equal(validateTool("model_place", { object: frame, glow }), null, String(glow));
+const light = await call("model_place", { object: frame, glow: 3.5, colour: "#ffe9a6" });
+assert.deepEqual([light.ok, light.glow, light.colour], [true, 3.5, "#ffe9a6"], show(light));
+assert.equal((await rowOf(frame)).glow, 3.5);
+await call("plate_undo");
+assert.equal("glow" in (await rowOf(frame)), false);
+await call("plate_redo");
+assert.equal((await rowOf(frame)).glow, 3.5);
+await call("model_place", { object: frame, glow: 0 });
+assert.equal("glow" in (await rowOf(frame)), false);
+await call("plate_undo");
+
 // --- Saved, opened and duplicated.
 assert.equal((await call("project_save", { name: "made.lime" })).ok, true);
-const file = JSON.parse(readFileSync(join(workspace, "made.lime"), "utf8")) as { objects: { material?: unknown }[] };
-assert.deepEqual(file.objects.map((row) => row.material), [undefined, undefined, "brass"]);
+const file = JSON.parse(readFileSync(join(workspace, "made.lime"), "utf8")) as { objects: { material?: unknown; glow?: number }[] };
+assert.deepEqual(file.objects.map((row) => row.material), ["nothing", undefined, "brass"]);
+assert.deepEqual(file.objects.map((row) => row.glow), [3.5, undefined, undefined]);
 const other = new Session(fakeEngine());
 assert.equal(((await other.call("project_open", { path: "made.lime" })) as Reply).ok, true);
-assert.deepEqual(other.objects.map((obj) => obj.material), [undefined, undefined, "brass"]);
+assert.deepEqual(other.objects.map((obj) => obj.material), ["nothing", undefined, "brass"]);
+const reopened = other.objects[0]!;
+assert.deepEqual([reopened.glow, reopened.color, reopened.glass], [3.5, "#ffe9a6", true]);
+await call("object_duplicate", { object: frame });
+assert.equal(session.objects.filter((obj) => obj.glow === 3.5).length, 2);
 await call("object_duplicate", { object: bob });
 assert.equal(session.objects.filter((obj) => obj.material === "brass").length, 2);
 

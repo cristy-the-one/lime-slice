@@ -790,6 +790,12 @@ export function runCommand(id: string) {
     case "pose-spin":
       void import("../app/pose.ts").then(({ runPoseSpin }) => runPoseSpin());
       return;
+    case "pose-glow": {
+      const input = document.querySelector<HTMLInputElement>("[data-pose-glow]");
+      input?.focus();
+      input?.select();
+      return;
+    }
     case "orient":
       void import("../app/orient-ui.ts").then(({ openOrient }) => openOrient());
       return;

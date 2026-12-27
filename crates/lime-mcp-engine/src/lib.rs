@@ -765,6 +765,19 @@ unsafe extern "C" fn sim_study_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiV
     return_string(env, &sim_study_json(&body))
 }
 
+unsafe extern "C" fn raytrace_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+    let Ok(body) = arg_string(env, info) else {
+        return ptr::null_mut();
+    };
+    match lime_raytrace::render_oneshot_json(&body) {
+        Ok(image) => return_string(env, &image),
+        Err(error) => {
+            throw(env, &error);
+            ptr::null_mut()
+        }
+    }
+}
+
 unsafe extern "C" fn rib_plan_start_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
     let Ok(body) = arg_string(env, info) else {
         return ptr::null_mut();
@@ -839,6 +852,7 @@ pub unsafe extern "C" fn napi_register_module_v1(env: NapiEnv, exports: NapiValu
     export_fn(env, exports, "pareto", pareto_cb);
     export_fn(env, exports, "sliceField", slice_field_cb);
     export_fn(env, exports, "simStudy", sim_study_cb);
+    export_fn(env, exports, "raytrace", raytrace_cb);
     export_fn(env, exports, "ribPlanStart", rib_plan_start_cb);
     export_fn(env, exports, "ribPlanPoll", rib_plan_poll_cb);
     export_fn(env, exports, "ribPlanCancel", rib_plan_cancel_cb);

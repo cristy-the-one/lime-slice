@@ -25,6 +25,14 @@ export function paletteColour(index: number): string {
 /** The refusal for anything that is not `#rrggbb`. */
 export const COLOUR_REFUSAL = 'colour is a hex colour like "#1c1c1e".';
 
+/** Strength of the light a part emits in raytraced views. Zero turns it off. */
+export const MAX_GLOW = 100;
+export const GLOW_REFUSAL = `glow must be a number from 0 to ${MAX_GLOW}. Use 0 to turn it off.`;
+
+export function isGlow(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= MAX_GLOW;
+}
+
 /** A stored colour: `#rrggbb`, lower case. */
 export function isPartColour(value: unknown): value is string {
   return typeof value === "string" && /^#[0-9a-f]{6}$/.test(value);

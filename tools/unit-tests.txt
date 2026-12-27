@@ -94,6 +94,7 @@ mcp/bearings-friction.test.ts # os
 mcp/bearings-print.test.ts # os
 mcp/spool-holder.test.ts # os
 mcp/render-unnamed.test.ts # os
+mcp/raytrace.test.ts # os
 mcp/slice-collisions.test.ts # os
 mcp/autosave-projects.test.ts # os
 mcp/autosave-cleanup.test.ts # os

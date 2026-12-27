@@ -201,6 +201,7 @@ const ok = async (site: RecipeCallSite): Promise<RecipeReply> => (site.tool === 
   };
   const said = await run(4, { timeoutS: 5, maxCalls: 4, maxLineBytes: 1000 });
   check("colours, materials, fits and the log are not counted against the limit", said.ok && said.calls === 24, said);
+  check("glow alone or with colour costs no call, a move still does", onlySays("model_place", { object: "p", glow: 3 }) && onlySays("model_place", { object: "p", colour: "#ff8800", glow: 3 }) && !onlySays("model_place", { object: "p", glow: 3, x: 1 }));
   check("a run near the limit says so", said.notes?.length === 1 && said.notes[0]!.startsWith("This run made 4 of the 4 calls a run may make."), said.notes);
   check("one with room does not", (await run(4, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000 })).notes === undefined);
   check("nor does a plugin inside a run", (await run(3, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000, spent: { calls: 2 } })).notes === undefined);

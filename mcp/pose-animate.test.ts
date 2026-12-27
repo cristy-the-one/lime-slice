@@ -78,6 +78,22 @@ assert.ok(existsSync(join(workspace, "arm-frames", "frame-001.png")) && existsSy
 assert.notDeepEqual(readFileSync(join(workspace, "arm-frames", "frame-001.png")), readFileSync(join(workspace, "arm-frames", "frame-005.png")));
 assert.equal(readGif(readFileSync(join(workspace, "arm.gif"))).frames.length, 5, "the arm ends turned and blue: every frame is in the GIF");
 assert.equal((saved.files as { gifFrames?: number }).gifFrames, undefined);
+// The public tool threads script colours and poses into one native request per frame.
+const frames: { color: string; stlB64: string }[] = [];
+session.engine.raytrace = (body) => {
+  const request = JSON.parse(body);
+  assert.equal(request.backdrop, "#123456");
+  assert.equal(request.lighting, "night");
+  frames.push(request.parts[1]);
+  return JSON.stringify({ ok: true, width: 64, height: 64, engine: "eevee", device: "rust-cpu", rgbB64: Buffer.alloc(64 * 64 * 3, frames.length).toString("base64") });
+};
+const traced = await call("pose_animate", { object: finger, source, longEdge: 64, background: "#ffffff", raytrace: { engine: "eevee", lighting: "night", backdrop: "#123456" }, out: { frames: "traced" } });
+assert.equal(traced.ok, true, JSON.stringify(traced));
+assert.equal(frames.length, 5);
+assert.equal(frames[0]!.color, "#ff0000");
+assert.equal(frames[4]!.color, "#0000ff");
+assert.notEqual(frames[0]!.stlB64, frames[4]!.stlB64);
+delete session.engine.raytrace;
 assert.deepEqual(session.assemblies, before);
 assert.deepEqual(session.objects.map((row) => row.modelPose), poses);
 assert.equal(dry.frameTiming, undefined, "keys at 0 and 1 s fall on the first and last frames");

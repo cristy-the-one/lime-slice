@@ -495,7 +495,7 @@ export class Session {
     this.inflight += 1;
     // A detachable call's work stops only for slice_cancel: the request's own cancel, which a client also sends when it
     // gives up waiting, hands the work to a background job instead of throwing it away.
-    const detachable = !inPlan && !nested && DETACHABLE.has(name);
+    const detachable = !inPlan && !nested && (DETACHABLE.has(name) || (name === "render_view" && input.raytrace !== undefined));
     const stop = new AbortController();
     const ctx: CallMeta = detachable ? { progressToken: meta?.progressToken, signal: stop.signal } : (meta ?? {});
     let result: ReturnType<Session["dispatch"]>;
@@ -958,6 +958,7 @@ export class Session {
         modelPose: { m: [...row.modelPose.m], t: [...row.modelPose.t] },
         ...(row.frame === "part" ? { frame: row.frame } : {}),
         glass: row.glass === true,
+        glow: row.glow ?? 0,
         color: row.color ?? "",
         dontPrint: row.dontPrint === true,
         material: row.material ?? "",

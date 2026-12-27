@@ -6,6 +6,7 @@ import { organicFirstProblem, organicProblem } from "./organic-checks.ts";
 import { nurbsSurfaceProblem } from "./nurbs-surface-checks.ts";
 import { ALIGN_RELATIONS } from "../src/place-snap.ts";
 import { DENSITY_RANGE, FILAMENT, MATERIAL_NAMES } from "../src/part-material.ts";
+import { MAX_GLOW } from "../src/part-colour.ts";
 
 const ONE_PART = new WeakSet<object>();
 const PART_LITERALS = new WeakMap<object, readonly string[]>();
@@ -46,6 +47,26 @@ const page = {
 };
 
 const empty = { type: "object", additionalProperties: false, properties: {} };
+
+const raytrace = {
+  type: "object",
+  description: "Square perspective still or film, longEdge 64–1024. Omit for the usual raster view. Use partColours for whole parts. For pose_animate include out. Long calls return a job for slice_wait or slice_cancel.",
+  additionalProperties: false,
+  properties: {
+    engine: { enum: ["cycles", "eevee"], description: "Cycles path tracing (default) or faster EEVEE." },
+    device: { enum: ["auto", "cpu", "gpu"], description: "Auto uses CUDA when available. Explicit gpu requires CUDA." },
+    samples: { type: "integer", minimum: 1, maximum: 512, description: "Samples per pixel, default 32." },
+    bounces: { type: "integer", minimum: 1, maximum: 16, description: "Light bounces in Cycles. Default 6." },
+    lighting: { enum: ["day", "evening", "night"], description: "Ambient light preset. Default day." },
+    backdrop: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "#rrggbb, overrides background." },
+    denoise: {
+      description: "Denoising is off by default (false or 0). Use 1–49 to keep more detail, 50 or true for normal, and 51–100 for stronger smoothing.",
+      oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { type: "boolean" }],
+    },
+    exposure: { type: "number", minimum: 0.1, maximum: 8, description: "Brightness multiplier." },
+    floor: { enum: ["bed", "studio", "none"], description: "Default none." },
+  },
+};
 
 const at = {
   type: "object",
@@ -2230,7 +2251,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "model_place",
-    description: "Set an assembled pose or joint, in mm and degrees. A number keyed on a slide is its travel in mm. The print layout does not move. With to, join an assembly. With gears, couple the gears that mesh so turning one turns its train. With until, turn or slide the part's joint until it first touches a part. guide {kind:\"assembly\"} or {kind:\"pose\"}.",
+    description: "Set a pose, joint or appearance in mm and degrees. The print layout does not move. Use to for assemblies, gears to couple a train, until for first contact. guide {kind:\"assembly\"} or {kind:\"pose\"}.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2247,9 +2268,10 @@ export const TOOLS: ToolSpec[] = [
         frame: { enum: ["part", "model"], description: "Frame of later Model numbers. Default part for a member, else model." },
         joint: { oneOf: [{ type: "object" }, { enum: [null] }], description: "Joint or null. guide {kind:\"pose\"}." },
         angle: { type: "number", description: "Hinge angle in degrees." },
-        glass: { type: "boolean", description: "Glass: Pose and renders draw it see-through. false: opaque. Drawing only." },
-        colour: { oneOf: [{ type: "string" }, { enum: [null] }], description: "The part's display colour #rrggbb: Pose, renders, frames and every export use it. null: none (the palette). Drawing only." },
-        travel: { type: "number", description: "A slide's travel in mm (a rack's joint, docs/plan-gear-kinds.md): a rack and pinion move together." },
+        glass: { type: "boolean", description: "See-through in Pose and renders. False for opaque." },
+        glow: { type: "number", minimum: 0, maximum: MAX_GLOW, description: "Emit the part's colour in raytraced views. Zero turns it off." },
+        colour: { oneOf: [{ type: "string" }, { enum: [null] }], description: "Display colour #rrggbb in Pose, renders, frames and exports. Use null for the palette." },
+        travel: { type: "number", description: "Slide travel in mm. A rack and pinion move together." },
         reach: {
           type: "object",
           additionalProperties: false,
@@ -2751,6 +2773,7 @@ export const TOOLS: ToolSpec[] = [
       fps: { type: "integer", minimum: 1, maximum: 60, description: "Frames per second." },
       camera: { description: "Camera name or direction and optional up." },
       longEdge: { type: "integer", minimum: 32, maximum: 1024, description: "Image size." },
+      raytrace,
       background: { type: "string", description: "#rrggbb. Overrides the script." },
       colours: { type: "object", description: "Step label to #rrggbb. A label on one part tints that part; any other is skipped, with a warning. Without out, nothing is drawn and the reply warns." },
       partColours: { type: "object", description: "Part handle or unique name to colour #rrggbb in every frame, over the script's colours, e.g. {\"arm\": \"#b08040\"}. Parts not named keep the script's colour, else a palette colour. Without out, nothing is drawn and the reply warns." },
@@ -2868,6 +2891,7 @@ export const TOOLS: ToolSpec[] = [
       properties: {
         object: handle,
         camera: { enum: ["front", "back", "left", "right", "top", "bottom", "iso"] },
+        raytrace,
         direction: { ...vec3, description: "Part toward camera." },
         up: { ...vec3, description: "Picture up. Default Z." },
         views: { type: "array", minItems: 1, maxItems: 6, description: "Names or {direction, up}.", items: {} },
@@ -3891,6 +3915,13 @@ function checkTool(name: string, input: unknown): string | null {
   }
   const problem = validate(tool.inputSchema, input ?? {});
   if (problem) return problem;
+  if (name === "render_view" || name === "pose_animate") {
+    const args = input as { raytrace?: { backdrop?: string }; longEdge?: number };
+    if (args?.raytrace) {
+      if (args.longEdge !== undefined && args.longEdge < 64) return "longEdge must be at least 64 for raytracing.";
+      if (args.raytrace.backdrop !== undefined && !/^#[0-9a-f]{6}$/i.test(args.raytrace.backdrop)) return "raytrace.backdrop must be a colour like #101020.";
+    }
+  }
   const record = (input ?? {}) as { op?: unknown; ops?: unknown[] };
   if (name === "model_edit") {
     const edit = input as { patch?: unknown; patches?: unknown; node?: unknown };

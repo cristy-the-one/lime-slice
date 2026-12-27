@@ -6,12 +6,16 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { applyPose, inversePose, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
+import { boundsOf } from "../../src/mesh-place.ts";
+import { unionBox } from "../../src/export-facts.ts";
+import { visibleInRender } from "../../src/raytrace-part.ts";
 import type { PathColumns } from "../../src/preview-wire.ts";
 import { readsStress, type ColorMode } from "../../src/colors.ts";
 import { ProtocolError } from "../engine.ts";
 import { layerPaths, pathsPng, type LayerStress, pathsSvg } from "../layer-out.ts";
 import { replyOffset } from "../../src/bed-offset.ts";
-import { renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
+import { pngFromRgb, renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
+import { RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
 import type { DimSpec } from "../render-dims.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
@@ -21,7 +25,7 @@ import { nodeHandle } from "../../src/modeling/model-calls.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import { resolveWrite } from "../workspace.ts";
 import { type Ghost, LAYER_ROWS, type PlateObject, STRESS_LAYER_NEEDS, type ToolHandler, joinedPositions, posedPositions, shownName } from "./shared.ts";
-import type { Session } from "../session.ts";
+import type { CallMeta, Session } from "../session.ts";
 import { springsAtLength } from "./model.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 
@@ -34,7 +38,11 @@ function freshRenderPath(file: string): string {
   }
 }
 
-async function renderView(this: Session, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function renderView(this: Session, input: Record<string, unknown>, meta?: CallMeta): Promise<Record<string, unknown>> {
+  const raytrace = input.raytrace as RaytraceOptions | undefined;
+  if (raytrace && (input.dims || input.highlight !== undefined || input.op !== undefined || input.section !== undefined || (!input.view && input.colours !== undefined))) {
+    return refuse("bad-view", "Raytracing supports whole parts. Use partColours for tints, or omit raytrace for dims, highlight, op, section or individual step colours.");
+  }
   const fit = input.fit as { min: [number, number, number]; max: [number, number, number] } | undefined;
   if (fit && (Object.keys(fit).some((key) => key !== "min" && key !== "max") || ![fit.min, fit.max].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n))) || fit.min.some((v, i) => v > fit.max[i]!) || fit.min.every((v, i) => v === fit.max[i]))) return refuse("bad-view", "fit needs a finite nonempty box with min no greater than max.");
   const background = input.background === undefined ? undefined : readBackground(input.background);
@@ -85,21 +93,26 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   }
   const solidMesh = !!obj.solid && obj.solid.positions.length >= 9;
   const parts = input.view === "assembly" || input.view === "print" ? viewParts(this, obj, input.view) : null;
-  const spans = parts ? viewSpans(parts) : null;
-  const mesh = parts ? joinedPositions(parts.map((part) => part.positions)) : fit ? posedPositions(solidMesh ? obj.solid!.positions : obj.source, solidMesh ? obj.modelPose : thenPose(seatLift(obj.seatMm), obj.modelPose)) : solidMesh ? obj.solid!.positions : this.placed(obj).positions;
+  const spans = parts && !raytrace ? viewSpans(parts) : null;
   const multi = input.view === "assembly" || input.view === "print";
+  const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
+  const meshes = parts?.map((part) => part.positions) ?? [
+    fit ? posedPositions(solidMesh ? obj.solid!.positions : obj.source, solidMesh ? obj.modelPose : thenPose(seatLift(obj.seatMm), obj.modelPose))
+      : solidMesh ? obj.solid!.positions : this.placed(obj).positions,
+  ];
+  // The raytracer needs separate materials. Avoid copying the entire assembly into another triangle buffer.
+  const mesh = raytrace ? null : parts ? joinedPositions(meshes) : meshes[0]!;
   const looks = this.renderLooks(obj, multi ? { ...input, colours: undefined } : input, solidMesh);
   if ("reason" in looks) return refuse("bad-view", looks.reason);
   // A seated spring at its length is a smooth tube: no edge lines along its wire's facets.
   const smoothSpans = (spans ?? []).filter((span) => span.spring).map(({ start, end }) => ({ start, end }));
   if (smoothSpans.length) looks.options.smoothSpans = smoothSpans;
   // A part of glass is see-through, as Pose draws it. The bed as it prints is drawn solid, as Prepare draws it.
-  if (input.view !== "print") {
+  if (mesh && input.view !== "print") {
     const glass = (spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9 }]).filter((span) => span.end > span.start && this.find(span.id)?.glass === true);
     if (glass.length) looks.options.glass = glass.map(({ start, end }) => ({ start, end }));
   }
   const warnings = [...looks.warnings];
-  const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
   const chosen = new Map<string, [number, number, number]>();
   // What each partColours pattern matched, for the reply: a pattern names parts the caller did not list.
   const patternRows: { pattern: string; parts: string[] }[] = [];
@@ -142,7 +155,7 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   // docs/plan-kicad-parts.md D3: the call's colours first, then each part's own colour (PlateObject.color), which yields
   // to a label's colour or a highlight on its faces. A part with neither keeps the render's own look.
   const own = new Map(rows.filter((row) => row.color && !chosen.has(row.id)).map((row) => [row.id, colourRgb(row.color!)] as const));
-  if (chosen.size > 0 || own.size > 0) {
+  if (mesh && (chosen.size > 0 || own.size > 0)) {
     looks.options.partTints = [];
     // Each part's span in the joined mesh as it was joined: a seated spring's at its length, not its print solid's.
     for (const span of spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9, spring: false }]) {
@@ -178,8 +191,27 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   const views: { camera: string; path: string; width: number; height: number }[] = [];
   const pictures: InlineImage[] = [];
   let dimRows: Record<string, unknown>[] | undefined;
-  cameras.forEach(({ label, camera }, index) => {
-    const drawn = renderMesh(mesh, camera, edge, ghost?.mesh, { ...looks.options, ...(fit ? { fit } : { crop: true }), ...(background ? { background: background.rgb } : {}) });
+  const tracedParts = raytrace && raytraceParts(rows, meshes, chosen);
+  if (tracedParts?.length === 0) return refuse("no-mesh", "There are no visible parts to raytrace.");
+  const traceFit = raytrace && (fit ?? unionBox(meshes.map((part, i) => visibleInRender(rows[i]!) && part.length >= 9 ? boundsOf(part) : null)));
+  const pending: { path: string; png: Uint8Array }[] = [];
+  for (const [index, { label, camera }] of cameras.entries()) {
+    let drawn: ReturnType<typeof renderMesh>;
+    let actual: { engine: string; device: string } | undefined;
+    if (raytrace && tracedParts && traceFit) {
+      this.noteStage(`Raytracing view ${index + 1}/${cameras.length}`, index / cameras.length);
+      try {
+        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, meta?.signal);
+        actual = result.raytrace;
+        drawn = { png: pngFromRgb(result.rgb, edge, edge), width: edge, height: edge };
+      } catch (error) {
+        if (meta?.signal?.aborted) return refuse("cancelled", "Raytracing was cancelled. No file was written.");
+        if (error instanceof RaytraceError) return refuse("bad-view", error.message);
+        throw error;
+      }
+    } else {
+      drawn = renderMesh(mesh!, camera, edge, ghost?.mesh, { ...looks.options, ...(fit ? { fit } : { crop: true }), ...(background ? { background: background.rgb } : {}) });
+    }
     // The reply gives each pair as it was typed, with its distance.
     if (drawn.dims) {
       let pair = 0;
@@ -188,10 +220,13 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
     const file = many ? `${stem}-${label}${cameras.filter((row) => row.label === label).length > 1 ? `-${index + 1}` : ""}.png` : typeof input.name === "string" ? input.name : `${obj.name}-${label}.png`;
     // No name: the file goes to renders/ and never replaces an earlier one. A name is the caller's: it goes where it says.
     const path = typeof input.name === "string" ? resolveWrite(file, ".png") : freshRenderPath(file);
-    writeFileSync(path, drawn.png);
-    views.push({ camera: label, path, width: drawn.width, height: drawn.height });
-    pictures.push(pngImage(drawn.png));
-  });
+    // Keep multi-view raytracing cancellable without leaving a partial set on disk.
+    if (raytrace) pending.push({ path, png: drawn.png });
+    else writeFileSync(path, drawn.png);
+    views.push({ camera: label, path, width: drawn.width, height: drawn.height, ...(actual ? { raytrace: actual } : {}) });
+    if (input.inline !== false) pictures.push(pngImage(drawn.png));
+  }
+  for (const { path, png } of pending) writeFileSync(path, png);
   // --- 3.1 F5. Faces too small to see draw their edges as specks. They are the solid's own: a back cover's lattice
   // ribs broke through its rounded outer edge by 0.2 mm at every rib end, which read as a drawing fault.
   const tiny = solidMesh ? obj.solid!.faces.filter((face) => face.areaMm2 < 0.1) : [];
@@ -422,7 +457,7 @@ export const layersMethods = {
 };
 
 export const layersHandlers: Record<string, ToolHandler> = {
-  render_view: (s, input) => s.renderView(input),
+  render_view: (s, input, meta) => s.renderView(input, meta),
   layer_detail: (s, input) => s.layerDetail(input),
   layer_paths: (s, input) => s.layerPathsFile(input),
   layer_image: (s, input) => s.layerImage(input),
