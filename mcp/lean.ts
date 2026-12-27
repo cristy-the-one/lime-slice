@@ -74,12 +74,26 @@ function leanRollback(value: Row): Row {
   return { ...value, rolledBack: Object.fromEntries(Object.entries(back as Row).map(([kind, handles]) => [kind, Array.isArray(handles) && handles.length > TAKEN_BACK ? { count: handles.length, first: handles.slice(0, TAKEN_BACK_SHOWN) } : handles])) };
 }
 
+/** Past this many steps, a build's rows are their sentences: which parts, onto what and from where is in the words. */
+export const BUILD_ROWS = 40;
+
+/**
+ * `model_check {assembly}` names the parts of every step and every locked set, and a group on its way in is named whole
+ * each time: 193 handles, several times over, for a machine of 349 parts. Past TAKEN_BACK, their number and the first ones; `detail: true` gives all of it.
+ */
+function leanBuild(value: Row): Row {
+  const short = (rows: unknown) => (rows as Row[]).map((row) => (Array.isArray(row.parts) && row.parts.length > TAKEN_BACK ? { ...row, parts: { count: row.parts.length, first: row.parts.slice(0, TAKEN_BACK_SHOWN) } } : row));
+  const steps = value.steps as Row[];
+  return { ...value, steps: steps.length > BUILD_ROWS ? steps.map(({ says }) => says) : short(steps), ...(Array.isArray(value.locked) ? { locked: short(value.locked) } : {}) };
+}
+
 /** `value` as a chat reads it: the reply of `tool` called with `input`. A tool with no lean form is unchanged. */
 export function leanReply(tool: string, input: Row, whole: Row): Row {
   if (leanOff(input)) return whole;
   const value = leanRollback(whole);
   if (ECHO_TOOLS.has(tool)) return leanEcho(value);
   if (value.ok !== true) return value;
+  if (tool === "model_check" && input.assembly === true && input.detail !== true && Array.isArray(value.steps)) return leanBuild(value);
   if (tool === "model_describe" || tool === "faces_find" || tool === "edges_find") {
     const faces = Array.isArray(value.faces) ? (value.faces as Row[]) : null;
     const edges = Array.isArray(value.edges) ? (value.edges as Row[]) : null;

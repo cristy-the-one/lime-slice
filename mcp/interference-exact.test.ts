@@ -119,6 +119,28 @@ check("a sliver of common volume reads as a touch", sliver.pair?.exact === true 
   await call("object_remove", { object: inner });
 }
 
+// A peg that cut its own seat in a block: the block's history has the peg in it, so the block cannot be the peg's tool.
+// Measured the other way round (found 2026-12-26: "Not measured" for just the pairs one most wants to be sure of).
+{
+  const block = String((await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 10 })).object);
+  const peg = String((await call("solid_new", { primitive: "cylinder", radius: 3, height: 10 })).object);
+  // Listed first, the peg is the one asked: both orders are tried by linking each to the other.
+  const linked = await call("model_place", { object: block, to: peg, x: 0, y: 0, z: -6 });
+  check("the peg stands 4 mm deep in the block", linked.ok === true, JSON.stringify(linked));
+  const seat = { kind: "join", op: "cut", toolObject: peg, keepTool: true };
+  await call("model_probe", { object: block, op: seat });
+  const made = await call("model_apply", { object: block, op: seat });
+  check("the peg cuts its seat", made.ok === true, JSON.stringify(made));
+  const pairOf = async () => { const reply = await call("model_check", { object: peg, interference: true, exact: true }); return (reply.pairs ?? []).find((row) => [row.a, row.b].includes(peg) && [row.a, row.b].includes(block)); };
+  const seated = await pairOf();
+  check("a peg in the seat it cut is measured, at nothing", seated?.exact === true && seated.verdict === "touch" && seated.volumeMm3 === 0, JSON.stringify(seated));
+  await call("model_place", { object: block, x: 1, y: 0, z: -6 });
+  const off = await pairOf();
+  check("and at what it shares once it is moved", off?.exact === true && off.verdict === "crossing" && (off.volumeMm3 ?? 0) > 20 && (off.volumeMm3 ?? 0) < 26, JSON.stringify(off));
+  await call("object_remove", { object: peg });
+  await call("object_remove", { object: block });
+}
+
 // A mesh part is not measured, and says so.
 const mesh = String((await call("solid_new", { primitive: "box", dx: 4, dy: 4, dz: 4 })).object);
 await call("model_place", { object: mesh, to: body, x: 15, y: 15, z: 8 });

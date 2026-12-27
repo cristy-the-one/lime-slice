@@ -42,6 +42,11 @@ export interface InterferenceOptions {
   toleranceMm?: number;
   /** Only whether the surfaces cross: a part inside another, or a pin wider than its flush hole, is then a `touch`. */
   surfacesOnly?: boolean;
+  /**
+   * Asked of each two triangles that cross, `t` of the part with fewer and `u` of the other, both in that other part's
+   * frame, and a point on their crossing: whether it counts. Without it every one does (`crossesDeep` in src/contact.ts).
+   */
+  counts?: (t: Triangle, u: Triangle, at: V) => boolean;
 }
 
 /**
@@ -172,6 +177,7 @@ export function treeOf(positions: Float32Array): Tree {
 }
 
 type V = [number, number, number];
+export type Triangle = [V, V, V];
 
 const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -246,7 +252,7 @@ const boxesMeet = (b: Float64Array, n: number, lo: V, hi: V) =>
   b[n * 6]! <= hi[0] + CONTACT_MM && b[n * 6 + 3]! >= lo[0] - CONTACT_MM && b[n * 6 + 1]! <= hi[1] + CONTACT_MM && b[n * 6 + 4]! >= lo[1] - CONTACT_MM && b[n * 6 + 2]! <= hi[2] + CONTACT_MM && b[n * 6 + 5]! >= lo[2] - CONTACT_MM;
 
 /** Whether `point` (in the tree's frame) is inside the closed mesh, by the parity of a ray's hits. */
-function inside(tree: Tree, point: V): boolean {
+export function inside(tree: Tree, point: V): boolean {
   if (tree.nodes === 0 || !boxesMeet(tree.boxes, 0, point, point)) return false;
   // A slanted ray, so it does not run along the edges and faces of a part drawn on the axes.
   const dir: V = [0.5773, 0.5774, 0.5775];
@@ -413,8 +419,8 @@ export function interference(a: { positions: Float32Array; pose: Affine }, b: { 
       }
       for (let i = tree.start[n]!; i < tree.end[n]!; i += 1) {
         if (oneSide(tree.order[i]! * 9)) continue;
-        const hit = trianglesCross(t, triangle(tree.positions, tree.order[i]!), tolerance);
-        if (hit) return { verdict: "crossing", at: applyPose(large.pose, hit) };
+        const u = triangle(tree.positions, tree.order[i]!), hit = trianglesCross(t, u, tolerance);
+        if (hit && (!options.counts || options.counts(t, u, hit))) return { verdict: "crossing", at: applyPose(large.pose, hit) };
       }
     }
   }

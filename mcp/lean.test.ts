@@ -137,6 +137,18 @@ check("the plan's reply carries the lean rows", plan.steps[0].result.faces.every
   check("a short list, a batch's true and full: true stay as they were", same(leanReply("recipe_run", {}, { ...refused, rolledBack: { removed: handles.slice(0, 12), restored: [] } }), { ...refused, rolledBack: { removed: handles.slice(0, 12), restored: [] } }) && leanReply("model_apply_batch", {}, { ok: false, rolledBack: true }).rolledBack === true && same(leanReply("recipe_run", { full: true }, refused), refused));
 }
 
+// A build names each group whole on its way in: past a dozen parts, how many and the first few.
+{
+  const many = Array.from({ length: 193 }, (_, i) => `obj_${i + 1}`), few = ["obj_1", "obj_2"];
+  const whole = { ok: true, together: false, locked: [{ parts: many, holds: [] }, { parts: few, holds: [] }], steps: [{ says: "Start with Plate.", parts: few }, { says: "Put Ring and the 192 parts on it, already together, on Plate, from above.", parts: many }] };
+  const lean = leanReply("model_check", { assembly: true }, whole) as Reply, short = { count: 193, first: ["obj_1", "obj_2", "obj_3"] };
+  check("a build's long lists are counted", same(lean, { ...whole, locked: [{ parts: short, holds: [] }, { parts: few, holds: [] }], steps: [whole.steps[0], { ...whole.steps[1], parts: short }] }), lean);
+  const long = { ok: true, together: true, steps: Array.from({ length: 250 }, (_, i) => ({ says: `Put Pin ${i + 1} on Plate, from above.`, parts: [`obj_${i + 2}`], direction: [0, 0, -1], travelMm: 0 })) };
+  const lines = leanReply("model_check", { assembly: true }, long) as Reply;
+  check("a long build is its sentences", same(lines.steps, long.steps.map((step) => step.says)) && bytes(lines) < bytes(long) / 2, bytes(lines));
+  check("detail: true names them all", same(leanReply("model_check", { assembly: true, detail: true }, whole), whole));
+}
+
 if (failed > 0) {
   console.error(`${failed} checks failed`);
   process.exit(1);

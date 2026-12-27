@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { memberNamesOf } from "../src/anim-members.ts";
 import { assemblySize, buildAnimation, buildParts, buildSteps, alikeOf } from "../src/build-steps.ts";
 import { sampleAnimation, type AnimationFrame } from "../src/pose-anim.ts";
-import { fitPairs } from "../src/fits.ts";
+import { apartFits } from "../src/fits.ts";
 import { box, joined, LOCKED_RING, rod, stl } from "../src/take-apart-shapes.ts";
 import { takeApart } from "../src/take-apart.ts";
 import { fakeEngine } from "./engine.ts";
@@ -115,7 +115,7 @@ assert.equal((played.kept as { id?: string }).id, "cup-build", JSON.stringify(pl
 const assembly = session.liveAssemblies().find((row) => row.members.some((member) => member.object === ids.Cup))!;
 const parts = assembly.members.map(({ object }) => { const part = session.find(object)!; return { id: object, object, name: part.name, positions: part.source, pose: part.modelPose }; });
 const known = buildParts(parts);
-const steps = buildSteps(takeApart(parts, { fits: fitPairs(assembly), alike: alikeOf(known) }), assembly, known)!;
+const steps = buildSteps(takeApart(parts, { ...apartFits(assembly), alike: alikeOf(known) }), assembly, known)!;
 const { animation } = buildAnimation(steps, memberNamesOf(assembly.members, (id) => session.find(id)?.name), assemblySize(parts));
 const ours = sampleAnimation(animation, assembly, (id) => session.find(id)?.modelPose, parts, { interference: false });
 assert.ok("frames" in ours);

@@ -10,7 +10,7 @@
  */
 import { bodyOf, jointAt, solveAssembly, type Assembly, type PoseOf } from "./assembly.ts";
 import { trainTurn, type Turned } from "./gear-train.ts";
-import { interference, treeOf } from "./interference.ts";
+import { inside, interference, treeOf, type Triangle } from "./interference.ts";
 import { boundsOf } from "./mesh-place.ts";
 import { applyPose, inversePose, poseScale, thenPose, type Affine } from "./model-space.ts";
 
@@ -387,6 +387,75 @@ export function meshGap(a: Placed, b: Placed, offA: Float64Array | null, offB: F
   // Meshes that meet: the true faces may overlap by up to the offsets there.
   if (best <= 0 && margin > -bestOff) margin = -bestOff;
   return { mm: best * scale, boundMm: bestOff * scale, marginMm: margin * scale };
+}
+
+/** The distance from `p` to a mesh's surface, both in the mesh's frame; or the first one found that is no more than `enough`. */
+function surfaceDistance(positions: Float32Array, p: V, enough: number): number {
+  const tree = treeOf(positions), { boxes } = tree;
+  let best = Infinity;
+  const gap2 = (n: number) => {
+    let sum = 0;
+    for (let k = 0; k < 3; k += 1) sum += Math.max(boxes[n * 6 + k]! - p[k]!, 0, p[k]! - boxes[n * 6 + 3 + k]!) ** 2;
+    return sum;
+  };
+  const visit = (n: number): void => {
+    if (best <= enough * enough || gap2(n) >= best) return;
+    const l = tree.left[n]!, r = tree.right[n]!;
+    if (l >= 0) {
+      const near = gap2(l) <= gap2(r);
+      visit(near ? l : r);
+      visit(near ? r : l);
+      return;
+    }
+    for (let i = tree.start[n]!; i < tree.end[n]!; i += 1) {
+      const o = tree.order[i]! * 9, q = positions;
+      const off = sub(p, closestOnTriangle(p, [q[o]!, q[o + 1]!, q[o + 2]!], [q[o + 3]!, q[o + 4]!, q[o + 5]!], [q[o + 6]!, q[o + 7]!, q[o + 8]!]));
+      best = Math.min(best, dot(off, off));
+    }
+  };
+  if (tree.nodes) visit(0);
+  return Math.sqrt(best);
+}
+
+/**
+ * How deep two closed meshes stand in each other at their poses, mm: of the corners and middles of the faces of either
+ * that lie in the other, how far the deepest is from its surface. 0 when none does.
+ */
+export function overlapDepth(a: Placed, b: Placed): number {
+  let deepest = 0;
+  for (const [part, host] of [[a, b], [b, a]] as const) {
+    const tree = treeOf(host.positions), into = thenPose(part.pose, inversePose(host.pose)), scale = poseScale(host.pose), q = part.positions;
+    for (let t = 0; t + 8 < q.length; t += 9) {
+      const corners = [0, 3, 6].map((k) => applyPose(into, [q[t + k]!, q[t + k + 1]!, q[t + k + 2]!]) as V);
+      const middle = [0, 1, 2].map((k) => (corners[0]![k]! + corners[1]![k]! + corners[2]![k]!) / 3) as V;
+      for (const p of [corners[0]!, middle]) if (inside(tree, p)) deepest = Math.max(deepest, surfaceDistance(host.positions, p, deepest / scale) * scale);
+    }
+  }
+  return deepest;
+}
+
+/**
+ * Where the surfaces of two meshes at their poses pass through each other and the one really stands deeper than
+ * `toleranceMm` in the other, in model space; null when nowhere. `interference` asks only how far two faces reach past
+ * each other's plane. Two flush walls that slide along each other do that at once, by as much as they have slid, though they
+ * overlap by no more than their meshes differ.
+ */
+export function crossesDeep(a: Placed, b: Placed, toleranceMm: number): V | null {
+  // As `interference` takes them: the one with more triangles gives the frame.
+  const [small, large] = a.positions.length <= b.positions.length ? [a, b] : [b, a], scale = poseScale(large.pose);
+  const back = thenPose(large.pose, inversePose(small.pose)), toSmall = poseScale(large.pose) / poseScale(small.pose);
+  /** Along `t` from the crossing `at`, to a point behind the plane of `u`: whether that is as deep in the mesh `u` is of. */
+  const deep = (t: Triangle, u: Triangle, at: V, into: (p: V) => V, positions: Float32Array, toHost: number) => {
+    const n = cross(sub(u[1], u[0]), sub(u[2], u[0])), size = Math.hypot(n[0], n[1], n[2]), tolerance = toleranceMm / scale;
+    return t.some((corner) => {
+      const off = Math.abs(dot(n, sub(corner, u[0]))) / size;
+      if (!(off > tolerance)) return false;
+      const p = into(along(at, sub(corner, at), Math.min(1, (1.5 * tolerance) / off)));
+      return inside(treeOf(positions), p) && surfaceDistance(positions, p, 0.9 * tolerance * toHost) > 0.9 * tolerance * toHost;
+    });
+  };
+  const met = interference(a, b, { toleranceMm, surfacesOnly: true, counts: (t, u, at) => deep(t, u, at, (p) => p, large.positions, 1) || deep(u, t, at, (p) => applyPose(back, p) as V, small.positions, toSmall) });
+  return met.verdict === "crossing" ? met.at! : null;
 }
 
 /** Two parts at their poses: crossing by the mesh pass (distance then 0, its depth unmeasured), or their least distance. */

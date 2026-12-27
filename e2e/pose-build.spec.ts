@@ -29,7 +29,7 @@ test("the steps play one after another, and each can be played on its own", asyn
   await expect(page.getByRole("group", { name: "Can it go together?", exact: true }).getByRole("status")).toHaveText("All 3 parts can be fitted.");
   // The post stands before the ring goes on it.
   await caption(page).getByRole("button", { name: "Next step" }).click();
-  await expect(caption(page)).toContainText("2 of 3 Slide Dumbbell onto Stand, from above.");
+  await expect(caption(page)).toContainText("2 of 3 Put Dumbbell on Stand, from above.");
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   const { [ids.Ring!]: _ring, ...two } = stands;
   await expect.poll(() => drawn(page)).toEqual(two);
@@ -57,7 +57,7 @@ test("parts that do not come apart go in as one piece, and an assembly of nothin
   await page.keyboard.press("Enter");
   await expect(caption(page)).toContainText("1 of 2 Start with Stand.");
   await caption(page).getByRole("button", { name: "Next step" }).click();
-  await expect(caption(page)).toContainText("2 of 2 Slide Dumbbell and Ring, already together, onto Stand, from above.");
+  await expect(caption(page)).toContainText("2 of 2 Put Dumbbell and Ring, already together, on Stand, from above.");
   await page.keyboard.press("Escape");
   await expect(caption(page)).toHaveCount(0);
 });
@@ -79,7 +79,7 @@ test("the page has the parts, and a picture and a sentence for every step", asyn
   await made.setContent(readFileSync(file, "utf8"));
   await expect(made.getByRole("heading", { level: 1 })).toHaveText("Plate");
   await expect(made.locator(".parts li")).toHaveText([/^1 × Plate/, /^2 × Pin/, /^1 × Knob/]);
-  await expect(made.locator(".steps li p:first-of-type")).toHaveText(["Start with Plate.", /^Slide (2 × Pin|Knob) onto Plate, from above\.$/, /^Slide (2 × Pin|Knob) onto Plate, from above\.$/]);
+  await expect(made.locator(".steps li p:first-of-type")).toHaveText(["Start with Plate.", /^Put (2 × Pin|Knob) on Plate, from above\.$/, /^Put (2 × Pin|Knob) on Plate, from above\.$/]);
   // Every picture is in the file, and there is nothing else to fetch or run.
   const pictures = await made.locator("img").evaluateAll((all) => all.map((img) => ({ inside: (img as HTMLImageElement).src.startsWith("data:image/png"), drawn: (img as HTMLImageElement).naturalWidth > 0 })));
   expect(pictures).toHaveLength(1 + 3 + 3);

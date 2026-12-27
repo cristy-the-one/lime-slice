@@ -1,7 +1,7 @@
 /** The page of an assembly's build steps (`build-page.ts`) off the UI thread: the order, then some hundred pictures. */
 import { buildPage, type PageJob } from "./build-page.ts";
 import { alikeOf, buildParts } from "./build-steps.ts";
-import { fitPairs } from "./fits.ts";
+import { apartFits } from "./fits.ts";
 import { NO_STEPS } from "./take-apart-words.ts";
 import { takeApartSteps, type ApartAnswer } from "./take-apart.ts";
 
@@ -24,7 +24,7 @@ async function make({ known, ...job }: PageAsk): Promise<void> {
   };
   let answer = known;
   if (!answer) {
-    const run = takeApartSteps(job.parts, { fits: fitPairs(job.assembly), alike: alikeOf(built) });
+    const run = takeApartSteps(job.parts, { ...apartFits(job.assembly), alike: alikeOf(built) });
     for (let next = run.next(); ; next = run.next()) {
       if (next.done) { answer = next.value; break; }
       say(next.value);

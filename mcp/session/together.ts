@@ -8,11 +8,11 @@ import { memberNamesOf } from "../../src/anim-members.ts";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { buildPage } from "../../src/build-page.ts";
 import { alikeOf, assemblyBox, assemblySize, buildParts, buildScript, buildSteps, type BuildPart, type BuildStep } from "../../src/build-steps.ts";
-import { fitPairs } from "../../src/fits.ts";
+import { apartFits } from "../../src/fits.ts";
 import { colourRgb, partColourOf } from "../../src/part-colour.ts";
 import { forShow } from "../../src/part-material.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
-import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, NO_STEPS, tightSentence } from "../../src/take-apart-words.ts";
+import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, NO_STEPS, overlapSentence, tightSentence } from "../../src/take-apart-words.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import type { Session } from "../session.ts";
@@ -33,7 +33,7 @@ export interface Taken {
   members: ReturnType<typeof assembledMembers>["members"];
   built: BuildPart[];
   answer: ApartAnswer;
-  /** Pairs meant to be tight that were taken at their word. */
+  /** Pairs pressed, threaded or snapped that were taken at their word. */
   fits: number;
   nameOf: (id: string) => string;
 }
@@ -45,14 +45,14 @@ export async function takenApart(s: Session, assembly: Assembly, call: string): 
   if (members.length < 2) return { refused: refuse("no-assembly", "This assembly has fewer than two parts to put together.", undefined, NEXT.assembly) };
   const names = new Map(members.map(({ part }) => [part.id, shownName(part.name)]));
   const nameOf = (id: string) => names.get(id) ?? id;
-  const fits = fitPairs(assembly, new Set(names.keys()));
+  const said = apartFits(assembly, new Set(names.keys()));
   const signal = s.callContext.getStore()?.signal;
   const parts = members.map(({ part, positions, pose }) => ({ id: part.id, name: nameOf(part.id), positions, pose }));
   const built = buildParts(parts);
-  const run = takeApartSteps(parts, { fits, alike: alikeOf(built) });
+  const run = takeApartSteps(parts, { ...said, alike: alikeOf(built) });
   for (let last = Date.now(); ; ) {
     const next = run.next();
-    if (next.done) return { assembly, members, built, answer: next.value, fits: fits.length, nameOf };
+    if (next.done) return { assembly, members, built, answer: next.value, fits: said.fits.length, nameOf };
     if (Date.now() - last <= SLICE_MS) continue;
     s.noteStage(`assembly: ${next.value.out} of ${next.value.of} parts out`, next.value.out / next.value.of);
     await eventLoopTurn();
@@ -82,7 +82,7 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
     assembly: assembly.name,
     parts: members.length,
     together: !locked,
-    says: [apartSentence(answer, members.length), ...apartRows(answer, nameOf).map((row) => row.text)].join(" "),
+    says: [apartSentence(answer, members.length), ...apartRows(answer, nameOf).map((row) => row.text), overlapSentence(answer, nameOf)].filter(Boolean).join(" "),
     ...(locked
       ? {
           locked: answer.locked.map((lock) => ({
@@ -93,6 +93,7 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
       : {}),
     steps: stepRows(steps ?? []),
     ...(answer.tight.length ? { tight: answer.tight } : {}),
+    ...(answer.overlaps.length ? { gluedOverlaps: answer.overlaps.map(([a, b, deep]) => ({ a, b, names: [nameOf(a), nameOf(b)], mm: r2(deep) })) } : {}),
     ...(fits ? { fits } : {}),
     note: [
       ...(steps ? ["steps is one order to build in: each row's parts slide along direction by travelMm to where they stand. export {scope: \"assembly\", format: \"steps\"} writes it as a page with pictures and a parts list."] : [NO_STEPS]),

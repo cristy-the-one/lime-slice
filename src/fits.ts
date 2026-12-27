@@ -21,6 +21,15 @@ export function fitPairs(assembly: Pick<Assembly, "fits"> | undefined, parts?: R
   return (assembly?.fits ?? []).filter((row) => !parts || (parts.has(row.a) && parts.has(row.b))).map((row) => [row.a, row.b]);
 }
 
+/**
+ * The fits as "Can it go together?" takes them (`ApartOptions`): what has to be squeezed, bent or turned past on the way in,
+ * and what is only glued, which has to get there like any other part.
+ */
+export function apartFits(assembly: Pick<Assembly, "fits"> | undefined, parts?: ReadonlySet<string>): { fits: [string, string][]; glued: [string, string][] } {
+  const of = (glued: boolean) => fitPairs({ fits: (assembly?.fits ?? []).filter((row) => (row.kind === "glued") === glued) }, parts);
+  return { fits: of(false), glued: of(true) };
+}
+
 /** The other part of each of `id`'s fits. */
 export function fitsOfPart(assembly: Pick<Assembly, "fits"> | undefined, id: string): { fit: Fit; other: string }[] {
   return (assembly?.fits ?? []).filter((row) => row.a === id || row.b === id).map((fit) => ({ fit, other: fit.a === id ? fit.b : fit.a }));

@@ -45,6 +45,15 @@ export function apartRows(answer: ApartAnswer, nameOf: (id: string) => string): 
 /** That pairs meant to be tight were taken at their word. */
 export const apartFitSentence = (count: number): string => `${count} ${count === 1 ? "pair" : "pairs"} meant to be tight ${count === 1 ? "is" : "are"} taken to come apart.`;
 
+/** That glued parts stand in each other, the deepest first; null when none do. */
+export function overlapSentence(answer: ApartAnswer, nameOf: (id: string) => string): string | null {
+  const pairs = answer.overlaps.map(([a, b, deep]) => ({ who: `${nameOf(a)} and ${nameOf(b)}`, deep: mm(deep) }));
+  if (!pairs.length) return null;
+  if (pairs.length === 1) return `${pairs[0]!.who} are glued but overlap by ${pairs[0]!.deep}: let one cut a seat in the other.`;
+  const more = pairs.length - 3;
+  return `${pairs.length} glued pairs overlap: ${pairs.slice(0, 3).map(({ who, deep }) => `${who} by ${deep}`).join(", ")}${more > 0 ? ` and ${more} more` : ""}. Let one of each pair cut a seat in the other.`;
+}
+
 /** That parts cross where they stand, which the check of a pull cannot see past; null when none do. */
 export function tightSentence(answer: ApartAnswer): string | null {
   const n = answer.tight.length;
