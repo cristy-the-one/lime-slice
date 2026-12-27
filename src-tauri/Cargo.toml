@@ -18,6 +18,7 @@ base64 = "0.22"
 getrandom = "0.3"
 lime-alloc = { path = "../crates/lime-alloc" }
 lime-model-load = { path = "../crates/lime-model-load" }
+lime-raytrace = { path = "../crates/lime-raytrace" }
 lime-recipe-runner = { path = "../crates/lime-recipe-runner" }
 lime-sim-bridge = { path = "../crates/lime-sim-bridge", features = ["gpu"] }
 lime-slice-core = { path = "../crates/lime-slice-core" }

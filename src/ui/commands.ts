@@ -85,6 +85,8 @@ export const COMMANDS: CommandSpec[] = [
   { id: "export-part", label: "Export part…", group: "File", keywords: "save step stl 3mf obj gltf glb selected part" },
   { id: "export-assembly", label: "Export assembly…", group: "File", keywords: "save step pose assembly gltf" },
   { id: "export-plate", label: "Export plate…", group: "File", keywords: "save 3mf stl plate bed layout assembled print" },
+  { id: "raytrace-render", label: "Raytrace…", group: "View", keys: ["Ctrl+Shift+R"], typing: true, layouts: ["desktop"], target: "#raytraceBtn", keywords: "cycles eevee raytrace path trace render gpu cuda rtx" },
+  { id: "raytrace-live", label: "Live RT", group: "View", layouts: ["desktop"], target: "#liveRaytraceBtn", keywords: "pose raytrace viewport toggle live render" },
   { id: "slice", label: "Slice", group: "Slice", keys: ["Ctrl+Enter"], typing: true, target: "#slice", keywords: "plan show result re-slice" },
   { id: "force-slice", label: "Force re-slice", group: "Slice", keys: ["Ctrl+Shift+Enter"], typing: true, target: "#force", layouts: ["desktop"], keywords: "recompute cache" },
   { id: "cancel-slice", label: "Cancel slice", group: "Slice", keys: ["Esc"], when: "running", typing: true, target: "#cancel", keywords: "stop abort" },

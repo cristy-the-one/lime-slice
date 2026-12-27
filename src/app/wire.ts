@@ -492,7 +492,15 @@ export function wireApp() {
     else if (button.id === "exportModel") {
       if (button.getAttribute("aria-disabled") === "true") return;
       void import("./export-dialog.ts").then(({ openExportCommand }) => openExportCommand("export-model"));
+    } else if (button.id === "raytraceModel") {
+      void import("./raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
     }
+  });
+  document.querySelector("#raytraceBtn")?.addEventListener("click", () => {
+    void import("./raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
+  });
+  document.querySelector("#liveRaytraceBtn")?.addEventListener("click", () => {
+    void import("./raytrace-live.ts").then(({ toggleLiveRaytrace }) => toggleLiveRaytrace());
   });
   // The chip and the Printers menu are one menu: opening either opens both, and a click in either keeps both open.
   let printerMenuSync = false;

@@ -15,7 +15,7 @@ import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type
 import { densityOf, forShow, materialPhrase } from "../part-material.ts";
 import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
-import { createPoseView, type MoveEvent, type PoseCamera, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
+import { createPoseView, type MoveEvent, type PoseCamera, type PoseCameraState, type PoseScene, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
 import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
@@ -211,6 +211,42 @@ function paintTurnTool(): void {
 const bearingUnwrap: BearingUnwrapState = new Map();
 /** Session-local unwrap angles for seated bearings, read by frame/still exports. */
 export function currentBearingUnwrap(): ReadonlyMap<string, number> { return bearingUnwrap; }
+
+// The camera and meshes share Pose's display coordinates, including its initial move onto the bed.
+// Only hold references to the meshes the viewport already draws, never a second copy of the plate.
+type RenderScene = Pick<PoseScene, "parts" | "colors" | "partColors" | "glass">;
+let shownScene: RenderScene | undefined;
+
+export function currentPoseScene(): RenderScene {
+  if (state.stage === "pose" && shownScene) return shownScene;
+  const { bedX, bedY } = state.profile;
+  return { parts: assembledParts(bedX, bedY, undefined, currentSpringOverrides().overrides).parts };
+}
+
+export function currentPoseCamera(): PoseCameraState | null {
+  return state.stage === "pose" ? view?.getCameraState() ?? null : null;
+}
+
+export function onPoseCameraChange(cb: ((cam: PoseCameraState) => void) | null): void {
+  view?.onCameraChange(cb);
+}
+
+function showScene(next: PoseScene) {
+  const previous = shownScene;
+  shownScene = next;
+  view!.setScene(next);
+  // A change of selection or tool redraws Pose but doesn't change the render.
+  if (!fx.invalidateLiveRaytraceScene || !previous) return;
+  if (previous.parts.length === next.parts.length && next.parts.every((part, i) => {
+    const old = previous.parts[i]!;
+    return old.id === part.id && old.positions === part.positions && samePose(old.matrix, part.matrix)
+      && previous.colors?.get(part.id) === next.colors?.get(part.id)
+      && previous.partColors?.get(part.id) === next.partColors?.get(part.id)
+      && previous.glass?.has(part.id) === next.glass?.has(part.id);
+  })) return;
+  fx.invalidateLiveRaytraceScene();
+}
+
 function bearingOf(id: string): BearingParams | null {
   const obj = state.plate.objects.find((item) => item.id === id);
   if (!obj?.modelTree) return null;
@@ -1595,7 +1631,7 @@ export function syncPose(): void {
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
   const background = frame ? animation?.background ?? frame.background : undefined;
-  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();

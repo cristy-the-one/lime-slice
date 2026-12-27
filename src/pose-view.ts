@@ -109,12 +109,22 @@ export type MoveEvent =
 
 export interface PoseHit { point: [number, number, number]; ray: { origin: [number, number, number]; direction: [number, number, number] }; shift: boolean; triangle: [number, number, number][] }
 
+export interface PoseCameraState {
+  eye: [number, number, number];
+  target: [number, number, number];
+  /** Screen up in world coordinates, including when orbiting over a pole. */
+  up: [number, number, number];
+  fov: number;
+}
+
 export interface PoseView {
   setScene(scene: PoseScene): void;
   outlineParts(ids: readonly string[] | null): void;
   setBed(x: number, y: number, z: number): void;
   setTheme(): void;
   setCamera(preset: PoseCamera): void;
+  getCameraState(): PoseCameraState;
+  onCameraChange(cb: ((cam: PoseCameraState) => void) | null): void;
   /** Frame every part, from the front right and above, as Model frames its solid. */
   frameAll(): void;
   resize(): void;
@@ -746,8 +756,24 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     camera.updateProjectionMatrix();
     controls.update();
     controls.enableDamping = true;
+    emitCameraChange();
     kick();
   }
+
+  let cameraChangeCb: ((cam: PoseCameraState) => void) | null = null;
+  function getCameraState(): PoseCameraState {
+    return {
+      eye: camera.position.toArray(),
+      target: controls.target.toArray(),
+      up: new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray(),
+      fov: camera.fov,
+    };
+  }
+  function emitCameraChange() {
+    if (!cameraChangeCb) return;
+    cameraChangeCb(getCameraState());
+  }
+  controls.addEventListener("change", () => emitCameraChange());
 
   let running = false;
   let still = 0;
@@ -1435,5 +1461,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     onMove(cb) { moveCb = cb; },
     cancelMove() { finishMove(true); },
     setPushed(cb) { pushed = cb; },
+    getCameraState,
+    onCameraChange(cb) {
+      cameraChangeCb = cb;
+    },
   };
 }

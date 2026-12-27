@@ -309,6 +309,8 @@ for (const [chord, where] of Object.entries(STAGE_KEYS)) {
 const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | "model" | "pose")[]> = {
   "#leftToggle": ["prepare", "preview", "gcode", "model", "pose"],
   "#timing": ["prepare", "preview", "gcode", "model", "pose"],
+  "#raytraceBtn": ["prepare", "preview", "gcode", "model", "pose"],
+  "#liveRaytraceBtn": ["prepare", "preview", "gcode", "model", "pose"],
   "#contextBarRestore": ["model"],
   "#compactChromeShow": ["prepare", "preview", "gcode", "model", "pose"],
   "#slice": ["prepare", "preview", "gcode", "model", "pose"],
@@ -492,6 +494,8 @@ const TARGET_LAYOUTS: Record<string, readonly ("desktop" | "compact")[]> = {
   "#compactIso": ["compact"],
   "#measureField": ["desktop"],
   "#timing": ["desktop"],
+  "#raytraceBtn": ["desktop"],
+  "#liveRaytraceBtn": ["desktop"],
   "#export": ["desktop"],
   "#force": ["desktop"],
   "#machineOpen": ["desktop"],

@@ -74,6 +74,12 @@ export default defineConfig({
     host: devHost,
     port: 43117,
     strictPort: true,
+    proxy: {
+      "/api/raytrace": {
+        target: process.env.LIME_RAYTRACE_URL || "http://127.0.0.1:43118",
+        changeOrigin: false,
+      },
+    },
     watch: {
       ignored: ["**/target/**", "**/src-tauri/target/**"],
     },

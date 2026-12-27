@@ -37,6 +37,7 @@ export function mountMarkup(root: HTMLElement) {
             </nav>
           </details>
           <button type="button" id="exportModel" data-key="Ctrl Shift E">Export…</button>
+          <button type="button" id="raytraceModel" data-key="Ctrl Shift R">Raytrace…</button>
         </nav>
       </details>
       <details class="menu" id="printersMenu">
@@ -68,6 +69,14 @@ export function mountMarkup(root: HTMLElement) {
       <button class="btn panel-toggle" id="toggleRight" type="button">Results</button>
       <div class="estimate-slot"><button class="estimate" id="timing" type="button" aria-controls="rightDock" aria-expanded="false" data-tip="Results panel"></button></div>
       <div class="action-row">
+        <button class="btn rt-tool" id="liveRaytraceBtn" type="button" aria-label="Live RT" aria-pressed="false" data-tip="Live RT · Toggle raytracing in Pose">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M10 8l5 3-5 3z"/></svg>
+          <span>Live RT</span>
+        </button>
+        <button class="btn rt-tool" id="raytraceBtn" type="button" aria-label="Raytrace" data-tip="Raytrace Studio">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>
+          <span>Raytrace</span>
+        </button>
         <button class="btn" id="cancel" type="button" hidden>Cancel</button>
         <button class="btn" id="sendPrinter" type="button" hidden disabled>Send</button>
         <div class="split" id="sliceSplit">

@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../target/raytrace-cuda/lime_raytrace_cuda.dll": "lime_raytrace_cuda.dll"
+    }
+  }
+}
