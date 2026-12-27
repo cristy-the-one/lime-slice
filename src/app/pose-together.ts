@@ -3,8 +3,8 @@
  * UI thread, and what is locked listed on a card. View state only: nothing moves and nothing is saved.
  */
 import type { Assembly } from "../assembly.ts";
-import { fitPairs } from "../fits.ts";
-import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, lockedParts, tightSentence } from "../take-apart-words.ts";
+import { apartFits } from "../fits.ts";
+import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, lockedParts, overlapSentence, tightSentence } from "../take-apart-words.ts";
 import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { checkedParts } from "./pose-clashes.ts";
@@ -17,9 +17,9 @@ export interface Together extends Said { id: string; name: string; count: number
 
 export function createTogetherCheck(redraw: () => void, outline: (parts: readonly string[] | null) => void) {
   let checked: Checked | null = null;
-  /** The pairs meant to be tight the answer was given with. */
-  let fits: [string, string][] = [];
-  const fitsNow = (assemblies: readonly Assembly[]) => assemblies.flatMap((assembly) => fitPairs(assembly));
+  /** The pairs meant to be tight, and those glued, the answer was given with, an assembly each. */
+  let fits: ReturnType<typeof apartFits>[] = [];
+  const fitsNow = (assemblies: readonly Assembly[]) => assemblies.map((assembly) => apartFits(assembly));
   /** The check under way: what it says, and how to stop it. */
   let running: { text: string; stop(): void; done: Promise<void> } | null = null;
   let found: Together[] | null = null;
@@ -85,7 +85,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
       for (const [at, group] of mine.groups.entries()) {
         if (group.length < 2) continue;
         // A copy: the worker takes the meshes it is sent.
-        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions: positions.slice(), pose })), fits: fitPairs(assemblies[at]) };
+        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions: positions.slice(), pose })), ...fits[at]! };
         const asked = ask(job, say);
         stop = asked.stop;
         const said = await asked.answer;
@@ -118,8 +118,9 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   const doubt = (rows: readonly Together[]) => {
     const said = rows.map((row) => tightSentence(row.answer)).filter((text) => text !== null);
     if (said.length) said.push("See Collisions.");
-    if (fits.length) said.push(apartFitSentence(fits.length));
-    return said.join(" ");
+    const tight = fits.reduce((sum, row) => sum + row.fits.length, 0);
+    if (tight) said.push(apartFitSentence(tight));
+    return [...rows.map((row) => overlapSentence(row.answer, (id) => names.get(id) ?? id)).filter((text) => text !== null), ...said].join(" ");
   };
   const sentence = (rows: readonly Together[]) => rows.map((row) => `${rows.length > 1 ? `${row.name}: ` : ""}${apartSentence(row.answer, row.count)}`).join(" ");
 

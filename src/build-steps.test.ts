@@ -38,17 +38,17 @@ const cup = joined(box([-14, -14, -6], [14, 14, -2]), box([-14, -14, -2], [-10, 
 
 // The post stands before the ring goes on it, though the ring is as easily pulled off last.
 const ring = build(LOOSE_RING);
-assert.deepEqual(says(ring), ["Start with Stand.", "Slide Dumbbell onto Stand, from above.", "Slide Ring onto Stand, from above."]);
+assert.deepEqual(says(ring), ["Start with Stand.", "Put Dumbbell on Stand, from above.", "Slide Ring onto Stand, from above."]);
 
 // Like parts, one after another, the same way: one step, in the order of their numbers. Another shape is another step.
 const screws = build({ Base: base, "Screw 1": [rod(2, 5, 12), at(-10, -10)], "Screw 2": [rod(2, 5, 12), at(10, -10)], Knob: [rod(4, 5, 9), at(0, 0)], "Screw 3": [rod(2, 5, 12), at(10, 10)], "Screw 4": [rod(2, 5, 20), at(-10, 10)] });
 const four = screws.steps!.find((step) => step.moves.length > 1)!;
-assert.equal(four.text, "Slide 3 × Screw onto Base, from above.");
+assert.equal(four.text, "Put 3 × Screw on Base, from above.");
 assert.deepEqual(four.moves.map((move) => move.parts), [["Screw 1"], ["Screw 2"], ["Screw 3"]]);
 assert.equal(screws.steps!.length, 4);
 // Each on one of a kind: still one step.
 const caps = build({ Base: base, "Post 1": [rod(2, 5, 12), at(-10, 0)], "Post 2": [rod(2, 5, 12), at(10, 0)], "Cap 1": [rod(4, 12, 15), at(-10, 0)], "Cap 2": [rod(4, 12, 15), at(10, 0)] }, { "Cap 1": "Post 1", "Cap 2": "Post 2" });
-assert.deepEqual(says(caps), ["Start with Base.", "Slide 2 × Post onto Base, from above.", "Slide 2 × Cap, each onto its Post, from above."]);
+assert.deepEqual(says(caps), ["Start with Base.", "Put 2 × Post on Base, from above.", "Put 2 × Cap, each on its Post, from above."]);
 
 // A fit names the verb and the partner. A group that goes in as one is put together on the side first.
 assert.deepEqual(says(build({ Plate: tube(3, 12, 0, 6), Pin: rod(3, -4, 10) }, {}, [["Pin", "Plate", "pressed"]])), ["Start with Plate.", "Press Pin into Plate, from above."]);
@@ -63,7 +63,7 @@ const chain = { "Link 1": link, "Link 2": [linked, at(0, 0, 14)] as Shape };
 assert.equal(build(chain).answer.locked.length, 1);
 assert.equal(build(chain).steps, null);
 const locked = build({ Floor: box([-30, -30, -10], [30, 30, -3]), ...chain });
-assert.deepEqual(says(locked), ["Start with Floor.", "Slide Link 1 and Link 2, already together, onto Floor, from above."]);
+assert.deepEqual(says(locked), ["Start with Floor.", "Put Link 1 and Link 2, already together, on Floor, from above."]);
 
 // The words.
 assert.deepEqual([[0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]].map((d) => comesFrom(d as [number, number, number])), ["from above", "from below", "from the right", "from the left", "from the front", "from the back"]);

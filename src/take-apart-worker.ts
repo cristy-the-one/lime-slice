@@ -4,8 +4,9 @@ import { takeApartSteps, type ApartAnswer, type ApartPart } from "./take-apart.t
 
 export interface ApartJob {
   parts: (ApartPart & { name: string })[];
-  /** Pairs meant to be tight. */
+  /** Pairs meant to be tight, and pairs that are glued (`apartFits`). */
   fits: [string, string][];
+  glued: [string, string][];
 }
 export type ApartReply = { out: number; of: number } | { answer: ApartAnswer; built: BuildPart[]; sizeMm: number; ms: number };
 
@@ -18,7 +19,7 @@ if (typeof window === "undefined") {
   scope.onmessage = (ev) => {
     const start = performance.now();
     const built = buildParts(ev.data.parts);
-    const run = takeApartSteps(ev.data.parts, { fits: ev.data.fits, alike: alikeOf(built) });
+    const run = takeApartSteps(ev.data.parts, { fits: ev.data.fits, glued: ev.data.glued, alike: alikeOf(built) });
     let said = start;
     for (;;) {
       const next = run.next();

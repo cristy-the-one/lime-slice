@@ -97,6 +97,12 @@ Over MCP it is a mode of `model_check`, `{assembly: true}`, with the same senten
 - The answer names the pairs that hold each other, how much play they have and where they catch.
 - The first part of the assembly stays put as long as anything else can leave.
 
+**What it called locked and was not (2026-12-27, a dragon of 336 parts: 149 locked, 60 of them truly).**
+
+- Two ways within a degree of each other were one. Over a long pin that is more than the room in its hole. Now a way is used again only when the part could not tell over its own length.
+- A wall close by ruled a way out when it leaned into it by two degrees, also where the part has room to pass, and "close by" was measured from one corner of a triangle, which on a long pin can be the far end. Distances are true now, each part is tried along the axes of its own shape, and before parts are said to be locked they are tried along the ways a wall only leans into and along lines all round.
+- Flush walls sliding along each other counted as crossing, however little of one is in the other. The check of a pull now asks how deep.
+
 | Project | Parts | Time | Answer |
 |---|---|---|---|
 | Crane | 97 | 3 to 4 s | goes together, in 96 steps |
@@ -118,7 +124,7 @@ As built: each row of **Collisions → Review** has a choice, **Meant to be tigh
 
 - Kept as `fits` on the assembly (`src/assembly.ts`, words in `src/fits.ts`), by the parts' ids, so a rename changes nothing. An older app ignores the field.
 - The crossing check, joint sweeps, animations and **Can it go together?** leave the pair out, and each says how many it left out.
-- In **Can it go together?** a marked pair does come apart, whatever has to bend or be squeezed, but only along its easiest way: the one with the narrowest band in the way. A pin is not pulled sideways through its wall.
+- In **Can it go together?** a marked pair does come apart, whatever has to bend or be squeezed, but only along its easiest way: the one with the narrowest band in the way. A pin is not pulled sideways through its wall. A pair that is only glued does not (since 2026-12-27): it has to get there like any other part, and where the two stand in each other by more than their meshes the answer says so and by how much.
 - A rerun keeps the fits the recipe sets and the ones a person set; where both name a pair, the recipe's kind stands. `s.fit` is recipe API 1.30, `model_place {fit}` the tool.
 - A marked pair is not looked at again, so one that later crosses by too much is not reported. The list shows what is marked.
 
@@ -133,7 +139,7 @@ Made from W2's order; nobody writes it.
 As built: **Build steps**, below **Can it go together?**, uses its answer and plays it. The sentence is over the transport, with a way to the step before and after; one step plays and stops.
 
 - **The order** (`src/build-steps.ts`). W2's order read badly turned round: it put screws in the air and pushed the deck up to them. The solver now takes off a group rather than leave parts hanging, stands a group on the part with the largest footprint, lets like parts follow each other and prefers a pull upwards. The crane's order became its owner's own: sun and disc, the bird with its legs, the mast through the deck, then those together. It costs next to no time (crane 5 s, 260 parts 13 s).
-- **Steps.** Like parts that go in the same way are one step, also when each goes on one of a kind ("Slide 6 × Tree star, each onto its Tree shaft"). A fit gives the verb: press, glue, screw, snap. 260 parts are some 125 steps. Parts that do not come apart are one piece, so a locked pair does not stop the rest; only an assembly from which nothing comes off has no steps.
+- **Steps.** Like parts that go in the same way are one step, also when each goes on one of a kind ("Slide 6 × Tree star, each onto its Tree shaft"). A fit gives the verb: press, glue, screw, snap. A part that only touches is put on or against the other. 260 parts are some 125 steps. Parts that do not come apart are one piece, so a locked pair does not stop the rest; only an assembly from which nothing comes off has no steps.
 - **Animation.** A key can now move a member away from where its joints put it (`apart`) and take it out of the picture (`hide`, `show`): recipe API 1.31. The window plays the build at once; **Keep in library…** and `pose_animate {buildSteps}` write it as a script with a row a step.
 - **The page** (`src/build-page.ts`, `src/build-pictures.ts`), in Export as **Build steps**: one HTML file, no script and nothing to fetch. The pictures are drawn without a graphics card, so window and server make the same page: what is there is pale, what comes in is in colour with an arrow from its leading end, seen from the side it comes from. The crane, 97 parts, takes 12 s and 7 MB.
 

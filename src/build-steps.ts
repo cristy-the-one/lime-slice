@@ -129,6 +129,9 @@ const VERB: Record<FitKind | "plain", [string, string]> = {
   snapped: ["Snap", "onto"],
 };
 
+/** A part that goes less than this far past what is there is put on it or against it: nothing guides it in. */
+const PUT_MM = 0.5;
+
 /**
  * The steps that build `assembly`, from the answer that took it apart. Parts that no pull takes apart are one piece. Null
  * when nothing comes apart, or there are fewer than two parts.
@@ -194,10 +197,11 @@ function sentence(step: BuildStep, name: (id: string) => string): string {
     : `${first} and the ${parts.length - 1} parts on it`;
   // Parts that are put down as one do not come apart: they are printed, or put together, as one.
   if (step.kind !== "add") return `${step.kind === "start" ? "Start" : "On the side, start"} with ${what}${parts.length > 1 ? ", in one piece" : ""}.`;
-  const [verb, into] = VERB[step.fit ?? "plain"];
+  const from = comesFrom(direction), put = step.fit === null && step.moves.every((move) => move.travelMm < PUT_MM);
+  const [verb, into] = put ? ["Put", from === "from above" ? "on" : "against"] : VERB[step.fit ?? "plain"];
   const ontos = [...new Set(step.moves.map((move) => move.onto))].filter((id) => id !== null);
   const where = !ontos.length ? "into place" : ontos.length === 1 ? `${into} ${name(ontos[0]!)}` : `each ${into} its ${sharedName(ontos.map(name))}`;
-  return `${verb} ${what}${parts.length > 1 ? ", already together," : ontos.length > 1 ? "," : ""} ${where}, ${comesFrom(direction)}.`;
+  return `${verb} ${what}${parts.length > 1 ? ", already together," : ontos.length > 1 ? "," : ""} ${where}, ${from}.`;
 }
 
 /** What is there once `step` is done. */

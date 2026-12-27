@@ -7,7 +7,8 @@ import { drawParts, drawStep, seenFrom, type Picture, type PicturePart } from ".
 import { buildSteps, sharedName, type BuildPart, type BuildStep } from "./build-steps.ts";
 import { densityOf, materialName, type PartMaterial } from "./part-material.ts";
 import { encodeRgbaPng } from "./png-rgba.ts";
-import { apartFitSentence, tightSentence } from "./take-apart-words.ts";
+import { apartFits } from "./fits.ts";
+import { apartFitSentence, overlapSentence, tightSentence } from "./take-apart-words.ts";
 import type { ApartAnswer } from "./take-apart.ts";
 
 export interface PagePart extends PicturePart {
@@ -145,7 +146,8 @@ export async function* buildPage(job: PageJob, answer: ApartAnswer, built: reado
   }
   close();
 
-  const doubts = [tightSentence(answer), job.assembly.fits?.length ? apartFitSentence(job.assembly.fits.length) : null].filter(Boolean).join(" ");
+  const tight = apartFits(job.assembly).fits.length;
+  const doubts = [overlapSentence(answer, (id) => names.get(id) ?? id), tightSentence(answer), tight ? apartFitSentence(tight) : null].filter(Boolean).join(" ");
   const total = list.reduce((sum, row) => sum + row.grams * row.ids.length, 0);
   return {
     steps, list,

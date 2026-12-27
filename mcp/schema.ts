@@ -2435,7 +2435,7 @@ export const TOOLS: ToolSpec[] = [
         overhangDeg: { type: "number", minimum: 1, maximum: 89, description: "From vertical; on a belt, from the build direction. Default 45." },
         minWallMm: { type: "number", minimum: 0.1, maximum: 20, description: "Thinnest wall to accept. Default twice the nozzle." },
         surfaces: { type: "boolean", description: "Also continuity counts (g0, g1, g2, gaps), surface health, and sharp vertices. detail: true lists every sampled edge, the worst first, up to 256. When surfaces cannot be read, surfaces says why." },
-        detail: { type: "boolean", description: "With surfaces: list every sampled edge. Without it, only the counts." },
+        detail: { type: "boolean", description: "With surfaces: list every sampled edge. With assembly: every part of a group. Without it, only the counts." },
         interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the nearest gap given as gapMm (as measure {object, to} gives it), or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
         exact: { type: "boolean", description: "With interference: each pair the mesh pass did not clear, touches included, measured by the kernel's common volume; under 0.01 mm³ is a touch." },
         crossingsOnly: { type: "boolean", description: "With interference: omit touches; unmeasured pairs stay." },
@@ -2759,7 +2759,7 @@ export const TOOLS: ToolSpec[] = [
       out: { type: "object", additionalProperties: false, description: "Workspace GIF, Animated PNG or PNG folder, in any combination.", properties: {
         gif: { type: "string", minLength: 1, description: "GIF path." }, apng: { type: "string", minLength: 1, description: "Lossless Animated PNG path (.png or .apng)." }, frames: { type: "string", minLength: 1, description: "PNG folder." },
       } },
-      reply: { enum: ["summary"], description: "summary: warnings, unreached goals and slip. No keys or rig." },
+      reply: { enum: ["summary"], description: "summary: frames, crossing pairs, warnings, unreached goals, slip, what was kept and written. No keys or rig." },
     } },
   },
   {

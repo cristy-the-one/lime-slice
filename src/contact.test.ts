@@ -3,8 +3,9 @@
  * every triangle pair, an arm turned until its face meets a stop's corner (the angle worked out by hand), the clearance
  * it leaves, the same answer twice, a train that follows, limits, and the refusals.
  */
-import { firstContact, meshDistance, meshDistanceWithin, pairClearance, triangleDistance, type ContactAnswer } from "./contact.ts";
+import { crossesDeep, firstContact, meshDistance, meshDistanceWithin, overlapDepth, pairClearance, triangleDistance, type ContactAnswer } from "./contact.ts";
 import { interference } from "./interference.ts";
+import { box as boxMesh, turned as lathe } from "./take-apart-shapes.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
@@ -200,6 +201,26 @@ check("tolerance has a floor", "reason" in firstContact(rig(), poseOf, parts, { 
   check("the arm and the stop stand 4 mm apart", !("reason" in gap) && !gap.crossing && near(gap.mm, 4, 1e-9), gap);
   const crossing = pairClearance(rig(hinge(), [8, -2, 0]), poseOf, parts, "arm", "stop");
   check("crossing says so, at 0", !("reason" in crossing) && crossing.crossing && crossing.mm === 0, crossing);
+}
+
+// --- How deep two meshes stand in each other, and whether they cross deeper than meshes may.
+{
+  const tall = (sides: number, r: number) => ({ positions: lathe([[0, -10], [r, -10], [r, 10], [0, 10]], sides), pose: IDENTITY_POSE });
+  const at = (part: { positions: Float32Array }, z: number, x = 0) => ({ positions: part.positions, pose: { m: IDENTITY_POSE.m, t: [x, 0, z] as [number, number, number] } });
+  const cup = (sides: number, r: number) => ({ positions: lathe([[r, -10], [r + 4, -10], [r + 4, 10], [r, 10]], sides), pose: IDENTITY_POSE });
+  const block = { positions: boxMesh([-10, -10, 0], [10, 10, 10]), pose: IDENTITY_POSE }, horn = (deep: number) => ({ positions: boxMesh([-2, -2, 10 - deep], [2, 2, 20]), pose: IDENTITY_POSE });
+  check("a horn sunk 2.6 mm is 2.6 mm deep, asked either way round", near(overlapDepth(horn(2.6), block), 2.6, 1e-5) && near(overlapDepth(block, horn(2.6)), 2.6, 1e-5), [overlapDepth(horn(2.6), block), overlapDepth(block, horn(2.6))]);
+  check("one that stands on the block is not in it", overlapDepth(horn(0), block) < 1e-6 && overlapDepth(horn(-1), block) === 0);
+  // A pin in a hole of its own size, the two meshed with other facets: they overlap by the facets' sag, 0.01 mm. Slid up, the
+  // walls' facets reach past each other's planes by as much as it slid, and the mesh pass calls that a crossing.
+  const pin = tall(90, 10), hole = cup(64, 10);
+  const slid = [0.3, 1, 5, 12].map((z) => at(pin, z));
+  check("the mesh pass sees flush walls cross as they slide", slid.some((one) => interference(one, hole, { toleranceMm: 0.05 }).verdict === "crossing"));
+  check("no deeper than two meshes may", slid.every((one) => crossesDeep(one, hole, 0.05) === null && overlapDepth(one, hole) < 0.03), slid.map((one) => [crossesDeep(one, hole, 0.05), overlapDepth(one, hole)]));
+  check("a pin half a millimetre to the side is in the wall, and it says where", [at(pin, 1, 0.5), at(pin, 12, 0.5)].every((one) => { const met = crossesDeep(one, hole, 0.05), back = crossesDeep(hole, one, 0.05); return !!met && !!back && Math.abs(Math.hypot(met[0], met[1]) - 10) < 0.6; }), crossesDeep(at(pin, 1, 0.5), hole, 0.05));
+  // No corner of either lies in the other: a bar right through a plate.
+  const bar = { positions: boxMesh([-30, -1, 4], [30, 1, 6]), pose: IDENTITY_POSE };
+  check("a bar through a block crosses it", crossesDeep(bar, block, 0.05) !== null && crossesDeep(block, bar, 0.05) !== null);
 }
 
 if (failed) {

@@ -125,10 +125,11 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   // The call's background is every frame's, over any the keys set.
   if (asked) for (const frame of sampled.frames) delete frame.background;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
+  const crossings = new Set(sampled.warnings.flatMap((warning) => (warning.pair ? [warning.pair.join("\u0000")] : []))).size;
   const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(sampled.fitsLeftOut ? { fitsLeftOut: sampled.fitsLeftOut } : {}), ...(sampled.apartLeftOut ? { apartLeftOut: sampled.apartLeftOut } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
   // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
   const slip = (sampled as { slip?: unknown }).slip;
-  const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary(full, slip) : full;
+  const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary({ ...full, ...(sampled.interferenceChecked ? { crossings } : {}) }, slip) : full;
   // --- docs/plan-animation-plugins.md A1. keep: this run is the check; the plugin records the members it used. It is
   // kept only once the run has done all it was asked: after sampling for a dry run, after the last frame is written for
   // an export (which may have become a job; its slice_wait result then carries kept). A cancel or a failure keeps nothing.
@@ -153,8 +154,9 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
 }
 
 /**
- * reply:"summary": the warnings, the goals a reach did not meet, the keys a seated spring held back (`clamped`), each
- * spring's shortest length (`springs`), and slip once a run reports it. No other keys, no rig.
+ * reply:"summary": how many frames there are and how many pairs of parts cross on them, the warnings, the goals a reach did
+ * not meet, the keys a seated spring held back (`clamped`), each spring's shortest length (`springs`), slip once a run
+ * reports it, and what was kept and written. No other keys, no rig.
  */
 export function animationSummary(full: Record<string, unknown>, slip?: unknown): Record<string, unknown> {
   const keys = Array.isArray(full.keys) ? full.keys as Record<string, unknown>[] : [];
@@ -163,7 +165,7 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
   const springHeld = keys.filter((key) => key !== null && typeof key === "object" && Array.isArray(key.clamped) && (key.clamped as unknown[]).some((name) => springNames.has(String(name))));
   const reported = slip !== undefined ? slip : full.slip;
   const out: Record<string, unknown> = { ok: true };
-  if (full.warnings !== undefined) out.warnings = full.warnings;
+  for (const said of ["frames", "crossings", "warnings", "kept", "keepRefused", "files"]) if (full[said] !== undefined) out[said] = full[said];
   if (unreached.length > 0) out.unreached = unreached;
   if (full.springs !== undefined) out.springs = full.springs;
   if (springHeld.length > 0) out.clamped = springHeld;

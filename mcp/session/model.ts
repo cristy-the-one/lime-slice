@@ -324,7 +324,7 @@ export class SpringSolids {
  * probed on `a`'s current step with a preview, so `a`'s history does not change. An empty common is 0. A seated spring
  * in `springs` is the solid at its length there, not its print-length solid.
  */
-async function commonVolume(this: Session, a: PlateObject, b: PlateObject, springs?: SpringSolids): Promise<{ volumeMm3: number; volumes: [number, number]; boxMm?: { min: number[]; max: number[] } } | { reason: string }> {
+async function commonVolume(this: Session, a: PlateObject, b: PlateObject, springs?: SpringSolids, turned = false): Promise<{ volumeMm3: number; volumes: [number, number]; boxMm?: { min: number[]; max: number[] } } | { reason: string }> {
   if (springs && (springs.has(a.id) || springs.has(b.id))) return springCommonVolume(this, a, b, springs);
   for (const part of [a, b]) {
     if (this.meshBlock(part)) return { reason: "Mesh crossing, not measured: a mesh has no solid to intersect." };
@@ -336,6 +336,11 @@ async function commonVolume(this: Session, a: PlateObject, b: PlateObject, sprin
   this.lastPreview = null;
   const probed = await this.probe(a, { kind: "join", op: "common", toolObject: b.id, keepTool: true }, undefined, true);
   const preview = this.lastPreview as { positions: Float32Array; volumeMm3: number } | null;
+  // Where `a` cut its seat in `b`, `b`'s history has `a` in it and cannot be `a`'s tool. The other way round it can.
+  if (probed.ok !== true && !turned && /history already uses this part/i.test(String(probed.reason))) {
+    const other = await this.commonVolume(b, a, springs, true);
+    return "reason" in other ? other : { ...other, volumes };
+  }
   // An empty common is refused as "The solids do not overlap.": the parts share no volume. Any other refusal is not
   // an answer about volume, and says so.
   if (probed.ok !== true) return /do not overlap/i.test(String(probed.reason)) ? { volumeMm3: 0, volumes } : { reason: `Not measured: ${String(probed.reason)}` };

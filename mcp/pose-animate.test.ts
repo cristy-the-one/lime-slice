@@ -339,11 +339,12 @@ fn main() {
     brief = { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
   assert.equal(brief.ok, true, JSON.stringify(brief));
-  const allowed = new Set(["ok", "warnings", "unreached", "slip"]);
+  const allowed = new Set(["ok", "frames", "crossings", "warnings", "unreached", "slip"]);
   assert.ok(Object.keys(brief).every((key) => allowed.has(key)), Object.keys(brief).join(","));
   assert.equal("keys" in brief, false);
   assert.equal("rig" in brief, false);
   assert.equal("slip" in brief, false, "R3 has not added slip; the summary does not invent it");
+  assert.equal(brief.frames, full.frames, "a clean run says how much was checked");
   assert.deepEqual(brief.warnings, full.warnings);
   assert.deepEqual(brief.unreached, (full.keys as { reached?: boolean }[]).filter((key) => key.reached === false));
   let summaryOf: ((full: Record<string, unknown>, slip?: unknown) => Record<string, unknown>) | undefined;
