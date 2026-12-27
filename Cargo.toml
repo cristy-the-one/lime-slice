@@ -11,6 +11,7 @@ members = [
     "crates/lime-recipe-runner",
     "crates/lime-mcp-engine",
     "crates/lime-preview",
+    "crates/lime-raytrace",
     "crates/lime-shell",
     "crates/lime-sim",
     "crates/lime-sim-bridge",
@@ -59,6 +60,9 @@ opt-level = 2
 # The ribs planner drives repeated sliced solves in the real-OCCT MCP jobs.
 [profile.dev.package.lime-sim-bridge]
 opt-level = 2
+
+[profile.dev.package.lime-raytrace]
+opt-level = 3
 
 # Open CASCADE itself is a release build, while the Rust wrapper and C++ bridge
 # (cpp/*.cpp, which cc compiles at the profile's opt-level) were unoptimised.

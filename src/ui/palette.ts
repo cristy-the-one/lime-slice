@@ -425,6 +425,9 @@ export function runCommand(id: string) {
       void import("../app/export-dialog.ts").then(({ openExportCommand }) => openExportCommand(id));
       return;
     }
+    case "raytrace-render":
+      void import("../app/raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
+      return;
     case "samples": {
       const file = document.querySelector<HTMLDetailsElement>("#fileMenu");
       const menu = document.querySelector<HTMLDetailsElement>("#samples");

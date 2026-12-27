@@ -1,0 +1,306 @@
+namespace lime_raytrace.render
+
+@derive(Copy, Eq)
+pub enum Engine {
+    /// Physically based Monte Carlo multi-bounce path tracer (Blender Cycles style).
+    Cycles
+    /// Fast direct PBR + ambient occlusion + soft shadows + 1-bounce reflections (Blender EEVEE style).
+    Eevee
+}
+
+@derive(Copy)
+pub struct RenderConfig {
+    pub width: u64
+    pub height: u64
+    pub samples: u64
+    pub max_bounces: u64
+    pub engine: Engine
+    pub exposure: f64
+}
+
+pub fn RenderConfig.cycles(width: u64, height: u64, samples: u64) -> RenderConfig {
+    RenderConfig {
+        width
+        height
+        samples
+        max_bounces: 6
+        engine: .Cycles
+        exposure: 1.05
+    }
+}
+
+pub fn RenderConfig.eevee(width: u64, height: u64, samples: u64) -> RenderConfig {
+    RenderConfig {
+        width
+        height
+        samples
+        max_bounces: 2
+        engine: .Eevee
+        exposure: 1.05
+    }
+}
+
+/// Procedural HDR studio environment dome (softboxes + warm/cool studio gradient).
+pub fn sample_environment(dir: lime_raytrace.vec.Vec3, strength: f64) -> lime_raytrace.vec.Vec3 {
+    let d = dir.normalize()
+    let t = std.f64.clamp(d.z * 0.5 + 0.5, 0.0, 1.0)
+    // Dark studio ground bounce up to clean neutral-cool studio dome
+    let ground = lime_raytrace.vec.Vec3.new(0.05, 0.055, 0.065)
+    let horizon = lime_raytrace.vec.Vec3.new(0.24, 0.26, 0.30)
+    let zenith = lime_raytrace.vec.Vec3.new(0.42, 0.48, 0.58)
+    let base = if t < 0.5 {
+        ground.lerp(horizon, t * 2.0)
+    } else {
+        horizon.lerp(zenith, (t - 0.5) * 2.0)
+    }
+
+    // Overhead warm-white softbox panel
+    let top_box_dir = lime_raytrace.vec.Vec3.new(0.32, -0.36, 0.88).normalize()
+    let top_dot = std.f64.max(0.0, d.dot(top_box_dir))
+    let top_box = std.f64.pow(top_dot, 22.0) * 3.2
+
+    // Cool side fill softbox
+    let fill_dir = lime_raytrace.vec.Vec3.new(-0.82, -0.28, 0.50).normalize()
+    let fill_dot = std.f64.max(0.0, d.dot(fill_dir))
+    let fill_box = std.f64.pow(fill_dot, 16.0) * 1.4
+
+    // Subtle rim strip
+    let rim_dir = lime_raytrace.vec.Vec3.new(-0.25, 0.86, 0.44).normalize()
+    let rim_dot = std.f64.max(0.0, d.dot(rim_dir))
+    let rim_box = std.f64.pow(rim_dot, 28.0) * 1.8
+
+    let acc = base
+        .add(lime_raytrace.vec.Vec3.new(1.0, 0.96, 0.90).scale(top_box))
+        .add(lime_raytrace.vec.Vec3.new(0.75, 0.88, 1.0).scale(fill_box))
+        .add(lime_raytrace.vec.Vec3.new(0.95, 0.98, 1.0).scale(rim_box))
+    acc.scale(strength)
+}
+
+/// Evaluate direct illumination from studio area lights with soft shadow rays.
+priv fn direct_lighting(
+    scene: lime_raytrace.scene.Scene
+    hit: lime_raytrace.bvh.Hit
+    mat: lime_raytrace.material.Material
+    albedo: lime_raytrace.vec.Vec3
+    v: lime_raytrace.vec.Vec3
+    mut rng: lime_raytrace.vec.Rng
+) -> lime_raytrace.vec.Vec3 {
+    let total = lime_raytrace.vec.Vec3.zero()
+    let origin = hit.point.add(hit.geo_normal.scale(1.0e-4))
+
+    for i in 0..scene.lights.len() {
+        let light = scene.lights[i]
+        // Jitter sample point across light disk for physically soft shadows
+        let to_center = light.position.sub(origin)
+        let light_basis = lime_raytrace.vec.Onb.from_normal(to_center.normalize())
+        let (dx, dy) = lime_raytrace.vec.sample_disk(mut rng)
+        let sample_pos = light.position
+            .add(light_basis.u.scale(dx * light.radius))
+            .add(light_basis.v.scale(dy * light.radius))
+
+        let to_light = sample_pos.sub(origin)
+        let dist_sq = to_light.len_sq()
+        if dist_sq < 1.0e-8 { continue }
+        let dist = std.f64.sqrt(dist_sq)
+        let l = to_light.scale(1.0 / dist)
+
+        if hit.normal.dot(l) <= 0.0 { continue }
+
+        let shadow_ray = lime_raytrace.vec.Ray.new(origin, l)
+        if !scene.bvh.occluded(shadow_ray, 1.0e-4, dist - 1.0e-3) {
+            let bsdf = lime_raytrace.material.eval_direct_bsdf(mat, albedo, hit.normal, v, l)
+            let radiance = light.color.scale(light.intensity / dist_sq)
+            total = total.add(bsdf.mul(radiance))
+        }
+    }
+    total
+}
+
+/// Cycles-style Monte Carlo multi-bounce path tracer with direct light sampling (NEE),
+/// Russian roulette termination, and firefly clamping.
+pub fn trace_cycles(
+    scene: lime_raytrace.scene.Scene
+    primary: lime_raytrace.vec.Ray
+    max_bounces: u64
+    mut rng: lime_raytrace.vec.Rng
+) -> lime_raytrace.vec.Vec3 {
+    let radiance = lime_raytrace.vec.Vec3.zero()
+    let throughput = lime_raytrace.vec.Vec3.splat(1.0)
+    let ray = primary
+
+    for bounce in 0..(max_bounces + 1) {
+        let .Some(hit) = scene.bvh.intersect(ray, 1.0e-4, 1.0e18) else {
+            let env = sample_environment(ray.dir, scene.env_strength)
+            radiance = radiance.add(throughput.mul(env))
+            break
+        }
+
+        let mat = scene.materials[hit.mat_id.to_u64()]
+        let albedo = lime_raytrace.material.surface_albedo(mat, hit.point)
+        let v = ray.dir.neg()
+
+        // Emissive contribution
+        if mat.emission.max_comp() > 0.0 {
+            radiance = radiance.add(throughput.mul(mat.emission))
+        }
+
+        // Direct lighting (NEE) on non-glass opaque/glossy surfaces
+        if mat.transmission < 0.85 {
+            let direct = direct_lighting(scene, hit, mat, albedo, v, mut rng)
+            let clamped = direct.clamp_max(12.0)
+            radiance = radiance.add(throughput.mul(clamped))
+        }
+
+        if bounce >= max_bounces { break }
+
+        // Importance-sample next BSDF bounce
+        let .Some(sc) = lime_raytrace.material.sample_bsdf(mat, albedo, hit.normal, v, hit.front_face, mut rng) else {
+            break
+        }
+        throughput = throughput.mul(sc.weight).clamp_max(8.0)
+
+        // Russian roulette after bounce 2
+        if bounce >= 2 {
+            let p = std.f64.clamp(throughput.max_comp(), 0.08, 0.95)
+            if rng.next_f64() > p { break }
+            throughput = throughput.scale(1.0 / p)
+        }
+
+        let offset_n = if sc.is_transmission { hit.geo_normal.neg() } else { hit.geo_normal }
+        ray = lime_raytrace.vec.Ray.new(hit.point.add(offset_n.scale(1.0e-4)), sc.dir)
+    }
+
+    if radiance.is_finite() { radiance } else { lime_raytrace.vec.Vec3.zero() }
+}
+
+/// EEVEE-style fast preview renderer: direct GGX PBR + multi-ray ambient occlusion +
+/// soft shadows + single-bounce glossy/metallic/glass reflection & refraction.
+pub fn trace_eevee(
+    scene: lime_raytrace.scene.Scene
+    primary: lime_raytrace.vec.Ray
+    mut rng: lime_raytrace.vec.Rng
+) -> lime_raytrace.vec.Vec3 {
+    let .Some(hit) = scene.bvh.intersect(primary, 1.0e-4, 1.0e18) else {
+        return sample_environment(primary.dir, scene.env_strength)
+    }
+
+    let mat = scene.materials[hit.mat_id.to_u64()]
+    let albedo = lime_raytrace.material.surface_albedo(mat, hit.point)
+    let v = primary.dir.neg()
+    let origin = hit.point.add(hit.geo_normal.scale(1.0e-4))
+
+    // 1. Emission + Direct PBR lighting
+    let color = mat.emission.add(direct_lighting(scene, hit, mat, albedo, v, mut rng))
+
+    // 2. Fast hemisphere ambient occlusion (4 short rays)
+    let ao_radius = std.f64.max(4.0, scene.subject_bounds.extent().len() * 0.22)
+    let basis = lime_raytrace.vec.Onb.from_normal(hit.normal)
+    let ao_open: f64 = 0.0
+    for _ in 0..4 {
+        let d = basis.to_world(lime_raytrace.vec.sample_cosine_hemisphere(mut rng)).normalize()
+        let ao_ray = lime_raytrace.vec.Ray.new(origin, d)
+        if !scene.bvh.occluded(ao_ray, 1.0e-4, ao_radius) {
+            ao_open += 0.25
+        }
+    }
+    let ao = 0.22 + 0.78 * ao_open
+
+    // Ambient hemisphere IBL weighted by AO
+    let env_amb = sample_environment(hit.normal, scene.env_strength)
+    let diff_amb = albedo.mul(env_amb).scale((1.0 - mat.metallic) * (1.0 - mat.transmission) * ao * 0.55)
+    color = color.add(diff_amb)
+
+    // 3. Single-bounce specular / metallic / clearcoat reflection
+    let refl_strength = std.f64.max(mat.metallic, std.f64.max(mat.clearcoat * 0.6, (1.0 - mat.roughness) * 0.35))
+    if refl_strength > 0.08 {
+        let refl_dir = primary.dir.reflect(hit.normal).normalize()
+        let refl_ray = lime_raytrace.vec.Ray.new(origin, refl_dir)
+        let refl_col = if scene.bvh.intersect(refl_ray, 1.0e-4, 1.0e18) is .Some(rh) {
+            let rmat = scene.materials[rh.mat_id.to_u64()]
+            let ralb = lime_raytrace.material.surface_albedo(rmat, rh.point)
+            let rv = refl_ray.dir.neg()
+            let rdir = direct_lighting(scene, rh, rmat, ralb, rv, mut rng)
+            let ramb = ralb.mul(sample_environment(rh.normal, scene.env_strength)).scale(0.35)
+            rmat.emission.add(rdir).add(ramb)
+        } else {
+            sample_environment(refl_dir, scene.env_strength)
+        }
+        let ndv = std.f64.clamp(hit.normal.dot(v), 0.0, 1.0)
+        let f0 = lime_raytrace.vec.Vec3.splat(0.04).lerp(albedo, mat.metallic)
+        let fres = lime_raytrace.material.fresnel_schlick(ndv, f0)
+        let gloss = 1.0 - mat.roughness * 0.7
+        color = color.add(refl_col.mul(fres).scale(gloss))
+    }
+
+    // 4. Single-bounce glass transmission
+    if mat.transmission > 0.1 {
+        let eta = if hit.front_face { 1.0 / mat.ior } else { mat.ior }
+        let refr_dir = if lime_raytrace.material.refract_vec(primary.dir, hit.normal, eta) is .Some(d) {
+            d
+        } else {
+            primary.dir.reflect(hit.normal).normalize()
+        }
+        let trans_ray = lime_raytrace.vec.Ray.new(hit.point.sub(hit.geo_normal.scale(1.0e-4)), refr_dir)
+        let behind = if scene.bvh.intersect(trans_ray, 1.0e-4, 1.0e18) is .Some(th) {
+            let tmat = scene.materials[th.mat_id.to_u64()]
+            let talb = lime_raytrace.material.surface_albedo(tmat, th.point)
+            let tv = trans_ray.dir.neg()
+            let td = direct_lighting(scene, th, tmat, talb, tv, mut rng)
+            let ta = talb.mul(sample_environment(th.normal, scene.env_strength)).scale(0.45)
+            tmat.emission.add(td).add(ta)
+        } else {
+            sample_environment(refr_dir, scene.env_strength)
+        }
+        color = color.add(behind.mul(albedo).scale(mat.transmission))
+    }
+
+    if color.is_finite() { color } else { lime_raytrace.vec.Vec3.zero() }
+}
+
+@overflow(wrap)
+priv fn pixel_seed(x: u64, y: u64) -> u64 {
+    (y * 1973 + x * 9277 + 26_699) * 6_364_136_223_846_793_005 + 1
+}
+
+/// Render the scene in parallel across all CPU cores into an RGB24 buffer (`width * height * 3` bytes).
+pub fn render_rgb(
+    scene: lime_raytrace.scene.Scene
+    camera: lime_raytrace.scene.Camera
+    config: RenderConfig
+) -> Vec<u8> needs { std.tasks.Tasks } {
+    let w = config.width
+    let h = config.height
+    let row_bytes = w * 3
+    let total_bytes = h * row_bytes
+    let pixels: Vec<u8> = Vec.filled<u8>(total_bytes, 0)
+    let samples = if config.samples == 0 { 1 } else { config.samples }
+    let inv_samples = 1.0 / samples.to_f64()
+    let inv_w = 1.0 / w.to_f64()
+    let inv_h = 1.0 / h.to_f64()
+
+    std.tasks.par_for_chunks_mut(mut pixels.slice_mut(0, total_bytes), row_bytes, { y, mut row =>
+        for x in 0..w {
+            let rng = lime_raytrace.vec.Rng.seed(pixel_seed(x, y))
+            let acc = lime_raytrace.vec.Vec3.zero()
+            for _ in 0..samples {
+                let jx = if samples > 1 { rng.next_f64() } else { 0.5 }
+                let jy = if samples > 1 { rng.next_f64() } else { 0.5 }
+                let u = (x.to_f64() + jx) * inv_w
+                let v = (y.to_f64() + jy) * inv_h
+                let ray = camera.primary_ray(u, v, mut rng)
+                let col = match config.engine {
+                    .Cycles => trace_cycles(scene, ray, config.max_bounces, mut rng)
+                    .Eevee => trace_eevee(scene, ray, mut rng)
+                }
+                acc = acc.add(col)
+            }
+            let exposed = acc.scale(inv_samples * config.exposure)
+            let mapped = lime_raytrace.vec.aces_tonemap(exposed)
+            let base = x * 3
+            row[base] = lime_raytrace.vec.linear_to_u8(mapped.x)
+            row[base + 1] = lime_raytrace.vec.linear_to_u8(mapped.y)
+            row[base + 2] = lime_raytrace.vec.linear_to_u8(mapped.z)
+        }
+    })
+    pixels
+}

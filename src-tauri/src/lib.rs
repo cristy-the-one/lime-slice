@@ -21,6 +21,7 @@ mod open_file;
 mod plugins;
 mod prusa_http;
 mod quiet_process;
+mod raytrace;
 mod recipe;
 use prusa_http::prusa_link_http;
 
@@ -637,7 +638,11 @@ pub fn run() {
             plugins::plugin_library_reveal,
             fonts::font_library_list,
             fonts::font_library_add,
-            fonts::font_library_remove
+            fonts::font_library_remove,
+            raytrace::raytrace_info,
+            raytrace::raytrace_upload_scene,
+            raytrace::raytrace_render_frame,
+            raytrace::raytrace_render
         ])
         .run(tauri::generate_context!())
         .expect("Lime Slice window failed to start");

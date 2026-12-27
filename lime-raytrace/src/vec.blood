@@ -1,0 +1,365 @@
+namespace lime_raytrace.vec
+
+/// 3D vector / RGB linear color value.
+@derive(Copy, Eq)
+pub struct Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn Vec3.new(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+pub fn Vec3.zero() -> Vec3 {
+    Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+pub fn Vec3.splat(v: f64) -> Vec3 {
+    Vec3 { x: v, y: v, z: v }
+}
+
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn Vec3.mul(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }
+}
+
+pub fn Vec3.scale(a: Vec3, s: f64) -> Vec3 {
+    Vec3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+pub fn Vec3.neg(a: Vec3) -> Vec3 {
+    Vec3 { x: -a.x, y: -a.y, z: -a.z }
+}
+
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y
+        y: a.z * b.x - a.x * b.z
+        z: a.x * b.y - a.y * b.x
+    }
+}
+
+pub fn Vec3.len_sq(a: Vec3) -> f64 {
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+pub fn Vec3.len(a: Vec3) -> f64 {
+    std.f64.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+}
+
+pub fn Vec3.normalize(a: Vec3) -> Vec3 {
+    let l = a.len()
+    if l > 1.0e-12 {
+        a.scale(1.0 / l)
+    } else {
+        Vec3.new(0.0, 0.0, 1.0)
+    }
+}
+
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    Vec3 {
+        x: a.x + (b.x - a.x) * t
+        y: a.y + (b.y - a.y) * t
+        z: a.z + (b.z - a.z) * t
+    }
+}
+
+pub fn Vec3.min_elem(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: std.f64.min(a.x, b.x)
+        y: std.f64.min(a.y, b.y)
+        z: std.f64.min(a.z, b.z)
+    }
+}
+
+pub fn Vec3.max_elem(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: std.f64.max(a.x, b.x)
+        y: std.f64.max(a.y, b.y)
+        z: std.f64.max(a.z, b.z)
+    }
+}
+
+pub fn Vec3.max_comp(a: Vec3) -> f64 {
+    std.f64.max(a.x, std.f64.max(a.y, a.z))
+}
+
+pub fn Vec3.axis(a: Vec3, idx: u64) -> f64 {
+    if idx == 0 {
+        a.x
+    } else if idx == 1 {
+        a.y
+    } else {
+        a.z
+    }
+}
+
+pub fn Vec3.reflect(v: Vec3, n: Vec3) -> Vec3 {
+    v.sub(n.scale(2.0 * v.dot(n)))
+}
+
+pub fn Vec3.clamp_max(a: Vec3, hi: f64) -> Vec3 {
+    Vec3 {
+        x: std.f64.min(a.x, hi)
+        y: std.f64.min(a.y, hi)
+        z: std.f64.min(a.z, hi)
+    }
+}
+
+pub fn Vec3.is_finite(a: Vec3) -> bool {
+    std.f64.is_finite(a.x) && std.f64.is_finite(a.y) && std.f64.is_finite(a.z)
+}
+
+/// Ray with precomputed inverse direction for fast BVH slab intersection.
+@derive(Copy)
+pub struct Ray {
+    pub origin: Vec3
+    pub dir: Vec3
+    pub inv_dir: Vec3
+}
+
+pub fn Ray.new(origin: Vec3, dir: Vec3) -> Ray {
+    let d = dir.normalize()
+    let inv_x = if std.f64.abs(d.x) > 1.0e-12 { 1.0 / d.x } else { 1.0e12 }
+    let inv_y = if std.f64.abs(d.y) > 1.0e-12 { 1.0 / d.y } else { 1.0e12 }
+    let inv_z = if std.f64.abs(d.z) > 1.0e-12 { 1.0 / d.z } else { 1.0e12 }
+    Ray {
+        origin
+        dir: d
+        inv_dir: Vec3.new(inv_x, inv_y, inv_z)
+    }
+}
+
+pub fn Ray.at(r: Ray, t: f64) -> Vec3 {
+    r.origin.add(r.dir.scale(t))
+}
+
+/// Axis-aligned bounding box.
+@derive(Copy)
+pub struct Aabb {
+    pub lo: Vec3
+    pub hi: Vec3
+}
+
+pub fn Aabb.empty() -> Aabb {
+    let inf = 1.0e30
+    Aabb {
+        lo: Vec3.splat(inf)
+        hi: Vec3.splat(-inf)
+    }
+}
+
+pub fn Aabb.from_point(p: Vec3) -> Aabb {
+    Aabb { lo: p, hi: p }
+}
+
+pub fn Aabb.grow_point(b: Aabb, p: Vec3) -> Aabb {
+    Aabb {
+        lo: b.lo.min_elem(p)
+        hi: b.hi.max_elem(p)
+    }
+}
+
+pub fn Aabb.grow_box(a: Aabb, b: Aabb) -> Aabb {
+    Aabb {
+        lo: a.lo.min_elem(b.lo)
+        hi: a.hi.max_elem(b.hi)
+    }
+}
+
+pub fn Aabb.center(b: Aabb) -> Vec3 {
+    b.lo.add(b.hi).scale(0.5)
+}
+
+pub fn Aabb.extent(b: Aabb) -> Vec3 {
+    b.hi.sub(b.lo)
+}
+
+pub fn Aabb.surface_area(b: Aabb) -> f64 {
+    let e = b.extent()
+    if e.x < 0.0 || e.y < 0.0 || e.z < 0.0 {
+        return 0.0
+    }
+    2.0 * (e.x * e.y + e.y * e.z + e.z * e.x)
+}
+
+pub fn Aabb.hit(b: Aabb, r: Ray, t_min: f64, t_max: f64) -> bool {
+    let tx0 = (b.lo.x - r.origin.x) * r.inv_dir.x
+    let tx1 = (b.hi.x - r.origin.x) * r.inv_dir.x
+    let tmin_x = std.f64.max(t_min, std.f64.min(tx0, tx1))
+    let tmax_x = std.f64.min(t_max, std.f64.max(tx0, tx1))
+    if tmax_x < tmin_x { return false }
+
+    let ty0 = (b.lo.y - r.origin.y) * r.inv_dir.y
+    let ty1 = (b.hi.y - r.origin.y) * r.inv_dir.y
+    let tmin_y = std.f64.max(tmin_x, std.f64.min(ty0, ty1))
+    let tmax_y = std.f64.min(tmax_x, std.f64.max(ty0, ty1))
+    if tmax_y < tmin_y { return false }
+
+    let tz0 = (b.lo.z - r.origin.z) * r.inv_dir.z
+    let tz1 = (b.hi.z - r.origin.z) * r.inv_dir.z
+    let tmin_z = std.f64.max(tmin_y, std.f64.min(tz0, tz1))
+    let tmax_z = std.f64.min(tmax_y, std.f64.max(tz0, tz1))
+    tmax_z >= tmin_z
+}
+
+/// Orthonormal basis constructed from a unit normal.
+@derive(Copy)
+pub struct Onb {
+    pub u: Vec3
+    pub v: Vec3
+    pub w: Vec3
+}
+
+pub fn Onb.from_normal(n: Vec3) -> Onb {
+    let w = n.normalize()
+    let helper = if std.f64.abs(w.x) > 0.9 {
+        Vec3.new(0.0, 1.0, 0.0)
+    } else {
+        Vec3.new(1.0, 0.0, 0.0)
+    }
+    let v = w.cross(helper).normalize()
+    let u = v.cross(w)
+    Onb { u, v, w }
+}
+
+pub fn Onb.to_world(b: Onb, local: Vec3) -> Vec3 {
+    b.u.scale(local.x).add(b.v.scale(local.y)).add(b.w.scale(local.z))
+}
+
+/// Fast deterministic SplitMix64/Xorshift64* PRNG for Monte Carlo sampling.
+@derive(Copy)
+pub struct Rng {
+    pub state: u64
+}
+
+@overflow(wrap)
+pub fn Rng.seed(s: u64) -> Rng {
+    let z0 = s + 0x9e37_79b9_7f4a_7c15
+    let z1 = (z0 ^ (z0 >> 30)) * 0xbf58_476d_1ce4_e5b9
+    let z2 = (z1 ^ (z1 >> 27)) * 0x94d0_49bb_1331_11eb
+    let st = z2 ^ (z2 >> 31)
+    let safe = if st == 0 { 0xdead_beef_cafe_babe } else { st }
+    Rng { state: safe }
+}
+
+@overflow(wrap)
+pub fn Rng.next_u64(mut rng: Rng) -> u64 {
+    let x0 = rng.state
+    let x1 = x0 ^ (x0 >> 12)
+    let x2 = x1 ^ (x1 << 25)
+    let x3 = x2 ^ (x2 >> 27)
+    rng.state = x3
+    x3 * 0x2545_f491_4f6c_dd1d
+}
+
+pub fn Rng.next_f64(mut rng: Rng) -> f64 {
+    let bits = rng.next_u64() >> 11
+    bits.to_f64() * (1.0 / 9_007_199_254_740_992.0)
+}
+
+/// Cosine-weighted hemisphere sample in local space (+Z up).
+pub fn sample_cosine_hemisphere(mut rng: Rng) -> Vec3 {
+    let r1 = rng.next_f64()
+    let r2 = rng.next_f64()
+    let phi = std.f64.TAU * r1
+    let r = std.f64.sqrt(r2)
+    let x = std.f64.cos(phi) * r
+    let y = std.f64.sin(phi) * r
+    let z = std.f64.sqrt(std.f64.max(0.0, 1.0 - r2))
+    Vec3.new(x, y, z)
+}
+
+/// Uniform sample on unit disk (for depth-of-field and area light disks).
+pub fn sample_disk(mut rng: Rng) -> (f64, f64) {
+    let r = std.f64.sqrt(rng.next_f64())
+    let phi = std.f64.TAU * rng.next_f64()
+    (r * std.f64.cos(phi), r * std.f64.sin(phi))
+}
+
+/// Convert sRGB [0, 1] channel to linear space.
+pub fn srgb_to_linear(c: f64) -> f64 {
+    let x = std.f64.clamp(c, 0.0, 1.0)
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        std.f64.pow((x + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// Convert linear [0, 1] channel to sRGB [0, 1].
+pub fn linear_to_srgb(c: f64) -> f64 {
+    let x = std.f64.clamp(c, 0.0, 1.0)
+    if x <= 0.0031308 {
+        12.92 * x
+    } else {
+        1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055
+    }
+}
+
+/// ACES Filmic tone mapping (Narkowicz 2015 fit).
+pub fn aces_tonemap_channel(x: f64) -> f64 {
+    let v = std.f64.max(0.0, x)
+    let num = v * (2.51 * v + 0.03)
+    let den = v * (2.43 * v + 0.59) + 0.14
+    std.f64.clamp(num / den, 0.0, 1.0)
+}
+
+pub fn aces_tonemap(c: Vec3) -> Vec3 {
+    Vec3 {
+        x: aces_tonemap_channel(c.x)
+        y: aces_tonemap_channel(c.y)
+        z: aces_tonemap_channel(c.z)
+    }
+}
+
+pub fn linear_to_u8(c: f64) -> u8 {
+    let s = linear_to_srgb(c)
+    let v = std.f64.clamp(s * 255.0 + 0.5, 0.0, 255.0)
+    v.to_u8()
+}
+
+/// Parse a `#RRGGBB` or `RRGGBB` hex color string into linear RGB.
+pub fn parse_hex_color(hex: str) -> Option<Vec3> {
+    let s: view str = if hex.starts_with("#") { hex[1..] } else { hex[0..] }
+    if s.len() != 6 { return .None }
+    let .Some(r) = parse_hex_byte(s.byte(0), s.byte(1)) else { return .None }
+    let .Some(g) = parse_hex_byte(s.byte(2), s.byte(3)) else { return .None }
+    let .Some(b) = parse_hex_byte(s.byte(4), s.byte(5)) else { return .None }
+    .Some(Vec3.new(
+        srgb_to_linear(r.to_f64() / 255.0)
+        srgb_to_linear(g.to_f64() / 255.0)
+        srgb_to_linear(b.to_f64() / 255.0)
+    ))
+}
+
+priv fn hex_nibble(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' {
+        .Some(c - '0')
+    } else if c >= 'a' && c <= 'f' {
+        .Some(10 + (c - 'a'))
+    } else if c >= 'A' && c <= 'F' {
+        .Some(10 + (c - 'A'))
+    } else {
+        .None
+    }
+}
+
+priv fn parse_hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let .Some(a) = hex_nibble(hi) else { return .None }
+    let .Some(b) = hex_nibble(lo) else { return .None }
+    .Some(a * 16 + b)
+}

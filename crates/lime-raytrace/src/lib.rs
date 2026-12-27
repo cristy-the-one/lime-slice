@@ -1,0 +1,1362 @@
+//! High-speed Cycles & EEVEE raytracer for Lime Slice (Rust + Rayon CPU + resident RTX CUDA GPU).
+
+pub mod cuda;
+
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_1_PI, PI, TAU};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
+
+use base64::Engine as _;
+use rayon::prelude::*;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::cuda::{GpuBvhNode, GpuLight, GpuMaterial, GpuRenderParams, GpuTriangle, ResidentGpuScene};
+
+// ---------------- Fast f32 Vec3 & Math ----------------
+
+#[derive(Clone, Copy, Default)]
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[allow(clippy::should_implement_trait)]
+impl Vec3 {
+    #[inline(always)]
+    pub const fn new(x: f32, y: f32, z: f32) -> Self { Self { x, y, z } }
+    #[inline(always)]
+    pub const fn splat(v: f32) -> Self { Self { x: v, y: v, z: v } }
+    #[inline(always)]
+    pub fn add(self, b: Self) -> Self { Self::new(self.x + b.x, self.y + b.y, self.z + b.z) }
+    #[inline(always)]
+    pub fn sub(self, b: Self) -> Self { Self::new(self.x - b.x, self.y - b.y, self.z - b.z) }
+    #[inline(always)]
+    pub fn mul(self, b: Self) -> Self { Self::new(self.x * b.x, self.y * b.y, self.z * b.z) }
+    #[inline(always)]
+    pub fn scale(self, s: f32) -> Self { Self::new(self.x * s, self.y * s, self.z * s) }
+    #[inline(always)]
+    pub fn neg(self) -> Self { Self::new(-self.x, -self.y, -self.z) }
+    #[inline(always)]
+    pub fn dot(self, b: Self) -> f32 { self.x * b.x + self.y * b.y + self.z * b.z }
+    #[inline(always)]
+    pub fn cross(self, b: Self) -> Self {
+        Self::new(
+            self.y * b.z - self.z * b.y,
+            self.z * b.x - self.x * b.z,
+            self.x * b.y - self.y * b.x,
+        )
+    }
+    #[inline(always)]
+    pub fn len_sq(self) -> f32 { self.dot(self) }
+    #[inline(always)]
+    pub fn len(self) -> f32 { self.len_sq().sqrt() }
+    #[inline(always)]
+    pub fn norm(self) -> Self {
+        let l = self.len();
+        if l > 1e-8 { self.scale(1.0 / l) } else { Self::new(0.0, 0.0, 1.0) }
+    }
+    #[inline(always)]
+    pub fn lerp(self, b: Self, t: f32) -> Self {
+        Self::new(self.x + (b.x - self.x) * t, self.y + (b.y - self.y) * t, self.z + (b.z - self.z) * t)
+    }
+    #[inline(always)]
+    pub fn min_elem(self, b: Self) -> Self { Self::new(self.x.min(b.x), self.y.min(b.y), self.z.min(b.z)) }
+    #[inline(always)]
+    pub fn max_elem(self, b: Self) -> Self { Self::new(self.x.max(b.x), self.y.max(b.y), self.z.max(b.z)) }
+    #[inline(always)]
+    pub fn max_comp(self) -> f32 { self.x.max(self.y.max(self.z)) }
+    #[inline(always)]
+    pub fn clamp_max(self, hi: f32) -> Self { Self::new(self.x.min(hi), self.y.min(hi), self.z.min(hi)) }
+    #[inline(always)]
+    pub fn reflect(self, n: Self) -> Self { self.sub(n.scale(2.0 * self.dot(n))) }
+    #[inline(always)]
+    pub fn axis(self, i: usize) -> f32 {
+        match i { 0 => self.x, 1 => self.y, _ => self.z }
+    }
+    #[inline(always)]
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() }
+}
+
+#[derive(Clone, Copy)]
+pub struct Aabb {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl Aabb {
+    pub const fn empty() -> Self {
+        Self { lo: Vec3::splat(1e30), hi: Vec3::splat(-1e30) }
+    }
+    #[inline(always)]
+    pub fn grow_pt(self, p: Vec3) -> Self {
+        Self { lo: self.lo.min_elem(p), hi: self.hi.max_elem(p) }
+    }
+    #[inline(always)]
+    pub fn grow_box(self, b: Self) -> Self {
+        Self { lo: self.lo.min_elem(b.lo), hi: self.hi.max_elem(b.hi) }
+    }
+    #[inline(always)]
+    pub fn center(self) -> Vec3 { self.lo.add(self.hi).scale(0.5) }
+    #[inline(always)]
+    pub fn extent(self) -> Vec3 { self.hi.sub(self.lo) }
+    #[inline(always)]
+    pub fn area(self) -> f32 {
+        let e = self.extent();
+        if e.x < 0.0 || e.y < 0.0 || e.z < 0.0 { 0.0 } else { 2.0 * (e.x * e.y + e.y * e.z + e.z * e.x) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ray {
+    orig: Vec3,
+    dir: Vec3,
+    inv: Vec3,
+}
+
+impl Ray {
+    #[inline(always)]
+    fn new(orig: Vec3, dir: Vec3) -> Self {
+        let d = dir.norm();
+        let inv = Vec3::new(
+            if d.x.abs() > 1e-8 { 1.0 / d.x } else { 1e8 },
+            if d.y.abs() > 1e-8 { 1.0 / d.y } else { 1e8 },
+            if d.z.abs() > 1e-8 { 1.0 / d.z } else { 1e8 },
+        );
+        Self { orig, dir: d, inv }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Onb {
+    u: Vec3,
+    v: Vec3,
+    w: Vec3,
+}
+
+impl Onb {
+    #[inline(always)]
+    fn from_normal(n: Vec3) -> Self {
+        let w = n.norm();
+        let h = if w.x.abs() > 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+        let v = w.cross(h).norm();
+        let u = v.cross(w);
+        Self { u, v, w }
+    }
+    #[inline(always)]
+    fn to_world(self, l: Vec3) -> Vec3 {
+        self.u.scale(l.x).add(self.v.scale(l.y)).add(self.w.scale(l.z))
+    }
+}
+
+#[inline(always)]
+fn rng_seed(s: u64) -> u64 {
+    let mut z = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    if z == 0 { 0xdead_beef_cafe_babe } else { z }
+}
+
+#[inline(always)]
+fn rng_next(st: &mut u64) -> f32 {
+    let mut x = *st;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *st = x;
+    let r = x.wrapping_mul(0x2545_f491_4f6c_dd1d);
+    ((r >> 40) as f32) * (1.0 / 16_777_216.0)
+}
+
+#[inline(always)]
+fn sample_cosine_hemi(rng: &mut u64) -> Vec3 {
+    let r1 = rng_next(rng);
+    let r2 = rng_next(rng);
+    let phi = TAU * r1;
+    let r = r2.sqrt();
+    Vec3::new(phi.cos() * r, phi.sin() * r, (1.0 - r2).max(0.0).sqrt())
+}
+
+#[inline(always)]
+fn sample_disk(rng: &mut u64) -> (f32, f32) {
+    let r = rng_next(rng).sqrt();
+    let phi = TAU * rng_next(rng);
+    (r * phi.cos(), r * phi.sin())
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    let x = c.clamp(0.0, 1.0);
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+}
+
+fn parse_hex_color(hex: &str) -> Option<Vec3> {
+    let s = hex.strip_prefix('#').unwrap_or(hex);
+    if s.len() != 6 { return None; }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some(Vec3::new(
+        srgb_to_linear(r as f32 / 255.0),
+        srgb_to_linear(g as f32 / 255.0),
+        srgb_to_linear(b as f32 / 255.0),
+    ))
+}
+
+#[inline(always)]
+fn to_srgb_u8(x: f32) -> u8 {
+    let v = x.max(0.0);
+    let mapped = ((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0);
+    let s = if mapped <= 0.0031308 { 12.92 * mapped } else { 1.055 * mapped.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+// ---------------- Materials (matching lime-slice presets) ----------------
+
+fn material_preset(name: &str) -> GpuMaterial {
+    match name {
+        "steel" => GpuMaterial {
+            base_r: 0.54, base_g: 0.56, base_b: 0.59,
+            metallic: 0.92, roughness: 0.28, ior: 1.5, transmission: 0.0,
+            clearcoat: 0.0, clearcoat_roughness: 0.1,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "stainless steel" | "stainless" => GpuMaterial {
+            base_r: 0.76, base_g: 0.78, base_b: 0.80,
+            metallic: 0.96, roughness: 0.18, ior: 1.5, transmission: 0.0,
+            clearcoat: 0.0, clearcoat_roughness: 0.1,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "brass" => GpuMaterial {
+            base_r: 0.84, base_g: 0.62, base_b: 0.22,
+            metallic: 0.95, roughness: 0.22, ior: 1.5, transmission: 0.0,
+            clearcoat: 0.0, clearcoat_roughness: 0.1,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "aluminium" | "aluminum" => GpuMaterial {
+            base_r: 0.78, base_g: 0.80, base_b: 0.82,
+            metallic: 0.92, roughness: 0.26, ior: 1.5, transmission: 0.0,
+            clearcoat: 0.0, clearcoat_roughness: 0.1,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "glass" => GpuMaterial {
+            base_r: 0.92, base_g: 0.97, base_b: 0.98,
+            metallic: 0.0, roughness: 0.04, ior: 1.52, transmission: 0.92,
+            clearcoat: 0.15, clearcoat_roughness: 0.04,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "wood" => GpuMaterial {
+            base_r: 0.38, base_g: 0.21, base_b: 0.09,
+            metallic: 0.0, roughness: 0.68, ior: 1.48, transmission: 0.0,
+            clearcoat: 0.08, clearcoat_roughness: 0.35,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "rubber" => GpuMaterial {
+            base_r: 0.05, base_g: 0.055, base_b: 0.06,
+            metallic: 0.0, roughness: 0.82, ior: 1.5, transmission: 0.0,
+            clearcoat: 0.0, clearcoat_roughness: 0.4,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+        "nothing" => GpuMaterial {
+            base_r: 0.95, base_g: 0.35, base_b: 0.05,
+            metallic: 0.0, roughness: 0.25, ior: 1.3, transmission: 0.5,
+            clearcoat: 0.0, clearcoat_roughness: 0.1,
+            emit_r: 0.6, emit_g: 0.22, emit_b: 0.03, is_bed_grid: 0,
+        },
+        _ => GpuMaterial {
+            base_r: 0.11, base_g: 0.48, base_b: 0.14,
+            metallic: 0.0, roughness: 0.34, ior: 1.46, transmission: 0.0,
+            clearcoat: 0.25, clearcoat_roughness: 0.18,
+            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
+        },
+    }
+}
+
+fn studio_floor_mat() -> GpuMaterial {
+    GpuMaterial {
+        base_r: 0.18, base_g: 0.19, base_b: 0.21,
+        metallic: 0.0, roughness: 0.48, ior: 1.45, transmission: 0.0,
+        clearcoat: 0.12, clearcoat_roughness: 0.25,
+        emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 2,
+    }
+}
+
+fn print_bed_mat() -> GpuMaterial {
+    GpuMaterial {
+        base_r: 0.06, base_g: 0.065, base_b: 0.075,
+        metallic: 0.1, roughness: 0.38, ior: 1.48, transmission: 0.0,
+        clearcoat: 0.18, clearcoat_roughness: 0.22,
+        emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 1,
+    }
+}
+
+// ---------------- STL parsing & Smooth Normals ----------------
+
+fn make_tri(v0: Vec3, v1: Vec3, v2: Vec3, mat_id: u32) -> Option<GpuTriangle> {
+    let gn = v1.sub(v0).cross(v2.sub(v0));
+    if gn.len_sq() <= 1e-14 { return None; }
+    let n = gn.norm();
+    Some(GpuTriangle {
+        v0x: v0.x, v0y: v0.y, v0z: v0.z,
+        v1x: v1.x, v1y: v1.y, v1z: v1.z,
+        v2x: v2.x, v2y: v2.y, v2z: v2.z,
+        n0x: n.x, n0y: n.y, n0z: n.z,
+        n1x: n.x, n1y: n.y, n1z: n.z,
+        n2x: n.x, n2y: n.y, n2z: n.z,
+        gnx: n.x, gny: n.y, gnz: n.z,
+        mat_id,
+    })
+}
+
+fn parse_stl_bytes(data: &[u8], mat_id: u32) -> Vec<GpuTriangle> {
+    if data.len() >= 84 {
+        let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
+        if 84 + count * 50 == data.len() {
+            let mut tris = Vec::with_capacity(count);
+            for i in 0..count {
+                let b = 84 + i * 50;
+                let rf = |o: usize| f32::from_le_bytes([data[b + o], data[b + o + 1], data[b + o + 2], data[b + o + 3]]);
+                let v0 = Vec3::new(rf(12), rf(16), rf(20));
+                let v1 = Vec3::new(rf(24), rf(28), rf(32));
+                let v2 = Vec3::new(rf(36), rf(40), rf(44));
+                if let Some(t) = make_tri(v0, v1, v2, mat_id) {
+                    tris.push(t);
+                }
+            }
+            return tris;
+        }
+    }
+    // ASCII STL fallback
+    let Ok(text) = std::str::from_utf8(data) else { return Vec::new() };
+    let mut tris = Vec::new();
+    let mut verts = Vec::with_capacity(3);
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("vertex ") {
+            let mut it = rest.split_whitespace();
+            if let (Some(x), Some(y), Some(z)) = (it.next(), it.next(), it.next()) {
+                if let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
+                    verts.push(Vec3::new(x, y, z));
+                    if verts.len() == 3 {
+                        if let Some(tri) = make_tri(verts[0], verts[1], verts[2], mat_id) {
+                            tris.push(tri);
+                        }
+                        verts.clear();
+                    }
+                }
+            }
+        }
+    }
+    tris
+}
+
+fn quantize_key(x: f32, y: f32, z: f32) -> (i64, i64, i64) {
+    ((x * 1000.0).round() as i64, (y * 1000.0).round() as i64, (z * 1000.0).round() as i64)
+}
+
+fn compute_smooth_normals(tris: &mut [GpuTriangle], crease_deg: f32) {
+    if tris.is_empty() || crease_deg <= 0.0 { return; }
+    let cos_thresh = (crease_deg * PI / 180.0).cos();
+    let mut buckets: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::with_capacity(tris.len());
+    for (i, t) in tris.iter().enumerate() {
+        let idx = i as u32;
+        buckets.entry(quantize_key(t.v0x, t.v0y, t.v0z)).or_default().push(idx);
+        buckets.entry(quantize_key(t.v1x, t.v1y, t.v1z)).or_default().push(idx);
+        buckets.entry(quantize_key(t.v2x, t.v2y, t.v2z)).or_default().push(idx);
+    }
+    let orig: Vec<GpuTriangle> = tris.to_vec();
+    tris.par_iter_mut().for_each(|t| {
+        let gn = Vec3::new(t.gnx, t.gny, t.gnz);
+        let smooth = |px: f32, py: f32, pz: f32| -> Vec3 {
+            let Some(list) = buckets.get(&quantize_key(px, py, pz)) else { return gn };
+            let mut acc = Vec3::default();
+            for &idx in list {
+                let o = &orig[idx as usize];
+                let ogn = Vec3::new(o.gnx, o.gny, o.gnz);
+                if ogn.dot(gn) >= cos_thresh {
+                    acc = acc.add(ogn);
+                }
+            }
+            if acc.len_sq() > 1e-10 { acc.norm() } else { gn }
+        };
+        let n0 = smooth(t.v0x, t.v0y, t.v0z);
+        let n1 = smooth(t.v1x, t.v1y, t.v1z);
+        let n2 = smooth(t.v2x, t.v2y, t.v2z);
+        t.n0x = n0.x; t.n0y = n0.y; t.n0z = n0.z;
+        t.n1x = n1.x; t.n1y = n1.y; t.n1z = n1.z;
+        t.n2x = n2.x; t.n2y = n2.y; t.n2z = n2.z;
+    });
+}
+
+// ---------------- Binned-SAH BVH ----------------
+
+#[inline(always)]
+fn tri_bounds(t: &GpuTriangle) -> Aabb {
+    Aabb::empty()
+        .grow_pt(Vec3::new(t.v0x, t.v0y, t.v0z))
+        .grow_pt(Vec3::new(t.v1x, t.v1y, t.v1z))
+        .grow_pt(Vec3::new(t.v2x, t.v2y, t.v2z))
+}
+
+#[inline(always)]
+fn tri_centroid(t: &GpuTriangle) -> Vec3 {
+    Vec3::new(
+        (t.v0x + t.v1x + t.v2x) * (1.0 / 3.0),
+        (t.v0y + t.v1y + t.v2y) * (1.0 / 3.0),
+        (t.v0z + t.v1z + t.v2z) * (1.0 / 3.0),
+    )
+}
+
+fn build_bvh(tris: &mut [GpuTriangle]) -> Vec<GpuBvhNode> {
+    let n = tris.len();
+    if n == 0 { return Vec::new(); }
+    let mut nodes = Vec::with_capacity(n * 2);
+    nodes.push(GpuBvhNode {
+        lo_x: 0.0, lo_y: 0.0, lo_z: 0.0,
+        hi_x: 0.0, hi_y: 0.0, hi_z: 0.0,
+        first: 0,
+        count: n as u32,
+    });
+    update_node_bounds(&mut nodes, tris, 0);
+    subdivide(&mut nodes, tris, 0, 0);
+    nodes
+}
+
+fn update_node_bounds(nodes: &mut [GpuBvhNode], tris: &[GpuTriangle], idx: usize) {
+    let first = nodes[idx].first as usize;
+    let count = nodes[idx].count as usize;
+    let mut b = Aabb::empty();
+    for t in &tris[first..first + count] {
+        b = b.grow_box(tri_bounds(t));
+    }
+    nodes[idx].lo_x = b.lo.x; nodes[idx].lo_y = b.lo.y; nodes[idx].lo_z = b.lo.z;
+    nodes[idx].hi_x = b.hi.x; nodes[idx].hi_y = b.hi.y; nodes[idx].hi_z = b.hi.z;
+}
+
+fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, depth: usize) {
+    let first = nodes[idx].first as usize;
+    let count = nodes[idx].count as usize;
+    if count <= 4 || depth >= 48 { return; }
+
+    let mut cb = Aabb::empty();
+    for t in &tris[first..first + count] {
+        cb = cb.grow_pt(tri_centroid(t));
+    }
+
+    const BINS: usize = 12;
+    let parent_box = Aabb {
+        lo: Vec3::new(nodes[idx].lo_x, nodes[idx].lo_y, nodes[idx].lo_z),
+        hi: Vec3::new(nodes[idx].hi_x, nodes[idx].hi_y, nodes[idx].hi_z),
+    };
+    let parent_cost = parent_box.area() * count as f32;
+    let mut best_cost = parent_cost;
+    let mut best_axis = 0usize;
+    let mut best_pos = 0.0f32;
+
+    for axis in 0..3 {
+        let lo = cb.lo.axis(axis);
+        let hi = cb.hi.axis(axis);
+        let span = hi - lo;
+        if span <= 1e-6 { continue; }
+        let mut bin_bounds = [Aabb::empty(); BINS];
+        let mut bin_counts = [0u32; BINS];
+        let inv = BINS as f32 / span;
+
+        for t in &tris[first..first + count] {
+            let c = tri_centroid(t).axis(axis);
+            let bi = (((c - lo) * inv) as usize).min(BINS - 1);
+            bin_counts[bi] += 1;
+            bin_bounds[bi] = bin_bounds[bi].grow_box(tri_bounds(t));
+        }
+
+        let mut left_area = [0.0f32; BINS - 1];
+        let mut left_count = [0u32; BINS - 1];
+        let mut lb = Aabb::empty();
+        let mut lc = 0u32;
+        for i in 0..(BINS - 1) {
+            lc += bin_counts[i];
+            lb = lb.grow_box(bin_bounds[i]);
+            left_count[i] = lc;
+            left_area[i] = lb.area();
+        }
+        let mut rb = Aabb::empty();
+        let mut rc = 0u32;
+        for i in (1..BINS).rev() {
+            rc += bin_counts[i];
+            rb = rb.grow_box(bin_bounds[i]);
+            let ln = left_count[i - 1];
+            if ln > 0 && rc > 0 {
+                let cost = left_area[i - 1] * ln as f32 + rb.area() * rc as f32;
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_axis = axis;
+                    best_pos = lo + (i as f32) * (span / BINS as f32);
+                }
+            }
+        }
+    }
+
+    if best_cost >= parent_cost {
+        let ext = cb.extent();
+        best_axis = if ext.x >= ext.y && ext.x >= ext.z { 0 } else if ext.y >= ext.z { 1 } else { 2 };
+        if cb.hi.axis(best_axis) - cb.lo.axis(best_axis) <= 1e-6 { return; }
+        best_pos = cb.center().axis(best_axis);
+    }
+
+    let mut i = first;
+    let mut j = first + count;
+    while i < j {
+        if tri_centroid(&tris[i]).axis(best_axis) < best_pos {
+            i += 1;
+        } else {
+            j -= 1;
+            tris.swap(i, j);
+        }
+    }
+
+    let mut left_len = i - first;
+    if left_len == 0 || left_len == count {
+        left_len = count / 2;
+    }
+
+    let left_idx = nodes.len();
+    nodes.push(GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: first as u32, count: left_len as u32 });
+    nodes.push(GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: (first + left_len) as u32, count: (count - left_len) as u32 });
+    nodes[idx].first = left_idx as u32;
+    nodes[idx].count = 0;
+
+    update_node_bounds(nodes, tris, left_idx);
+    update_node_bounds(nodes, tris, left_idx + 1);
+    subdivide(nodes, tris, left_idx, depth + 1);
+    subdivide(nodes, tris, left_idx + 1, depth + 1);
+}
+
+// ---------------- CPU BVH Traversal & Shading (Rayon fallback) ----------------
+
+#[inline(always)]
+fn hit_aabb(n: &GpuBvhNode, r: &Ray, t_min: f32, t_max: f32) -> bool {
+    let tx0 = (n.lo_x - r.orig.x) * r.inv.x;
+    let tx1 = (n.hi_x - r.orig.x) * r.inv.x;
+    let tmin = t_min.max(tx0.min(tx1));
+    let tmax = t_max.min(tx0.max(tx1));
+    if tmax < tmin { return false; }
+
+    let ty0 = (n.lo_y - r.orig.y) * r.inv.y;
+    let ty1 = (n.hi_y - r.orig.y) * r.inv.y;
+    let tmin = tmin.max(ty0.min(ty1));
+    let tmax = tmax.min(ty0.max(ty1));
+    if tmax < tmin { return false; }
+
+    let tz0 = (n.lo_z - r.orig.z) * r.inv.z;
+    let tz1 = (n.hi_z - r.orig.z) * r.inv.z;
+    let tmin = tmin.max(tz0.min(tz1));
+    let tmax = tmax.min(tz0.max(tz1));
+    tmax >= tmin
+}
+
+#[derive(Clone, Copy)]
+struct Hit {
+    t: f32,
+    point: Vec3,
+    normal: Vec3,
+    geo_normal: Vec3,
+    front_face: bool,
+    mat_id: u32,
+}
+
+#[inline(always)]
+fn hit_tri(tri: &GpuTriangle, mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
+    let gn = Vec3::new(tri.gnx, tri.gny, tri.gnz);
+    let dir_dot_gn = r.dir.dot(gn);
+    // Floor surfaces (is_bed_grid != 0) are one-sided so viewing from below the floor is transparent.
+    if mats[tri.mat_id as usize].is_bed_grid != 0 && dir_dot_gn >= 0.0 {
+        return None;
+    }
+    let v0 = Vec3::new(tri.v0x, tri.v0y, tri.v0z);
+    let e1 = Vec3::new(tri.v1x - tri.v0x, tri.v1y - tri.v0y, tri.v1z - tri.v0z);
+    let e2 = Vec3::new(tri.v2x - tri.v0x, tri.v2y - tri.v0y, tri.v2z - tri.v0z);
+    let h = r.dir.cross(e2);
+    let a = e1.dot(h);
+    if a.abs() < 1e-8 { return None; }
+    let f = 1.0 / a;
+    let s = r.orig.sub(v0);
+    let u = f * s.dot(h);
+    if !(0.0..=1.0).contains(&u) { return None; }
+    let q = s.cross(e1);
+    let v = f * r.dir.dot(q);
+    if v < 0.0 || u + v > 1.0 { return None; }
+    let t = f * e2.dot(q);
+    if t < t_min || t > t_max { return None; }
+
+    let w = 1.0 - u - v;
+    let interp = Vec3::new(
+        tri.n0x * w + tri.n1x * u + tri.n2x * v,
+        tri.n0y * w + tri.n1y * u + tri.n2y * v,
+        tri.n0z * w + tri.n1z * u + tri.n2z * v,
+    ).norm();
+    let front_face = dir_dot_gn < 0.0;
+    let geo_normal = if front_face { gn } else { gn.neg() };
+    let normal = if interp.dot(geo_normal) < 0.0 { interp.neg() } else { interp };
+    Some(Hit { t, point: r.orig.add(r.dir.scale(t)), normal, geo_normal, front_face, mat_id: tri.mat_id })
+}
+
+fn bvh_intersect(nodes: &[GpuBvhNode], tris: &[GpuTriangle], mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
+    if nodes.is_empty() || !hit_aabb(&nodes[0], r, t_min, t_max) { return None; }
+    let mut stack = [0u32; 64];
+    let mut sp = 1usize;
+    let mut best: Option<Hit> = None;
+    let mut closest = t_max;
+    while sp > 0 {
+        sp -= 1;
+        let node = &nodes[stack[sp] as usize];
+        if !hit_aabb(node, r, t_min, closest) { continue; }
+        if node.count > 0 {
+            let f = node.first as usize;
+            for tri in &tris[f..f + node.count as usize] {
+                if let Some(h) = hit_tri(tri, mats, r, t_min, closest) {
+                    closest = h.t;
+                    best = Some(h);
+                }
+            }
+        } else {
+            let l = node.first as usize;
+            let ri = l + 1;
+            let hl = hit_aabb(&nodes[l], r, t_min, closest);
+            let hr = hit_aabb(&nodes[ri], r, t_min, closest);
+            if hl && hr && sp + 2 <= 64 {
+                let cl = Vec3::new(0.5 * (nodes[l].lo_x + nodes[l].hi_x), 0.5 * (nodes[l].lo_y + nodes[l].hi_y), 0.5 * (nodes[l].lo_z + nodes[l].hi_z));
+                let cr = Vec3::new(0.5 * (nodes[ri].lo_x + nodes[ri].hi_x), 0.5 * (nodes[ri].lo_y + nodes[ri].hi_y), 0.5 * (nodes[ri].lo_z + nodes[ri].hi_z));
+                if cl.sub(r.orig).len_sq() <= cr.sub(r.orig).len_sq() {
+                    stack[sp] = ri as u32; stack[sp + 1] = l as u32;
+                } else {
+                    stack[sp] = l as u32; stack[sp + 1] = ri as u32;
+                }
+                sp += 2;
+            } else if hl && sp < 64 {
+                stack[sp] = l as u32; sp += 1;
+            } else if hr && sp < 64 {
+                stack[sp] = ri as u32; sp += 1;
+            }
+        }
+    }
+    best
+}
+
+fn bvh_occluded(nodes: &[GpuBvhNode], tris: &[GpuTriangle], mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: f32) -> bool {
+    if nodes.is_empty() || !hit_aabb(&nodes[0], r, t_min, t_max) { return false; }
+    let mut stack = [0u32; 64];
+    let mut sp = 1usize;
+    while sp > 0 {
+        sp -= 1;
+        let node = &nodes[stack[sp] as usize];
+        if !hit_aabb(node, r, t_min, t_max) { continue; }
+        if node.count > 0 {
+            let f = node.first as usize;
+            for tri in &tris[f..f + node.count as usize] {
+                if hit_tri(tri, mats, r, t_min, t_max).is_some() { return true; }
+            }
+        } else {
+            let l = node.first as usize;
+            let ri = l + 1;
+            if hit_aabb(&nodes[ri], r, t_min, t_max) && sp < 64 { stack[sp] = ri as u32; sp += 1; }
+            if hit_aabb(&nodes[l], r, t_min, t_max) && sp < 64 { stack[sp] = l as u32; sp += 1; }
+        }
+    }
+    false
+}
+
+fn sample_env(dir: Vec3, strength: f32) -> Vec3 {
+    let d = dir.norm();
+    let t = (d.z * 0.5 + 0.5).clamp(0.0, 1.0);
+    let ground = Vec3::new(0.05, 0.055, 0.065);
+    let horizon = Vec3::new(0.24, 0.26, 0.30);
+    let zenith = Vec3::new(0.42, 0.48, 0.58);
+    let base = if t < 0.5 { ground.lerp(horizon, t * 2.0) } else { horizon.lerp(zenith, (t - 0.5) * 2.0) };
+    let top = d.dot(Vec3::new(0.32, -0.36, 0.88).norm()).max(0.0).powf(22.0) * 3.2;
+    let fill = d.dot(Vec3::new(-0.82, -0.28, 0.50).norm()).max(0.0).powf(16.0) * 1.4;
+    let rim = d.dot(Vec3::new(-0.25, 0.86, 0.44).norm()).max(0.0).powf(28.0) * 1.8;
+    base.add(Vec3::new(1.0, 0.96, 0.90).scale(top))
+        .add(Vec3::new(0.75, 0.88, 1.0).scale(fill))
+        .add(Vec3::new(0.95, 0.98, 1.0).scale(rim))
+        .scale(strength)
+}
+
+fn surface_albedo(m: &GpuMaterial, pt: Vec3) -> Vec3 {
+    let base = Vec3::new(m.base_r, m.base_g, m.base_b);
+    if m.is_bed_grid != 1 { return base; }
+    let gx = (pt.x - (pt.x / 10.0).round() * 10.0).abs();
+    let gy = (pt.y - (pt.y / 10.0).round() * 10.0).abs();
+    let mx = (pt.x - (pt.x / 50.0).round() * 50.0).abs();
+    let my = (pt.y - (pt.y / 50.0).round() * 50.0).abs();
+    if mx < 0.25 || my < 0.25 { Vec3::new(0.18, 0.24, 0.20) }
+    else if gx < 0.14 || gy < 0.14 { Vec3::new(0.11, 0.13, 0.14) }
+    else { base }
+}
+
+fn fresnel_schlick(cos_t: f32, f0: Vec3) -> Vec3 {
+    let m = (1.0 - cos_t).clamp(0.0, 1.0);
+    let m2 = m * m;
+    let m5 = m2 * m2 * m;
+    f0.add(Vec3::new(1.0 - f0.x, 1.0 - f0.y, 1.0 - f0.z).scale(m5))
+}
+
+fn fresnel_dielectric(cos_t: f32, ior: f32) -> f32 {
+    let r0 = ((1.0 - ior) / (1.0 + ior)).powi(2);
+    let m = (1.0 - cos_t).clamp(0.0, 1.0);
+    let m2 = m * m;
+    r0 + (1.0 - r0) * (m2 * m2 * m)
+}
+
+fn eval_direct_bsdf(mat: &GpuMaterial, albedo: Vec3, n: Vec3, v: Vec3, l: Vec3) -> Vec3 {
+    let ndl = n.dot(l);
+    let ndv = n.dot(v);
+    if ndl <= 0.0 || ndv <= 0.0 { return Vec3::default(); }
+    let h = v.add(l).norm();
+    let ndh = n.dot(h).max(0.0);
+    let vdh = v.dot(h).max(0.0);
+    let r = mat.roughness.clamp(0.04, 1.0);
+    let alpha = r * r;
+    let a2 = alpha * alpha;
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * denom * denom + 1e-7);
+    let k = (r + 1.0) * (r + 1.0) * 0.125;
+    let g = (ndv / (ndv * (1.0 - k) + k + 1e-7)) * (ndl / (ndl * (1.0 - k) + k + 1e-7));
+    let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
+    let f = fresnel_schlick(vdh, f0);
+    let spec = f.scale(d * g / (4.0 * ndv * ndl + 1e-6));
+    let kd = Vec3::new(1.0 - f.x, 1.0 - f.y, 1.0 - f.z).scale((1.0 - mat.metallic) * (1.0 - mat.transmission));
+    let mut out = kd.mul(albedo).scale(FRAC_1_PI).add(spec);
+    if mat.clearcoat > 0.001 {
+        let cr = mat.clearcoat_roughness.clamp(0.04, 1.0);
+        let ca2 = cr * cr * cr * cr;
+        let cd = ca2 / (PI * (ndh * ndh * (ca2 - 1.0) + 1.0).powi(2) + 1e-7);
+        let ck = (cr + 1.0) * (cr + 1.0) * 0.125;
+        let cg = (ndv / (ndv * (1.0 - ck) + ck + 1e-7)) * (ndl / (ndl * (1.0 - ck) + ck + 1e-7));
+        let cf = fresnel_dielectric(vdh, 1.5);
+        out = out.add(Vec3::splat(mat.clearcoat * cf * cd * cg / (4.0 * ndv * ndl + 1e-6)));
+    }
+    out.scale(ndl)
+}
+
+fn sample_ggx_half(n: Vec3, roughness: f32, rng: &mut u64) -> Vec3 {
+    let a = roughness * roughness;
+    let r1 = rng_next(rng);
+    let r2 = rng_next(rng);
+    let phi = TAU * r1;
+    let cos_t = ((1.0 - r2) / (1.0 + (a * a - 1.0) * r2 + 1e-7)).sqrt();
+    let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
+    Onb::from_normal(n).to_world(Vec3::new(sin_t * phi.cos(), sin_t * phi.sin(), cos_t)).norm()
+}
+
+fn refract_vec(uv: Vec3, n: Vec3, eta: f32) -> Option<Vec3> {
+    let cos_t = uv.neg().dot(n).min(1.0);
+    let sin2_t = eta * eta * (1.0 - cos_t * cos_t).max(0.0);
+    if sin2_t > 1.0 { return None; }
+    let r_perp = uv.add(n.scale(cos_t)).scale(eta);
+    let r_par = n.scale(-(1.0 - r_perp.len_sq()).max(0.0).sqrt());
+    Some(r_perp.add(r_par).norm())
+}
+
+fn direct_lighting(scene: &SceneData, hit: &Hit, mat: &GpuMaterial, albedo: Vec3, v: Vec3, rng: &mut u64) -> Vec3 {
+    let mut total = Vec3::default();
+    let orig = hit.point.add(hit.geo_normal.scale(1e-3));
+    for lt in &scene.lights {
+        let lp = Vec3::new(lt.px, lt.py, lt.pz);
+        let lb = Onb::from_normal(lp.sub(orig).norm());
+        let (dx, dy) = sample_disk(rng);
+        let sp = lp.add(lb.u.scale(dx * lt.radius)).add(lb.v.scale(dy * lt.radius));
+        let to_l = sp.sub(orig);
+        let d2 = to_l.len_sq();
+        if d2 < 1e-6 { continue; }
+        let dist = d2.sqrt();
+        let l = to_l.scale(1.0 / dist);
+        if hit.normal.dot(l) <= 0.0 { continue; }
+        if !bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &Ray::new(orig, l), 1e-3, dist - 2e-3) {
+            let bsdf = eval_direct_bsdf(mat, albedo, hit.normal, v, l);
+            let rad = Vec3::new(lt.cr, lt.cg, lt.cb).scale(lt.intensity / d2);
+            total = total.add(bsdf.mul(rad));
+        }
+    }
+    total
+}
+
+fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &mut u64) -> Vec3 {
+    let mut radiance = Vec3::default();
+    let mut throughput = Vec3::splat(1.0);
+    for bounce in 0..=p.max_bounces {
+        let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
+            radiance = radiance.add(throughput.mul(sample_env(ray.dir, p.env_strength)));
+            break;
+        };
+        let mat = &scene.mats[hit.mat_id as usize];
+        let albedo = surface_albedo(mat, hit.point);
+        let v = ray.dir.neg();
+        let emit = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b);
+        if emit.max_comp() > 0.0 { radiance = radiance.add(throughput.mul(emit)); }
+        if mat.transmission < 0.85 {
+            let dl = direct_lighting(scene, &hit, mat, albedo, v, rng).clamp_max(12.0);
+            radiance = radiance.add(throughput.mul(dl));
+        }
+        if bounce >= p.max_bounces { break; }
+
+        let ndv = hit.normal.dot(v).clamp(1e-5, 1.0);
+        let r = mat.roughness.clamp(0.03, 1.0);
+        let (next_dir, weight, is_trans) = if mat.transmission > 0.01 && rng_next(rng) < mat.transmission {
+            let eta = if hit.front_face { 1.0 / mat.ior } else { mat.ior };
+            let h = if r > 0.04 { sample_ggx_half(hit.normal, r, rng) } else { hit.normal };
+            let cos_i = v.dot(h).clamp(0.0, 1.0);
+            if rng_next(rng) < fresnel_dielectric(cos_i, mat.ior) {
+                (ray.dir.reflect(h).norm(), Vec3::splat(1.0), false)
+            } else if let Some(refr) = refract_vec(ray.dir, h, eta) {
+                (refr, albedo, true)
+            } else {
+                (ray.dir.reflect(h).norm(), Vec3::splat(1.0), false)
+            }
+        } else {
+            let coat_prob = mat.clearcoat * fresnel_dielectric(ndv, 1.5) * 0.5;
+            if coat_prob > 0.01 && rng_next(rng) < coat_prob {
+                let h = sample_ggx_half(hit.normal, mat.clearcoat_roughness.clamp(0.04, 1.0), rng);
+                let d = ray.dir.reflect(h).norm();
+                if d.dot(hit.normal) <= 0.0 { break; }
+                (d, Vec3::splat(1.0), false)
+            } else {
+                let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
+                let spec_prob = mat.metallic.max(fresnel_schlick(ndv, f0).max_comp()).clamp(0.05, 0.98);
+                if rng_next(rng) < spec_prob {
+                    let h = sample_ggx_half(hit.normal, r, rng);
+                    let d = ray.dir.reflect(h).norm();
+                    if d.dot(hit.normal) <= 0.0 { break; }
+                    let vdh = v.dot(h).max(1e-5);
+                    (d, fresnel_schlick(vdh, f0).scale(1.0 / spec_prob), false)
+                } else {
+                    let d = Onb::from_normal(hit.normal).to_world(sample_cosine_hemi(rng)).norm();
+                    (d, albedo.scale((1.0 - mat.metallic) / (1.0 - spec_prob)), false)
+                }
+            }
+        };
+
+        throughput = throughput.mul(weight).clamp_max(8.0);
+        if bounce >= 2 {
+            let rr = throughput.max_comp().clamp(0.08, 0.95);
+            if rng_next(rng) > rr { break; }
+            throughput = throughput.scale(1.0 / rr);
+        }
+        let off = if is_trans { hit.geo_normal.neg() } else { hit.geo_normal };
+        ray = Ray::new(hit.point.add(off.scale(1e-3)), next_dir);
+    }
+    if radiance.is_finite() { radiance } else { Vec3::default() }
+}
+
+fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &mut u64) -> Vec3 {
+    let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &primary, 1e-3, 1e18) else {
+        return sample_env(primary.dir, p.env_strength);
+    };
+    let mat = &scene.mats[hit.mat_id as usize];
+    let albedo = surface_albedo(mat, hit.point);
+    let v = primary.dir.neg();
+    let orig = hit.point.add(hit.geo_normal.scale(1e-3));
+    let mut color = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b)
+        .add(direct_lighting(scene, &hit, mat, albedo, v, rng));
+
+    let basis = Onb::from_normal(hit.normal);
+    let mut ao_open = 0.0f32;
+    for _ in 0..4 {
+        let d = basis.to_world(sample_cosine_hemi(rng)).norm();
+        if !bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &Ray::new(orig, d), 1e-3, p.ao_radius) {
+            ao_open += 0.25;
+        }
+    }
+    let ao = 0.22 + 0.78 * ao_open;
+    color = color.add(
+        albedo.mul(sample_env(hit.normal, p.env_strength))
+            .scale((1.0 - mat.metallic) * (1.0 - mat.transmission) * ao * 0.55),
+    );
+
+    let refl_str = mat.metallic.max((mat.clearcoat * 0.6).max((1.0 - mat.roughness) * 0.35));
+    if refl_str > 0.08 {
+        let rdir = primary.dir.reflect(hit.normal).norm();
+        let rray = Ray::new(orig, rdir);
+        let rcol = if let Some(rh) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &rray, 1e-3, 1e18) {
+            let rm = &scene.mats[rh.mat_id as usize];
+            let ra = surface_albedo(rm, rh.point);
+            Vec3::new(rm.emit_r, rm.emit_g, rm.emit_b)
+                .add(direct_lighting(scene, &rh, rm, ra, rray.dir.neg(), rng))
+                .add(ra.mul(sample_env(rh.normal, p.env_strength)).scale(0.35))
+        } else {
+            sample_env(rdir, p.env_strength)
+        };
+        let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
+        color = color.add(rcol.mul(fresnel_schlick(hit.normal.dot(v).clamp(0.0, 1.0), f0)).scale(1.0 - mat.roughness * 0.7));
+    }
+
+    if mat.transmission > 0.1 {
+        let eta = if hit.front_face { 1.0 / mat.ior } else { mat.ior };
+        let tdir = refract_vec(primary.dir, hit.normal, eta).unwrap_or_else(|| primary.dir.reflect(hit.normal).norm());
+        let tray = Ray::new(hit.point.sub(hit.geo_normal.scale(1e-3)), tdir);
+        let behind = if let Some(th) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &tray, 1e-3, 1e18) {
+            let tm = &scene.mats[th.mat_id as usize];
+            let ta = surface_albedo(tm, th.point);
+            Vec3::new(tm.emit_r, tm.emit_g, tm.emit_b)
+                .add(direct_lighting(scene, &th, tm, ta, tray.dir.neg(), rng))
+                .add(ta.mul(sample_env(th.normal, p.env_strength)).scale(0.45))
+        } else {
+            sample_env(tdir, p.env_strength)
+        };
+        color = color.add(behind.mul(albedo).scale(mat.transmission));
+    }
+    if color.is_finite() { color } else { Vec3::default() }
+}
+
+fn render_cpu_rgb(scene: &SceneData, p: &GpuRenderParams) -> Vec<u8> {
+    let w = p.width as usize;
+    let h = p.height as usize;
+    let mut rgb = vec![0u8; w * h * 3];
+    let samples = p.samples.max(1);
+    let inv_w = 1.0 / w as f32;
+    let inv_h = 1.0 / h as f32;
+    let eye = Vec3::new(p.eye_x, p.eye_y, p.eye_z);
+    let right = Vec3::new(p.right_x, p.right_y, p.right_z);
+    let up = Vec3::new(p.up_x, p.up_y, p.up_z);
+    let fwd = Vec3::new(p.fwd_x, p.fwd_y, p.fwd_z);
+
+    rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let seed = ((y as u64).wrapping_mul(1973)
+                .wrapping_add((x as u64).wrapping_mul(9277))
+                .wrapping_add(26_699))
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let mut rng = rng_seed(seed);
+            let mut acc = Vec3::default();
+            for _ in 0..samples {
+                let jx = if samples > 1 { rng_next(&mut rng) } else { 0.5 };
+                let jy = if samples > 1 { rng_next(&mut rng) } else { 0.5 };
+                let u = (x as f32 + jx) * inv_w;
+                let v = (y as f32 + jy) * inv_h;
+                let sx = (2.0 * u - 1.0) * p.half_w;
+                let sy = (1.0 - 2.0 * v) * p.half_h;
+                let dir = fwd.add(right.scale(sx)).add(up.scale(sy)).norm();
+                let ray = Ray::new(eye, dir);
+                let col = if p.engine == 0 {
+                    trace_cpu_cycles(scene, p, ray, &mut rng)
+                } else {
+                    trace_cpu_eevee(scene, p, ray, &mut rng)
+                };
+                acc = acc.add(col);
+            }
+            let exposed = acc.scale(p.exposure / samples as f32);
+            let base = x * 3;
+            row[base] = to_srgb_u8(exposed.x);
+            row[base + 1] = to_srgb_u8(exposed.y);
+            row[base + 2] = to_srgb_u8(exposed.z);
+        }
+    });
+    rgb
+}
+
+// ---------------- Resident Scene Session Cache ----------------
+
+pub struct SceneData {
+    pub nodes: Vec<GpuBvhNode>,
+    pub tris: Vec<GpuTriangle>,
+    pub mats: Vec<GpuMaterial>,
+    pub lights: Vec<GpuLight>,
+    pub subject_bounds: Aabb,
+    pub gpu: Option<ResidentGpuScene>,
+}
+
+struct SessionStore {
+    id: String,
+    scene: Arc<SceneData>,
+}
+
+static ACTIVE_SESSION: LazyLock<Mutex<Option<SessionStore>>> = LazyLock::new(|| Mutex::new(None));
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartInput {
+    pub stl_b64: String,
+    #[serde(default = "def_mat")]
+    pub material: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default = "def_neg")]
+    pub roughness: f32,
+    #[serde(default = "def_neg")]
+    pub metallic: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadSceneRequest {
+    pub parts: Vec<PartInput>,
+    #[serde(default = "def_floor")]
+    pub floor: String,
+    #[serde(default = "def_crease")]
+    pub crease: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameRequest {
+    pub scene_id: String,
+    #[serde(default = "def_engine")]
+    pub engine: String,
+    #[serde(default = "def_device")]
+    pub device: String,
+    #[serde(default = "def_w")]
+    pub width: u32,
+    #[serde(default = "def_h")]
+    pub height: u32,
+    #[serde(default = "def_samples")]
+    pub samples: u32,
+    #[serde(default = "def_bounces")]
+    pub bounces: u32,
+    #[serde(default = "def_cam")]
+    pub camera: String,
+    #[serde(default)]
+    pub eye: Option<[f32; 3]>,
+    #[serde(default)]
+    pub target: Option<[f32; 3]>,
+    #[serde(default = "def_fov")]
+    pub fov: f32,
+    #[serde(default)]
+    pub aperture: f32,
+    #[serde(default = "def_exp")]
+    pub exposure: f32,
+    #[serde(default = "def_env")]
+    pub env_strength: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OneShotRequest {
+    pub parts: Vec<PartInput>,
+    #[serde(default = "def_engine")]
+    pub engine: String,
+    #[serde(default = "def_device")]
+    pub device: String,
+    #[serde(default = "def_w")]
+    pub width: u32,
+    #[serde(default = "def_h")]
+    pub height: u32,
+    #[serde(default = "def_samples")]
+    pub samples: u32,
+    #[serde(default = "def_bounces")]
+    pub bounces: u32,
+    #[serde(default = "def_floor")]
+    pub floor: String,
+    #[serde(default = "def_cam")]
+    pub camera: String,
+    #[serde(default)]
+    pub eye: Option<[f32; 3]>,
+    #[serde(default)]
+    pub target: Option<[f32; 3]>,
+    #[serde(default = "def_fov")]
+    pub fov: f32,
+    #[serde(default)]
+    pub aperture: f32,
+    #[serde(default = "def_exp")]
+    pub exposure: f32,
+    #[serde(default = "def_env")]
+    pub env_strength: f32,
+    #[serde(default = "def_crease")]
+    pub crease: f32,
+}
+
+fn def_mat() -> String { "filament".to_string() }
+fn def_neg() -> f32 { -1.0 }
+fn def_floor() -> String { "bed".to_string() }
+fn def_crease() -> f32 { 38.0 }
+fn def_engine() -> String { "cycles".to_string() }
+fn def_device() -> String { "auto".to_string() }
+fn def_w() -> u32 { 960 }
+fn def_h() -> u32 { 720 }
+fn def_samples() -> u32 { 32 }
+fn def_bounces() -> u32 { 6 }
+fn def_cam() -> String { "iso".to_string() }
+fn def_fov() -> f32 { 36.0 }
+fn def_exp() -> f32 { 1.05 }
+fn def_env() -> f32 { 0.76 }
+
+fn default_lights(bounds: Aabb) -> Vec<GpuLight> {
+    let c = bounds.center();
+    let r = (bounds.extent().len() * 0.5).max(10.0);
+    let d = r * 3.2;
+    let p = d * d;
+    vec![
+        GpuLight { px: c.x + d * 0.72, py: c.y - d * 0.65, pz: c.z + d * 0.92, cr: 1.0, cg: 0.95, cb: 0.88, intensity: p * 2.6, radius: r * 0.45 },
+        GpuLight { px: c.x - d * 0.95, py: c.y - d * 0.45, pz: c.z + d * 0.52, cr: 0.76, cg: 0.88, cb: 1.0, intensity: p * 1.15, radius: r * 0.70 },
+        GpuLight { px: c.x - d * 0.35, py: c.y + d * 0.95, pz: c.z + d * 0.78, cr: 0.95, cg: 0.98, cb: 1.0, intensity: p * 1.65, radius: r * 0.35 },
+    ]
+}
+
+fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32) -> Result<SceneData, String> {
+    if parts.is_empty() {
+        return Err("No parts on the plate to render.".to_string());
+    }
+    let mut mats = Vec::with_capacity(parts.len() + 1);
+    for p in parts {
+        let mut m = material_preset(&p.material);
+        if !p.color.is_empty() {
+            if let Some(c) = parse_hex_color(&p.color) {
+                m.base_r = c.x; m.base_g = c.y; m.base_b = c.z;
+            }
+        }
+        if p.roughness >= 0.0 { m.roughness = p.roughness.clamp(0.02, 1.0); }
+        if p.metallic >= 0.0 { m.metallic = p.metallic.clamp(0.0, 1.0); }
+        mats.push(m);
+    }
+
+    // Parse STLs & smooth normals in parallel across all CPU cores!
+    let per_part: Result<Vec<Vec<GpuTriangle>>, String> = parts
+        .par_iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(p.stl_b64.as_bytes())
+                .map_err(|e| format!("Invalid STL base64 on part {idx}: {e}"))?;
+            let mut tris = parse_stl_bytes(&bytes, idx as u32);
+            compute_smooth_normals(&mut tris, crease);
+            Ok(tris)
+        })
+        .collect();
+    let per_part = per_part?;
+
+    let total_tris: usize = per_part.iter().map(|v| v.len()).sum();
+    let mut all_tris = Vec::with_capacity(total_tris + 2);
+    let mut subject_bounds = Aabb::empty();
+    for part_tris in per_part {
+        for t in &part_tris {
+            subject_bounds = subject_bounds.grow_box(tri_bounds(t));
+        }
+        all_tris.extend(part_tris);
+    }
+    if all_tris.is_empty() {
+        return Err("Scene contained zero valid triangles.".to_string());
+    }
+
+    if floor == "bed" || floor == "studio" {
+        let floor_id = mats.len() as u32;
+        mats.push(if floor == "bed" { print_bed_mat() } else { studio_floor_mat() });
+        let c = subject_bounds.center();
+        let half = (subject_bounds.extent().len() * if floor == "bed" { 4.0 } else { 6.0 }).max(125.0);
+        let z = subject_bounds.lo.z - 0.02;
+        let p0 = Vec3::new(c.x - half, c.y - half, z);
+        let p1 = Vec3::new(c.x + half, c.y - half, z);
+        let p2 = Vec3::new(c.x + half, c.y + half, z);
+        let p3 = Vec3::new(c.x - half, c.y + half, z);
+        if let Some(t1) = make_tri(p0, p1, p2, floor_id) { all_tris.push(t1); }
+        if let Some(t2) = make_tri(p0, p2, p3, floor_id) { all_tris.push(t2); }
+    }
+
+    let nodes = build_bvh(&mut all_tris);
+    let lights = default_lights(subject_bounds);
+    let gpu = ResidentGpuScene::upload(&nodes, &all_tris, &mats, &lights);
+    Ok(SceneData { nodes, tris: all_tris, mats, lights, subject_bounds, gpu })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_camera_params(
+    scene: &SceneData,
+    width: u32,
+    height: u32,
+    samples: u32,
+    bounces: u32,
+    engine: &str,
+    camera: &str,
+    eye_opt: Option<[f32; 3]>,
+    target_opt: Option<[f32; 3]>,
+    fov: f32,
+    aperture: f32,
+    exposure: f32,
+    env_strength: f32,
+) -> GpuRenderParams {
+    let aspect = width as f32 / height.max(1) as f32;
+    let (eye, target, world_up) = if let (Some(e), Some(t)) = (eye_opt, target_opt) {
+        (Vec3::new(e[0], e[1], e[2]), Vec3::new(t[0], t[1], t[2]), Vec3::new(0.0, 0.0, 1.0))
+    } else {
+        let center = scene.subject_bounds.center();
+        let radius = (scene.subject_bounds.extent().len() * 0.5).max(1.0);
+        let fit = (radius / (fov * PI / 360.0).sin()) * 1.18;
+        let dir = match camera {
+            "front" => Vec3::new(0.0, -1.0, 0.14).norm(),
+            "back" => Vec3::new(0.0, 1.0, 0.14).norm(),
+            "left" => Vec3::new(-1.0, 0.0, 0.14).norm(),
+            "right" => Vec3::new(1.0, 0.0, 0.14).norm(),
+            "top" => Vec3::new(0.0, -0.02, 1.0).norm(),
+            "bottom" => Vec3::new(0.0, 0.02, -1.0).norm(),
+            _ => Vec3::new(0.76, -0.82, 0.52).norm(),
+        };
+        let up = if camera == "top" || camera == "bottom" { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
+        (center.add(dir.scale(fit)), center, up)
+    };
+
+    let to_t = target.sub(eye);
+    let focus_dist = to_t.len().max(1e-3);
+    let fwd = to_t.norm();
+    let up_ref = if fwd.dot(world_up).abs() > 0.995 { Vec3::new(0.0, 1.0, 0.0) } else { world_up };
+    let right = fwd.cross(up_ref).norm();
+    let up = right.cross(fwd).norm();
+    let half_h = (fov * PI / 360.0).tan();
+    let half_w = half_h * aspect;
+
+    GpuRenderParams {
+        width,
+        height,
+        samples: samples.clamp(1, 1024),
+        max_bounces: bounces.clamp(1, 16),
+        engine: if engine == "eevee" { 1 } else { 0 },
+        exposure: exposure.clamp(0.1, 8.0),
+        env_strength: env_strength.clamp(0.0, 4.0),
+        ao_radius: (scene.subject_bounds.extent().len() * 0.22).max(4.0),
+        eye_x: eye.x, eye_y: eye.y, eye_z: eye.z,
+        right_x: right.x, right_y: right.y, right_z: right.z,
+        up_x: up.x, up_y: up.y, up_z: up.z,
+        fwd_x: fwd.x, fwd_y: fwd.y, fwd_z: fwd.z,
+        half_w,
+        half_h,
+        lens_radius: aperture * 0.5,
+        focus_dist,
+    }
+}
+
+fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> (Vec<u8>, &'static str) {
+    let want_gpu = device != "cpu";
+    if want_gpu {
+        if let Some(ref gpu) = scene.gpu {
+            let mut rgb = vec![0u8; params.width as usize * params.height as usize * 3];
+            if gpu.render(params, &mut rgb) {
+                return (rgb, "cuda-gpu");
+            }
+        }
+    }
+    (render_cpu_rgb(scene, params), "rust-cpu")
+}
+
+pub fn encode_png_fast(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(rgb.len() / 2 + 1024);
+    let mut enc = png::Encoder::new(&mut out, width, height);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgb).map_err(|e| e.to_string())?;
+    drop(writer);
+    Ok(out)
+}
+
+pub fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    let pixels = rgb.len() / 3;
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    for px in rgb.chunks_exact(3) {
+        rgba.push(px[0]);
+        rgba.push(px[1]);
+        rgba.push(px[2]);
+        rgba.push(255);
+    }
+    rgba
+}
+
+// ---------------- Public JSON / Binary APIs ----------------
+
+pub fn info_json() -> Value {
+    let cuda = cuda::cuda_available();
+    json!({
+        "available": true,
+        "backend": "rust",
+        "cudaDll": cuda,
+        "realtime": true,
+    })
+}
+
+pub fn upload_scene_json(payload: &str) -> Result<String, String> {
+    let req: UploadSceneRequest =
+        serde_json::from_str(payload).map_err(|e| format!("Invalid scene upload request: {e}"))?;
+    let started = Instant::now();
+    let scene = build_scene_data(&req.parts, &req.floor, req.crease)?;
+    let tri_count = scene.tris.len();
+    let has_gpu = scene.gpu.is_some();
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let id = format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed));
+    let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
+    *guard = Some(SessionStore { id: id.clone(), scene: Arc::new(scene) });
+
+    Ok(json!({
+        "ok": true,
+        "sceneId": id,
+        "triCount": tri_count,
+        "partCount": req.parts.len(),
+        "buildMs": started.elapsed().as_millis() as u64,
+        "cudaGpu": has_gpu,
+    })
+    .to_string())
+}
+
+pub struct RenderedFrame {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub elapsed_ms: u64,
+    pub device: &'static str,
+}
+
+pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
+    let req: FrameRequest =
+        serde_json::from_str(payload).map_err(|e| format!("Invalid frame request: {e}"))?;
+    let scene = {
+        let guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
+        match guard.as_ref() {
+            Some(s) if s.id == req.scene_id => Arc::clone(&s.scene),
+            _ => return Err("Scene session expired or not found. Re-upload scene.".to_string()),
+        }
+    };
+    let w = req.width.clamp(64, 3840);
+    let h = req.height.clamp(64, 2160);
+    let started = Instant::now();
+    let params = build_camera_params(
+        &scene, w, h, req.samples, req.bounces, &req.engine,
+        &req.camera, req.eye, req.target, req.fov, req.aperture, req.exposure, req.env_strength,
+    );
+    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device);
+    let rgba = rgb_to_rgba(&rgb);
+    Ok(RenderedFrame {
+        rgba,
+        width: w,
+        height: h,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        device,
+    })
+}
+
+pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
+    let req: OneShotRequest =
+        serde_json::from_str(payload).map_err(|e| format!("Invalid render request: {e}"))?;
+    let started = Instant::now();
+    let scene = build_scene_data(&req.parts, &req.floor, req.crease)?;
+    let w = req.width.clamp(64, 3840);
+    let h = req.height.clamp(64, 2160);
+    let params = build_camera_params(
+        &scene, w, h, req.samples, req.bounces, &req.engine,
+        &req.camera, req.eye, req.target, req.fov, req.aperture, req.exposure, req.env_strength,
+    );
+    let (rgb, device) = render_rgb_with_device(&scene, &params, &req.device);
+    let png_bytes = encode_png_fast(w, h, &rgb)?;
+    let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(json!({
+        "ok": true,
+        "pngB64": png_b64,
+        "width": w,
+        "height": h,
+        "elapsedMs": elapsed_ms,
+        "engine": req.engine,
+        "device": device,
+        "backend": "rust",
+    })
+    .to_string())
+}

@@ -1,0 +1,385 @@
+namespace lime_raytrace.material
+
+/// Blender-style Principled BSDF material.
+@derive(Copy)
+pub struct Material {
+    pub base_color: lime_raytrace.vec.Vec3
+    pub metallic: f64
+    pub roughness: f64
+    pub ior: f64
+    pub transmission: f64
+    pub clearcoat: f64
+    pub clearcoat_roughness: f64
+    pub emission: lime_raytrace.vec.Vec3
+    pub is_bed_grid: bool
+}
+
+pub fn Material.default_filament() -> Material {
+    // Lime-slice signature lime-green satin PLA
+    Material {
+        base_color: lime_raytrace.vec.Vec3.new(0.11, 0.48, 0.14)
+        metallic: 0.0
+        roughness: 0.34
+        ior: 1.46
+        transmission: 0.0
+        clearcoat: 0.25
+        clearcoat_roughness: 0.18
+        emission: lime_raytrace.vec.Vec3.zero()
+        is_bed_grid: false
+    }
+}
+
+pub fn Material.studio_floor() -> Material {
+    Material {
+        base_color: lime_raytrace.vec.Vec3.new(0.18, 0.19, 0.21)
+        metallic: 0.0
+        roughness: 0.48
+        ior: 1.45
+        transmission: 0.0
+        clearcoat: 0.12
+        clearcoat_roughness: 0.25
+        emission: lime_raytrace.vec.Vec3.zero()
+        is_bed_grid: false
+    }
+}
+
+pub fn Material.print_bed() -> Material {
+    Material {
+        base_color: lime_raytrace.vec.Vec3.new(0.06, 0.065, 0.075)
+        metallic: 0.1
+        roughness: 0.38
+        ior: 1.48
+        transmission: 0.0
+        clearcoat: 0.18
+        clearcoat_roughness: 0.22
+        emission: lime_raytrace.vec.Vec3.zero()
+        is_bed_grid: true
+    }
+}
+
+/// Resolve a `lime-slice` material name (`src/part-material.ts`) into a Principled BSDF preset.
+pub fn preset(name: str) -> Material {
+    if name == "steel" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.54, 0.56, 0.59)
+            metallic: 0.92
+            roughness: 0.28
+            ior: 1.5
+            transmission: 0.0
+            clearcoat: 0.0
+            clearcoat_roughness: 0.1
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "stainless steel" || name == "stainless" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.76, 0.78, 0.80)
+            metallic: 0.96
+            roughness: 0.18
+            ior: 1.5
+            transmission: 0.0
+            clearcoat: 0.0
+            clearcoat_roughness: 0.1
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "brass" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.84, 0.62, 0.22)
+            metallic: 0.95
+            roughness: 0.22
+            ior: 1.5
+            transmission: 0.0
+            clearcoat: 0.0
+            clearcoat_roughness: 0.1
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "aluminium" || name == "aluminum" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.78, 0.80, 0.82)
+            metallic: 0.92
+            roughness: 0.26
+            ior: 1.5
+            transmission: 0.0
+            clearcoat: 0.0
+            clearcoat_roughness: 0.1
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "glass" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.92, 0.97, 0.98)
+            metallic: 0.0
+            roughness: 0.04
+            ior: 1.52
+            transmission: 0.92
+            clearcoat: 0.15
+            clearcoat_roughness: 0.04
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "wood" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.38, 0.21, 0.09)
+            metallic: 0.0
+            roughness: 0.68
+            ior: 1.48
+            transmission: 0.0
+            clearcoat: 0.08
+            clearcoat_roughness: 0.35
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "rubber" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.05, 0.055, 0.06)
+            metallic: 0.0
+            roughness: 0.82
+            ior: 1.5
+            transmission: 0.0
+            clearcoat: 0.0
+            clearcoat_roughness: 0.4
+            emission: lime_raytrace.vec.Vec3.zero()
+            is_bed_grid: false
+        }
+    } else if name == "nothing" {
+        Material {
+            base_color: lime_raytrace.vec.Vec3.new(0.95, 0.35, 0.05)
+            metallic: 0.0
+            roughness: 0.25
+            ior: 1.3
+            transmission: 0.5
+            clearcoat: 0.0
+            clearcoat_roughness: 0.1
+            emission: lime_raytrace.vec.Vec3.new(0.6, 0.22, 0.03)
+            is_bed_grid: false
+        }
+    } else {
+        Material.default_filament()
+    }
+}
+
+/// Evaluate surface base color, including procedural 10mm / 50mm build-plate grid lines.
+pub fn surface_albedo(mat: Material, point: lime_raytrace.vec.Vec3) -> lime_raytrace.vec.Vec3 {
+    if !mat.is_bed_grid {
+        return mat.base_color
+    }
+    let gx = std.f64.abs(point.x - std.f64.round(point.x / 10.0) * 10.0)
+    let gy = std.f64.abs(point.y - std.f64.round(point.y / 10.0) * 10.0)
+    let mx = std.f64.abs(point.x - std.f64.round(point.x / 50.0) * 50.0)
+    let my = std.f64.abs(point.y - std.f64.round(point.y / 50.0) * 50.0)
+    if mx < 0.25 || my < 0.25 {
+        lime_raytrace.vec.Vec3.new(0.18, 0.24, 0.20)
+    } else if gx < 0.14 || gy < 0.14 {
+        lime_raytrace.vec.Vec3.new(0.11, 0.13, 0.14)
+    } else {
+        mat.base_color
+    }
+}
+
+/// Schlick Fresnel approximation for RGB F0.
+pub fn fresnel_schlick(cos_theta: f64, f0: lime_raytrace.vec.Vec3) -> lime_raytrace.vec.Vec3 {
+    let m = std.f64.clamp(1.0 - cos_theta, 0.0, 1.0)
+    let m2 = m * m
+    let m5 = m2 * m2 * m
+    let inv = lime_raytrace.vec.Vec3.new(1.0 - f0.x, 1.0 - f0.y, 1.0 - f0.z)
+    f0.add(inv.scale(m5))
+}
+
+/// Scalar dielectric Schlick Fresnel from index of refraction.
+pub fn fresnel_dielectric(cos_theta: f64, ior: f64) -> f64 {
+    let r0_root = (1.0 - ior) / (1.0 + ior)
+    let r0 = r0_root * r0_root
+    let m = std.f64.clamp(1.0 - cos_theta, 0.0, 1.0)
+    let m2 = m * m
+    r0 + (1.0 - r0) * (m2 * m2 * m)
+}
+
+/// GGX / Trowbridge-Reitz normal distribution function.
+priv fn ggx_d(ndh: f64, alpha: f64) -> f64 {
+    let a2 = alpha * alpha
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0
+    a2 / (std.f64.PI * denom * denom + 1.0e-12)
+}
+
+/// Smith Schlick-GGX geometry term for direct lighting.
+priv fn smith_g1(ndx: f64, k: f64) -> f64 {
+    ndx / (ndx * (1.0 - k) + k + 1.0e-12)
+}
+
+/// Evaluate direct Principled BSDF (diffuse + GGX specular + clearcoat) for a light direction `l`.
+pub fn eval_direct_bsdf(
+    mat: Material
+    albedo: lime_raytrace.vec.Vec3
+    n: lime_raytrace.vec.Vec3
+    v: lime_raytrace.vec.Vec3
+    l: lime_raytrace.vec.Vec3
+) -> lime_raytrace.vec.Vec3 {
+    let ndl = n.dot(l)
+    let ndv = n.dot(v)
+    if ndl <= 0.0 || ndv <= 0.0 {
+        return lime_raytrace.vec.Vec3.zero()
+    }
+    let h = v.add(l).normalize()
+    let ndh = std.f64.max(0.0, n.dot(h))
+    let vdh = std.f64.max(0.0, v.dot(h))
+
+    let r = std.f64.clamp(mat.roughness, 0.04, 1.0)
+    let alpha = r * r
+    let k = (r + 1.0) * (r + 1.0) * 0.125
+
+    let f0_dielectric = lime_raytrace.vec.Vec3.splat(0.04)
+    let f0 = f0_dielectric.lerp(albedo, mat.metallic)
+    let f = fresnel_schlick(vdh, f0)
+    let d = ggx_d(ndh, alpha)
+    let g = smith_g1(ndv, k) * smith_g1(ndl, k)
+    let spec = f.scale(d * g / (4.0 * ndv * ndl + 1.0e-7))
+
+    let kd_scale = (1.0 - mat.metallic) * (1.0 - mat.transmission)
+    let kd = lime_raytrace.vec.Vec3.new(1.0 - f.x, 1.0 - f.y, 1.0 - f.z).scale(kd_scale)
+    let diff = kd.mul(albedo).scale(std.f64.INV_PI)
+
+    let out = diff.add(spec)
+
+    if mat.clearcoat > 0.001 {
+        let cr = std.f64.clamp(mat.clearcoat_roughness, 0.04, 1.0)
+        let ca = cr * cr
+        let ck = (cr + 1.0) * (cr + 1.0) * 0.125
+        let cf = fresnel_dielectric(vdh, 1.5)
+        let cd = ggx_d(ndh, ca)
+        let cg = smith_g1(ndv, ck) * smith_g1(ndl, ck)
+        let c_spec = mat.clearcoat * cf * cd * cg / (4.0 * ndv * ndl + 1.0e-7)
+        out = out.add(lime_raytrace.vec.Vec3.splat(c_spec))
+    }
+
+    out.scale(ndl)
+}
+
+/// Result of importance-sampling a BSDF bounce in Cycles path tracing.
+@derive(Copy)
+pub struct ScatterSample {
+    pub dir: lime_raytrace.vec.Vec3
+    pub weight: lime_raytrace.vec.Vec3
+    pub is_transmission: bool
+}
+
+/// Importance-sample a GGX half-vector around normal `n`.
+priv fn sample_ggx_half(
+    n: lime_raytrace.vec.Vec3
+    roughness: f64
+    mut rng: lime_raytrace.vec.Rng
+) -> lime_raytrace.vec.Vec3 {
+    let a = roughness * roughness
+    let r1 = rng.next_f64()
+    let r2 = rng.next_f64()
+    let phi = std.f64.TAU * r1
+    let cos_theta = std.f64.sqrt((1.0 - r2) / (1.0 + (a * a - 1.0) * r2 + 1.0e-12))
+    let sin_theta = std.f64.sqrt(std.f64.max(0.0, 1.0 - cos_theta * cos_theta))
+    let local = lime_raytrace.vec.Vec3.new(
+        sin_theta * std.f64.cos(phi)
+        sin_theta * std.f64.sin(phi)
+        cos_theta
+    )
+    let basis = lime_raytrace.vec.Onb.from_normal(n)
+    basis.to_world(local).normalize()
+}
+
+/// Refract incident unit vector `uv` across normal `n` with ratio `etai_over_etat`.
+pub fn refract_vec(
+    uv: lime_raytrace.vec.Vec3
+    n: lime_raytrace.vec.Vec3
+    etai_over_etat: f64
+) -> Option<lime_raytrace.vec.Vec3> {
+    let cos_theta = std.f64.min(uv.neg().dot(n), 1.0)
+    let sin2_t = etai_over_etat * etai_over_etat * std.f64.max(0.0, 1.0 - cos_theta * cos_theta)
+    if sin2_t > 1.0 { return .None }
+    let r_perp = uv.add(n.scale(cos_theta)).scale(etai_over_etat)
+    let r_par = n.scale(-std.f64.sqrt(std.f64.max(0.0, 1.0 - r_perp.len_sq())))
+    .Some(r_perp.add(r_par).normalize())
+}
+
+/// Sample the next bounce direction and throughput weight for Cycles path tracing.
+pub fn sample_bsdf(
+    mat: Material
+    albedo: lime_raytrace.vec.Vec3
+    n: lime_raytrace.vec.Vec3
+    v: lime_raytrace.vec.Vec3
+    front_face: bool
+    mut rng: lime_raytrace.vec.Rng
+) -> Option<ScatterSample> {
+    let ndv = std.f64.clamp(n.dot(v), 1.0e-5, 1.0)
+    let r = std.f64.clamp(mat.roughness, 0.03, 1.0)
+
+    // 1. Dielectric transmission (glass)
+    if mat.transmission > 0.01 && rng.next_f64() < mat.transmission {
+        let eta = if front_face { 1.0 / mat.ior } else { mat.ior }
+        let h = if r > 0.04 { sample_ggx_half(n, r, mut rng) } else { n }
+        let cos_i = std.f64.clamp(v.dot(h), 0.0, 1.0)
+        let refl_prob = fresnel_dielectric(cos_i, mat.ior)
+        if rng.next_f64() < refl_prob {
+            let dir = v.neg().reflect(h).normalize()
+            return .Some(ScatterSample {
+                dir
+                weight: lime_raytrace.vec.Vec3.splat(1.0)
+                is_transmission: false
+            })
+        }
+        if refract_vec(v.neg(), h, eta) is .Some(refr) {
+            return .Some(ScatterSample {
+                dir: refr
+                weight: albedo
+                is_transmission: true
+            })
+        }
+        let tir = v.neg().reflect(h).normalize()
+        return .Some(ScatterSample {
+            dir: tir
+            weight: lime_raytrace.vec.Vec3.splat(1.0)
+            is_transmission: false
+        })
+    }
+
+    // 2. Clearcoat specular lobe
+    let coat_prob = mat.clearcoat * fresnel_dielectric(ndv, 1.5) * 0.5
+    if coat_prob > 0.01 && rng.next_f64() < coat_prob {
+        let cr = std.f64.clamp(mat.clearcoat_roughness, 0.04, 1.0)
+        let h = sample_ggx_half(n, cr, mut rng)
+        let dir = v.neg().reflect(h).normalize()
+        if dir.dot(n) <= 0.0 { return .None }
+        return .Some(ScatterSample {
+            dir
+            weight: lime_raytrace.vec.Vec3.splat(1.0)
+            is_transmission: false
+        })
+    }
+
+    // 3. Metallic / dielectric specular lobe vs Lambertian diffuse
+    let f0 = lime_raytrace.vec.Vec3.splat(0.04).lerp(albedo, mat.metallic)
+    let f_view = fresnel_schlick(ndv, f0)
+    let spec_prob = std.f64.clamp(std.f64.max(mat.metallic, f_view.max_comp()), 0.05, 0.98)
+
+    if rng.next_f64() < spec_prob {
+        let h = sample_ggx_half(n, r, mut rng)
+        let dir = v.neg().reflect(h).normalize()
+        if dir.dot(n) <= 0.0 { return .None }
+        let vdh = std.f64.max(1.0e-5, v.dot(h))
+        let f = fresnel_schlick(vdh, f0)
+        // Energy-conserving specular weight divided by lobe selection probability
+        return .Some(ScatterSample {
+            dir
+            weight: f.scale(1.0 / spec_prob)
+            is_transmission: false
+        })
+    }
+
+    let basis = lime_raytrace.vec.Onb.from_normal(n)
+    let local = lime_raytrace.vec.sample_cosine_hemisphere(mut rng)
+    let dir = basis.to_world(local).normalize()
+    let diff_scale = (1.0 - mat.metallic) / (1.0 - spec_prob)
+    .Some(ScatterSample {
+        dir
+        weight: albedo.scale(diff_scale)
+        is_transmission: false
+    })
+}

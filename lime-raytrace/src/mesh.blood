@@ -1,0 +1,399 @@
+namespace lime_raytrace.mesh
+
+pub enum MeshError {
+    Malformed { reason: str }
+}
+
+/// Affine part placement: scale, Euler XYZ rotation (degrees), then translation.
+@derive(Copy)
+pub struct Transform {
+    pub translate: lime_raytrace.vec.Vec3
+    pub rotate_deg: lime_raytrace.vec.Vec3
+    pub scale: lime_raytrace.vec.Vec3
+}
+
+pub fn Transform.identity() -> Transform {
+    Transform {
+        translate: lime_raytrace.vec.Vec3.zero()
+        rotate_deg: lime_raytrace.vec.Vec3.zero()
+        scale: lime_raytrace.vec.Vec3.splat(1.0)
+    }
+}
+
+pub fn Transform.apply_point(xform: Transform, p: lime_raytrace.vec.Vec3) -> lime_raytrace.vec.Vec3 {
+    let s = lime_raytrace.vec.Vec3.new(
+        p.x * xform.scale.x
+        p.y * xform.scale.y
+        p.z * xform.scale.z
+    )
+    let r = rotate_xyz(s, xform.rotate_deg)
+    r.add(xform.translate)
+}
+
+pub fn Transform.apply_normal(xform: Transform, n: lime_raytrace.vec.Vec3) -> lime_raytrace.vec.Vec3 {
+    let sx = if std.f64.abs(xform.scale.x) > 1.0e-12 { 1.0 / xform.scale.x } else { 1.0 }
+    let sy = if std.f64.abs(xform.scale.y) > 1.0e-12 { 1.0 / xform.scale.y } else { 1.0 }
+    let sz = if std.f64.abs(xform.scale.z) > 1.0e-12 { 1.0 / xform.scale.z } else { 1.0 }
+    let scaled = lime_raytrace.vec.Vec3.new(n.x * sx, n.y * sy, n.z * sz)
+    rotate_xyz(scaled, xform.rotate_deg).normalize()
+}
+
+priv fn rotate_xyz(p: lime_raytrace.vec.Vec3, deg: lime_raytrace.vec.Vec3) -> lime_raytrace.vec.Vec3 {
+    let rad = std.f64.PI / 180.0
+    let ax = deg.x * rad
+    let ay = deg.y * rad
+    let az = deg.z * rad
+
+    let cx = std.f64.cos(ax)
+    let sx = std.f64.sin(ax)
+    let x1 = p.x
+    let y1 = p.y * cx - p.z * sx
+    let z1 = p.y * sx + p.z * cx
+
+    let cy = std.f64.cos(ay)
+    let sy = std.f64.sin(ay)
+    let x2 = x1 * cy + z1 * sy
+    let y2 = y1
+    let z2 = -x1 * sy + z1 * cy
+
+    let cz = std.f64.cos(az)
+    let sz = std.f64.sin(az)
+    lime_raytrace.vec.Vec3.new(
+        x2 * cz - y2 * sz
+        x2 * sz + y2 * cz
+        z2
+    )
+}
+
+priv fn read_u32_le(data: [u8], at: u64) -> u32 {
+    let b0 = data[at].to_u32()
+    let b1 = data[at + 1].to_u32()
+    let b2 = data[at + 2].to_u32()
+    let b3 = data[at + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+priv fn read_f32_le(data: [u8], at: u64) -> f64 {
+    std.f32.from_bits(read_u32_le(data, at)).to_f64()
+}
+
+/// Load a binary or ASCII STL byte buffer into triangles.
+pub fn load_stl_bytes(
+    data: [u8]
+    mat_id: u32
+    xform: Transform
+) -> Vec<lime_raytrace.bvh.Triangle> fails { MeshError } {
+    if data.len() >= 84 {
+        let count = read_u32_le(data, 80).to_u64()
+        let expected = 84 + count * 50
+        if expected == data.len() {
+            return parse_stl_binary(data, count, mat_id, xform)
+        }
+    }
+    let text = std.text.from_utf8_slice(data) catch {
+        _ => fail .Malformed { reason: "STL file is neither valid binary STL nor UTF-8 ASCII STL" }
+    }
+    parse_stl_ascii(text, mat_id, xform)?
+}
+
+priv fn parse_stl_binary(
+    data: [u8]
+    count: u64
+    mat_id: u32
+    xform: Transform
+) -> Vec<lime_raytrace.bvh.Triangle> {
+    let tris: Vec<lime_raytrace.bvh.Triangle> = Vec.with_capacity<lime_raytrace.bvh.Triangle>(count)
+    for i in 0..count {
+        let base = 84 + i * 50
+        let v0 = xform.apply_point(lime_raytrace.vec.Vec3.new(
+            read_f32_le(data, base + 12)
+            read_f32_le(data, base + 16)
+            read_f32_le(data, base + 20)
+        ))
+        let v1 = xform.apply_point(lime_raytrace.vec.Vec3.new(
+            read_f32_le(data, base + 24)
+            read_f32_le(data, base + 28)
+            read_f32_le(data, base + 32)
+        ))
+        let v2 = xform.apply_point(lime_raytrace.vec.Vec3.new(
+            read_f32_le(data, base + 36)
+            read_f32_le(data, base + 40)
+            read_f32_le(data, base + 44)
+        ))
+        let area2 = v1.sub(v0).cross(v2.sub(v0)).len_sq()
+        if area2 > 1.0e-18 {
+            tris.push(lime_raytrace.bvh.Triangle.new(v0, v1, v2, mat_id))
+        }
+    }
+    tris
+}
+
+priv fn parse_stl_ascii(
+    text: str
+    mat_id: u32
+    xform: Transform
+) -> Vec<lime_raytrace.bvh.Triangle> fails { MeshError } {
+    let tris: Vec<lime_raytrace.bvh.Triangle> = []
+    let verts: Vec<lime_raytrace.vec.Vec3> = []
+    let lines = text.lines()
+    for line in lines {
+        let trimmed = line.trim()
+        if trimmed.starts_with("vertex ") {
+            let parts = split_ws(trimmed)
+            if parts.len() >= 4 {
+                let x = std.num.parse_f64(parts[1]) catch {
+                    _ => fail .Malformed { reason: "invalid ASCII STL vertex x" }
+                }
+                let y = std.num.parse_f64(parts[2]) catch {
+                    _ => fail .Malformed { reason: "invalid ASCII STL vertex y" }
+                }
+                let z = std.num.parse_f64(parts[3]) catch {
+                    _ => fail .Malformed { reason: "invalid ASCII STL vertex z" }
+                }
+                verts.push(xform.apply_point(lime_raytrace.vec.Vec3.new(x, y, z)))
+                if verts.len() == 3 {
+                    let area2 = verts[1].sub(verts[0]).cross(verts[2].sub(verts[0])).len_sq()
+                    if area2 > 1.0e-18 {
+                        tris.push(lime_raytrace.bvh.Triangle.new(verts[0], verts[1], verts[2], mat_id))
+                    }
+                    verts.clear()
+                }
+            }
+        }
+    }
+    if tris.is_empty() {
+        fail .Malformed { reason: "ASCII STL contained no triangles" }
+    }
+    tris
+}
+
+/// Load a Wavefront OBJ text buffer (supports `v`, `vn`, and triangular/polygonal `f` faces).
+pub fn load_obj_text(
+    text: str
+    mat_id: u32
+    xform: Transform
+) -> Vec<lime_raytrace.bvh.Triangle> fails { MeshError } {
+    let positions: Vec<lime_raytrace.vec.Vec3> = []
+    let normals: Vec<lime_raytrace.vec.Vec3> = []
+    let tris: Vec<lime_raytrace.bvh.Triangle> = []
+
+    let lines = text.lines()
+    for line in lines {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let parts = split_ws(trimmed)
+        if parts.is_empty() { continue }
+        if parts[0] == "v" && parts.len() >= 4 {
+            let x = std.num.parse_f64(parts[1]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ vertex x" }
+            }
+            let y = std.num.parse_f64(parts[2]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ vertex y" }
+            }
+            let z = std.num.parse_f64(parts[3]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ vertex z" }
+            }
+            positions.push(xform.apply_point(lime_raytrace.vec.Vec3.new(x, y, z)))
+        } else if parts[0] == "vn" && parts.len() >= 4 {
+            let nx = std.num.parse_f64(parts[1]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ normal x" }
+            }
+            let ny = std.num.parse_f64(parts[2]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ normal y" }
+            }
+            let nz = std.num.parse_f64(parts[3]) catch {
+                _ => fail .Malformed { reason: "invalid OBJ normal z" }
+            }
+            normals.push(xform.apply_normal(lime_raytrace.vec.Vec3.new(nx, ny, nz)))
+        } else if parts[0] == "f" && parts.len() >= 4 {
+            let face_v: Vec<u64> = []
+            let face_n: Vec<Option<u64>> = []
+            for k in 1..parts.len() {
+                let (vi, ni) = parse_obj_index(parts[k], positions.len(), normals.len())?
+                face_v.push(vi)
+                face_n.push(ni)
+            }
+            // Fan triangulation for quads / n-gons
+            for k in 1..(face_v.len() - 1) {
+                let p0 = positions[face_v[0]]
+                let p1 = positions[face_v[k]]
+                let p2 = positions[face_v[k + 1]]
+                let area2 = p1.sub(p0).cross(p2.sub(p0)).len_sq()
+                if area2 > 1.0e-18 {
+                    let tri = lime_raytrace.bvh.Triangle.new(p0, p1, p2, mat_id)
+                    if face_n[0] is .Some(n0) && face_n[k] is .Some(n1) && face_n[k + 1] is .Some(n2) {
+                        tri.n0 = normals[n0]
+                        tri.n1 = normals[n1]
+                        tri.n2 = normals[n2]
+                    }
+                    tris.push(tri)
+                }
+            }
+        }
+    }
+    if tris.is_empty() {
+        fail .Malformed { reason: "OBJ contained no triangles" }
+    }
+    tris
+}
+
+priv fn parse_obj_index(
+    tok: str
+    v_count: u64
+    n_count: u64
+) -> (u64, Option<u64>) fails { MeshError } {
+    let segs = tok.split("/")
+    let vi = resolve_obj_idx(segs[0], v_count)?
+    let ni: Option<u64> = if segs.len() >= 3 && !segs[2].is_empty() {
+        .Some(resolve_obj_idx(segs[2], n_count)?)
+    } else {
+        .None
+    }
+    (vi, ni)
+}
+
+priv fn resolve_obj_idx(raw: str, count: u64) -> u64 fails { MeshError } {
+    let idx = std.num.parse_i64(raw) catch {
+        _ => fail .Malformed { reason: "invalid OBJ face index" }
+    }
+    if idx > 0 {
+        let u = (idx - 1).to_u64()
+        if u >= count {
+            fail .Malformed { reason: "OBJ face index out of bounds" }
+        }
+        u
+    } else if idx < 0 {
+        let back = (-idx).to_u64()
+        if back > count {
+            fail .Malformed { reason: "negative OBJ face index out of bounds" }
+        }
+        count - back
+    } else {
+        fail .Malformed { reason: "OBJ face index cannot be 0" }
+    }
+}
+
+priv fn split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        while i < n && is_ws(s.byte(i)) { i += 1 }
+        let start = i
+        while i < n && !is_ws(s.byte(i)) { i += 1 }
+        if i > start {
+            let tok: view str = s[start..i]
+            out.push(tok.to_owned())
+        }
+    }
+    out
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+/// Smooth vertex normals across adjacent triangles whose face normals meet within
+/// `crease_deg` degrees (e.g. 38° keeps sharp CAD chamfers crisp while smoothing curves).
+pub fn compute_smooth_normals(mut tris: Vec<lime_raytrace.bvh.Triangle>, crease_deg: f64) {
+    if tris.is_empty() { return }
+    let cos_thresh = std.f64.cos(crease_deg * (std.f64.PI / 180.0))
+
+    // Spatial hash bucket: quantized vertex position -> list of triangle indices
+    let buckets: Map<u64, Vec<u32>> = Map.new()
+    for i in 0..tris.len() {
+        let idx = i.to_u32()
+        insert_bucket(mut buckets, quantize_pos(tris[i].v0), idx)
+        insert_bucket(mut buckets, quantize_pos(tris[i].v1), idx)
+        insert_bucket(mut buckets, quantize_pos(tris[i].v2), idx)
+    }
+
+    let smoothed: Vec<lime_raytrace.bvh.Triangle> = Vec.with_capacity<lime_raytrace.bvh.Triangle>(tris.len())
+    for i in 0..tris.len() {
+        let t = tris[i]
+        let n0 = smooth_corner(tris.view_of(), buckets, t.v0, t.gn, cos_thresh)
+        let n1 = smooth_corner(tris.view_of(), buckets, t.v1, t.gn, cos_thresh)
+        let n2 = smooth_corner(tris.view_of(), buckets, t.v2, t.gn, cos_thresh)
+        smoothed.push(lime_raytrace.bvh.Triangle {
+            v0: t.v0
+            v1: t.v1
+            v2: t.v2
+            n0
+            n1
+            n2
+            gn: t.gn
+            mat_id: t.mat_id
+        })
+    }
+    tris = smoothed
+}
+
+@overflow(wrap)
+priv fn quantize_pos(p: lime_raytrace.vec.Vec3) -> u64 {
+    let qx = std.f64.round(p.x * 1000.0).to_i64().to_u64()
+    let qy = std.f64.round(p.y * 1000.0).to_i64().to_u64()
+    let qz = std.f64.round(p.z * 1000.0).to_i64().to_u64()
+    (qx * 73_856_093) ^ (qy * 19_349_663) ^ (qz * 83_492_791)
+}
+
+priv fn insert_bucket(mut buckets: Map<u64, Vec<u32>>, key: u64, idx: u32) {
+    if buckets.get_view(key) is .Some(_) {
+        // Append via remove + reinsert to keep unique ownership without cloning
+        match move buckets.remove(key) {
+            .Some(list) => {
+                list.push(idx)
+                buckets.insert(key, move list)
+            }
+            .None => {}
+        }
+    } else {
+        let list: Vec<u32> = [idx]
+        buckets.insert(key, move list)
+    }
+}
+
+priv fn smooth_corner(
+    tris: [lime_raytrace.bvh.Triangle]
+    buckets: Map<u64, Vec<u32>>
+    pos: lime_raytrace.vec.Vec3
+    gn: lime_raytrace.vec.Vec3
+    cos_thresh: f64
+) -> lime_raytrace.vec.Vec3 {
+    let key = quantize_pos(pos)
+    let .Some(list) = buckets.get_view(key) else { return gn }
+    let acc = lime_raytrace.vec.Vec3.zero()
+    for j in 0..list.len() {
+        let ti = list[j].to_u64()
+        let other = tris[ti]
+        if other.gn.dot(gn) >= cos_thresh {
+            let near0 = other.v0.sub(pos).len_sq() < 1.0e-5
+            let near1 = other.v1.sub(pos).len_sq() < 1.0e-5
+            let near2 = other.v2.sub(pos).len_sq() < 1.0e-5
+            if near0 || near1 || near2 {
+                acc = acc.add(other.gn)
+            }
+        }
+    }
+    if acc.len_sq() > 1.0e-12 {
+        acc.normalize()
+    } else {
+        gn
+    }
+}
+
+/// Append a large horizontal studio/print-bed floor quad at `z_level`.
+pub fn append_floor_quad(
+    mut tris: Vec<lime_raytrace.bvh.Triangle>
+    cx: f64
+    cy: f64
+    z_level: f64
+    half_size: f64
+    mat_id: u32
+) {
+    let p0 = lime_raytrace.vec.Vec3.new(cx - half_size, cy - half_size, z_level)
+    let p1 = lime_raytrace.vec.Vec3.new(cx + half_size, cy - half_size, z_level)
+    let p2 = lime_raytrace.vec.Vec3.new(cx + half_size, cy + half_size, z_level)
+    let p3 = lime_raytrace.vec.Vec3.new(cx - half_size, cy + half_size, z_level)
+    tris.push(lime_raytrace.bvh.Triangle.new(p0, p1, p2, mat_id))
+    tris.push(lime_raytrace.bvh.Triangle.new(p0, p2, p3, mat_id))
+}

@@ -109,12 +109,20 @@ export type MoveEvent =
 
 export interface PoseHit { point: [number, number, number]; ray: { origin: [number, number, number]; direction: [number, number, number] }; shift: boolean; triangle: [number, number, number][] }
 
+export interface PoseCameraState {
+  eye: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
+
 export interface PoseView {
   setScene(scene: PoseScene): void;
   outlineParts(ids: readonly string[] | null): void;
   setBed(x: number, y: number, z: number): void;
   setTheme(): void;
   setCamera(preset: PoseCamera): void;
+  getCameraState(): PoseCameraState;
+  onCameraChange(cb: ((cam: PoseCameraState) => void) | null): void;
   /** Frame every part, from the front right and above, as Model frames its solid. */
   frameAll(): void;
   resize(): void;
@@ -746,8 +754,24 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     camera.updateProjectionMatrix();
     controls.update();
     controls.enableDamping = true;
+    emitCameraChange();
     kick();
   }
+
+  let cameraChangeCb: ((cam: PoseCameraState) => void) | null = null;
+  let lastCamEmit = "";
+  function emitCameraChange() {
+    if (!cameraChangeCb) return;
+    const key = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)};${controls.target.x.toFixed(2)},${controls.target.y.toFixed(2)},${controls.target.z.toFixed(2)};${camera.fov.toFixed(1)}`;
+    if (key === lastCamEmit) return;
+    lastCamEmit = key;
+    cameraChangeCb({
+      eye: [camera.position.x, camera.position.y, camera.position.z],
+      target: [controls.target.x, controls.target.y, controls.target.z],
+      fov: camera.fov,
+    });
+  }
+  controls.addEventListener("change", () => emitCameraChange());
 
   let running = false;
   let still = 0;
@@ -1435,5 +1459,16 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     onMove(cb) { moveCb = cb; },
     cancelMove() { finishMove(true); },
     setPushed(cb) { pushed = cb; },
+    getCameraState() {
+      return {
+        eye: [camera.position.x, camera.position.y, camera.position.z],
+        target: [controls.target.x, controls.target.y, controls.target.z],
+        fov: camera.fov,
+      };
+    },
+    onCameraChange(cb) {
+      cameraChangeCb = cb;
+      lastCamEmit = "";
+    },
   };
 }

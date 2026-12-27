@@ -37,6 +37,7 @@ export function mountMarkup(root: HTMLElement) {
             </nav>
           </details>
           <button type="button" id="exportModel" data-key="Ctrl Shift E">Export…</button>
+          <button type="button" id="raytraceModel" data-key="Ctrl Shift R">Raytrace…</button>
         </nav>
       </details>
       <details class="menu" id="printersMenu">
@@ -68,6 +69,8 @@ export function mountMarkup(root: HTMLElement) {
       <button class="btn panel-toggle" id="toggleRight" type="button">Results</button>
       <div class="estimate-slot"><button class="estimate" id="timing" type="button" aria-controls="rightDock" aria-expanded="false" data-tip="Results panel"></button></div>
       <div class="action-row">
+        <button class="btn" id="liveRaytraceBtn" type="button" aria-pressed="false" data-tip="Toggle real-time raytraced Pose viewport (Cycles / EEVEE)">Live RT</button>
+        <button class="btn" id="raytraceBtn" type="button" data-tip="Raytrace Studio (Cycles / EEVEE)">Raytrace</button>
         <button class="btn" id="cancel" type="button" hidden>Cancel</button>
         <button class="btn" id="sendPrinter" type="button" hidden disabled>Send</button>
         <div class="split" id="sliceSplit">

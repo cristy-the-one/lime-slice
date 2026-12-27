@@ -1,0 +1,58 @@
+namespace lime_raytrace.png
+
+/// Encode an RGB24 pixel buffer (`width * height * 3` bytes) into a standard PNG byte vector.
+pub fn encode_rgb(width: u64, height: u64, rgb: [u8]) -> Vec<u8> {
+    let row_bytes = width * 3
+    let raw: Vec<u8> = Vec.with_capacity<u8>(height * (row_bytes + 1))
+    for y in 0..height {
+        // PNG filter type 0 (None)
+        raw.push(0)
+        let row_start = y * row_bytes
+        for i in 0..row_bytes {
+            raw.push(rgb[row_start + i])
+        }
+    }
+
+    let compressed = std.compress.deflate.deflate_zlib(raw.view_of())
+
+    let out = std.bytes.Bytes.with_capacity(compressed.len() + 128)
+    // 8-byte PNG signature
+    out.push_byte(137)
+    out.push_byte(80)
+    out.push_byte(78)
+    out.push_byte(71)
+    out.push_byte(13)
+    out.push_byte(10)
+    out.push_byte(26)
+    out.push_byte(10)
+
+    // IHDR chunk (13 bytes)
+    let ihdr = std.bytes.Bytes.with_capacity(13)
+    ihdr.push_u32_be(width.to_u32())
+    ihdr.push_u32_be(height.to_u32())
+    ihdr.push_byte(8) // bit depth
+    ihdr.push_byte(2) // color type: Truecolor RGB
+    ihdr.push_byte(0) // compression: deflate
+    ihdr.push_byte(0) // filter method
+    ihdr.push_byte(0) // interlace: none
+    write_chunk(mut out, "IHDR", ihdr.view_of())
+
+    // IDAT chunk
+    write_chunk(mut out, "IDAT", compressed.view_of())
+
+    // IEND chunk
+    let empty: Vec<u8> = []
+    write_chunk(mut out, "IEND", empty.view_of())
+
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn write_chunk(mut out: std.bytes.Bytes, tag: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let crc_buf = std.bytes.Bytes.with_capacity(4 + data.len())
+    crc_buf.push_str(tag)
+    crc_buf.push_bytes(data)
+    let crc = std.hash.crc32(crc_buf.view_of())
+    out.push_bytes(crc_buf.view_of())
+    out.push_u32_be(crc)
+}

@@ -211,6 +211,42 @@ function paintTurnTool(): void {
 const bearingUnwrap: BearingUnwrapState = new Map();
 /** Session-local unwrap angles for seated bearings, read by frame/still exports. */
 export function currentBearingUnwrap(): ReadonlyMap<string, number> { return bearingUnwrap; }
+
+/** Live Pose viewport camera mapped back into unshifted Pose design-space coordinates. */
+export function currentPoseCamera(): { eye: [number, number, number]; target: [number, number, number]; fov: number } | null {
+  if (!view) return null;
+  const cam = view.getCameraState();
+  if (!sceneShift) return cam;
+  const inv = inversePose(sceneShift);
+  return {
+    eye: applyPose(inv, cam.eye),
+    target: applyPose(inv, cam.target),
+    fov: cam.fov,
+  };
+}
+
+/** Subscribe to real-time Pose camera orbit/zoom/pan changes in unshifted design space. */
+export function onPoseCameraChange(
+  cb: ((cam: { eye: [number, number, number]; target: [number, number, number]; fov: number }) => void) | null,
+): void {
+  if (!view) return;
+  if (!cb) {
+    view.onCameraChange(null);
+    return;
+  }
+  view.onCameraChange((cam) => {
+    if (!sceneShift) {
+      cb(cam);
+      return;
+    }
+    const inv = inversePose(sceneShift);
+    cb({
+      eye: applyPose(inv, cam.eye),
+      target: applyPose(inv, cam.target),
+      fov: cam.fov,
+    });
+  });
+}
 function bearingOf(id: string): BearingParams | null {
   const obj = state.plate.objects.find((item) => item.id === id);
   if (!obj?.modelTree) return null;
