@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("gear-train-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,20 +30,8 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-gear-train-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 
 await call("project_create", {});
 
@@ -173,10 +161,5 @@ check("turned alone by half a tooth, the real gears cross", alone.ok === true &&
   const crossed = await exact(pin, bar);
   check("the rack moved alone by half a pitch, they cross", crossed?.verdict === "crossing", show(crossed));
 }
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("gear-train-occt: a train of real gears turns without crossing, a planetary stage and a rack too");
+done("gear-train-occt: a train of real gears turns without crossing, a planetary stage and a rack too");
 process.exit(0);

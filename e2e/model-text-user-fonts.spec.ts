@@ -5,8 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { boxFaces, openText, typeText, type V } from "./kit";
 
 // Text milestone 4 (docs/plan-text-on-curves-and-fonts.md): the person's own fonts on the Text card. Add font file…, the name drawn in
 // the font itself, the font library that lists them for every project, removing one, a weight for a variable font, a collection's
@@ -14,8 +15,6 @@ import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model
 // it back to the engine when it opens. The engine is mocked; its side is crates/lime-model-occt/tests/lettering.rs and
 // mcp/text-user-fonts.test.ts. The font files are the app's own bundled fonts (SIL OFL 1.1), with a marker on the end that the
 // mock engine reads in place of a font reader, so no font of anyone's is in the repository.
-
-type V = [number, number, number];
 
 const fonts = fileURLToPath(new URL("../public/fonts/model/", import.meta.url));
 const plex = fs.readFileSync(path.join(fonts, "IBMPlexMono-Regular.ttf"));
@@ -30,22 +29,7 @@ const shots = "test-results/text-user-fonts";
 
 function boxSolid(volumeMm3 = 4000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 400 })), edges: [] };
 }
 
@@ -100,8 +84,7 @@ function fontPack(request: Body): Body {
 }
 
 async function loadPlate(page: Page) {
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -145,25 +128,6 @@ async function openModel(page: Page): Promise<TreeMock> {
   });
   await loadPlate(page);
   return tree;
-}
-
-async function pickFace(page: Page) {
-  const [x, y, w, h] = ((await page.locator("#model").getAttribute("data-solid-screen")) ?? "").split(",").map(Number);
-  const box = (await page.locator("#model").boundingBox())!;
-  await page.mouse.click(box.x + x! + w! * 0.5, box.y + y! + h! * 0.5);
-}
-
-async function openText(page: Page) {
-  await page.locator("#modelFeatureMore").click();
-  await page.locator("#modelFeatureMenu [data-tool=text]").click();
-  await expect(page.locator("#modelToolFeatures")).toHaveAttribute("data-tool", "text");
-  await pickFace(page);
-  await expect(page.locator("#modelApply")).toBeEnabled();
-}
-
-async function typeText(page: Page, text: string) {
-  await page.locator("#modelFeatText").fill(text);
-  await page.locator("#modelFeatText").dispatchEvent("input");
 }
 
 async function addFont(page: Page, name: string, buffer: Buffer) {

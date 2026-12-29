@@ -4,16 +4,7 @@
 import { provisionalCards } from "./cards.ts";
 import { buildStudyBody, faceTriangles, inSolidFrame, resolutionMove, surfaceResult } from "./bridge-body.ts";
 import { emptyStudy, vertexColours } from "./study.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1];
 const triangles = [4, 4];
@@ -169,8 +160,4 @@ check("one cell size has no move", resolutionMove([{ governingValue: 1 }]) === n
   check("the part's corners go to the bridge as little-endian floats", body.paint === Buffer.from(Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer).toString("base64"));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("bridge body: ok");
+done("bridge body: ok");

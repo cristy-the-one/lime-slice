@@ -7,15 +7,7 @@ import {
   sliceFuzzyFields,
   type FuzzyChoice,
 } from "./fuzzy-skin.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const off: FuzzyChoice = { on: false, thickness: FUZZY_THICKNESS, pointDistance: FUZZY_POINT_DISTANCE };
 const defaults: FuzzyChoice = { on: true, thickness: FUZZY_THICKNESS, pointDistance: FUZZY_POINT_DISTANCE };
@@ -34,8 +26,4 @@ eq("a blank thickness falls back", readFuzzyThickness(""), FUZZY_THICKNESS);
 eq("point spacing is clamped", readFuzzyPointDistance("0"), 0.1);
 eq("a blank point spacing falls back", readFuzzyPointDistance(""), FUZZY_POINT_DISTANCE);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("fuzzy skin: omit and fields ok");
+done("fuzzy skin: omit and fields ok");

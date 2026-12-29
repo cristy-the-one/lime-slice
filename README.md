@@ -1,12 +1,12 @@
 # Lime Slice
 
-**Version 9.10.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 10.0.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
 ![A sliced ledge with dark model edges, a cyan support interface and an organic tree rising from the bed.](docs/screenshots/preview-3d.png)
 
-**Try the new support tools.** Open **File → Samples → Overhang**, turn on supports and switch to **Preview**. Drag the layer slider down to where the shelf begins. Follow the cyan interface down the branches to the bed. Open **Features shown** and toggle **Model edges** to compare the original outline with the deposited plastic. Press **B** to [edit the contacts](#supports).
+**Try the new support tools.** Open **File → Samples → Overhang** (File is the menu under the project's name, top left), turn on supports and switch to **Preview**. Drag the layer slider down to where the shelf begins. Follow the cyan interface down the branches to the bed. Open **Features shown** and toggle **Model edges** to compare the original outline with the deposited plastic. Press **B** to [edit the contacts](#supports).
 
 For electronics, [check a model against its KiCad footprint](#check-a-kicad-model). For moving parts, [couple three gears](#assemble-animate-and-run) or run a spring through its travel. The desktop app uses Open CASCADE for solid modelling and a Rust planner for toolpaths. You can also drive it [over MCP](#drive-it-from-an-ai-agent-mcp).
 
@@ -103,7 +103,7 @@ A recipe is a short Rust program that builds a part or a whole assembly. The des
 
 **Prepare** puts parts on the plate. Move, turn and scale them, lay a face flat, snap one part against another, and choose a strategy: speed, efficiency, toughness, or a blend of them by weight, by layer, or by region. Each strategy is a real set of walls, infill, speeds, acceleration, seam and retraction. **Preview** draws the toolpaths in 2D, 3D, or both, with the time and filament by feature, and the G-code tab shows the file. The stage tabs follow the work: Model is 1, Pose is 2, then Prepare is 3, Preview is 4 and G-code is 5.
 
-<img alt="Prepare. The overhang sample on the Lime 220, turned by its three rings (X, Y and Z) with the Move arrows on the part, beside the strategy list and the Objects card in the settings dock." src="docs/screenshots/prepare.png" width="720">
+<img alt="Prepare. The overhang sample on the Lime 220, turned by its three rings (X, Y and Z) with the Move arrows on the part, beside the strategy tiles and the Objects card in the settings dock." src="docs/screenshots/prepare.png" width="720">
 
 ![Scrubbing the sliced overhang from the first layer to the top. The tree supports grow from filled feet on the bed.](docs/screenshots/clip-slice.gif)
 
@@ -111,15 +111,17 @@ A recipe is a short Rust program that builds a part or a whole assembly. The des
 
 Also in the window:
 
+- **Issues.** Anything that would spoil the print, such as overhangs with no support or a part off the bed, is counted in a small pill in the top bar. Open it for the list, with a fix beside each one that has one.
+- **One colour per part**, the same in every list and view, until you choose your own.
 - **Settings search** filters every setting (`/` or Ctrl+F).
 - **Painting**: seams, supports (enforce, block or erase) and Reinforce, which prints a painted patch, a box or a cylinder with denser infill, up to solid.
 - **Per-object settings, height ranges and modifier volumes**, and a print order of all at once or one object at a time.
 - **Ironing, fuzzy skin, scarf seams, adaptive layers, arc fitting**, Klipper or Marlin pressure advance, and fan control by feature.
 - **Don't print**, the printer button in a part's row, leaves that part out of the slice and the print layout. It stays in Model and in its assembly. Use it for a bought bearing, a steel pin, or a phone that a stand is built around.
-- **Material**, the weight button below it, says what a part is made of: steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density you type. Pose weighs the part as that, so its balance, a pendulum's period and a run are right. The slice does not change.
+- **Material**, under the selected part, says what it is made of: steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density you type. Pose weighs the part as that, so its balance, a pendulum's period and a run are right. The slice does not change.
 - **Calibrate** on Prepare's rail: pressure advance, flow, temperature and retraction towers. It adds the test parts to the plate. Off Prepare the command stays in the palette, disabled.
 - **Layer pause** or filament change at a marked layer.
-- **Printers**, the menu beside File: the current printer and filament, the printer and filament library, and machine settings. The printer chip opens the same menu. The library has the Lime 220, a generic 45° belt and the Ideaformer IR3 V2, plus New printer… from any of them.
+- **The printer**, the green chip beside the project's name: the current printer, filament and nozzle, the printer and filament library, and the machine's settings. The library has the Lime 220, a generic 45° belt and the Ideaformer IR3 V2, plus New printer… from any of them.
 - **Foreign 3MF**: a PrusaSlicer, OrcaSlicer, Bambu Studio or Cura project opens as a mesh, and you can copy its layer height, walls, infill and supports.
 - **Send** uploads the G-code to a Prusa Link, Moonraker or OctoPrint host and can start the job.
 - **Projects** (`.lime`) keep the plate, settings, painting, Model history and assemblies. The installer registers `.lime`. Hover the lime icon at the top left to see the installed version.
@@ -271,7 +273,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (9.10.0). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (10.0.0). Publishing that draft is a separate step.
 
 ## Samples
 

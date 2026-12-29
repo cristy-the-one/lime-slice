@@ -19,11 +19,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import type { Workplane } from "../src/workplane.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, type R } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("kicad-fixes-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -36,17 +36,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-kicad-fixes-occt-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2500)}`);
-}
-type R = Record<string, unknown>;
-type Box = { min: number[]; max: number[] };
 type Edge = { index: number; lengthMm: number; start: number[]; end: number[] };
 
 const session = new Session(loadEngineWorker(root));
@@ -133,10 +122,5 @@ const edgesOf = async (object: string, args: R = {}) => ((await call("edges_find
   const back = plane();
   check("model_undo past the step takes the workplane back", before.origin.every((v, i) => Math.abs(back.origin[i]! - v) < 1e-6), { before, back });
 }
-
-if (failed) {
-  console.error(`kicad-fixes-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("kicad-fixes-occt: ok");
+done("kicad-fixes-occt: ok");
 process.exit(0);

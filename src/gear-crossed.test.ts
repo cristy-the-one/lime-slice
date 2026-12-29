@@ -8,15 +8,7 @@ import { placeGear, type WorldGear } from "./gear-pair.ts";
 import { crossedNotes, crossedSentence, findCouplings, prepareTrain, type GearPart } from "./gear-train.ts";
 import type { Affine } from "./model-space.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const spec = (teeth: number, turn: [number, number, number] = [0, 0, 0]): PrimitiveSpec => ({ primitive: "gear", origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 6, turn, teeth, module: 1 });
 const at = (x: number, y = 0, z = 0): Affine => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [x, y, z] });
@@ -48,8 +40,4 @@ eq("a 30-degree skew says 30", crossedSentence(flat, placeGear({ ...spec(20, [30
   eq("and the note says why", crossedNotes(parts.flatMap((part) => part.gears), "a"), ["Flat and Standing are not coupled: their axes cross at 90°, and bevel gears and worms are not covered."]);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("gear-crossed: all passed");
+done("gear-crossed: all passed");

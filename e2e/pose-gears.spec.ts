@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 import type { Affine } from "../src/model-space.ts";
+import { openOnPose } from "./kit";
 
 /**
  * Gear coupling in Pose (docs/plan-gear-coupling.md), with no script and no agent in the loop: the project holds a
@@ -56,20 +57,6 @@ async function dragRing(page: Page): Promise<void> {
   await page.mouse.up();
 }
 
-/**
- * Open a project and show Pose. Opening a project switches the app to Prepare when its load finishes, so a click on Pose
- * made before then is undone: wait until the plate holds the project's `parts`, then click Pose until the Pose panel
- * lists `last` (a click that a late load undid is made again).
- */
-async function openOnPose(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }, parts: number, last: string): Promise<void> {
-  await page.locator("#projectFile").setInputFiles(file);
-  await expect(page.locator("[data-plate-select]")).toHaveCount(parts, { timeout: 30_000 });
-  await expect(async () => {
-    if ((await page.locator("#tabPose").getAttribute("aria-selected")) !== "true") await page.locator("#tabPose").click();
-    await expect(page.locator(`#posePanel [data-object='${last}']`)).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
-}
-
 async function openProject(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }, parts: number, last: string): Promise<void> {
   await openOnPose(page, file, parts, last);
   await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
@@ -82,11 +69,9 @@ test("Couple a three-gear train with a compound stage; turning the pinion by han
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as Ids;
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openProject(page, file, 6, ids.out);
   const panel = page.locator("#posePanel");
   const gears = panel.locator("[data-pose-gears]");
@@ -178,11 +163,9 @@ test("Three free gears at mesh, no hinges and no frame: Couple gears makes the t
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as FreeIds;
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openFree(page, file, ids);
   const panel = page.locator("#posePanel");
   const gears = panel.locator("[data-pose-gears]");
@@ -197,7 +180,7 @@ test("Three free gears at mesh, no hinges and no frame: Couple gears makes the t
   await expect(gears).toContainText("wheel drives third, ×−1.333.");
   await expect(gears, "nothing was refused and nothing is locked").not.toContainText("not coupled");
   await expect(gears).not.toContainText("locked");
-  await expect(panel).toContainText("Assembly root (turns on the plate)");
+  await expect(panel.locator("[data-pose-part]")).toContainText("root, turns");
   fs.mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, "free-coupled.png") });
 
@@ -235,7 +218,7 @@ test("Three free gears at mesh, no hinges and no frame: Couple gears makes the t
   await openFree(page, { name: "pose-gears-free.lime", mimeType: "application/json", buffer: Buffer.from(fromEnd.text) }, ids);
   await panel.locator(`[data-object='${ids.pinion}']`).click();
   await expect(gears, "reopened, the couplings are read from the file").toContainText("pinion drives wheel, ×−0.5.");
-  await expect(panel).toContainText("Assembly root (turns on the plate)");
+  await expect(panel.locator("[data-pose-part]")).toContainText("root, turns");
   await panel.getByLabel("Angle °").fill("0");
   await panel.getByLabel("Angle °").press("Tab");
   await dragRing(page);
@@ -275,11 +258,9 @@ test("A planetary stage attached by hand: Couple gears hinges the carrier, sun a
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as PlanetIds;
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openProject(page, file, 6, ids.planets[2]!);
   const panel = page.locator("#posePanel");
   const gears = panel.locator("[data-pose-gears]");
@@ -344,11 +325,9 @@ test("A free rack and pinion: Couple gears gives a hinge and a slide, and turnin
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as RackIds;
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openOnPose(page, file, 2, ids.rack);
   const panel = page.locator("#posePanel");
   const gears = panel.locator("[data-pose-gears]");
@@ -391,10 +370,8 @@ test("Two gears whose axes cross: Couple gears says bevel gears and worms are no
   const file = info.outputPath("pose-gears-crossed.lime");
   const printed = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "e2e/gear-train-project.ts", file, "--crossed"], { encoding: "utf8" });
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as { flat: string; standing: string };
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await idleEngine(page);
+  await openApp(page);
   await openOnPose(page, file, 2, ids.standing);
   const panel = page.locator("#posePanel");
   await panel.locator(`[data-object='${ids.flat}']`).click();

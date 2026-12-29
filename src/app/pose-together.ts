@@ -8,12 +8,16 @@ import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, lockedParts, 
 import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { checkedParts } from "./pose-clashes.ts";
-import { reviewButton, reviewCard } from "./pose-review-card.ts";
+import { checkRow, reviewButton, reviewCard, type Found } from "./pose-review-card.ts";
 
 type Checked = ReturnType<typeof checkedParts>;
 /** What the worker says of one assembly: the answer, and what the build steps need of its parts. */
 type Said = Pick<Extract<ApartReply, { answer: unknown }>, "answer" | "built" | "sizeMm">;
 export interface Together extends Said { id: string; name: string; count: number }
+
+const TITLE = "Can it go together?";
+/** "9/17" from "9 of 17 parts out…". */
+const howFar = (text: string) => /(\d+) of (\d+)/.exec(text)?.slice(1).join("/");
 
 export function createTogetherCheck(redraw: () => void, outline: (parts: readonly string[] | null) => void) {
   let checked: Checked | null = null;
@@ -27,7 +31,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   let names = new Map<string, string>();
   let card: ReturnType<typeof reviewCard> | undefined;
   let trigger: HTMLButtonElement | undefined;
-  let status: HTMLElement | undefined;
+  let row: HTMLElement | undefined;
 
   function close(restoreFocus = false): boolean {
     if (!card) return false;
@@ -49,7 +53,9 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
 
   function say(text: string): void {
     if (running) running.text = text;
-    if (status) status.textContent = text;
+    if (row) row.querySelector("[role=status]")!.textContent = text;
+    const word = row?.querySelector(".pose-check-found b"), out = howFar(text);
+    if (word && out) word.textContent = out;
   }
 
   /** One assembly's answer from the worker, or null when it was stopped. */
@@ -127,7 +133,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   function open(rows: readonly Together[]): void {
     const nameOf = (id: string) => names.get(id) ?? id;
     card = reviewCard({
-      label: "Can it go together?",
+      label: TITLE,
       title: sentence(rows),
       hint: [APART_LIMITS, doubt(rows), "Select a row to outline its parts."].filter(Boolean).join(" "),
       list: "Locked parts",
@@ -143,15 +149,15 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   }
 
   function controls(panel: HTMLElement, playing: boolean, assemblies: readonly Assembly[], overrides: () => ReadonlyMap<string, MeshOverride>): void {
-    const group = document.createElement("div");
-    group.className = "pose-collisions pose-together";
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", "Can it go together?");
-    const locked = found?.some((row) => lockedParts(row.answer) > 0) ?? false;
-    status = document.createElement("span");
-    status.setAttribute("role", "status");
-    status.textContent = running?.text ?? failed ?? (found ? [sentence(found), locked ? "" : doubt(found)].filter(Boolean).join(" ") : "Can it go together?");
-    if (locked || failed) status.className = "warn-text";
+    const held = found?.reduce((sum, row) => sum + lockedParts(row.answer), 0) ?? 0;
+    const locked = held > 0;
+    const unsure = found && !locked ? doubt(found) : "";
+    const says = running?.text ?? failed ?? (found ? [sentence(found), unsure].filter(Boolean).join(" ") : TITLE);
+    const verdict: Found | null = running ? { mark: "busy", word: howFar(running.text) ?? "…" }
+      : failed ? { mark: "bad", word: "stopped" }
+      : !found ? null
+      : locked ? { mark: "warn", word: `${held} locked` }
+      : unsure ? { mark: "warn", word: "likely" } : { mark: "ok", word: "yes" };
     trigger = reviewButton(running ? "Stop" : locked ? "Review" : "Check");
     trigger.dataset.poseTogether = "";
     trigger.disabled = playing;
@@ -169,8 +175,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
         if (!close(true)) open(found);
       } else void run(assemblies, overrides());
     };
-    group.append(status, trigger);
-    panel.append(group);
+    row = checkRow(panel, TITLE, says, verdict, "pose-together", trigger);
   }
 
   return { close, drop, sync, controls, answerFor, known };

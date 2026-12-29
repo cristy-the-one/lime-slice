@@ -1,17 +1,5 @@
 import { filamentCost, filamentGrams, groupFeatures, velocityCapWarning, withFooterGrams, type Filament } from "./estimate.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const pla: Filament = { filamentDiameter: 1.75, filamentDensityGCm3: 1.24, filamentCostPerKg: 20 };
 const petg: Filament = { ...pla, filamentDensityGCm3: 1.27, filamentCostPerKg: 30 };
@@ -59,5 +47,4 @@ eq(
   ],
 );
 
-if (failed) throw new Error(`${failed} estimate checks failed`);
-console.log("estimate ok");
+done("estimate ok");

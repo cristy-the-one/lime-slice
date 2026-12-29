@@ -50,26 +50,9 @@ html.layout-compact .layer-step {
 }
 /* The readouts leave the grid here, so the track takes the one stretching row. */
 html.layout-compact #vslider { grid-template-rows: auto minmax(0, 1fr) auto; }
-/* A warning needs a reachable action without covering the first tool or the view controls.
-   The row collapses when empty. Several notices scroll together on a short screen. */
-html.layout-compact .banner-rail {
-  grid-row: 2;
-  grid-column: 1;
-  min-width: 0;
-  max-height: max(44px, 16dvh);
-  overflow: auto;
-}
-html.layout-compact .banner {
-  flex: none;
-  height: auto;
-  padding: var(--space-1) var(--space-2);
-  line-height: 1.35;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-html.layout-compact .banner.has-action { padding-block: 0; }
-html.layout-compact .banner-action { min-height: 44px; }
-html.layout-compact .banner-rail .progress { position: static; flex: none; overflow: hidden; }
+html.layout-compact .slice-rail { grid-row: 2; grid-column: 1; }
+html.layout-compact .issues > .btn, html.layout-compact .banner-action { min-height: 44px; }
+html.layout-compact .issues-list { position: fixed; top: var(--compact-top); right: var(--space-2); left: var(--space-2); width: auto; }
 html.layout-compact .workspace {
   grid-row: 3;
   grid-column: 1;
@@ -527,7 +510,7 @@ html.layout-compact #compactDevice .connection-actions .btn#apiTest {
 }
 .compact-row-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
 .compact-printer .popover { position: static; width: auto; margin: 0 0 var(--space-2); padding: 0; border: 0; box-shadow: none; background: transparent; }
-.compact-printer .popover #editPrinter, .compact-printer .popover #newPrinter, .compact-printer .popover #newPrinterRow { display: none; }
+.compact-printer .popover #newPrinter, .compact-printer .popover #newPrinterRow { display: none; }
 
 #compactMenu {
   position: fixed;

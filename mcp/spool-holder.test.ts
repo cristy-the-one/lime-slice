@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, fakeEngine, loadEngineWorker, type Engine } from "./engine.ts";
 import { findLust, RecipeHost, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -39,16 +41,6 @@ if (!lust) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-spool-holder-ws-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-spool-holder-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 interface Fixture {
   params: Record<string, number>;
@@ -95,7 +87,6 @@ function sessionWith(host: RecipeHost, engine: Engine = fakeEngine()): { session
 }
 
 // --- 1. lust and rustc: the same calls, the fixture's calls.
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(scratch, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr);
@@ -209,9 +200,7 @@ fn main() {
 }
 
 // --- 3. On real Open CASCADE: the fixture at rest and through one turn of the shaft.
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((p) => existsSync(p)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci || process.env.LIME_REQUIRE_OCCT === "1") check("LIME_OCCT_BRIDGE and the MCP addon are here", false);
   else console.log("spool-holder: the real-kernel part skipped (set LIME_OCCT_BRIDGE and build lime-mcp-engine)");
@@ -266,10 +255,5 @@ if (!bridge || !existsSync(bridge) || !addon) {
   const crossed = (a: string, b: string) => ((unseated.pairs ?? []) as { names: string[]; verdict: string }[]).some((row) => row.verdict === "crossing" && row.names.includes(a) && row.names.includes(b));
   check("control: without the seat cuts the check finds each bearing, and the shaft, crossing the uprights", crossed("Left 608", "Left upright") && crossed("Right 608", "Right upright") && crossed("Shaft", "Left upright"), unseated.pairs);
 }
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("spool-holder: all passed");
+done("spool-holder: all passed");
 process.exit(0);

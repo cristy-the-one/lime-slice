@@ -1,36 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { boxEdges, boxFaces, overlaps, type V } from "./kit";
 
 /** A 20 × 20 × 10 mm box, as the modeler reports a solid. */
 function boxSolid() {
   const [sx, sy, sz] = [20, 20, 10];
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges };
 }
 
@@ -39,8 +17,7 @@ async function openModel(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: solid.positions } }));
   await mockModelTree(page, { open: () => solid });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -71,10 +48,6 @@ test("model mode shows the bed, the outer size, and measure callouts", async ({ 
   await expect(page.locator("#modelBody .measure svg")).toHaveCount(0);
   await expect(fit).toHaveText("40.0 × 40.0 × 20.0 mm");
 });
-
-function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-}
 
 test("model tool panels stay clear of the size chip, the view, and rail tips", async ({ page }) => {
   // Wide enough for the Model dock and Inspect side by side.
@@ -134,8 +107,7 @@ test("Apply turns off before the next feasibility check returns", async ({ page 
       });
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -144,13 +116,15 @@ test("Apply turns off before the next feasibility check returns", async ({ page 
   await page.locator("#modelToolBoolean").click();
   await expect(page.locator("#modelApply")).toBeEnabled();
 
+  // Read through a function: TypeScript would hold `pending` to the null it was last given here.
+  const answer = (reply: { ok: boolean; error?: string }) => (pending as ((body: typeof reply) => void) | null)?.(reply);
   held = true;
   pending = null;
   await page.locator("#modelToolHole").click();
   await expect(page.locator("#modelApply")).toBeDisabled();
   await expect(page.locator("#modelNote")).toContainText("Checking this hole");
   await expect.poll(() => pending !== null).toBe(true);
-  pending?.({ ok: false, error: "StdFail_NotDone" });
+  answer({ ok: false, error: "StdFail_NotDone" });
   await expect(page.locator("#modelNote")).toContainText(
     "Could not complete this hole operation on the selected geometry. Try a smaller dimension or a different face or edge.",
   );
@@ -167,6 +141,6 @@ test("Apply turns off before the next feasibility check returns", async ({ page 
   await expect(page.locator("#modelApply")).toBeDisabled();
   await expect(page.locator("#modelNote")).toContainText("Checking this boolean");
   await expect.poll(() => pending !== null).toBe(true);
-  pending?.({ ok: true });
+  answer({ ok: true });
   await expect(page.locator("#modelApply")).toBeEnabled();
 });

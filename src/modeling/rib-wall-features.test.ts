@@ -13,16 +13,7 @@
  */
 import { ribWall, type RibWall, type RibWallOptions, type RibWallSolid } from "./rib-wall.ts";
 import { meshRays } from "./thin.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -290,8 +281,4 @@ function ribbedBox() {
   check("a given thickness under zero: refused", "reason" in bad && /thickness/.test(bad.reason));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("rib-wall-features: ok");
+done("rib-wall-features: ok");

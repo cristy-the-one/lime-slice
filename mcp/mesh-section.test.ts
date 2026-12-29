@@ -2,16 +2,7 @@
  * Mesh sections: planes cut boxes, tubes and a sphere into loops with the right depth, orientation and area.
  */
 import { fanFrames, levelFrames, sectionMesh, type SectionFrame, type V3 } from "./mesh-section.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check } from "../src/test-kit.ts";
 
 function quad(out: number[], a: V3, b: V3, c: V3, d: V3) {
   out.push(...a, ...b, ...c, ...a, ...c, ...d);
@@ -170,5 +161,3 @@ for (const z of [0, 30]) {
     check("timing: one loop per plane", loops === 45, String(loops));
   }
 }
-
-if (failed) process.exit(1);

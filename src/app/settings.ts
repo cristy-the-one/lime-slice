@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, Weight, createElement, type IconNode } from "lucide";
+import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Link2, PersonStanding, Plus, Printer, PrinterX, RotateCw, Trash2, Unlink2, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
 import { materialName } from "../part-material.ts";
 import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought-part";
@@ -70,7 +70,8 @@ import {
 } from "../ui/settings-schema";
 import { chordGlyphs, COMMANDS, keyOf, shortcutOf, tipWithShortcut } from "../ui/commands";
 import { escapeHtml, html, insertHtml, raw, setHtml, type Html } from "../ui/html";
-import { profileOptionsHtml } from "../ui/name-lists";
+import { eyeButton, partActions, partDot, profileOptionsHtml } from "../ui/name-lists";
+import { plateColours } from "../part-colour";
 
 export function apiBase() {
   return currentApiTarget().base;
@@ -216,7 +217,6 @@ export function settingsHash() {
   }
   return JSON.stringify(hashed);
 }
-
 
 function orderFieldsOf(rules: Rules) {
   return orderFields(rules, { printOrder: state.printOrder, clearanceMm: state.sequentialClearance, gantryMm: state.sequentialGantry });
@@ -555,13 +555,9 @@ export function busyText() {
   return `${session.busyPhase || "Slicing…"} ${((performance.now() - session.busySince) / 1000).toFixed(1)} s`;
 }
 
-/** `action` adds a button to the line; the click is read from `data-banner-action`. */
-export function bannerLine(text: string, cls = "", alert = false, action?: { id: string; label: string }) {
-  const kind = `${cls ? ` ${cls}` : ""}${action ? " has-action" : ""}`;
-  const role = alert ? ` role="alert"` : "";
-  const safe = escapeHtml(text);
-  const button = action ? `<button class="btn banner-action" type="button" data-banner-action="${action.id}">${escapeHtml(action.label)}</button>` : "";
-  return `<div class="banner${kind}"${role} title="${safe}"><span class="banner-text">${safe}</span>${button}</div>`;
+/** One issue in the pill's list. `action` adds a button; the click is read from `data-banner-action`. */
+function bannerLine(text: string, cls: "warn" | "" = "", alert = false, action?: { id: string; label: string }): Html {
+  return html`<div class="banner${cls && ` ${cls}`}${action ? " has-action" : ""}"${alert ? raw(` role="alert"`) : ""}><span class="banner-text">${text}</span>${action ? html`<button class="btn banner-action" type="button" data-banner-action="${action.id}">${action.label}</button>` : ""}</div>`;
 }
 
 export const TRANSIENT_ERRORS = new Set([
@@ -578,7 +574,7 @@ export function toastTransient(message: string, tone: "warn" | "error") {
   pushToast(message, tone);
 }
 
-/** Short-lived notices leave the banner. Blocking problems stay there. */
+/** Short-lived notices are toasts. What still stands in the way is an issue. */
 export function takeTransient() {
   if (state.error && TRANSIENT_ERRORS.has(state.error)) {
     toastTransient(state.error, "error");
@@ -586,10 +582,13 @@ export function takeTransient() {
   }
 }
 
+/** The list the pill last showed, so a repaint that changes nothing leaves the open list and its focus alone. */
+let shownIssues = "";
+
+/** What is wrong now: the pill in the top bar counts it, and its list says it, with the button that fixes it. */
 export function paintBanner() {
   takeTransient();
-  const rail = document.querySelector("#banner")!;
-  const bits: string[] = [];
+  const bits: Html[] = [];
   if (state.engine) bits.push(bannerLine(state.engine));
   if (state.error) bits.push(bannerLine(state.error, "", true));
   if (state.notice) bits.push(bannerLine(state.notice, "warn"));
@@ -604,13 +603,32 @@ export function paintBanner() {
     paintedOnly,
   );
   if (floating) bits.push(bannerLine(floating, "warn", false, paintedOnly ? { id: "paint", label: "Paint supports" } : { id: "supports", label: "Turn on supports" }));
-  if (state.busy) {
-    const sample = sliceSample();
-    const indeterminate = !(sample.fraction > 0 && sample.fraction < 1);
-    const pct = indeterminate ? 30 : Math.max(4, sample.fraction * 100);
-    bits.push(`<div class="progress${indeterminate ? " indeterminate" : ""}" data-state="slicing" role="progressbar" aria-label="Slice progress" aria-valuemin="0" aria-valuemax="100"${indeterminate ? "" : ` aria-valuenow="${Math.round(sample.fraction * 100)}"`}><span style="width:${pct}%"></span></div>`);
-  }
-  rail.innerHTML = bits.join("");
+  paintIssues(bits);
+  paintSliceRail();
+}
+
+function paintIssues(lines: Html[]) {
+  const text = lines.join("");
+  if (text === shownIssues) return;
+  const pill = document.querySelector<HTMLDetailsElement>("#issues")!;
+  // An error answers something the user just did, so its list opens by itself. A warning only lights the pill.
+  const failed = !!state.error && !shownIssues.includes(String(bannerLine(state.error, "", true)));
+  shownIssues = text;
+  setHtml(document.querySelector("#banner")!, html`${lines}`);
+  document.querySelector("#issuesCount")!.textContent = `${lines.length} issue${lines.length === 1 ? "" : "s"}`;
+  pill.hidden = lines.length === 0;
+  pill.dataset.tone = lines.some((line) => !String(line).includes("banner warn")) ? "error" : "warn";
+  pill.open = failed || (pill.open && lines.length > 0);
+}
+
+/** A slice's progress: a line under the top bar, over the workspace. */
+function paintSliceRail() {
+  const rail = document.querySelector("#sliceRail")!;
+  const { fraction } = state.busy ? sliceSample() : { fraction: 0 };
+  const known = fraction > 0 && fraction < 1;
+  setHtml(rail, state.busy
+    ? html`<div class="progress${known ? "" : " indeterminate"}" data-state="slicing" role="progressbar" aria-label="Slice progress" aria-valuemin="0" aria-valuemax="100"${known ? html` aria-valuenow="${Math.round(fraction * 100)}"` : ""}><span style="width:${known ? Math.max(4, fraction * 100) : 30}%"></span></div>`
+    : html``);
   const meter = document.querySelector<HTMLElement>("#sliceMeter");
   if (!state.busy) meter?.setAttribute("hidden", "");
   else applySliceProgress(sliceSample(), session.liveProgress ? session.busyPhase : "");
@@ -739,11 +757,9 @@ function kbdHtml(command: string): string {
 function strategyRowsHtml(): string {
   const current = card();
   return `<div class="strat-list" role="group" aria-label="Strategy">${STRATEGY_ROWS.map((row) => `
-    <button class="strat" type="button" data-card="${row.id}" aria-pressed="${current === row.id}" data-tip="${escapeHtml(row.tip)}">
+    <button class="strat" type="button" data-card="${row.id}" aria-pressed="${current === row.id}" data-tip="${escapeHtml(tipWithShortcut(`${row.copy}. ${row.tip}`, keyOf(row.command)))}">
       <i class="strat-swatch" data-swatch="${row.id}" aria-hidden="true"></i>
       <span class="strat-name">${row.name}</span>
-      <small>${escapeHtml(row.copy)}</small>
-      ${kbdHtml(row.command)}
     </button>`).join("")}</div>`;
 }
 
@@ -918,10 +934,11 @@ function plateRows() {
 }
 
 /** E3. The plate's objects for Model's Inspect: name and size, as the object list says them. */
-export function plateObjectSizes(): { id: string; name: string; size: string; description?: string }[] {
+export function plateObjectSizes(): { id: string; name: string; size: string; description?: string; colour?: string }[] {
+  const colours = plateColours(state.plate.objects, liveAssemblies());
   return plateRows().rows.map(({ obj, part }) => {
     const root = modelTrees.get(obj.modelTree ?? "")?.nodes.get(ROOT);
-    return { id: obj.id, name: obj.name, size: boundsSize(part.bounds), ...(root?.plugin && root.name ? { description: root.name } : {}) };
+    return { id: obj.id, name: obj.name, size: boundsSize(part.bounds), colour: colours.get(obj.id), ...(root?.plugin && root.name ? { description: root.name } : {}) };
   });
 }
 
@@ -932,8 +949,8 @@ export function refreshObjectList() {
   setHtml(slot, html`${objectListHtml()}`);
 }
 
-const EYE_OPEN = raw(`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>`);
-const EYE_SHUT = raw(`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" opacity=".55"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`);
+/** Assemblies folded to their header in the list. A view of the list, not of the project: it is not saved. */
+export const foldedAssemblies = new Set<string>();
 
 function objectListHtml(): Html | "" {
   if (!state.placed) return "";
@@ -942,6 +959,8 @@ function objectListHtml(): Html | "" {
   const pairs = assemblyView.on ? [] : overlapPairs(rows.filter(({ obj }) => prints(obj)).map(({ obj, part }) => ({ id: obj.id, name: obj.name, bounds: part.bounds })));
   const many = rows.length > 1;
   const assemblies = liveAssemblies();
+  const colours = plateColours(state.plate.objects, assemblies);
+  const overlapping = new Set(pairs.flatMap((pair) => [pair.a, pair.b]));
   const selectedName = rows.find(({ obj }) => obj.id === state.plate.selectedId)?.obj.name ?? "";
   // Object names come from files and MCP: every value below goes in through `html`, escaped.
   const row = ({ obj, part }: (typeof rows)[number]) => {
@@ -957,53 +976,39 @@ function objectListHtml(): Html | "" {
     const group = assemblyOf(assemblies, obj.id);
     const chainIds = componentIds(state.plate.objects, obj.id);
     const chainHead = chainIds.length > 1 && chainIds[0] === obj.id;
-    const link = many && !selected
-      ? html`<button class="btn obj-link" type="button" data-chain-link="${obj.id}" aria-label="Link ${obj.name} to ${selectedName}" data-tip="Link to ${selectedName}. The child follows through its pivot.">Link</button>`
-      : "";
-    const unlink = obj.chain
-      ? html`<button class="btn obj-unlink" type="button" data-chain-unlink="${obj.id}" aria-label="Unlink ${obj.name}" data-tip="Unlink from its parent. It stays where it is.">Unlink</button>`
-      : "";
-    // The eye hides the part in the 3D view only: it is still sliced and printed. The selected part is always shown.
+    // The selected part is always shown. The eye never changes what is printed.
     const off = isHidden(obj.id) && !selected;
-    const eye = !many ? ""
-      : selected
-        ? html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="false" aria-label="Hide ${obj.name}" data-tip="Selected, always shown. Select another part to hide this one." disabled>${EYE_OPEN}</button>`
-        : html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="${off ? "true" : "false"}" aria-label="${off ? "Show" : "Hide"} ${obj.name}" data-tip="${off ? "Show" : "Hide"} ${obj.name} in the 3D view (Alt-click: only this one).${printing ? " It is still printed." : ""}">${off ? EYE_SHUT : EYE_OPEN}</button>`;
+    const eye = many ? eyeButton("data-prep-eye", obj, off, selected ? "Selected, always shown. Select another part to hide this one." : "", printing ? ". It is still printed." : "") : "";
+    const link = obj.chain
+      ? html`<button class="btn obj-unlink" type="button" data-chain-unlink="${obj.id}" aria-label="Unlink ${obj.name}" data-tip="Unlink from its parent. It stays where it is.">${raw(icon(Unlink2))}</button>`
+      : many && !selected
+        ? html`<button class="btn obj-link" type="button" data-chain-link="${obj.id}" aria-label="Link ${obj.name} to ${selectedName}" data-tip="Link to ${selectedName}. The child follows through its pivot.">${raw(icon(Link2))}</button>`
+        : "";
     // Present with one part too. A stale slice is the toggle's only effect outside this list and the faded part.
     const printToggle = html`<button class="btn obj-print" type="button" data-dont-print="${obj.id}" aria-pressed="${printing ? "false" : "true"}" aria-label="Don't print ${obj.name}" data-tip="${printing ? `Don't print: leave ${obj.name} out of the slice and the print layout. It stays in Model and Pose.` : `${obj.name} is not printed. Click to print it again.`}">${raw(icon(printing ? Printer : PrinterX))}</button>`;
     const made = obj.material === undefined ? null : materialName(obj.material);
-    const materialButton = html`<button class="btn obj-material" type="button" data-part-material="${obj.id}" data-set="${made ? "true" : "false"}" aria-haspopup="menu" aria-expanded="false" aria-label="Material of ${obj.name}" data-tip="Material: ${made ?? "the filament"}. What ${obj.name} weighs in Pose and in a run. The slice does not change.">${raw(icon(Weight))}</button>`;
+    const more = html`
+      <button class="btn obj-material" type="button" data-part-material="${obj.id}" data-set="${made ? "true" : "false"}" aria-haspopup="menu" aria-expanded="false" aria-label="Material of ${obj.name}" data-tip="Material: ${made ?? "the filament"}. What ${obj.name} weighs in Pose and in a run. The slice does not change.">Material</button>
+      ${obj.sim ? html`<button class="btn obj-stress" type="button" data-plate-stress="${obj.id}">Stress</button>` : ""}`;
     const chainOpen = chainHead && session.chainRoot === obj.id;
+    const facts = [printing ? "" : html`<span class="obj-not-printed">Not printed</span>`, made ? html`<span class="obj-made-of">${made}</span>` : "", marks ? html`<span class="obj-marks">${marks}</span>` : "", notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""].filter(Boolean);
     return html`
       ${chainHead ? html`<div class="obj-group" role="listitem" data-chain-head="${obj.id}" data-selected="${chainOpen ? "true" : "false"}">
         <button class="obj-select" type="button" data-chain-select="${obj.id}" aria-pressed="${chainOpen ? "true" : "false"}" data-tip="Select this chain. Move, rotate, scale, duplicate and delete then treat it as one part."><b>Chain</b><span>${chainIds.length} parts</span></button>
-        <div class="obj-actions"><button class="btn obj-remove" type="button" data-chain-remove="${obj.id}" aria-label="Delete chain from ${obj.name}">Delete chain</button></div>
+        <div class="obj-quick"><button class="btn obj-remove" type="button" data-chain-remove="${obj.id}" aria-label="Delete chain from ${obj.name}" data-tip="Delete chain">${raw(icon(Trash2))}</button></div>
       </div>` : ""}
-      <div class="obj obj-row${group ? " obj-member" : ""}" role="listitem" data-plate-id="${obj.id}" data-selected="${selected ? "true" : "false"}" data-hidden="${off ? "true" : "false"}" data-prints="${printing ? "true" : "false"}"${group ? html` data-assembly="${group.id}"` : ""}>
+      <div class="obj obj-row${group ? " obj-member" : ""}" role="listitem" data-plate-id="${obj.id}" data-selected="${selected ? "true" : "false"}" data-hidden="${off ? "true" : "false"}" data-prints="${printing ? "true" : "false"}" data-overlap="${overlapping.has(obj.id) ? "true" : "false"}"${group ? html` data-assembly="${group.id}"` : ""}>
         <button class="obj-select" type="button" data-plate-select="${obj.id}" aria-pressed="${selected ? "true" : "false"}" data-tip="${obj.name} · ${triangleLine(obj.sourcePos.length / 9)}${off ? (printing ? " · Hidden in the view, still printed" : " · Hidden in the view") : ""} · Double-click to rename (F2)">
-          <b>${obj.name}</b>
-          <span>${boundsSize(part.bounds)} mm</span>
-          ${printing ? "" : html`<span class="obj-not-printed">Not printed</span>`}
-          ${made ? html`<span class="obj-made-of">${made}</span>` : ""}
-          ${marks ? html`<span class="obj-marks">${marks}</span>` : ""}
-          ${notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""}        </button>
-        <div class="obj-actions">
-          ${materialButton}
-          ${printToggle}
-          ${eye}
-          ${link}
-          ${unlink}
-          <!-- --- A7 model check --- -->
-          ${obj.sim ? html`<button class="btn obj-stress" type="button" data-plate-stress="${obj.id}">Stress</button>` : ""}
-          <button class="btn obj-check" type="button" data-plate-check="${obj.id}" aria-label="Check ${obj.name}">Check</button>
-          <button class="btn obj-frame" type="button" data-plate-frame="${obj.id}" aria-label="Frame ${obj.name}">Frame</button>
-          ${many ? html`<button class="btn obj-remove" type="button" data-plate-remove="${obj.id}" aria-label="Remove ${obj.name}">Remove</button>` : ""}
-        </div>
+          ${partDot(colours.get(obj.id))}<b>${obj.name}</b>
+          <span>${boundsSize(part.bounds)}<u> mm</u></span>
+          ${facts.length ? html`<small class="obj-facts">${facts}</small>` : ""}
+        </button>
+        <div class="obj-quick">${link}${printToggle}${eye}</div>
         ${splitNote ? html`<p class="obj-split">${splitNote}</p>` : ""}
         ${sheetNote ? html`<p class="obj-split obj-sheet" data-sheet="true">${sheetNote}</p>` : ""}
         ${boughtNote ? html`<p class="obj-split obj-bought" data-bought="true">${boughtNote}</p>` : ""}
         ${stale ? html`<div class="obj-stale" role="status" data-transition-stale="${obj.id}"><p>${stale.text}</p><div class="obj-stale-actions"><button class="btn" type="button" data-transition-reaim="${obj.id}" data-tip="Open Model and rebuild these steps with the build direction of this pose">Re-aim</button><button class="btn" type="button" data-transition-keep="${obj.id}" data-tip="Keep them as they are, made for the other pose">Keep</button></div></div>` : ""}
-      </div>`;
+      </div>${selected ? partActions(obj, many, more) : ""}`;
   };
   // Each assembly's members follow its header where the first of them stands, root first; other objects keep their place.
   const shown = new Set<string>();
@@ -1015,18 +1020,19 @@ function objectListHtml(): Html | "" {
     for (const member of members) shown.add(member.obj.id);
     return html`
       <div class="obj-group" role="listitem" data-assembly-head="${group.id}">
-        <div class="obj-group-name"><b>${group.name}</b><span>${members.length} parts</span></div>
-        <div class="obj-actions">
-          <button class="btn obj-layout" type="button" data-assembly-layout="${group.id}" aria-label="Lay out ${group.name}" data-tip="Lay out these parts on the bed for print, around the other objects. The assembly stays as it is.">Lay out</button>
-          <button class="btn" type="button" data-edit-in-pose="${group.id}" aria-label="Edit ${group.name} in Pose" data-tip="Open Pose with this assembly selected.">Edit in Pose</button>
+        <button class="obj-group-name" type="button" data-assembly-fold="${group.id}" aria-expanded="${foldedAssemblies.has(group.id) ? "false" : "true"}"><i class="group-chev" aria-hidden="true"></i><b>${group.name}</b><span>${members.length} parts</span></button>
+        <div class="obj-group-actions">
+          <button class="btn obj-layout" type="button" data-assembly-layout="${group.id}" aria-label="Lay out ${group.name}" data-tip="Lay out these parts on the bed for print, around the other objects. The assembly stays as it is.">${raw(icon(LayoutGrid))}</button>
+          <button class="btn" type="button" data-edit-in-pose="${group.id}" aria-label="Edit ${group.name} in Pose" data-tip="Edit in Pose, with this assembly selected.">${raw(icon(PersonStanding))}</button>
         </div>
-      </div>${members.map(row)}`;
+      </div>${foldedAssemblies.has(group.id) ? members.filter((member) => member.obj.id === state.plate.selectedId).map(row) : members.map(row)}`;
   });
   const overlap = pairs.map((pair) => pair.line).join("; ");
   return html`
+    ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}
     <div class="object-list" id="objectList"><div role="list">${rows.length ? list : html`<div class="obj" role="listitem"><b>${state.mesh?.name ?? "part"}</b><span>${boundsSize(state.placed.bounds)} mm</span></div>`}</div></div>
     ${many && hiddenCount() > 0 ? html`<div class="meta obj-hidden-note" id="plateHiddenNote"><span>${hiddenCount()} hidden in the 3D view. ${rows.some(({ obj }) => isHidden(obj.id) && prints(obj)) ? "Hidden parts are still sliced and printed." : ""}</span> <button class="btn" type="button" data-prep-showall>Show all</button></div>` : ""}
-    ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}`;
+`;
 }
 
 function pivotMm(n: number): string {
@@ -1482,7 +1488,7 @@ function profileHeaderHtml() {
       </select>
       <button class="btn" id="profileSave" type="button" aria-label="Save settings profile" data-tip="Save these slicing settings as a settings profile. This is not the printer; the printer has its own Save printer lower down.">Save</button>
       <details class="profile-more menu" id="profileMore">
-        <summary class="btn" aria-label="Settings profile actions" data-tip="Rename, duplicate, delete, export or import a settings profile (not a printer)">Profile…</summary>
+        <summary class="btn" aria-label="Settings profile actions" data-tip="Rename, duplicate, delete, export or import a settings profile (not a printer)">⋯</summary>
         <div class="profile-actions">
           <input id="profileName" type="text" aria-label="Settings profile name" placeholder="Profile name" />
           <button class="btn" id="profileRename" type="button">Rename</button>

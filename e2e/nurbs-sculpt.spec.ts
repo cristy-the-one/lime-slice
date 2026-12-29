@@ -1,30 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { unpackLime } from "./lime-file";
 import { plateClick } from "./plate-rows";
-
-type V = [number, number, number];
+import { boxFaces, canvas, FILE, type V } from "./kit";
 
 function boxSolid(size: V): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, face) => ({ id: face, areaMm2: 0 })), edges: [] };
 }
 
@@ -56,7 +40,6 @@ interface Sculpt {
   refuse: { with: string | null; when?: (poles: Grid) => boolean };
 }
 
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 const REFUSAL = "This NURBS surface could not be built.";
 
 async function start(page: Page): Promise<Sculpt> {
@@ -72,8 +55,7 @@ async function start(page: Page): Promise<Sculpt> {
     },
     apply: (request, parent) => ((request.op as { kind?: string }).kind === "thicken" ? boxSolid([70, 70, 2]) : parent),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -115,7 +97,6 @@ async function newSurface(page: Page, sculpt: Sculpt) {
   await expect(page.locator("#modelNurbsOverlay [data-nurbs-iu]")).toHaveCount(64);
 }
 
-const canvas = (page: Page) => page.locator("#model");
 const pole = (page: Page, iu: number, iv: number) => page.locator(`#modelNurbsOverlay [data-nurbs-iu="${iu}"][data-nurbs-iv="${iv}"]`);
 /** Select a pole from the keyboard, as Enter on its handle does: handles can sit close together on screen. */
 async function select(page: Page, iu: number, iv: number) {

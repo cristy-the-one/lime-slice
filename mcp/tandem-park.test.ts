@@ -21,6 +21,7 @@ import { mirror } from "./bridge-client.ts";
 import { bridgeParkNew, bridgePlateKey, bridgeWithPlaces, mirrorPlate, type BridgeMessage, type BridgeParked, type BridgeSeen, type MirrorObject } from "../src/bridge.ts";
 import { placeObject, type PlateObject } from "../src/plate.ts";
 import { ID_MATRIX, type Mat3 } from "../src/mesh-place.ts";
+import { receipts, sent } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-park-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-tandem-park-plugins-"));
@@ -31,8 +32,6 @@ const BED = 220;
 const box30 = new Float32Array([0, 0, 0, 30, 0, 0, 30, 30, 0, 0, 0, 30, 30, 30, 30, 0, 30, 30]);
 const person = (id: string, x: number): MirrorObject<null> => ({ id, name: id === "p1" ? "Box 1" : "Box 2", scalePercent: 100, centered: false, offset: { x, y: 95, z: 0 }, orient: [...ID_MATRIX] as Mat3, meshHash: `own-${id}`, extra: null });
 
-const receipts: Record<string, unknown>[] = [];
-const sent: BridgeMessage[] = [];
 /** The stand-in window: the person's two boxes on the centre of the bed, and what MCP mirrored. */
 let desktop: MirrorObject<null>[] = [person("p1", 80), person("p2", 112)];
 const sources = new Map<string, Float32Array>([["p1", box30], ["p2", box30]]);

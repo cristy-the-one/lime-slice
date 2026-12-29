@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { stlBytes } from "./request.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply, type V } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("open-mesh: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,19 +30,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-open-mesh-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
-type Reply = Record<string, unknown>;
-type V = [number, number, number];
 
 /** A box of the given size as outward triangles, two a side; `open` leaves the top out. */
 function box([x, y, z]: V, open = false): Float32Array {
@@ -89,10 +76,5 @@ try {
 } finally {
   rmSync(workspace, { recursive: true, force: true });
 }
-
-if (failed > 0) {
-  console.error(`open-mesh: ${failed} failed`);
-  process.exit(1);
-}
-console.log("open-mesh: ok");
+done("open-mesh: ok");
 process.exit(0);

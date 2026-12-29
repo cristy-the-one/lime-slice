@@ -8,15 +8,7 @@ import { parseUnread, reportedColumn, unreadKeys, type RecipeCallSite, type Reci
 import type { ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
 import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, replayNote, type QueueKind, type QueuePort } from "./queue.ts";
-
-let failed = 0;
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  if (a === b) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${a} vs ${b}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const box = (x: number, w = 2): Box => ({ min: [x, 0, 0], max: [x + w, 2, 2] });
 const tool = (kind: QueueKind, x: number, w = 2) => ({ kind, box: box(x, w) });
@@ -245,8 +237,4 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   eq("a meshed reply, or no solid before, is not a light solid", [liteSolid({ id: 7, format: "lime-solid", fingerprint: { volumeMm3: 1, faces: 1, edges: 1 } }, prior, []), liteSolid({ id: 7, format: "lime-solid-lite", fingerprint: { volumeMm3: 1, faces: 1, edges: 1 } }, null, [])], [null, null]);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("queue: all passed");
+done("queue: all passed");

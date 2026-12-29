@@ -1,36 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
-
-type V = [number, number, number];
-
-/** A box the modeler reports as a solid, from the origin. */
-function boxSolid(size: V): MockSolid {
-  const [sx, sy, sz] = size;
-  const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
-}
+import { openApp } from "./auto-slice";
+import { mockModelTree, type Body } from "./model-tree-mock";
+import { boxSolid, FILE, labels, readout } from "./kit";
 
 const ROOT = boxSolid([60, 20, 10]);
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
-const readout = (page: Page) => page.locator("#modelReadout");
-const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
 
 /** A split to print in three across X, as the MCP server stores it (docs/plan-split-connectors.md, section 11). */
 const PARTITION = {
@@ -58,8 +31,7 @@ test("a saved project with a split to print opens with its row, and its pieces a
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: ROOT.positions } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, { open: () => ROOT, apply: () => boxSolid([20, 20, 10]) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "bar.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
 

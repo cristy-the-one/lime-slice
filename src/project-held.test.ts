@@ -10,13 +10,7 @@ import { decodeProject, encodeProject, plainDocument } from "./project-codec.ts"
 import { base64ToBytes } from "./base64.ts";
 import { jumped, newTree, opLabel, withChild, type PartitionModelOp } from "./model-tree.ts";
 import { savedTree } from "./model-tree-file.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** An STL-like buffer of `triangles` facets, their floats from `seed`, so each piece's bytes are its own. */
 function stl(triangles: number, seed: number): Uint8Array {
@@ -119,8 +113,4 @@ if (oddOpened.ok) {
   check("and the rest is cut again", JSON.stringify(piecesToCut(oddOpened.project)) === JSON.stringify([{ object: "part", node: 1, indexes: [2] }]));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("project-held: held pieces and pins round trip, a 3.8.0 file to cut again, and the old reader's view ok");
+done("project-held: held pieces and pins round trip, a 3.8.0 file to cut again, and the old reader's view ok");

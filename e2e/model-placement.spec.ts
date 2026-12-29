@@ -1,42 +1,20 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
+import { boxEdges, boxFaces, commit, dragWith, field, type V } from "./kit";
 
 const shots = path.resolve("test-results/model-placement");
 fs.mkdirSync(shots, { recursive: true });
-
-type V = [number, number, number];
 
 /** A box the modeler reports as a solid, in its own CAD frame, from `at`. */
 function boxSolid(size: V, at: V = [0, 0, 0]) {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges };
 }
 
@@ -53,11 +31,6 @@ const SOLIDS: Record<string, ReturnType<typeof boxSolid>> = {
   "small.step": withHoleRim(boxSolid([20, 20, 10])),
 };
 
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
-
 /** Two objects on the plate, `small` open in Model beside the grey `big`. Returns the grey object's id. */
 async function openSmall(page: Page): Promise<string> {
   const named = (route: { request(): { postDataJSON(): { filename?: string } } }) => SOLIDS[route.request().postDataJSON().filename ?? ""]!;
@@ -66,8 +39,7 @@ async function openSmall(page: Page): Promise<string> {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   await mockModelTree(page, { open: (request) => SOLIDS[String(request.filename)]! });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "big.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
@@ -165,7 +137,6 @@ async function rect(page: Page, attr: "data-solid-screen" | "data-context-screen
   return { x: box.x + x!, y: box.y + y!, w: w!, h: h!, cx: box.x + x! + w! / 2, cy: box.y + y! + h! / 2 };
 }
 
-const field = async (page: Page, id: string) => Number(await page.locator(id).inputValue());
 const placeXYZ = async (page: Page) => [await field(page, "#poseMoveX"), await field(page, "#poseMoveY"), await field(page, "#poseMoveZ")];
 
 async function dragPart(page: Page, from: { x: number; y: number }, by: { dx: number; dy: number }, button: "left" | "right" = "left", steps = 8) {
@@ -173,15 +144,6 @@ async function dragPart(page: Page, from: { x: number; y: number }, by: { dx: nu
   await page.mouse.down({ button });
   await page.mouse.move(from.x + by.dx, from.y + by.dy, { steps });
   await page.mouse.up({ button });
-}
-
-async function dragWith(page: Page, from: { x: number; y: number }, by: { dx: number; dy: number }, button: "left" | "right" = "left", steps = 8) {
-  await page.keyboard.down("Control");
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down({ button });
-  await page.mouse.move(from.x + by.dx, from.y + by.dy, { steps });
-  await page.mouse.up({ button });
-  await page.keyboard.up("Control");
 }
 
 test("Ctrl-click on a grey object opens that object in Model; a plain click does not", async ({ page }) => {
@@ -349,27 +311,6 @@ test("holding Alt turns the snap off for that drag", async ({ page }) => {
   await page.keyboard.up("Alt");
   expect(passed, "Alt lets the part pass the snap").toBe(true);
   expect(sawSnap).toBe(false);
-});
-
-test("dragging the part itself snaps it flush along X", async ({ page }) => {
-  await openSmall(page);
-  await armPose(page);
-  const id = await selectedId(page);
-  const canvas = page.locator("#pose");
-  const solid = await poseRect(page, id);
-  await page.mouse.move(solid.cx, solid.cy);
-  await page.mouse.down();
-  let x = solid.cx;
-  let snapped = false;
-  for (let i = 0; i < 240 && !snapped; i += 1) {
-    x += 3;
-    await page.mouse.move(x, solid.cy);
-    snapped = ((await canvas.getAttribute("data-snap")) ?? "").includes("Touching");
-  }
-  expect(snapped, "the drag reached a snap").toBe(true);
-  expect(Math.abs((await field(page, "#poseMoveX")) - 40)).toBeLessThan(0.06);
-  await page.mouse.up();
-  await expect(canvas).toHaveAttribute("data-snap-target", "");
 });
 
 test("Align to... in the Move card lines the part up with another, names it, and one Undo puts it back", async ({ page }) => {

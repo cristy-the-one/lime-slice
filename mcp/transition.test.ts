@@ -13,18 +13,10 @@ import { Session } from "./session.ts";
 import { OP_KINDS, OP_SUMMARY, validateTool } from "./schema.ts";
 import { buildDirection } from "../src/belt.ts";
 import { placeMesh } from "../src/mesh-place.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-transition-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const close = (a: readonly number[] | undefined, b: readonly number[], tol = 1e-6) => !!a && a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= tol);
 
 const engine = fakeEngine();
@@ -201,8 +193,4 @@ await call("object_place", { object, centreX: 60, centreY: 70 });
 const moved = await call("model_probe", { object, op: { kind: "transition" }, plan: true });
 check("after a move the slice is stale and nothing is marked", !(moved.rows as Record<string, unknown>[]).some((row) => "seenInSlice" in row) && /slice_start, then plan again/.test(String(moved.reason)), String(moved.reason));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("transition: ok");
+done("transition: ok");

@@ -45,11 +45,6 @@ export function groupOf(tool: string): string | null {
   return GROUP_OF.get(tool) ?? null;
 }
 
-/** Whether this server starts with only the core tools listed: always, unless LIME_MCP_TOOL_GROUPS=0. */
-export function groupsOptedIn(): boolean {
-  return listMode() !== "all";
-}
-
 /**
  * The tools every client sees first, whatever else is listed (docs/plan-mcp-discovery.md D1). Fixed: a feature never
  * joins them. guide finds and explains every other tool, call runs it.

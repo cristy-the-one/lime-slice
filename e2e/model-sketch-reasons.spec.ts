@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 /**
  * --- P1 and P3 (docs/plan-sketch-for-people.md). Every Edit and Make button says what it is for, and a greyed
@@ -25,8 +25,7 @@ async function openSketch(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptySketch").click();
   await expect(page.locator("#model")).toHaveAttribute("data-sketch", "editing");

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body } from "./model-tree-mock";
-import { boxSolid } from "./plugin-fixture";
 import { scriptedLibrary } from "./plugins-scripted";
+import { boxSolid, card, objects, readout } from "./kit";
 
 /**
  * --- A plugin that makes several parts, run from the Plugins panel with nothing open (docs/plan-recipe-plugins.md O4
@@ -15,9 +15,6 @@ import { scriptedLibrary } from "./plugins-scripted";
  * that makes a different number of parts says so and changes nothing.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
-const objects = (page: Page) => page.locator("#objectList .obj");
 const shots = "test-results/plugin-parts";
 
 const sha = (body: string) => createHash("sha256").update(body, "utf8").digest("hex");
@@ -113,16 +110,14 @@ async function partsRunner(page: Page, bearingAt = -1) {
 }
 
 test("a bearing a plugin makes starts with Don't print on, and its other parts print", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request: Body) => boxSolid(((request.primitive as { size?: number[] } | undefined)?.size?.some((mm) => mm > 0) ? (request.primitive as { size: number[] }).size : [22, 22, 7]) as [number, number, number]),
     apply: (_request: Body, parent) => parent,
   });
   await scriptedLibrary(page, false, { "parts-box.rs": PARTS_FILE });
   await partsRunner(page, 1);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptyPlugins").click();
   await card(page).locator('.pp-pick[data-key="library:parts-box"]').click();
@@ -138,16 +133,14 @@ test("a plugin that makes several parts runs with nothing open: Preview shows th
   mkdirSync(shots, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request: Body) => boxSolid(((request.primitive as { size?: number[] } | undefined)?.size ?? [20, 20, 10]) as [number, number, number]),
     apply: (_request: Body, parent) => parent,
   });
   await scriptedLibrary(page, false, { "parts-box.rs": PARTS_FILE });
   await partsRunner(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   // An empty plate: Model offers the Plugins panel, no throw-away part needed.
   await expect(objects(page)).toHaveCount(0);

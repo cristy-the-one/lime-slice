@@ -10,19 +10,11 @@ import { fakeEngine } from "./engine.ts";
 import { expandOps } from "../src/modeling/macro.ts";
 import { OP_WORDS, validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-anchors-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const nearAll = (a: readonly number[], b: readonly number[], eps = 1e-6) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) < eps);
 
 // Boxes of stored ops.
@@ -108,8 +100,4 @@ const again = await reopened.call("model_build", { object: String(pegs.object), 
 const defs = await reopened.call("model_define", {});
 check("a reopened project reruns a recipe and keeps its parts", again.ok === true && (defs.parts as unknown[]).length === 1, JSON.stringify({ again, defs }));
 
-if (failed > 0) {
-  console.error(`anchors: ${failed} failed`);
-  process.exit(1);
-}
-console.log("anchors: ok");
+done("anchors: ok");

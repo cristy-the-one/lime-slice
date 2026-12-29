@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { TEXT_FONTS, versionedId } from "../src/modeling/text-fonts.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("text-fonts: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,15 +30,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-text-fonts-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (value: unknown, expected: number, tol = 0.02) => typeof value === "number" && Math.abs(value - expected) < tol;
 
 const engine = loadEngineWorker(root);
@@ -130,10 +121,5 @@ async function block(): Promise<{ object: string; face: number; before: number }
   const many = await call("model_apply", { object: stroked.object, op: { kind: "text", faceIndex: stroked.face, text: "L".repeat(81), height: 3, depth: 1 } });
   check("the stroke font keeps its 80 characters", many.ok === false && /at most 80 characters/.test(JSON.stringify(many)), JSON.stringify(many).slice(0, 200));
 }
-
-if (failed > 0) {
-  console.error(`${failed} text-fonts checks failed`);
-  process.exit(1);
-}
-console.log("text-fonts: ok");
+done("text-fonts: ok");
 process.exit(0);

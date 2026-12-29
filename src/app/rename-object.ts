@@ -13,6 +13,7 @@ import { flushEdit, noteEdit } from "./history.ts";
 import { openToSelectedPart } from "./pose-parts.ts";
 import { refreshObjectList } from "./settings.ts";
 import { session, state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 const nameOf = (id: string) => state.plate.objects.find((obj) => obj.id === id)?.name;
 
@@ -69,15 +70,9 @@ export function startRenameObject(id: string | null = state.plate.selectedId) {
   }
   shown.name.scrollIntoView({ block: "nearest" });
 
-  const box = document.createElement("div");
-  box.className = "obj-rename";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.value = was;
-  input.maxLength = OBJECT_NAME_LIMIT;
-  input.setAttribute("aria-label", "Object name");
-  const note = document.createElement("p");
-  note.setAttribute("role", "status");
+  const box = make("div", { className: "obj-rename" });
+  const input = make("input", { type: "text", value: was, maxLength: OBJECT_NAME_LIMIT, "aria-label": "Object name" });
+  const note = make("p", { role: "status" });
   box.append(input, note);
 
   const stage = state.stage;

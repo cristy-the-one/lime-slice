@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("part: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,20 +29,8 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-part-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 
 await call("project_create", {});
 
@@ -300,10 +288,5 @@ try {
 check("unknown V pulley section is refused by schema", vBadErr.includes("SPZ") && vBadErr.includes("SPC"), vBadErr);
 const vBadBore = await call("solid_new", { primitive: "part", kind: "v", section: "SPZ", diameter: 63, bore: 42 });
 check("oversize V pulley bore is refused", vBadBore.ok === false && String(vBadBore.reason ?? "").includes("under the grooves"), show(vBadBore));
-
-if (failed > 0) {
-  console.error(`part: ${failed} failed`);
-  process.exit(1);
-}
-console.log("part: ok");
+done("part: ok");
 process.exit(0);

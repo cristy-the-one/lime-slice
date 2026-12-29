@@ -1,9 +1,7 @@
+import { make } from "./dom.ts";
 /** Thumb readout for the layer sliders: layer number and Z, without resizing the track. */
 export function mountLayerTip() {
-  const tip = document.createElement("div");
-  tip.id = "layerTip";
-  tip.className = "layer-tip";
-  tip.hidden = true;
+  const tip = make("div", { id: "layerTip", className: "layer-tip", hidden: true });
   document.body.append(tip);
 
   for (const id of ["#rangeHigh", "#rangeLow"]) {

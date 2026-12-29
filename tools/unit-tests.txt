@@ -369,6 +369,7 @@ mcp/vars-links.test.ts # os
 src/param-rebuild.test.ts
 src/ui/diameter-expr.test.ts
 src/ui/dock-panes.test.ts
+src/ui/model-cards.test.ts
 src/modeling/partition.test.ts
 src/modeling/partition-export.test.ts
 src/modeling/joint-down.test.ts
@@ -467,3 +468,6 @@ tools/ci/slice-suite.test.mjs
 src/sim/study-cases.test.ts
 mcp/study-cases.test.ts
 src/app/preview-frame.test.ts
+src/ui/feature-inventory.test.ts
+tools/ci/size.test.mjs
+src/light-pool.test.ts

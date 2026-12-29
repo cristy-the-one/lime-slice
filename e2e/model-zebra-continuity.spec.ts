@@ -1,10 +1,9 @@
 import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
-
-type V = [number, number, number];
+import { type V } from "./kit";
 
 /**
  * A flat 40 x 10 mm strip of two faces whose vertex normals tilt along x, as two curved patches meeting at x = 0
@@ -97,8 +96,7 @@ async function show(page: Page, solid: MockSolid): Promise<string[]> {
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: () => solid });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "strip.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

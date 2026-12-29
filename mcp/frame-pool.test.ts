@@ -28,13 +28,7 @@ import { drawFrames, type FrameJob, frameWorkers } from "./frame-pool.ts";
 import type { FrameTask } from "./frame-worker.ts";
 import type { Session } from "./session.ts";
 import { animationMethods } from "./session/animation.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const PAPER: [number, number, number] = [248, 248, 255];
 // Three seconds, with the background, a hidden part and the presses all changing on the way.
@@ -185,8 +179,4 @@ for (const [name, step, deaths] of [["one thread of three, drawing,", "draw", 1]
   check("its threads draw the same bytes", said.length === 0 && bytes.equals(await joined(drawFrames, 0)), said);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("frame-pool: ok");
+done("frame-pool: ok");

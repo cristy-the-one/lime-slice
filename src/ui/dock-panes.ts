@@ -6,6 +6,7 @@
  */
 import { ChevronDown, createElement } from "lucide";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 export type PaneId = "tool" | "history" | "params" | "stress";
 
@@ -135,10 +136,7 @@ function neighbours(line: HTMLElement): { above: Pane | null; below: Pane | null
 function lineFor(pane: Pane): HTMLElement {
   const before = pane.el.previousElementSibling;
   if (before instanceof HTMLElement && before.classList.contains("pane-line")) return before;
-  const line = document.createElement("div");
-  line.className = "pane-line";
-  line.setAttribute("role", "separator");
-  line.setAttribute("aria-orientation", "horizontal");
+  const line = make("div", { className: "pane-line", role: "separator", "aria-orientation": "horizontal" });
   pane.el.before(line);
   bindLine(line);
   return line;

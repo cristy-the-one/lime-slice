@@ -12,6 +12,7 @@ import { findLust, lustFeatures } from "./recipe.ts";
 import { bodyHash, readPlugin, writePlugin, type PluginHeader, type PluginParam } from "./plugins.ts";
 import { writePreset } from "./nuggets.ts";
 import { Session } from "./session.ts";
+import { type R } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-nothing-ws-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-nothing-lib-"));
@@ -27,7 +28,6 @@ function check(name: string, ok: boolean, detail: unknown = "") {
   console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
 }
 
-type R = Record<string, unknown>;
 const callOf = (session: Session) => (name: string, args: unknown = {}) => session.call(name, args) as Promise<R>;
 function objectsOf(session: Session): string[] {
   return (session as unknown as { objects: { id: string }[] }).objects.map((obj) => obj.id);

@@ -4,20 +4,7 @@ import { markedRun, RECIPE_API } from "./plugin-step.ts";
 import type { CheckedCopy } from "./plugin-file.ts";
 import { loadedTree, readSavedTree, savedTree, withSavedNames } from "./model-tree-file.ts";
 import type { Affine } from "./model-space.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  check(name, a === b, `${a} vs ${b}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const box = (dx: number): ModelOp => ({ kind: "boolean", op: "cut", primitive: "box", origin: [0, 0, 0], size: [dx, 10, 10], radius: 0, height: 0, turn: [0, 0, 0] });
 
@@ -492,8 +479,4 @@ eq("a draft is marked for Save as plugin…, and has no newer version", [draftVi
   eq("a reloaded op-built sheet: the box has no badge, the sheet step has it, the thickened step has none", rows.map((row) => row.sheet === true), [false, true, false]);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model history: labels, rails, branches, keys, drop and folded composites ok");
+done("model history: labels, rails, branches, keys, drop and folded composites ok");

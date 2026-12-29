@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const shots = path.resolve("/opt/cursor/artifacts/viewport-width");
@@ -12,11 +13,6 @@ async function quiet(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) }));
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
-}
-
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
 
 async function widthRatio(page: Page, selector: string) {
@@ -33,8 +29,7 @@ async function prepareRatio(page: Page) {
 test("the default prepare viewport is at least 70% of a 1440 window", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   const workspace = page.locator(".workspace");
   await expect(workspace).toHaveClass(/is-right-collapsed/);
@@ -63,8 +58,7 @@ test("the default prepare viewport is at least 70% of a 1440 window", async ({ p
 test("a slice leaves the results closed, and the estimate opens them and is remembered", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   const workspace = page.locator(".workspace");
   await expect(workspace).toHaveClass(/is-right-collapsed/);
@@ -107,8 +101,7 @@ test("a slice leaves the results closed, and the estimate opens them and is reme
 test("1920 fits both docks: settings yield to the results", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#timing").click();
   const workspace = page.locator(".workspace");
@@ -127,8 +120,7 @@ for (const width of [1280, 1600]) {
   test(`prepare and preview stay at least 70% of a ${width} window after slicing`, async ({ page }) => {
     await quiet(page);
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await loadCube(page);
     const before = await prepareRatio(page);
     expect(before, `prepare width ratio before slice ${before}`).toBeGreaterThanOrEqual(0.7);
@@ -154,8 +146,7 @@ for (const { width, left, right, columns } of [
   test(`${width} opens both docks by default, settings ${left} wide in ${columns === "2" ? "two columns" : "one column"}`, async ({ page }) => {
     await quiet(page);
     await page.setViewportSize({ width, height: 1440 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await loadCube(page);
     const workspace = page.locator(".workspace");
     await expect(workspace).not.toHaveClass(/is-left-collapsed/);
@@ -193,8 +184,7 @@ for (const { width, left, right, columns } of [
 test("after a slice the stage tabs stay whole beside the estimate, from 961 to 1440 px", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 800 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   await page.locator("#slice").click();
@@ -216,7 +206,6 @@ test("after a slice the stage tabs stay whole beside the estimate, from 961 to 1
     expect(bar.overflow, `${width}: the page scrolls sideways`).toBe(0);
   }
 });
-
 
 test("resizing a dock coalesces a burst of pointer moves and saves the final width", async ({ page }) => {
   await quiet(page);

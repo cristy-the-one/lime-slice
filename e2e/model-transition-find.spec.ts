@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { FILE, labels, quad, readout, type V, WIDTH } from "./kit";
 
 /**
  * --- Print transitions, step 5 (docs/plan-belt-transitions.md, section 5, auto-find): the card's "Find edges that start
@@ -12,12 +13,10 @@ import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model
  * `tree/transition_find.rs` would for that pose, each corner's fix building and each lip's refusing, as step 4 refuses a gusset with nothing to land on.
  */
 
-type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "transition-find");
 
 /** The side view in Y and Z, extruded 20 mm along X. */
 const PROFILE: [number, number][] = [[0, 0], [40, 0], [40, 30], [30, 30], [30, 10], [10, 10], [10, 20], [0, 20]];
-const WIDTH = 20;
 /** Edge ids: the profile's corners along X, from the concave (30, 10) on. */
 const ORDER = [4, 5, 6, 7, 0, 1, 2, 3];
 const BACK = 0;
@@ -29,18 +28,6 @@ const WALL: Record<number, number> = { [BACK]: 3, [FRONT]: 5 };
 const NORMALS: V[] = [[0, 0, -1], [0, 1, 0], [0, 0, 1], [0, -1, 0], [0, 0, 1], [0, 1, 0], [0, 0, 1], [0, -1, 0]];
 const BASE_VOLUME = 40 * 10 * WIDTH + 10 * 20 * WIDTH + 10 * 10 * WIDTH;
 const LIP_SENTENCE = "There is nothing of the part under this lip within 20 mm along the build, so a gusset would itself start in the air. Supports or a split are the way here, or a larger maxMm.";
-
-function quad(positions: number[], triangles: number[], face: number, corners: V[], normal: V) {
-  const [a, b, c] = corners;
-  const u = [b![0] - a![0], b![1] - a![1], b![2] - a![2]];
-  const v = [c![0] - a![0], c![1] - a![1], c![2] - a![2]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-  const ordered = n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2] >= 0 ? corners : [...corners].reverse();
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    for (const i of tri) positions.push(...ordered[i]!);
-    triangles.push(face);
-  }
-}
 
 /** The U as the modeler reports it, with each flat face's outward normal. */
 function uPart(volumeMm3 = BASE_VOLUME): MockSolid {
@@ -64,7 +51,6 @@ function uPart(volumeMm3 = BASE_VOLUME): MockSolid {
 }
 
 const PART = uPart();
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 /** The kernel's wedge row for a corner of the U, for a build straight down the part's Z: the base's top and the wall a right angle apart. */
@@ -118,16 +104,13 @@ async function openPart(page: Page): Promise<TreeMock> {
       return { id: node, rows: [...corners, ...lips], curvedSkipped: 0 };
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "u-part.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const card = (page: Page) => page.locator("#modelTransition");
-const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
 const current = (page: Page) => page.locator('#modelHistoryTree .mh-row[data-state="current"] .mh-label');
 const rows = (page: Page) => page.locator("#modelTransList .tc-found-row");
 const status = (page: Page) => page.locator("#modelTransFindStatus");

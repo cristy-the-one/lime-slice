@@ -3,6 +3,7 @@ import { paintProjectTitle } from "../app/project-title";
 import { isDesktopShell, isTauri } from "../platform";
 import "./topbar.css";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 const CHROME_KEY = "lime-slice-chrome";
 
@@ -27,46 +28,26 @@ export function mountTitlebar() {
 
   const action = top.querySelector(".action-row");
 
-  const gear = document.createElement("details");
-  gear.id = "gear";
-  gear.className = "menu gear-menu";
-  const summary = document.createElement("summary");
-  summary.className = "btn";
-  summary.setAttribute("aria-label", "Theme and connection");
-  summary.dataset.tip = "Theme and connection";
-  summary.append(svgIcon(Settings));
-  const panel = document.createElement("div");
-  panel.className = "gear-panel";
+  const gear = make("details", { id: "gear", className: "menu gear-menu" });
+  const summary = make("summary", { className: "btn", "aria-label": "Theme and connection", "data-tip": "Theme and connection" }, svgIcon(Settings));
+  const panel = make("div", { className: "gear-panel" });
   const items = document.querySelector(".gear-items");
   if (items) panel.append(...items.children);
   items?.remove();
-  const native = document.createElement("label");
-  native.className = "check tauri-only";
+  const native = make("label", { className: "check tauri-only" });
   native.innerHTML = `<input id="nativeFrame" type="checkbox" /> System title bar`;
   panel.append(native);
   gear.append(summary, panel);
   action?.after(gear);
 
-  const wins = document.createElement("div");
-  wins.className = "win-controls";
-  wins.append(
-    winButton("winMin", "Minimize", Minus),
-    winButton("winMax", "Maximize", Square),
-    winButton("winClose", "Close", X, "win-close"),
-  );
+  const wins = make("div", { className: "win-controls" }, winButton("winMin", "Minimize", Minus), winButton("winMax", "Maximize", Square), winButton("winClose", "Close", X, "win-close"));
   top.append(wins);
 
   void bindWindow(gear);
 }
 
 function winButton(id: string, label: string, icon: IconNode, extra = "") {
-  const button = document.createElement("button");
-  button.id = id;
-  button.type = "button";
-  button.className = `btn ${extra}`.trim();
-  button.setAttribute("aria-label", label);
-  button.append(svgIcon(icon, 14));
-  return button;
+  return make("button", { id, type: "button", className: `btn ${extra}`.trim(), "aria-label": label }, svgIcon(icon, 14));
 }
 
 async function bindWindow(gear: HTMLDetailsElement) {

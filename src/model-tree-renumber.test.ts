@@ -3,16 +3,7 @@
  * edges follows the new id, not only fillet and chamfer edges.
  */
 import { renumberedSteps, type Curve3D, type EdgePick, type ModelOp } from "./model-tree.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const ids = new Map([[3, 7]]);
 const old: EdgePick = { fromNode: 3, filter: "convex" };
@@ -47,8 +38,4 @@ for (const [name, op] of ops) {
 const group: ModelOp = { kind: "group", steps: [ops[10]![1], ops[11]![1]] } as unknown as ModelOp;
 check("a group's patch and blend follow", !nodesIn(renumberedSteps(group, ids)).includes(3));
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("renumbered steps: ok");
+done("renumbered steps: ok");

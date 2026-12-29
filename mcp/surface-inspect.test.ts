@@ -9,19 +9,10 @@ import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { surfaceAt } from "./inspect.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-surface-s1-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 // 1. Direct barycentric analytic normal interpolation in `surface_at`:
 // A flat triangle lying in z=0 whose analytic normals tilt at the corners must interpolate smoothly,
@@ -158,8 +149,4 @@ check(
   );
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("mcp surface-inspect: ok");
+done("mcp surface-inspect: ok");

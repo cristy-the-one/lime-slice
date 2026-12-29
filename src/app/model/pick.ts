@@ -35,6 +35,7 @@ import { pickTransitionChain } from "./transition";
 import { setMode } from "./tree";
 import { openPose, viewed } from "./view";
 import { openObject } from "./workplane";
+import { make } from "../../ui/dom.ts";
 
 /** --- P3 context bar --- The click that made the current selection. `empty` is a click on nothing. */
 let contextClick: { x: number; y: number; empty: boolean } | null = null;
@@ -280,18 +281,12 @@ export function paintReadout() {
   const node = document.querySelector<HTMLElement>("#modelReadout");
   if (!node) return;
   // E3. One line in the status line: the sentence ellipsizes, and its tip says it whole.
-  const sentence = document.createElement("span");
-  sentence.className = "model-readout-text";
-  sentence.textContent = S.readoutText;
+  const sentence = make("span", { className: "model-readout-text", textContent: S.readoutText });
   node.replaceChildren(sentence);
   if (S.readoutText) node.dataset.tip = S.readoutText;
   else delete node.dataset.tip;
   if (!S.locatedNow) return;
-  const button = document.createElement("button");
-  button.id = "modelShowWhere";
-  button.type = "button";
-  button.className = "btn model-show-where";
-  button.textContent = "Show where";
+  const button = make("button", { id: "modelShowWhere", type: "button", className: "btn model-show-where", textContent: "Show where" });
   button.addEventListener("click", () => frameLocated());
   node.append(button);
 }

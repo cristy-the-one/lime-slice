@@ -414,11 +414,6 @@ async function forceLod(page: Page, lod: "box" | "face" | "line" | null) {
   await page.waitForTimeout(300);
 }
 
-function medianPx(stats: BeadStat[]): number {
-  const xs = stats.map((row) => row.px).sort((a, b) => a - b);
-  return xs.length ? xs[Math.floor((xs.length - 1) / 2)]! : 0;
-}
-
 async function v3shot(page: Page, name: string) {
   if (!v3Dir) return;
   const dir = path.resolve(v3Dir);

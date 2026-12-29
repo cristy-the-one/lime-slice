@@ -4,13 +4,7 @@
  */
 import * as THREE from "three";
 import { type EdgeRow, nearestEdge, projectEdges, segmentDistance } from "./edge-screen.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "../test-kit.ts";
 
 let seed = 9001;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -155,5 +149,4 @@ for (const [label, position, near, section] of [
   for (let i = 0; i < 2; i++) check("seams gone after reuse", nearestEdge(held, -32, 0, 8) === null);
 }
 
-if (failed) process.exit(1);
-console.log("edge-screen tests passed");
+done("edge-screen tests passed");

@@ -14,11 +14,11 @@ import { fileURLToPath } from "node:url";
 import { surfaceAt as meshSurfaceAt } from "../src/modeling/inspect.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("e3-speed-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -31,17 +31,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-e3-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text.slice(0, 500)}` : ""}`);
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
@@ -226,10 +215,5 @@ try {
   console.error(err);
   process.exit(1);
 }
-
-if (failed) {
-  console.error(`e3-speed-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("e3-speed-occt: ok");
+done("e3-speed-occt: ok");
 process.exit(0);

@@ -5,20 +5,8 @@ import * as THREE from "three";
 import { aspectFor, aspectTip, capOutline, meshPoint } from "./handle-emphasis.ts";
 import { handlesFor, type DragContext, type DragHandle, type Vec3 } from "./model-drag.ts";
 import { primitiveSpec, turnCentre, type PrimitiveFields, type PrimitiveKind } from "./model-primitive.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-4) {
   return Math.abs(a - b) < tol;
 }
@@ -169,8 +157,4 @@ const want: Vec3 = [spun.x + 1 + centre[0], spun.y + 2 + centre[1], spun.z + 3 +
 const got = meshPoint(turned, [0, 0, 0]);
 check("a turned box corner matches the view", near(got[0], want[0]) && near(got[1], want[1]) && near(got[2], want[2]));
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("handle-emphasis: ok");
+done("handle-emphasis: ok");

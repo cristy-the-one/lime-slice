@@ -1,12 +1,5 @@
 import { isSkpName, sketchupVersion, skpNote, skpProgressText, type SkpImportReply, type SkpNotePart } from "./skp-note.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, wanted ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const NOTHING_LEFT = { hidden: 0, hiddenTags: 0, looseLines: 0, backSides: 0, images: 0, textures: 0 };
 
@@ -183,8 +176,4 @@ eq("progress: reading, then each part, and one part reads as reading", [
 
 eq("the extension in any case", ["a.skp", "B.SKP", "c.skb", "skp", "d.skp.stl"].map(isSkpName), [true, true, false, false, false]);
 
-if (failed > 0) {
-  console.error(`${failed} skp-note check(s) failed`);
-  process.exit(1);
-}
-console.log("skp-note: all checks passed");
+done("skp-note: all checks passed");

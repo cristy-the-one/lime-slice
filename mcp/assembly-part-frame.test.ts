@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, near } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("assembly-part-frame: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,17 +29,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-part-frame-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-const near = (value: unknown, expected: number, tol = 1e-3) => typeof value === "number" && Math.abs(value - expected) < tol;
 
 type Pair = { a: string; b: string; verdict: string; volumeMm3?: number };
 type Face = { kind: string; radiusMm?: number; centre: number[] };
@@ -90,10 +79,5 @@ const inHole = await pinAt(75, 10);
 check("a pin at model (75, 10) sits in the hole: it shares no volume with the hook", !inHole || (inHole.verdict === "touch" && inHole.volumeMm3 === 0), JSON.stringify(inHole));
 const unturned = await pinAt(90, 5);
 check("a pin where the numbers land unturned, (90, 5), crosses the hook", unturned?.verdict === "crossing" && (unturned.volumeMm3 ?? 0) > 20, JSON.stringify(unturned));
-
-if (failed > 0) {
-  console.error(`assembly-part-frame: ${failed} failed`);
-  process.exit(1);
-}
-console.log("assembly-part-frame: ok");
+done("assembly-part-frame: ok");
 process.exit(0);

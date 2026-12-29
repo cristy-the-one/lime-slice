@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { findLust, RecipeHost, type RecipeCallSite } from "./recipe.ts";
 import { centreDistance, classify, classifyInternal, classifyRack, drivenTurn, internalTurn, matePhase, matePhaseInternal, rackTurn, type PairReport, type Spur } from "../src/gear-pair.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe, stub } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -26,19 +28,8 @@ if (!lust) {
   process.exit(0);
 }
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
 const dir = mkdtempSync(join(tmpdir(), "lime-recipe-gears-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 
 // The library ingredient as it was adopted, inline as a kept plugin carries it (its header lines are comments).
 const library = readFileSync(join(crateDir, "tests", "fixtures", "involute_gears_v1.rs"), "utf8")
@@ -130,14 +121,6 @@ fn main() {
     s.done_with(&part, Json::obj().set("area", Gear::new(24, 1.5).area().unwrap()));
 }
 `;
-
-function stub(log: RecipeCallSite[]) {
-  return async (site: RecipeCallSite): Promise<RecipeReply> => {
-    log.push(site);
-    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: "obj_1" } };
-    return { ok: true, result: { ok: true, volumeMm3: 1000 } };
-  };
-}
 
 // The pair classifier, including a driven turn. The string is the verdicts; lust and rustc must print the same one.
 const pairSource = `use lime_recipe::{ops, Json, Session};
@@ -436,8 +419,4 @@ if (lib.status === 0) {
   check("racks: the window's copy gives the crate's verdicts", crateRack.length === windowRack.length && rackDiffer.length === 0, { rackDiffer, crate: crateRack.filter((line, at) => line !== windowRack[at]) });
 }
 
-if (failed > 0) {
-  console.error(`recipe-gears: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-gears: all passed");
+done("recipe-gears: all passed");

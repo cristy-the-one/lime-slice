@@ -12,13 +12,8 @@ import { closureGapMm, closeLoop, loopFollowerIds, loopJointIds, loopKeyRefusals
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
 import { prepareMotion } from "./motion.ts";
 import { solveAssembly } from "./assembly.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
-}
 const poseOf = () => IDENTITY_POSE;
 const names = (id: string) => id;
 function memberOf(assembly: Assembly, id: string): Member {
@@ -468,8 +463,4 @@ function zrOf(theta: number): number {
   }
 }
 
-if (failed) {
-  console.error(`${failed} pose-loop checks failed`);
-  process.exit(1);
-}
-console.log("pose loops: four-bar, crank-slider, toggle, line, limits, timing, save and animation ok");
+done("pose loops: four-bar, crank-slider, toggle, line, limits, timing, save and animation ok");

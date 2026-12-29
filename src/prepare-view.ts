@@ -18,7 +18,8 @@ import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
 import type { OverrideDocument } from "./overrides";
 import type { PlateBound } from "./plate";
-import { contextMaterial, NOT_PRINTED_OPACITY, NOT_PRINTED_SELECTED_OPACITY } from "./context-look";
+import { mountLightPools } from "./light-pool";
+import { contextMaterial, NOT_PRINTED_OPACITY, NOT_PRINTED_SELECTED_OPACITY, PLATE_PART_OPACITY } from "./context-look";
 import { plateShading } from "./plate-shading";
 import { affineRows, type ContextPart } from "./model-context";
 import { shifted, snapMove, type Footprint, type Screen, type SnapAxis, type SnapHit, type SnapTarget } from "./place-snap";
@@ -323,6 +324,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   // Dark olive creases: a pale line on the mid-tone body would melt into its lit faces.
   const outlineMat = new THREE.LineBasicMaterial({ color: 0x1b2608, transparent: true, opacity: 0.9 });
   mountStudioLights(scene, "y-up");
+  const pools = mountLightPools(scene, (x, y, z) => frame.toScene(x, y, z).toArray());
   const viewHelper = mountViewHelper(camera, canvas, "y-up");
 
   // The widget and the rings sit in one layer, drawn after the hover outline so it never hides a handle (drawOnTop).
@@ -363,7 +365,23 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   const notPrintedMat = contextMaterial(colors.context, true);
   notPrintedMat.opacity = NOT_PRINTED_OPACITY;
   const notPrinted = (id: unknown) => plateEntries.some((entry) => entry.faded && entry.id === id);
-  const contextLook = (id: unknown) => (id === markedTarget ? targetMat : notPrinted(id) ? notPrintedMat : contextMat);
+  /** The other parts, each in its own colour: they print too, so they are nearly solid. One material a colour. */
+  const partMats = new Map<string, THREE.MeshStandardMaterial>();
+  const partMat = (colour: string) => {
+    let mat = partMats.get(colour);
+    if (!mat) {
+      mat = contextMaterial(colour, true);
+      mat.opacity = PLATE_PART_OPACITY;
+      mat.depthWrite = true;
+      partMats.set(colour, mat);
+    }
+    return mat;
+  };
+  const colourOf = (id: unknown) => plateOthers.find((part) => part.id === id)?.colour;
+  const contextLook = (id: unknown) => {
+    const colour = colourOf(id);
+    return id === markedTarget ? targetMat : notPrinted(id) ? notPrintedMat : colour ? partMat(colour) : contextMat;
+  };
   const contextGroup = new THREE.Group();
   scene.add(contextGroup);
   /** --- Assemblies M5. The assembly view's own meshes, one geometry per source array. */
@@ -2891,6 +2909,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     canvas.dataset.plateOverlap = plateEntries.some((entry) => entry.overlap) ? "1" : "0";
     canvas.dataset.plateSelected = plateEntries.find((entry) => entry.selected)?.id ?? "";
     canvas.dataset.plateBoxes = "";
+    pools.set(plateEntries.filter((entry) => !entry.faded).map((entry) => ({ min: entry.min, max: entry.max, colour: entry.selected ? colors.mesh : colourOf(entry.id) ?? colors.context })));
     if (plateEntries.length === 0) {
       requestRender();
       return;

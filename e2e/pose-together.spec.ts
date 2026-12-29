@@ -2,12 +2,12 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openLinked } from "./link-in-pose";
 import { LOCKED_RING, LOOSE_RING, tube } from "../src/take-apart-shapes.ts";
+import { shots } from "./kit";
 
 /**
  * "Can it go together?" in Pose (docs/plan-build-wins.md, W2): a ring closed round a dumbbell is named, with its play, and
  * outlined from its row; with a plain post in the dumbbell's place all three parts can be fitted.
  */
-const shots = process.env.LIME_SHOTS;
 
 /** The ring, the dumbbell and the stand they are linked to. Pose is open after it. */
 const openWith = (page: Page, parts: Record<string, Float32Array>) => openLinked(page, parts, { Dumbbell: "Stand", Ring: "Stand" });

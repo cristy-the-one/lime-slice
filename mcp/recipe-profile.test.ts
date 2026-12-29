@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, fakeEngine, loadEngineWorker, type Engine } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const required = process.env.LIME_RECIPE_REQUIRED === "1";
@@ -35,16 +37,6 @@ process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-recipe-pro
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 // This counts meshes and booleans step by step: the host's queued booleans (recipe-queue.test.ts) would group them.
 process.env.LIME_RECIPE_QUEUE = "0";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2500)}`);
-}
 
 // The replies are read by property here, as the other tests read theirs.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -162,7 +154,6 @@ function tapped(engine: Engine): { session: Session; bodies: Row[]; call: (name:
 }
 
 // --- 2. Real Open CASCADE.
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (required) {
@@ -191,10 +182,5 @@ if (!bridge || !existsSync(bridge) || !addon) {
   check("the same mesh, byte for byte", hash(every.solid.positions) === hash(late.solid.positions) && every.solid.positions.length === late.solid.positions.length, { a: every.solid.positions.length, b: late.solid.positions.length });
   check("the same read in the middle and the same check at the end", JSON.stringify((every.reply.metrics as Row).seen) === JSON.stringify((late.reply.metrics as Row).seen) && JSON.stringify(every.checked) === JSON.stringify(late.checked), { a: every.reply.metrics, b: late.reply.metrics });
 }
-
-if (failed > 0) {
-  console.error(`recipe-profile: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-profile: all passed");
+done("recipe-profile: all passed");
 process.exit(0);

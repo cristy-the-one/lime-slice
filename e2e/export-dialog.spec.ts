@@ -8,17 +8,16 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { unzipSync } from "fflate";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
-const shots = path.join("docs", "screenshots", "x1-export");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "x1-export");
 const FAKE_STEP = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
 test("one Export dialog covers scope, format, the old entries and the key", async ({ page }) => {
   mkdirSync(shots, { recursive: true });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/model/tree", async (route) => {
     const req = route.request().postDataJSON() as Record<string, unknown>;
     if (req.call === "export") {
@@ -48,8 +47,7 @@ test("one Export dialog covers scope, format, the old entries and the key", asyn
   });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   await page.locator("#fileMenu > summary").click();
   const empty = page.locator("#exportModel");

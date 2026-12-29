@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 
 const shots = process.env.LIME_SHOTS_DIR ?? path.resolve("test-results/objects-card-fold");
 fs.mkdirSync(shots, { recursive: true });
@@ -11,11 +11,9 @@ async function open(page: Page, width: number, height = 1000) {
     localStorage.setItem("lime-slice-closed-groups", "[]");
     localStorage.setItem("lime-slice-theme", "dark");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width, height });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
 }

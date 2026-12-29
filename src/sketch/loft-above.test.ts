@@ -7,20 +7,7 @@ import { buildSketchLoft, sectionFromRegion } from "./loft.ts";
 import { ABOVE_HEIGHT_MM, ABOVE_HEIGHT_REFUSAL, planeAbove, settleAbove, shapeAbove } from "./loft-above.ts";
 import { addCircle, addLine, emptySketch, type SketchData, type SketchPlane } from "./model.ts";
 import { sketchRegions } from "./regions.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 function square(plane: SketchPlane, size: number, on?: SketchData["on"]): SketchData {
   let out = emptySketch(plane, on);
@@ -97,8 +84,4 @@ eq("the copy alone stays solid", settleAbove(copy, copy).helpers, false);
 const swapped = addCircle(emptySketch(copy.plane, copy.on), [5, 5], 3).sketch;
 eq("a copy deleted and replaced is left as drawn", settleAbove(copy, swapped).sketch, swapped);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("loft-above ok");
+done("loft-above ok");

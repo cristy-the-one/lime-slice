@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { pluginProject } from "./plugin-fixture";
 import { scriptedLibrary, scriptedRunner } from "./plugins-scripted";
+import { card } from "./kit";
 
 /**
  * --- Provenance (docs/plan-kicad-parts.md D12, milestone 9). A plugin whose params say where their values came from:
@@ -18,8 +19,6 @@ const PARAMS = [
   { name: "standoff", kind: "number", default: 0.1, unit: "mm", label: "Standoff", estimated: true },
 ];
 const FILE_SWITCH = ["//! ---", "//! plugin: switch-body", "//! title: Switch body", "//! version: 1", "//! description: A tactile switch body from its datasheet.", "//! author: Marius", "//! api: 1.26", `//! source-sha256: ${sha(BODY)}`, "//! target: new", `//! params: ${JSON.stringify(PARAMS)}`, "//! ---", BODY].join("\n");
-
-const card = (page: Page) => page.locator("#modelPlugins");
 
 test("an estimated param is marked, and each field's tip gives its source and tolerance", async ({ page }) => {
   mkdirSync(shots, { recursive: true });

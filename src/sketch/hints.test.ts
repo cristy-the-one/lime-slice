@@ -1,12 +1,5 @@
 import { featureTitle, fitStatus, HINT_LIMIT, LOOK_AROUND_CHIP, LOOK_AROUND_HINT, LOOK_HINT_MS, lookHintPhase, STATUS_HINTS, TITLE_LIMIT } from "./hints.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (!ok) {
-    failed += 1;
-    console.error(`FAIL ${name}`);
-  }
-}
+import { check, done } from "../test-kit.ts";
 
 for (const hint of STATUS_HINTS) {
   const sample = hint.title.replace("{detail}", "360° · New object");
@@ -28,8 +21,4 @@ check("the full hint stays for a few seconds", lookHintPhase(true, 0) === "open"
 check("then the hint is the chip", lookHintPhase(true, LOOK_HINT_MS) === "chip" && lookHintPhase(true, LOOK_HINT_MS + 5000) === "chip");
 check("look around off has no hint", lookHintPhase(false, 0) === "off" && lookHintPhase(false, LOOK_HINT_MS) === "off");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("hints ok");
+done("hints ok");

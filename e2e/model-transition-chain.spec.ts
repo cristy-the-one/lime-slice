@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { FILE, findEdges, quad, readout, type V, WIDTH } from "./kit";
 
 /**
  * --- Print transitions, step 6 (docs/plan-belt-transitions.md, section 5, "Using it"): a click on an edge takes its
@@ -12,11 +13,9 @@ import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model
  * as `tree.rs` would, and each corner row carries the kernel's own triangles (`soup`), which the ghost draws.
  */
 
-type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "transition-chain");
 
 const PROFILE: [number, number][] = [[0, 0], [30, 0], [30, 30], [20, 30], [20, 10], [0, 10]];
-const WIDTH = 20;
 /** The corner's three edges along X, then the base's convex front edge. */
 const SEGMENTS: [number, number][] = [[0, 6], [6, 14], [14, 20]];
 const CHAIN = [0, 1, 2];
@@ -25,18 +24,6 @@ const FLOOR = 4;
 const WALL = 3;
 /** The kernel's wedge triangles: a 3 mm section, so the ghost shows they are drawn rather than the 2 mm reach numbers. */
 const SOUP_MM = 3;
-
-function quad(positions: number[], triangles: number[], face: number, corners: V[], normal: V) {
-  const [a, b, c] = corners;
-  const u = [b![0] - a![0], b![1] - a![1], b![2] - a![2]];
-  const v = [c![0] - a![0], c![1] - a![1], c![2] - a![2]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-  const ordered = n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2] >= 0 ? corners : [...corners].reverse();
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    for (const i of tri) positions.push(...ordered[i]!);
-    triangles.push(face);
-  }
-}
 
 function lPart(volumeMm3 = 10000): MockSolid {
   const positions: number[] = [];
@@ -59,7 +46,6 @@ function lPart(volumeMm3 = 10000): MockSolid {
 }
 
 const PART = lPart();
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 /** One segment's wedge as the kernel's triangles: the section (20, 10), (20 − 3, 10), (20, 10 + 3) in Y and Z, along X. */
 function soup([x0, x1]: [number, number]): number[] {
@@ -97,31 +83,13 @@ async function openPart(page: Page): Promise<TreeMock> {
       rows: [{ edge: 1, case: "corner", lengthMm: 8, mid: [10, 20, 10], farFace: FLOOR, nearFace: WALL, farDeg: 0, nearDeg: 90, curved: true, probe: wedge({ ...(request.fix as Body), edges: [1] }) }],
     }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "chain.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const edgesLine = (page: Page) => page.locator("#modelTransEdges");
-
-async function findEdges(page: Page, wanted: number[]): Promise<Map<number, { x: number; y: number }>> {
-  const box = (await page.locator("#model").boundingBox())!;
-  const hits = new Map<number, { x: number; y: number }>();
-  for (let row = 0; row < 24 && hits.size < wanted.length; row += 1) {
-    for (let col = 0; col < 24 && hits.size < wanted.length; col += 1) {
-      const x = box.x + box.width * (0.2 + col * 0.026);
-      const y = box.y + box.height * (0.15 + row * 0.03);
-      await page.mouse.click(x, y);
-      const match = (await readout(page).innerText()).match(/^Edge (\d+) /);
-      const edge = match ? Number(match[1]) - 1 : null;
-      if (edge != null && wanted.includes(edge) && !hits.has(edge)) hits.set(edge, { x, y });
-    }
-  }
-  return hits;
-}
 
 async function shot(page: Page, name: string) {
   fs.mkdirSync(out, { recursive: true });

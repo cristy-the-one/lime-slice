@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { askSheet } from "./ask-sheet";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { setSupports } from "./supports";
 import { settled } from "./settle";
 
@@ -19,8 +19,7 @@ type Body = Record<string, unknown>;
 
 async function start(page: Page): Promise<Body[]> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: Body[] = [];
   await page.route("**/api/slice", async (route) => {
     const body = route.request().postDataJSON() as Body;
@@ -49,8 +48,7 @@ async function setNumber(page: Page, id: string, value: string) {
 
 test("both are off by default and absent from the request, on a flat printer and on a belt", async ({ page }) => {
   const bodies = await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   const flatOff = await slice(page, bodies);
@@ -74,8 +72,7 @@ test("both are off by default and absent from the request, on a flat printer and
 
 test("needle contacts survive a slice and require zero gap and backing", async ({ page }) => {
   const bodies = await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await setSupports(page, "auto");
   const tips = page.locator("#needlecontacts");
@@ -98,8 +95,7 @@ test("needle contacts survive a slice and require zero gap and backing", async (
 
 test("the bridge limit is sent while supports are on, and 0 sends nothing", async ({ page }) => {
   const bodies = await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   // Supports off: the field is not on the page.
   await expect(page.locator("#sbridge")).toHaveCount(0);
@@ -122,8 +118,7 @@ test("the bridge limit is sent while supports are on, and 0 sends nothing", asyn
 
 test("thin belt edges show only on a belt printer and are sent only there", async ({ page }) => {
   const bodies = await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await setSupports(page, "auto");
   // A flat printer has no such switch.
@@ -153,8 +148,7 @@ test("thin belt edges show only on a belt printer and are sent only there", asyn
 test("both survive a project save and open", async ({ page }) => {
   const bodies = await start(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#machineKind").selectOption("belt");
   await setSupports(page, "auto");
@@ -186,8 +180,7 @@ test("screenshots: the Supports panel on a belt printer and on a flat one, dark 
   await page.addInitScript(() => localStorage.setItem("lime-slice-settings-level", "advanced"));
   await start(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#machineKind").selectOption("belt");
   await setSupports(page, "auto");

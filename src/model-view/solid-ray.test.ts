@@ -4,13 +4,7 @@
 import * as THREE from "three";
 import { buildRayTree, rayCandidates } from "./ray-tree.ts";
 import { treeRaycast } from "./solid-ray.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "../test-kit.ts";
 
 let seed = 4242;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -136,5 +130,4 @@ check(`enough rays strike (${struck}) and strike more than once (${doubles}) for
   check("tree arrays are trimmed to node count", tree.boxes.length === tree.nodes * 6 && tree.left.length === tree.nodes && tree.right.length === tree.nodes && tree.start.length === tree.nodes && tree.end.length === tree.nodes);
 }
 
-if (failed) process.exit(1);
-console.log("solid-ray tests passed");
+done("solid-ray tests passed");

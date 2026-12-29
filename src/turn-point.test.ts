@@ -2,14 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide.ts";
 import { mountTurnPoint } from "./turn-point.ts";
-
-let failed = 0;
-
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const WIDTH = 1200;
 const HEIGHT = 800;
@@ -207,8 +200,4 @@ f.controls.target.set(5, 6, 7);
 f.controls.update();
 check("a view preset lands where it says", f.camera.position.distanceTo(new THREE.Vector3(300, 40, 10)) < 1e-6 && f.controls.target.distanceTo(new THREE.Vector3(5, 6, 7)) < 1e-6, f.camera.position.toArray().join());
 
-if (failed > 0) {
-  console.error(`${failed} turn-point check(s) failed`);
-  process.exit(1);
-}
-console.log("turn-point ok");
+done("turn-point ok");

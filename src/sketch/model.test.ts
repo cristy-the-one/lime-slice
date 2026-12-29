@@ -2,20 +2,7 @@
  * The sketch document: shared points, versioned JSON, and what a bad file is refused as.
  */
 import { addArc, addCircle, addLine, addPoint, addSpline, emptySketch, prunePoints, readSketch, sketchJson, type SketchData } from "./model.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 const ground = emptySketch();
 eq("an empty sketch is version 1 on the ground", ground, { v: 1, plane: { origin: [0, 0, 0], turn: [0, 0, 0] }, points: [], entities: [] });
@@ -67,8 +54,4 @@ const pruned = prunePoints(dangling.sketch);
 check("an unused free point is dropped", pruned.points.every((point) => point.at[0] !== 9 || point.fixed));
 check("an unused fixed point stays", pruned.points.some((point) => point.fixed === true && point.at[0] === 9));
 
-if (failed) {
-  console.error(`model: ${failed} failed`);
-  throw new Error(`model: ${failed} failed`);
-}
-console.log("model: sketch document ok");
+done("model: sketch document ok");

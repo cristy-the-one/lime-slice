@@ -83,11 +83,16 @@ export function fitSentence(size: OuterMm, bed: BuildVolume): { text: string; ov
   return { text: `${text}. Past the ${volume} build volume in ${where}.`, over: true };
 }
 
-/** Little sky light and a strong key, so a face turned away from the key drops well below a lit one. */
+/**
+ * Little sky light and a strong key, so a face turned away from the key drops well below a lit one. A cool light from
+ * behind draws the far edge, so a dark part stands off the dark stage.
+ */
 export function mountStudioLights(scene: THREE.Scene, up: ViewportUp): void {
   const hemi = new THREE.HemisphereLight(0xf4f6f8, 0x1c2230, 0.9);
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   const fill = new THREE.DirectionalLight(0xd5dde8, 0.3);
+  const rim = new THREE.DirectionalLight(0x9fc4ff, 0.9);
+  rim.position.set(...printToScene(up, -60, 150, 30));
   if (up === "y-up") {
     key.position.set(80, 160, 40);
     fill.position.set(-70, 50, -40);
@@ -97,7 +102,7 @@ export function mountStudioLights(scene: THREE.Scene, up: ViewportUp): void {
     key.position.set(...printToScene(up, 80, -40, 160));
     fill.position.set(...printToScene(up, -70, 40, 50));
   }
-  scene.add(hemi, key, fill);
+  scene.add(hemi, key, fill, rim);
 }
 
 /** A sphere of the corner triad, named as three's ViewHelper names it: the scene side it sits on. */

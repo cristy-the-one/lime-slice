@@ -1484,7 +1484,7 @@ The exact miss sentence is the engine's `error` after `plainModelError`. If the 
 A fillet with no edge:
 
 ```json
-{"ok": false, "reason": "Pick an edge to fillet. Switch to Edge, then click the edges."}
+{"ok": false, "reason": "Pick an edge to fillet."}
 ```
 
 That is `toolBlockedTip` in `src/model-feasibility.ts`. On MCP the second sentence can stay: the model uses `model_describe` instead of a click. Changing the sentence is a UI change and is not required for the server to refuse.

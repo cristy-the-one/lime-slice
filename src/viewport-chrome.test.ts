@@ -1,14 +1,5 @@
 import { bedForBox, fitSentence, formatOuter, liveBox, outerMm, printToScene, sceneToPrint, triadLayout, triadPrintAxis } from "./viewport-chrome.ts";
-
-let failed = 0;
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${left}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const box = { min: [0, 0, 0] as [number, number, number], max: [20, 20, 10] as [number, number, number] };
 const bed = { x: 220, y: 220, z: 250 };
@@ -58,8 +49,4 @@ eq("a Y-up shaft along scene Y is print Z", triadPrintAxis("y-up", [0, 1, 0]), 2
 eq("a Y-up shaft along scene Z is print Y", triadPrintAxis("y-up", [0, 0, 1]), 1);
 eq("a shaft a hair off its axis still reads it", triadPrintAxis("z-up", [1e-16, -1e-16, 1]), 2);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("viewport-chrome: frames and fit sentence ok");
+done("viewport-chrome: frames and fit sentence ok");

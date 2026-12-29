@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
+import { apply, readout, rows } from "./kit";
 
 /** What the engine builds from a primitive: its mesh where `origin` puts it. */
 function primitiveSolid(spec: PrimitiveSpec): MockSolid {
@@ -16,24 +17,18 @@ function built(_request: Body, parent: MockSolid): Built {
   return { ...parent, volumeMm3: parent.volumeMm3 - 50 };
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const apply = (page: Page) => page.locator("#modelApply");
-
 const shots = path.resolve("test-results/model-spring");
 
 /** An empty plate in Model mode, the engine mocked, dark theme, 1440×1000. */
 async function start(page: Page): Promise<TreeMock> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const tree = await mockModelTree(page, {
     open: (request) => (request.primitive ? primitiveSolid(request.primitive as PrimitiveSpec) : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] })),
     apply: built,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   return tree;
 }

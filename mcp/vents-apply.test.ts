@@ -9,19 +9,9 @@ import { join } from "node:path";
 
 import { fakeEngine, ProtocolError } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-vents-apply-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text.slice(0, 500)}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: unknown = {}) => session.call(name, args) as Promise<Record<string, unknown>>;
@@ -53,8 +43,4 @@ if (bounds) {
   check("ribs_apply builds a plan whose gap ends are openEnds", applied.ok === true && net?.ends?.square === 2 && net.ends.joint === 0, applied.ok === true ? net : applied);
 }
 
-if (failed) {
-  console.error(`vents-apply: ${failed} failed`);
-  process.exit(1);
-}
-console.log("vents-apply: ok");
+done("vents-apply: ok");

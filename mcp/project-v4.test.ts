@@ -12,17 +12,11 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { autosavePath } from "./autosave.ts";
 import { fnv1aHex } from "../src/slice-action.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-v4-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 type Doc = { version?: number; objects?: { name?: string; mesh?: { name: string; byteLength: number; hash: string; encoding?: string; data?: string; bytesBase64?: string } }[] };
 
@@ -139,8 +133,4 @@ check("the autosave opens", fromAutosave.ok === true, JSON.stringify(fromAutosav
   check("a project opened and saved unchanged names no shrunk section", reopened.ok === true && reopened.shrank === undefined, JSON.stringify(reopened));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("mcp project v4: save, open, version 3, and autosave ok");
+done("mcp project v4: save, open, version 3, and autosave ok");

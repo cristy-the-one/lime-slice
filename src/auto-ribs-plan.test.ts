@@ -8,14 +8,8 @@ import { readFileSync } from "node:fs";
 import { ribRules, wireProfileOf } from "./modeling/auto-ribs.ts";
 import { ribWall } from "./modeling/rib-wall.ts";
 import { RIB_PLAN_COMMANDS, RIB_PLAN_ROUTE, STAGE_NAMES, caseOutcomes, enginePlanSource, fakePlanSource, httpPlanTransport, readEvent, readPlan, stageName, tauriPlanTransport, type PlanProgress, type RibPlanBody } from "./auto-ribs-plan.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
-const eq = (name: string, a: unknown, b: unknown) => check(name, JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 // --- The desktop's commands, as lib.rs declares and registers them.
@@ -226,8 +220,4 @@ console.log("stand-in bucklingFactor", buckled.reply.ok ? buckled.reply.plan.buc
   }
 }
 
-if (failed) {
-  console.error(`auto-ribs-plan: ${failed} failed`);
-  process.exit(1);
-}
-console.log("auto-ribs-plan: ok");
+done("auto-ribs-plan: ok");

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 async function grips(page: Page): Promise<Record<string, { x: number; y: number }>> {
   const canvas = page.locator("#prepare");
@@ -40,12 +40,10 @@ async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: 
 }
 
 test("the prepare scale gizmo sits on the part, keeps one size, and writes Scale %", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ status: 404, json: { error: "off" } }));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#partScale")).toHaveValue("100");
 

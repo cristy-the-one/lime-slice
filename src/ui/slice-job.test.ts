@@ -10,19 +10,7 @@ import {
   takeSseEvents,
   type JobSnapshot,
 } from "./slice-job.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 const snap = (over: Partial<JobSnapshot> & Pick<JobSnapshot, "status" | "fraction">): JobSnapshot => ({
   id: "7",
@@ -118,8 +106,4 @@ const streamed = await followJobProgress({
 });
 eq("sse terminal snapshot wins", streamed.stage, "emit");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("slice-job: sse, poll, cancel, and eta ok");
+done("slice-job: sse, poll, cancel, and eta ok");

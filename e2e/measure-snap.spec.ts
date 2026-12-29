@@ -3,38 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { boxEdges, boxFaces, grip, type V } from "./kit";
 
 const shots = path.resolve("test-results/place-snap");
 fs.mkdirSync(shots, { recursive: true });
 
-type V = [number, number, number];
-
 /** A 20 x 20 x 10 mm box as the modeler reports it: one face id per triangle and twelve straight edges. */
 function boxSolid() {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   const faces = quads.map((_, id) => ({ id, areaMm2: 0 }));
   return { volumeMm3: 4000, positions, triangles, faces, edges };
 }
@@ -52,18 +30,6 @@ async function openSolid(page: Page) {
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume");
-}
-
-async function grip(page: Page, id: string) {
-  const read = async () => {
-    const text = (await page.locator("#model").getAttribute("data-handles")) ?? "";
-    const found = text.split(" ").find((item) => item.startsWith(`${id}:`));
-    return found ? found.split(":")[1]!.split(",").map(Number) : null;
-  };
-  await expect.poll(read).not.toBeNull();
-  const [x, y] = (await read())!;
-  const box = (await page.locator("#model").boundingBox())!;
-  return { x: box.x + x!, y: box.y + y! };
 }
 
 const value = async (page: Page, id: string) => Number(await page.locator(`#${id}`).inputValue());

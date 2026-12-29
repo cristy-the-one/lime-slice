@@ -1,14 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: { printer: Record<string, unknown> }[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON());
@@ -30,8 +29,7 @@ async function loadCube(page: Page) {
 
 test("the IR3 V2 shows its printer.cfg limits at Expert and sends them with its firmware", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3(page);
   await loadCube(page);
 
@@ -71,8 +69,7 @@ test("the IR3 V2 shows its printer.cfg limits at Expert and sends them with its 
 
 test("a Marlin printer hides the limits and sends none of them", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("expert");
   await loadCube(page);
   const group = page.locator('#left .group[data-group="printer"]');

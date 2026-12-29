@@ -3,16 +3,7 @@
  * area unchanged, and the budget kept.
  */
 import { paintCorners } from "./paint-mesh.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /** One 100 × 10 face, two triangles. */
 const face = Float32Array.from([0, 0, 0, 100, 0, 0, 100, 10, 0, 0, 0, 0, 100, 10, 0, 0, 10, 0]);
@@ -46,8 +37,4 @@ check("a triangle already small enough is kept as it is", paintCorners(face, 200
 const capped = paintCorners(face, 0.1, 3000);
 check("a budget caps the corners", capped.length / 3 <= 3000 && capped.length / 3 > 600, String(capped.length / 3));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("paint-mesh: ok");
+done("paint-mesh: ok");

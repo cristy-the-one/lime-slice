@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -33,8 +33,7 @@ const toTopEdge = (p: number[]) => Math.min(p[0]! - box.min[0]!, box.max[0]! - p
  * Reinforce bar open. `toScreen` maps a print X/Y on the cube's top face to page pixels.
  */
 async function openTop(page: Page, url = "/") {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: Body[] = [];
   await page.route("**/api/slice", async (route) => {
     bodies.push(route.request().postDataJSON() as Body);

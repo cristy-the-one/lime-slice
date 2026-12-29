@@ -1,11 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 test("brush tools explain why they are off until a mesh is open", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const reasons: [string, string][] = [
     ["paint", "Load a mesh to paint supports."],
     ["seam", "Load a mesh to paint the seam."],
@@ -28,8 +27,7 @@ test("brush tools explain why they are off until a mesh is open", async ({ page 
 test("the Features opener is 24px beside Pocket, and a keyboard focus shows why a tool is off", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabPreview").click();
   const paint = page.locator('#toolRail [data-tool="paint"]');
   await paint.evaluate((button: HTMLElement) => button.focus({ focusVisible: true }));
@@ -75,8 +73,7 @@ test("the Features opener is 24px beside Pocket, and a keyboard focus shows why 
 test("gizmo nudge keys are 24px and overlays carry a border, a shadow and an opaque fill", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   const before = await page.locator("#toolRail .rail-group[data-folded]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-group")));
   const nudge = await page.evaluate(() => {
@@ -144,8 +141,7 @@ test("gizmo nudge keys are 24px and overlays carry a border, a shadow and an opa
 test("Ctrl+. brings a faded selection bar back", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   // No selection: the shortcut has nothing to open, and it must not throw.
   await page.locator("#model").evaluate((el: HTMLElement) => el.focus({ focusVisible: true }));

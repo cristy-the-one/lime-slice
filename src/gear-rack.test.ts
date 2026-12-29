@@ -10,20 +10,8 @@ import { couplingLine, findCouplings, prepareTrain, preparedLines, trainCheck, t
 import type { Affine } from "./model-space.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
 import type { Vec3 } from "./model-tree.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number | undefined, b: number, tol = 1e-9) => a !== undefined && Math.abs(a - b) <= tol;
 
 const P = Math.PI;
@@ -138,8 +126,4 @@ function couple(assembly: Assembly) {
   check("and meshes from -100 to +100 degrees", !("reason" in sweep) && sweep.bad.length === 0, JSON.stringify(sweep).slice(0, 300));
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("gear-rack: all passed");
+done("gear-rack: all passed");

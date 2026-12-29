@@ -2,14 +2,7 @@
  * The replay of calls queued while Prepare's view loads. A throw in one call must not drop the ones after it.
  */
 import { attachPrepare } from "./prepare-load.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 interface View {
   boom(): void;
@@ -74,8 +67,4 @@ for (let i = 0; i < 20; i += 1) dead.after();
 eq("a failed create toasts once, skips the final step, and later calls do nothing", lost, ["load:webgl"]);
 eq("after a failed create, the two queries still say no", [dead.boom(), (dead as unknown as { pointMeasureOn(): boolean; cancelStrip(): boolean }).pointMeasureOn(), (dead as unknown as { cancelStrip(): boolean }).cancelStrip()], [undefined, false, false]);
 
-if (failed) {
-  console.error(`prepare-load: ${failed} failed`);
-  process.exit(1);
-}
-console.log("prepare-load: a thrown replay leaves the calls after it");
+done("prepare-load: a thrown replay leaves the calls after it");

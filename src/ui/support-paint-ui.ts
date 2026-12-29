@@ -10,6 +10,7 @@ import { haptic } from "./haptics";
 import { pushToast } from "./toasts";
 import "./support-paint.css";
 import { html, setHtml } from "./html";
+import { make } from "./dom.ts";
 
 export interface SupportPaintHooks {
   /** The selected object's paint count, whether its supports print, and the shown result's tally. */
@@ -27,23 +28,16 @@ const KIND_LABEL: Record<PaintKind, string> = { enforce: "Enforce", block: "Bloc
 
 export function mountSupportPaint(preview: SliceView3d, hooks: SupportPaintHooks) {
   const rail = document.querySelector<HTMLElement>("#toolRail");
-  const tool = document.createElement("button");
-  tool.type = "button";
-  tool.className = "tool";
-  tool.dataset.tool = "paint";
-  tool.dataset.cap = "Paint";
-  tool.dataset.tip = "Paint supports in 3D Preview. Enforce or block contacts, or erase local marks. Drag empty space to orbit.";
-  tool.setAttribute("aria-label", "Paint supports");
-  tool.setAttribute("aria-pressed", "false");
-  tool.append(createElement(Paintbrush, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }));
+  const tool = make("button", {
+    type: "button", className: "tool", "data-tool": "paint", "data-cap": "Paint",
+    "data-tip": "Paint supports in 3D Preview. Enforce or block contacts, or erase local marks. Drag empty space to orbit.", "aria-label": "Paint supports",
+    "aria-pressed": "false",
+  },
+    createElement(Paintbrush, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }),
+  );
   rail?.querySelector("#railContactPaint")?.append(tool);
 
-  const bar = document.createElement("div");
-  bar.className = "paint-bar";
-  bar.id = "paintBar";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "Paint supports");
-  bar.hidden = true;
+  const bar = make("div", { className: "paint-bar", id: "paintBar", role: "toolbar", "aria-label": "Paint supports", hidden: true });
   setHtml(bar, html`
     <div class="pb-kind" role="group" aria-label="Brush">
       <button type="button" data-kind="enforce"><span class="pb-swatch" aria-hidden="true"></span>${KIND_LABEL.enforce}</button><button type="button" data-kind="block"><span class="pb-swatch" aria-hidden="true"></span>${KIND_LABEL.block}</button>

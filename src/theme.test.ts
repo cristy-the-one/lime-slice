@@ -1,12 +1,5 @@
 import { hexToThree } from "./theme.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const hex = (n: number) => `0x${n.toString(16).padStart(6, "0")}`;
 
@@ -19,8 +12,4 @@ check("a color read from CSS with a space is the same", hexToThree(" #2a9d8f") =
 check("#2a9d8f80 drops its alpha", hexToThree("#2a9d8f80") === 0x2a9d8f, hex(hexToThree("#2a9d8f80")));
 check("not a color is black", hexToThree("") === 0 && hexToThree("teal") === 0, `${hexToThree("")} ${hexToThree("teal")}`);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("theme.test.ts ok");
+done("theme.test.ts ok");

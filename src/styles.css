@@ -102,45 +102,76 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 }
 #cancel { color: var(--danger); border-color: var(--danger); }
 
-/* Takes no space while empty; a slice's progress bar hangs below it over the workspace. */
-.banner-rail {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+/* The stage darkens to its corners, so the eye stays on the part. Drawn over the canvas: a render or a capture has none of it. */
+.stage-body:has(> canvas)::before, #pane3d::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 95% at 50% 45%, transparent 55%, color-mix(in srgb, #000 42%, transparent));
+}
+/* An animation's own background is exact, to the pixel. */
+#poseBody:has(> :is([data-animation-colors], [data-animation-background]))::before { content: none; }
+/* What needs a look: a pill in the top bar counts it, its list says it and offers the fix. It takes no row of its own. */
+.issues { flex: 0 0 auto; --tone: var(--warn); }
+.issues[data-tone="error"] { --tone: var(--danger); }
+.issues > .btn.ghost {
+  height: 24px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--text);
+  font-size: var(--fs-2);
+  animation: issue-in 1.6s var(--ease) 1;
+}
+.issues-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+@keyframes issue-in {
+  0%, 60% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 70%, transparent); }
+  30%, 100% { box-shadow: 0 0 0 8px transparent; }
+}
+.issues-list {
+  position: absolute;
+  z-index: var(--z-menu);
+  right: var(--space-2);
+  margin-top: var(--space-2);
+  display: grid;
+  width: min(400px, calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-1) 0;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
 }
 .banner {
-  box-sizing: border-box;
-  height: 2.15rem;
-  line-height: 2.15rem;
-  padding: 0 var(--space-3);
-  background: var(--banner);
-  color: var(--banner-text);
-  font-size: var(--fs-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--danger);
+  line-height: 1.4;
 }
-.banner.has-action { display: flex; align-items: center; gap: var(--space-3); }
-.banner-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.banner-action { flex: 0 0 auto; height: 1.6rem; padding: 0 var(--space-3); font-size: var(--fs-2); line-height: 1; }
-.banner.warn { background: var(--banner-warn); color: var(--banner-warn-text); }
-.banner.ok { background: var(--banner-ok); color: var(--ok); }
+.banner + .banner { border-top: 1px solid var(--border); }
+.banner.warn { border-left-color: var(--warn); }
+.banner-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.banner-action { flex: 0 0 auto; }
+.slice-rail { position: relative; z-index: 2; }
 .progress {
   position: absolute;
   left: 0;
   right: 0;
   top: 100%;
   z-index: 2;
-  height: 6px;
+  height: 3px;
   background: var(--progress-track);
 }
 .progress > span {
   display: block;
   height: 100%;
   background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
   width: 30%;
+  transition: width 200ms linear;
 }
 .progress.indeterminate > span { animation: slide 1s ease-in-out infinite; }
 @keyframes slide {
@@ -299,7 +330,7 @@ select option, select optgroup { background: var(--surface-1); color: var(--text
 .stage-tools .btn { background: var(--stage-chip); border-color: var(--stage-chip-line); color: var(--on-stage-dim); }
 .stage-tools .btn:hover:not(:disabled) { background: var(--stage-chip-on); color: var(--on-stage); border-color: var(--stage-chip-line); }
 .stage { --vslider-w: 48px; }
-.stage-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--vslider-w) minmax(0, 1fr); }
+.stage-body { position: relative; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--vslider-w) minmax(0, 1fr); }
 #prepareBody, #previewBody, #modelBody, #poseBody { min-height: 0; }
 .previews { min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
 .pane { min-width: 0; min-height: 0; position: relative; }
@@ -637,7 +668,7 @@ table.stages tr.total td { border-top: 1px solid var(--line); padding-top: 3px; 
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .chip { max-width: 100%; font-size: var(--fs-2); padding: 3px var(--space-2); border-radius: 12px; overflow-wrap: anywhere; background: var(--chip); color: var(--ok); }
 .chip > span { white-space: nowrap; }
-.chip.bad { background: var(--chip-bad); color: var(--banner-text); }
+.chip.bad { background: var(--chip-bad); color: var(--danger); }
 .legend { font-size: var(--fs-2); color: var(--text); }
 .legend label { display: flex; gap: var(--space-2); align-items: center; min-height: 26px; white-space: nowrap; }
 .swatch { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
@@ -679,7 +710,7 @@ canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .unsaved-card { width: min(420px, calc(100% - 32px)); }
 .unsaved-card p { margin: 0 0 var(--space-4); color: var(--text-dim); }
 .unsaved-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-.project-title { font-size: var(--fs-2); color: var(--muted); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-title { font-size: var(--fs-3); font-weight: 600; color: var(--text); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .help-card { display: flex; flex-direction: column; width: min(860px, calc(100% - 32px)); overflow: hidden; }
 .help-card .sheet-head { flex: none; }
 .help-search { flex: none; width: 100%; margin-bottom: var(--space-3); }
@@ -736,7 +767,11 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   box-shadow: 0 8px 24px color-mix(in srgb, #000 36%, transparent);
 }
 .model-feature-menu[hidden] { display: none; }
-.model-feature-menu .model-tool { justify-content: flex-start; width: 100%; }
+/* Small shapes are tiles, three to a row; a workflow with a card of its own has the whole row. */
+.model-feature-menu:not([hidden]) { display: grid; grid-template-columns: repeat(3, 72px); }
+.model-feature-menu .menu-head { grid-column: 1 / -1; margin: 6px 6px 2px; font-size: var(--fs-1); font-weight: 600; color: var(--text-faint); }
+.model-feature-menu > button { grid-column: 1 / -1; }
+.model-feature-menu .model-tool { grid-column: auto; }
 /* end A3 */
 .model-tool {
   display: inline-flex;
@@ -1059,6 +1094,9 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   line-height: 1.2;
   text-align: center;
 }
+.sketch-planes { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 3px; }
+.sketch-card .sketch-offset { display: flex; align-items: center; gap: var(--space-2); }
+.sketch-card .sketch-offset input { width: 72px; }
 .sketch-card .btn[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
 .sketch-modes { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .sketch-modes .btn { border-radius: 0; }
@@ -1352,8 +1390,14 @@ html:not(.layout-compact) .model-history[data-collapsed="1"] .mh-position { bord
 .mh-rail line { stroke: var(--border-strong); stroke-width: 1.5; }
 .mh-rail line.hot { stroke: var(--accent); }
 .mh-rail circle { fill: var(--text-faint); }
-.mh-row[data-state="past"] .mh-rail circle { fill: var(--accent); }
-.mh-row[data-state="current"] .mh-rail circle { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+/* A step's dot says what it does to the material: adds, cuts, rounds or repeats. The rail behind it stays the way here. */
+.mh-row { --step: var(--accent); }
+.mh-row[data-effect="add"] { --step: var(--step-add); }
+.mh-row[data-effect="cut"] { --step: var(--step-cut); }
+.mh-row[data-effect="round"] { --step: var(--step-round); }
+.mh-row[data-effect="repeat"] { --step: var(--step-repeat); }
+.mh-row[data-state="past"] .mh-rail circle { fill: var(--step); }
+.mh-row[data-state="current"] .mh-rail circle { fill: var(--step); stroke: var(--panel); stroke-width: 1.5; }
 .mh-row[data-broken] .mh-rail circle { fill: var(--warn); }
 /* --- Print transitions: a step made for another pose turns amber, and the note above the rows offers Re-aim and Keep. */
 .mh-row[data-stale] .mh-label { color: var(--warn); }
@@ -2211,13 +2255,22 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-tree .pose-part .btn { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 6px; display: block; line-height: 22px; background: none; box-shadow: none; border-color: transparent; border-radius: var(--radius-sm, 4px); }
 .pose-panel .pose-tree .pose-part .btn:hover { background: var(--surface-2); }
 .pose-panel .pose-tree .pose-part[data-on-the-way] .btn { color: var(--text-dim); }
+.pose-panel .pose-tree .part-dot { display: inline-block; margin-right: 8px; vertical-align: 0; }
 .pose-panel .pose-tree mark { color: inherit; background: color-mix(in srgb, var(--pose) 38%, transparent); border-radius: 2px; }
-.pose-panel .pose-assembly { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 6px; min-width: 0; }
-.pose-panel .pose-assembly-name { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.pose-panel .pose-assembly { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 28px; }
+.pose-panel .pose-assembly > :first-child { flex: 1 1 0; min-width: 0; margin: 0; }
+.pose-panel .pose-assembly-name { display: flex; gap: 8px; align-items: baseline; }
 .pose-panel .pose-assembly-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pose-panel .pose-assembly-name span { flex: none; white-space: nowrap; opacity: 0.75; }
-.pose-panel .pose-assembly-actions { display: flex; gap: 4px; }
-.pose-panel .pose-assembly-actions .btn { width: auto; margin: 0; }
+.pose-panel .pose-assembly-name span { flex: none; white-space: nowrap; color: var(--text-faint); font: var(--fs-1) var(--font-mono); }
+.pose-panel .pose-assembly-actions { display: flex; }
+.pose-panel .pose-assembly .btn { flex: none; width: auto; height: 24px; margin: 0; padding: 0 6px; font-size: var(--fs-2); border-color: transparent; background: none; box-shadow: none; color: var(--text-dim); }
+.pose-panel .pose-assembly .btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+/* The look of the selected part, on one line: its colour, glass, and how much it glows. */
+.pose-panel .pose-look { display: flex; align-items: end; gap: var(--space-3); margin-top: var(--space-2); }
+.pose-panel .pose-look .pose-field { display: grid; grid-template-columns: auto; gap: 3px; margin: 0; font-size: var(--fs-1); color: var(--text-dim); }
+.pose-panel .pose-look .pose-colour { flex: 1; }
+.pose-panel .pose-look .pose-glass input { margin: 6px auto; }
+.pose-panel .pose-look input[type="number"] { width: 64px; height: 24px; }
 .pose-panel .pose-free { margin: 8px 0 2px; font-size: 12px; opacity: 0.75; }
 .pose-panel .pose-tree .btn { justify-content: flex-start; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pose-panel .pose-tree .pose-part .btn[aria-pressed="true"] {
@@ -2232,13 +2285,26 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 /* A part's colour: the swatch and its Clear, in the field's control column. */
 .pose-panel .pose-colour-controls { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .pose-panel .pose-colour-controls input[type="color"] { flex: 1; height: 24px; padding: 0 2px; cursor: pointer; }
-.pose-panel .pose-colour-controls input[type="color"][data-pose-colour-none] { opacity: 0.55; }
 .pose-panel .pose-colour-controls .btn { width: auto; margin: 0; padding: 2px 6px; }
-.pose-collisions { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
-.pose-collisions span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-.pose-collisions .btn { min-width: 62px; padding-inline: 8px; }
-.pose-collisions label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-.pose-panel .pose-collisions input { width: auto; margin: 0; }
+/* A check: its name, what it found as a mark and a word, and its button. */
+.pose-check { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.pose-check-name { flex: 1; min-width: 0; }
+.pose-check-found { display: inline-flex; align-items: center; gap: 4px; color: var(--tone); white-space: nowrap; }
+.pose-check-found b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pose-check-found.is-ok { --tone: var(--ok); }
+.pose-check-found.is-warn { --tone: var(--warn); }
+.pose-check-found.is-bad { --tone: var(--danger); }
+.pose-check-found.is-busy { --tone: var(--text-dim); }
+.pose-check-found.is-busy::before { content: ""; width: 10px; height: 10px; border: 2px solid var(--border-strong); border-top-color: var(--pose); border-radius: 50%; animation: pose-check-turn 0.9s linear infinite; }
+@keyframes pose-check-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .pose-check-found.is-busy::before { animation: none; } }
+.pose-check .btn { min-width: 62px; padding-inline: 8px; }
+.pose-check label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.pose-panel .pose-check input { width: auto; margin: 0; }
+.pose-panel .pose-check-why { margin: 2px 0 0; color: var(--warn); }
+/* What a heading has to add, small beside it. */
+.pose-panel .pose-chip { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-dim); font-size: 11px; font-weight: 500; }
+.pose-panel .pose-step-back { width: 32px; padding-inline: 0; justify-content: center; }
 .pose-collision-review {
   position: absolute; z-index: 4; left: 12px; top: 12px; width: min(380px, calc(100% - 24px));
   display: flex; flex-direction: column; max-height: min(55%, 480px); padding: 12px;

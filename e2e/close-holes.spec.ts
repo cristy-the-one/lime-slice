@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 /** A 20 mm cube as a binary STL with its first triangle left out: one three-edge hole in the floor. */
 function holedCube(): Buffer {
@@ -18,8 +18,7 @@ function holedCube(): Buffer {
  */
 test("Close holes fills a mesh's hole in one undo step", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "holed.stl", mimeType: "model/stl", buffer: holedCube() });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
   const row = page.locator("#closeHoles");

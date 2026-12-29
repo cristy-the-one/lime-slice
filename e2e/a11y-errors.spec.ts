@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { openCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -16,15 +17,6 @@ async function share(page: Page, selector: string) {
   }, selector);
   expect(box, selector).not.toBeNull();
   return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
-}
-
-async function openCube(page: Page) {
-  await page.goto("/");
-  await autoSliceOff(page);
-  await page.locator("#fileMenu > summary").click();
-  await page.locator("#samples > summary").click();
-  await page.getByRole("button", { name: "20 mm cube" }).click();
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
 
 test("an unreachable engine toasts Retry and a second probe connects", async ({ page }) => {
@@ -176,8 +168,7 @@ test("a focused model field names its axis for assistive tech", async ({ page })
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions } }));
   await mockModelTree(page, { open: () => ({ volumeMm3: 4000, positions, triangles: [0, 0], faces: [{ id: 0, areaMm2: 1 }], edges: [] }), probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

@@ -11,19 +11,10 @@ import { closeCracks, edgeReport } from "../src/mesh-check.ts";
 import { standRegion } from "./plane-region.ts";
 import { advertisedTools, opSchemaFor } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { same } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-back-cover-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 // Finding 5: the schema a client sees matches the guide.
 {
@@ -195,10 +186,5 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const openCheck = await session.call("model_check", { object: box.object });
   check("model_check lists the same open edges", (openCheck.edges as { open?: number }).open === 3, JSON.stringify(openCheck.edges));
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("back-cover: ok");
+done("back-cover: ok");
 process.exit(0);

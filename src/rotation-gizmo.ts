@@ -228,6 +228,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   const stopMark = mark("gizmo-bars gizmo-stop");
   const armMark = mark("gizmo-arm", "circle");
   armMark.setAttribute("r", "4.5");
+  // Off until a ball's cone shows: with no place yet it would sit in the view's corner.
+  armMark.setAttribute("display", "none");
   const pivotMark = mark("gizmo-pivot", "circle");
   pivotMark.setAttribute("r", "4.5");
   const glyph = document.createElement("span");

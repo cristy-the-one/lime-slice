@@ -10,16 +10,10 @@ import { fakeEngine } from "./engine.ts";
 import { stepOutOfDate } from "../src/modeling/params.ts";
 import type { ModelOp } from "../src/model-tree.ts";
 import { Session, typedExprs as typedExprsOf } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-params-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 const engine = fakeEngine();
 const session = new Session(engine);
@@ -120,8 +114,4 @@ check("project_create clears the defined parts", JSON.stringify(parts.parts) ===
   check("the root's expressions survive an MCP open and save", JSON.stringify(back.objects?.at(-1)?.modelTree?.rootExprs) === JSON.stringify({ modelDx: "w * 5" }), JSON.stringify(back.objects?.at(-1)?.modelTree?.rootExprs));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("mcp params: ok");
+done("mcp params: ok");

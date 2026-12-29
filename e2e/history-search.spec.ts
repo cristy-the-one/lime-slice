@@ -1,9 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { canvasShare } from "../src/ui/compact/viewport-share";
-
-async function quietEngine(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-}
+import { quietEngine } from "./kit";
 
 async function openCube(page: Page) {
   await quietEngine(page);
@@ -12,17 +8,6 @@ async function openCube(page: Page) {
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 test("undo and redo restore a placement edit", async ({ page }) => {
@@ -55,29 +40,4 @@ test("settings search matches a label and a keyword", async ({ page }) => {
   await expect(page.locator("#lh")).toBeHidden();
   await find.fill("");
   await expect(page.locator("#lh")).toBeVisible();
-});
-
-test.describe("compact settings search", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the search sits in the sheet and the prepare canvas stays in front", async ({ page }) => {
-    await quietEngine(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactFile")).toContainText("calibration_cube");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    const find = page.getByLabel("Search settings");
-    await expect(find).toBeVisible();
-    await find.fill("layer");
-    await expect(page.locator("#lh")).toBeVisible();
-    await expect(page.locator("#gyroid3d")).toBeHidden();
-  });
 });

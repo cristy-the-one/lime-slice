@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { linkInPose } from "./link-in-pose";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
+import { exportAssemblyFromPose, linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { memberPose, type Member } from "../src/assembly.ts";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { settled } from "./settle";
+import { numbers, type TestObject } from "./kit";
 
-interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { members: Member[] }[]; [key: string]: unknown }
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "pose-joints");
@@ -19,11 +20,9 @@ async function downloadProject(page: Page): Promise<TestDocument> {
 }
 async function setup(page: Page): Promise<{ knee: string; tip: string }> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
@@ -50,8 +49,6 @@ async function setup(page: Page): Promise<{ knee: string; tip: string }> {
   return { knee, tip };
 }
 
-function numbers(raw: string | null): [number, number] { const row = (raw ?? "").split(",").map(Number); return [row[0]!, row[1]!]; }
-
 test("Link, type a hinge, turn its ring, undo and save the assembled pose", async ({ page }) => {
   const { knee, tip } = await setup(page);
   const panel = page.locator("#posePanel");
@@ -59,11 +56,11 @@ test("Link, type a hinge, turn its ring, undo and save the assembled pose", asyn
   await page.locator("[data-pose-tool='link']").click();
   await panel.locator(`[data-object='${knee}']`).click();
   await panel.locator(`[data-object='${tip}']`).click();
-  await expect(panel).toContainText("Parent: overhang_ledge");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on overhang_ledge");
   await panel.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(panel).toContainText("Parent: calibration_cube");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on calibration_cube");
   await panel.getByRole("button", { name: "Redo", exact: true }).click();
-  await expect(panel).toContainText("Parent: overhang_ledge");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on overhang_ledge");
   await panel.locator(`[data-object='${tip}']`).click();
   await panel.locator(`[data-object='${knee}']`).click();
   await expect(panel).toContainText("loop");
@@ -143,7 +140,6 @@ test("Link, type a hinge, turn its ring, undo and save the assembled pose", asyn
   await page.locator("#projectFile").setInputFiles(posed);
   await kneeListed();
 });
-
 
 /** The tip fixed on the hinged knee, as a crank is on its shaft, seen from above. Where the tip's middle is on the page. */
 async function crank(page: Page): Promise<{ knee: string; tip: string; at: { x: number; y: number } }> {
@@ -278,7 +274,6 @@ test("Make rest preserves the pose and shifts limits; ball joints offer three ri
   await expect(page.locator("#pose")).toHaveAttribute("data-turn-handles", /0:.* 1:.* 2:/);
 });
 
-
 test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => {
   const { knee } = await setup(page);
   const panel = page.locator("#posePanel");
@@ -376,7 +371,6 @@ test("a hinge ring keeps one screen size as the camera zooms out and in, as a ba
   await expect.poll(radius, { message: "zoomed in, the ring stays inside the view" }).toBeLessThan(limit + 1);
 });
 
-
 test("posing and undo leave a current slice current", async ({ page }) => {
   const { knee } = await setup(page);
   await page.locator(`#posePanel [data-object='${knee}']`).click();
@@ -415,7 +409,6 @@ test("Joint Shift-click snaps a mesh pivot and undo restores its joint", async (
   await expect(panel.getByLabel("Joint kind")).toHaveValue("none");
 });
 
-
 test("Joint reads a cylindrical hole from a solid and keeps its print placement", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   const positions: number[] = [], triangles: number[] = [];
@@ -436,8 +429,7 @@ test("Joint reads a cylindrical hole from a solid and keeps its print placement"
     { id: 1, areaMm2: 3140, surface: "cylinder", radiusMm: 10, axisPoint: [0, 0, 0], axis: [0, 0, 1] },
     { id: 2, areaMm2: 471 },
   ], edges: [] };
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions, seatMm: 0 } }));
   await mockModelTree(page, { open: () => solid });
   await page.route("**/api/model/tree", async (route) => {
@@ -489,7 +481,7 @@ test("Joint reads a cylindrical hole from a solid and keeps its print placement"
   await expect(panel.getByLabel("Joint kind")).toHaveValue("none");
 });
 
-test("each Pose tool has its own icon and key, and the panel saves the pose as one STEP", async ({ page }) => {
+test("each Pose tool has its own icon and key, and the assembly exports as one STEP", async ({ page }) => {
   await setup(page);
   const rail = page.locator("#toolRail");
   const icon = (tool: string) => rail.locator(`[data-pose-tool='${tool}'] svg`).innerHTML();
@@ -509,10 +501,11 @@ test("each Pose tool has its own icon and key, and the panel saves the pose as o
   await expect(page.locator("#posePanel")).not.toContainText("Choose the parent");
 
   // The parts here are meshes, so the export answers that a STEP assembly holds solids only: the button reached it.
-  const save = page.locator("#posePanel").getByRole("button", { name: "Save pose as STEP" });
-  await expect(save).toBeVisible();
-  await save.click();
-  await expect(page.locator("#toasts")).toContainText("a STEP assembly holds solids only");
+  await exportAssemblyFromPose(page);
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("[data-pose-export='format']").selectOption("step");
+  await dialog.locator("[data-pose-export-action='submit']").click();
+  await expect(page.locator("body")).toContainText("a STEP assembly holds solids only");
   await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-tools-step.png") });
 });
@@ -551,7 +544,7 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   const grams = async () => Number(/([\d.,]+) g, /.exec((await mass.textContent()) ?? "")?.[1]?.replace(",", ""));
   const printed = await grams();
   await page.locator("#tabPrepare").click();
-  await page.locator("#objectList [data-part-material='part']").click();
+  await (await partAction(page, "part", "material")).click();
   await page.locator("#partMaterialMenu [data-material='steel']").click();
   await page.locator("#tabPose").click();
   await expect(mass).toContainText("solid: calibration_cube_20mm.stl of steel (7.85 g/cm³); the rest of the filament (1.24 g/cm³). What is printed with infill weighs less.");
@@ -566,8 +559,7 @@ for (const [how, press] of [
   ["a click on Reach", (page: Page) => page.locator("#toolRail [data-pose-tool='reach']").click()],
 ] as const) {
   test(`${how} picks the tool even before the Pose code has arrived`, async ({ page }) => {
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     let release = () => {};
     const held = new Promise<void>((done) => { release = done; });
     await page.route(/assets\/pose-[^/]*\.js$/, async (route) => { await held; await route.continue(); });

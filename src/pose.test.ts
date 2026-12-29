@@ -2,9 +2,8 @@ import { memberPose, movedTo, readJoint, rotationQuaternion, solveAssembly, with
 import { eulerOrient } from "./mesh-place.ts";
 import { applyPose, IDENTITY_POSE, thenPose, turnDir, type Affine } from "./model-space.ts";
 import { alignedHinge, ballRestArm, hingeArm, linked, poseChain, restOf, solvePose, turnBall, turnHinge } from "./pose.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean): void { if (!ok) { failed++; console.error(`FAIL ${label}`); } }
 function near(a: readonly number[], b: readonly number[], tol = 1e-8): boolean { return a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) <= tol); }
 function member(value: ReturnType<typeof turnHinge>): Member { if ("reason" in value) throw new Error(value.reason); return value; }
 const root: Member = { object: "body", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] };
@@ -191,5 +190,4 @@ const swung = member(turnBall(ballRest, [1, 0, 0], 20, [0, 0, 4]));
 const restArm = ballRestArm(swung, [0, 0, 4])!;
 check("a swung ball's rest is 20 degrees from its arm", Math.abs(Math.acos(restArm[2]) * 180 / Math.PI - 20) < 1e-6);
 check("a hinge has no ball rest", ballRestArm(knee, [1, 0, 0]) === null);
-if (failed) throw new Error(`${failed} pose checks failed`);
-console.log("pose: joints, limits, children, links and rest ok");
+done("pose: joints, limits, children, links and rest ok");

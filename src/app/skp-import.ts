@@ -20,6 +20,7 @@ import { flushEdit, noteEdit } from "./history";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync";
 import { apiBase, apiToken, markEngineDown, renderChrome } from "./settings";
 import { session, state } from "./state";
+import { make } from "../ui/dom.ts";
 
 /** How often the window asks how the read is going. */
 const POLL_MS = 80;
@@ -30,17 +31,9 @@ const POLL_MS = 80;
  */
 function pushProgressToast(message: string, cancel: () => void) {
   mountToasts();
-  const toast = document.createElement("div");
-  toast.className = "toast toast-info";
-  toast.dataset.progress = "";
-  toast.setAttribute("role", "status");
-  const text = document.createElement("span");
-  text.className = "toast-text";
-  text.textContent = message;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "toast-action";
-  button.textContent = "Cancel";
+  const toast = make("div", { className: "toast toast-info", "data-progress": "", role: "status" });
+  const text = make("span", { className: "toast-text", textContent: message });
+  const button = make("button", { type: "button", className: "toast-action", textContent: "Cancel" });
   button.addEventListener("click", () => {
     toast.remove();
     cancel();

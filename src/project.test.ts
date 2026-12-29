@@ -13,21 +13,7 @@ import { bytesToBase64 } from "./base64.ts";
 import { dropped, jumped, newTree, opLabel, redoTarget, undoTarget, withChild, withNode, type ModelOp, type ModelTree } from "./model-tree.ts";
 import { loadedTree, savedTree, toolFirst, type SavedJoin, type SavedTreeBody } from "./model-tree-file.ts";
 import { dropRefusal } from "./model-history.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const bytes = new Uint8Array([0x73, 0x74, 0x6c, 1, 2, 3, 4, 9]);
 const prune: EditEntry = {
@@ -845,8 +831,4 @@ eq("a bridge flow of 0.1 opens as the 0.2 it printed", bridgesOf(parseProject(be
 eq("set bridge values survive a save and reopen", bridgesOf(parseProject(serializeProject({ ...project, settings: { ...project.settings, bridgeFlowRatio: 0.9, bridgeSpeedMmS: null, bridgeFanPercent: 60 } }))), [0.9, null, 60]);
 check("a project with a bridge flow that is not a number is damaged", !parseProject(beforeAuto({ ...unmarked, bridgeFlowRatio: "0.9" })).ok);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("project: round trip, migration, and damaged files ok");
+done("project: round trip, migration, and damaged files ok");

@@ -1,30 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
-
-type V = [number, number, number];
+import { boxFaces, commit, type V } from "./kit";
 
 /** A box the modeler reports as a solid, in its own CAD frame, from `at`. */
 function boxSolid(size: V, at: V = [0, 0, 0]) {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -34,11 +18,6 @@ const SOLIDS: Record<string, ReturnType<typeof boxSolid>> = {
   "small.step": boxSolid([20, 20, 10]),
 };
 
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
-
 /** Two objects on the plate: big centred at (100, 100), small at (160, 100). The small one is selected. */
 async function twoObjects(page: Page) {
   const named = (route: { request(): { postDataJSON(): { filename?: string } } }) => SOLIDS[route.request().postDataJSON().filename ?? ""]!;
@@ -46,8 +25,7 @@ async function twoObjects(page: Page) {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   await mockModelTree(page, { open: (request) => SOLIDS[String(request.filename)]! });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "big.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);

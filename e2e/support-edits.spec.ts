@@ -1,19 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
+import { api, SLICE_MS, sliced } from "./kit";
 
 /**
  * Edit tree supports against a real engine:
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test support-edits
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
 
 /** Extrusion moves printed under the engine's `; TYPE:SUPPORT` marker, interface included. */
 function supportMoves(gcode: string) {
@@ -37,11 +35,6 @@ async function supportSeconds(page: Page) {
   return { text: (await row.textContent()) ?? "", seconds: Number(await row.getAttribute("data-seconds")) };
 }
 
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
-}
-
 async function gapCount(page: Page) {
   return Number(await page.locator("#pane3d").getAttribute("data-gaps"));
 }
@@ -56,8 +49,7 @@ test("delete a tree, regrow its gap, undo, and clear", async ({ page }) => {
     await route.fulfill({ response });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.locator('[data-sample="overhang_ledge.stl"]').click();
@@ -130,8 +122,7 @@ test("grow branches on a tree, then undo", async ({ page }) => {
     await route.fulfill({ response });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.locator('[data-sample="overhang_ledge.stl"]').click();
@@ -185,8 +176,7 @@ test("Supports off prints no support, and on lets trees be edited", async ({ pag
     await route.fulfill({ response });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.locator('[data-sample="overhang_ledge.stl"]').click();
@@ -215,8 +205,7 @@ test("Supports off prints no support, and on lets trees be edited", async ({ pag
 
 test("regrow of a patch no tree can reach is one stale edit and the button stays off", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const hull = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/hull-speed.json"), "utf8"));
   const gap = {
     z: [14, 22] as [number, number],
@@ -242,8 +231,7 @@ test("regrow of a patch no tree can reach is one stale edit and the button stays
     await route.fulfill({ json: body });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
   await setSupports(page, "auto");

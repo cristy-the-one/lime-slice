@@ -18,11 +18,11 @@ import {
   type NurbsCurve3D,
   type NurbsSurface3D,
 } from "../src/modeling/nurbs-eval.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("nurbs-parity-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -33,16 +33,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 }
 
 const TOL_MM = 1e-6;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type Xyz = [number, number, number];
 
@@ -369,11 +359,6 @@ for (const { name, spec } of periodicCases) {
     check(name, false, err instanceof Error ? err.message : String(err));
   }
 }
-
-if (failed) {
-  console.error(`nurbs-parity-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("nurbs-parity-occt: ok");
+done("nurbs-parity-occt: ok");
 // The engine workers are child processes. Without this the test stays up and the OCCT job hits its 25 minute limit.
 process.exit(0);

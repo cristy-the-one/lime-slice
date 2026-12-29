@@ -1,17 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
 import { bodyPoint } from "./body-point";
+import { commit, field } from "./kit";
 
 const shots = path.resolve("test-results/place-snap");
 fs.mkdirSync(shots, { recursive: true });
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
 
 /** The 20 mm cube centred at (100, 100) is "part"; the 48 x 24 x 16 ledge centred at (150, 100) is added last and selected. */
 async function twoObjects(page: Page): Promise<string> {
@@ -20,11 +16,9 @@ async function twoObjects(page: Page): Promise<string> {
     localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]');
     localStorage.setItem("lime-slice-theme", "dark");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 100);
@@ -58,7 +52,6 @@ async function greyBox(page: Page, id: string): Promise<{ x: number; y: number; 
   return { x: box.x + x!, y: box.y + y!, w: w!, h: h! };
 }
 
-const field = async (page: Page, id: string) => Number(await page.locator(id).inputValue());
 const snapOf = (page: Page) => page.locator("#prepare").getAttribute("data-snap");
 
 /**

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /** "Don't print" (docs/plan-dont-print.md, P1): the switch in each part's row in Prepare, and everything about the bed that follows it. */
 
@@ -19,15 +20,13 @@ async function open(page: Page, more = 1): Promise<{ ids: string[]; sent: Sent[]
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
   const sent: Sent[] = [];
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   const ids = ["part"];
@@ -67,7 +66,7 @@ test("a part set to Don't print fades, is not sliced, may move without a new sli
     await page.locator(field).fill(value);
     await page.locator(field).press("Enter");
   }
-  await page.locator(`[data-plate-frame='${ledge}']`).click();
+  await (await partAction(page, ledge!, "frame")).click();
   await toggle(page, ledge!).click();
   await expect(toggle(page, ledge!)).toHaveAttribute("aria-pressed", "true");
   await expect(row(page, ledge!)).toContainText("Not printed");
@@ -114,7 +113,7 @@ test("three parts with one switched off send the request of the plate without it
   await page.locator(`[data-plate-select='${third}']`).click();
   const off = await slice(page, sent);
   expect(off.objects?.map((obj) => obj.id)).toEqual(["part", third]);
-  await page.locator(`[data-plate-remove='${second}']`).click();
+  await (await partAction(page, second!, "remove")).click();
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
   await page.locator(`[data-plate-select='${third}']`).click();
   const before = sent.length;

@@ -1,7 +1,8 @@
 // Run: node tools/ci/smoke-shards.test.mjs (listed in tools/unit-tests.txt).
-// Every spec in package.json's test:smoke lands in exactly one of the four shards, and a spec that
+// Every smoke spec lands in exactly one of the four shards, and a spec that
 // e2e/durations.json does not know still gets one.
-import { durationsFromReport, mergeDurations, parseSmokeScript, readDurations, readSmoke, splitShards } from "./smoke-shards.mjs";
+import { durationsFromReport, mergeDurations, readDurations, splitShards } from "./smoke-shards.mjs";
+import { smokeSpecs } from "./specs.mjs";
 
 let failed = 0;
 function ok(name, condition, detail = "") {
@@ -10,9 +11,8 @@ function ok(name, condition, detail = "") {
   console.error(`FAIL ${name} ${detail}`);
 }
 
-const { specs, flags } = readSmoke();
+const specs = smokeSpecs();
 ok("the smoke list is not empty", specs.length > 100, `got ${specs.length}`);
-ok("the @perf specs stay out", flags.includes("--grep-invert") && flags.includes("@perf"));
 ok("no spec is listed twice", new Set(specs).size === specs.length);
 
 function check(name, shards, list) {
@@ -49,10 +49,7 @@ const tiny = splitShards(["e2e/a.spec.ts", "e2e/b.spec.ts", "e2e/c.spec.ts", "e2
 }, 2);
 ok("tiny case", JSON.stringify(tiny.map((s) => s.ms)) === "[8,7]", JSON.stringify(tiny.map((s) => s.ms)));
 
-// The script parser and the JSON report reader.
-const parsed = parseSmokeScript("playwright test --grep-invert @perf e2e/a.spec.ts e2e/b.spec.ts");
-ok("parse specs", parsed.specs.join() === "e2e/a.spec.ts,e2e/b.spec.ts");
-ok("parse flags", parsed.flags.join(" ") === "--grep-invert @perf");
+// The JSON report reader.
 const report = {
   suites: [
     { file: "a.spec.ts", suites: [{ file: "a.spec.ts", specs: [{ file: "a.spec.ts", tests: [{ results: [{ duration: 1000 }] }, { results: [{ duration: 500 }, { duration: 250 }] }] }] }] },

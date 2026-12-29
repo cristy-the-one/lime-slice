@@ -6,21 +6,12 @@ import { register } from "node:module";
 
 import type { ViewCtx } from "./ctx.ts";
 import type { ModelSolid } from "./types.ts";
+import { check, done } from "../test-kit.ts";
 
 register(new URL("./resolve-ts.mjs", import.meta.url).href, import.meta.url);
 
 const THREE = await import("three");
 const { installMesh } = await import("./mesh.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 
 const ctx = {
   canvas: { dataset: {} as DOMStringMap } as HTMLCanvasElement,
@@ -65,8 +56,4 @@ ctx.showPreview(quad([]));
 check("a closed preview has none", !ctx.preview?.back);
 ctx.clearPreview();
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("sheet preview: ok");
+done("sheet preview: ok");

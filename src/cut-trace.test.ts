@@ -6,14 +6,8 @@ import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import type { PartitionModelOp, Vec3 } from "./model-tree.ts";
 import { cardOp, cutFromPlane, cutTraces, emptyCard, pieceRegions, storedPartition, withProfileField, withProfileKind, type Card } from "./split-print.ts";
 import { thinTrace, traceAt, traceContour, tracePolyline, traceSheet, TRACE_POINTS, type CutTrace } from "./cut-trace.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-const eq = (name: string, actual: unknown, expected: unknown) => check(name, JSON.stringify(actual) === JSON.stringify(expected), `${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
 const close = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) < tol;
 /** How far (a, w) is from the profile's polyline near it: 0 on a flat and on a flank alike. */
 function offProfile(trace: Pick<CutTrace, "points" | "period">, a: number, w: number): number {
@@ -111,8 +105,4 @@ eq("a lap's step sits halfway up the section, and the path runs along U", [lapTr
 const regions = pieceRegions([{ origin: [333, 0, 0], normal: [1, 0, 0] }, { origin: [166, 0, 0], normal: [-1, 0, 0] }]);
 eq("each bound names the cut whose plane it is", regions.map((region) => region.bounds.map((half) => half.cut)), [[1], [1, 0], [0]]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("cut trace: ok");
+done("cut trace: ok");

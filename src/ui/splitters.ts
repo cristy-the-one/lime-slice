@@ -15,6 +15,7 @@ import {
   type DockSide,
 } from "./panel-budget";
 import { prefs, type PrefKey } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 const WIDTH_KEY: Record<DockSide, PrefKey> = { left: "lime-slice-panel-left", right: "lime-slice-panel-right" };
 /** "1" closed, "0" open; unset follows the window's default. */
@@ -240,11 +241,7 @@ export function mountSplitters() {
 }
 
 function mountHandle(ws: HTMLElement, side: DockSide) {
-  const handle = document.createElement("div");
-  handle.className = `splitter splitter-${side}`;
-  handle.setAttribute("role", "separator");
-  handle.setAttribute("aria-orientation", "vertical");
-  handle.setAttribute("aria-label", `Resize ${NAME[side]}`);
+  const handle = make("div", { className: `splitter splitter-${side}`, role: "separator", "aria-orientation": "vertical", "aria-label": `Resize ${NAME[side]}` });
   ws.append(handle);
   return handle;
 }

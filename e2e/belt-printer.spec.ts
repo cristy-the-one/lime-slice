@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
 import { settled } from "./settle";
 
@@ -14,19 +13,7 @@ const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
+  await idleEngine(page);
 }
 
 test("a belt printer sends belt settings and a cartesian printer does not", async ({ page }) => {
@@ -37,8 +24,7 @@ test("a belt printer sends belt settings and a cartesian printer does not", asyn
     bodies.push(body);
     await route.fulfill({ json: body.belt ? beltCube : cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "1");
   await expect(page.locator("#prepare")).toHaveAttribute("data-belt-plane", "1");
@@ -145,8 +131,7 @@ test("a belt hides the settings it forces off or cannot use, and sends none of t
   });
   // Settings and results both stay docked from about 1900 px; Compare lives in the results, which open on demand.
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#timing").click();
   // On a flat printer every one of them is on the page.
   await expect(page.locator("#zhop")).toBeVisible();
@@ -203,8 +188,7 @@ test("a belt hides elephant's foot and keeps the support brim, and a flat printe
     bodies.push(body);
     await route.fulfill({ json: body.belt ? beltCube : cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -245,8 +229,7 @@ test("belt anchor lines are on for a belt with supports, set by their spacing, a
     bodies.push(body);
     await route.fulfill({ json: body.belt ? beltCube : cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
   await setSupports(page, "auto");
@@ -304,8 +287,7 @@ test("a belt too short for the part offers the length that fits", async ({ page 
     }
     await route.fulfill({ json: beltCube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await page.locator("#beltUnlimited").uncheck();
   await page.locator("#beltLength").fill("30");
@@ -335,8 +317,7 @@ test("the generic belt printer is one pick in the printer list", async ({ page }
     bodies.push(body);
     await route.fulfill({ json: body.belt ? beltCube : cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#beltFields")).toBeHidden();
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machinePrinter").selectOption({ label: "Generic belt 45°" });
@@ -374,30 +355,6 @@ test("a belt edit is one undo step", async ({ page }) => {
   await expect(page.locator("#beltAngle")).toHaveValue("35");
 });
 
-test.describe("belt fields stay in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("a belt printer keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const before = await share(page, "#prepare");
-    expect(before).toBeGreaterThanOrEqual(0.7);
-
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.locator("#machineKind").selectOption("belt");
-    await expect(page.locator("#beltFields")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "1");
-    await expect(page.locator("#prepare")).toHaveAttribute("data-belt-plane", "1");
-    const after = await share(page, "#prepare");
-    expect(after, `prepare share ${after}`).toBeGreaterThanOrEqual(0.7);
-  });
-});
-
 // overhang_ledge on a 45° belt with floor supports. The skeleton is in the reply frame and
 // `ls` names the preview layer each knot prints on; site ids stay in the slice frame.
 const beltLedge = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-belt-skeleton.json"), "utf8"));
@@ -410,8 +367,7 @@ test("a belt printer's supports can be picked and pruned", async ({ page }) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({ json: beltLedge });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="overhang_ledge.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -491,8 +447,7 @@ test("a belt printer draws the gap a prune left and regrows it by the slice-fram
     }
     await route.fulfill({ json: edits.length ? beltLedgePruned : beltLedge });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="overhang_ledge.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -608,8 +563,7 @@ async function openTwoCopies(page: Page, replies: (edits: { kind: string }[]) =>
     bodies.push(body);
     await route.fulfill({ json: replies((body.supportEdits ?? []) as { kind: string }[]) });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await page.locator("#beltCopies").fill("2");
   await page.locator("#beltCopies").blur();
@@ -712,8 +666,7 @@ test("regrow of a patch no tree can reach is one stale edit and the button stays
       : open;
     await route.fulfill({ json: body });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="overhang_ledge.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

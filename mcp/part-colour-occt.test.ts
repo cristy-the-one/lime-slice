@@ -23,11 +23,11 @@ import { colourRgb, paletteColour } from "../src/part-colour.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { partPaletteColour } from "./render.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("part-colour-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -42,16 +42,6 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 // Never join a window: the bridge file is one that does not exist.
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
 
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
@@ -199,11 +189,5 @@ check("partColours {\"Lead *\"} paints four parts", painted.ok === true && JSON.
 const missed = await call("render_view", { object: body, view: "assembly", camera: "top", partColours: { "Pin *": "#00a000" }, inline: false, name: "pins.png" });
 check("a pattern that matches nothing is a warning, not a refusal", missed.ok === true && ((missed.warnings ?? []) as { reason: string }[]).some((row) => row.reason.startsWith('partColours."Pin *" matches no part')), missed);
 void members;
-
-
-if (failed) {
-  console.error(`part-colour-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("part-colour-occt: ok");
+done("part-colour-occt: ok");
 process.exit(0);

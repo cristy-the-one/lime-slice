@@ -8,14 +8,7 @@ import {
   sourceToBedPoint,
   usingCustomPivot,
 } from "./pivot.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(name: string, actual: readonly number[] | undefined, expected: readonly number[], tol = 1e-4): void {
   const ok = !!actual && actual.length === expected.length && actual.every((value, index) => Math.abs(value - expected[index]!) <= tol);
@@ -140,8 +133,4 @@ check("a corner is a custom pivot", usingCustomPivot([0, 0, 0], centre) === true
 
 void (turn satisfies Mat3);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("pivot tests passed");
+done("pivot tests passed");

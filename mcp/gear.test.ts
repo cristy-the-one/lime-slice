@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("gear: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,20 +29,8 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-gear-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 
 await call("project_create", {});
 
@@ -135,10 +123,5 @@ const plainHistory = await call("model_history", { object: plain });
 check("the history names the gear", show(plainHistory).includes("gear 16 teeth m 2 h 4"), show(plainHistory));
 const wideBore = await call("model_probe", { object: plate, op: { kind: "gear", teeth: 20, module: 1.5, thickness: 5, bore: 40 } });
 check("a bore wider than the root is the engine's sentence", wideBore.ok === false && show(wideBore).includes("The bore leaves less than one module of material under the teeth"), show(wideBore));
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("gear: all passed");
+done("gear: all passed");
 process.exit(0);

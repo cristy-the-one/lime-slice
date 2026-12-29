@@ -21,7 +21,7 @@ The owner reviews PRs at milestones, not every small step. Open one when a piece
   - a `src-tauri/Cargo.toml` that only changed line endings.
 - Commit messages: a plain-sentence subject, a body that says why, and the attribution line the session gives. A subagent stamps its own model in that line; rewrite it to the owner's line before pushing.
 - Run the checks for what changed. For UI and e2e, use **verify-ui**. Rust: `cargo clippy -p <crates> --all-targets --locked -- -D warnings` (CI's clippy is `-D warnings` over the whole workspace). Skip the full local `cargo test`; CI runs it.
-- A new e2e spec goes into `test:smoke` in `package.json`, or CI never runs it. A new unit test goes into `tools/unit-tests.txt`.
+- A new e2e spec runs in the smoke shards by itself; one that needs the real engine goes into `ENGINE` in `tools/ci/specs.mjs`. A new unit test goes into `tools/unit-tests.txt`.
 
 ## Open and watch
 

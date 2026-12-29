@@ -1,39 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, field, type V } from "./kit";
 
 /**
  * I5 (docs/plan-interaction-model.md D4, D5). Pose's Move (M) is the design-space move: a free part and an assembly
  * member, snapping, one undo each. Shift+P does nothing in Model. Prepare has no assembly view chip.
  */
 
-const shots = path.join("docs/screenshots/i5-pose-move");
-
-type V = [number, number, number];
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "i5-pose-move");
 
 function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -43,18 +27,15 @@ const SOLIDS: Record<string, MockSolid> = {
 };
 
 const canvas = (page: Page) => page.locator("#pose");
-const field = async (page: Page, id: string) => Number(await page.locator(id).inputValue());
 
 async function boot(page: Page) {
   const named = (route: { request(): { postDataJSON(): { filename?: string } } }) => SOLIDS[route.request().postDataJSON().filename ?? ""]!;
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   await mockModelTree(page, { open: (request) => SOLIDS[String(request.filename)]! });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 async function addStep(page: Page, name: string) {

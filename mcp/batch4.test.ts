@@ -10,20 +10,11 @@ import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } f
 
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-batch4-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_FAKE = "1";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -110,8 +101,4 @@ const tunedMirror = session.bridgeSnapshot();
 const values = (tunedMirror?.settings as { values?: { ironingSpeed?: number }; layerHeight?: number } | undefined)?.values;
 check("a settings change is on the snapshot", tuned.ok === true && values?.ironingSpeed === 15 && (tunedMirror?.settings as { layerHeight?: number }).layerHeight === 0.2, JSON.stringify(tunedMirror?.settings));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("batch4: ok");
+done("batch4: ok");

@@ -67,7 +67,6 @@ export const DEFAULT_TEXT_STYLE: TextStyle = "bold";
 
 /** The most characters one outline-font text step takes. The stroke font keeps its 80. */
 export const MAX_OUTLINE_CHARS = 400;
-export const MAX_STROKE_CHARS = 80;
 
 export const TEXT_FONTS: readonly TextFont[] = [
   {
@@ -180,11 +179,6 @@ export function isPenFont(font: unknown): boolean {
  */
 export function isOutlineFont(font: unknown): boolean {
   return typeof font === "string" && font !== "" && !isPenFont(font);
-}
-
-/** Bold, italic or neither, as the style words say. */
-export function styleFlags(style: TextStyle): { bold: boolean; italic: boolean } {
-  return { bold: style === "bold" || style === "bold-italic", italic: style === "italic" || style === "bold-italic" };
 }
 
 export function styleOf(value: unknown): TextStyle {

@@ -328,7 +328,6 @@ export const SPLINE_THROUGH_MAX = 200;
  */
 export const LOOPS_MAX = 1000;
 export const LOOP_SEGMENTS_MAX = 1000;
-export const SPLINE_THROUGH_REFUSAL = `A spline segment has at most ${SPLINE_THROUGH_MAX} points between its ends. Split it into two splines.`;
 
 /**
  * Few points that a smooth curve through them follows within `tolMm` of the dense `samples`: the ends, and the samples

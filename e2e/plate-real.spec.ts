@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOnState, ORIGIN } from "../playwright.config";
+import { api, commitX, SLICE_MS, sliced } from "./kit";
 
 /**
  * A two-object plate against a real engine, which slices each object in its own
@@ -7,13 +8,10 @@ import { autoSliceOnState, ORIGIN } from "../playwright.config";
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test plate-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.use({ storageState: autoSliceOnState(ORIGIN) });
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
 
 type Reply = {
   gcode?: string;
@@ -22,11 +20,6 @@ type Reply = {
   previewPatch?: { changed: unknown[] };
   objects?: { id: string; offset: [number, number] }[];
 };
-
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
-}
 
 /** Send the app's engine calls to the real engine, and keep each slice reply. */
 async function proxy(page: Page) {
@@ -60,12 +53,6 @@ function objectX(gcode: string): Map<string, [number, number]> {
     out.set(id, [Math.min(lo, Number(x[1])), Math.max(hi, Number(x[1]))]);
   }
   return out;
-}
-
-async function commitX(page: Page, value: string) {
-  const field = page.locator("#placeX");
-  await field.fill(value);
-  await field.press("Tab");
 }
 
 test("moving one plate object re-emits only its G-code in idle Preview", async ({ page }) => {

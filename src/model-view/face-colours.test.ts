@@ -5,13 +5,7 @@
 import { facePaint } from "../model-look.ts";
 import { faceTriangles } from "../model-select.ts";
 import { colourRuns, fillFace, fillFaces } from "./face-colours.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "../test-kit.ts";
 
 let seed = 77;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -107,5 +101,4 @@ check("no triangles, no runs", colourRuns([]).length === 0);
   check("each triangle is listed once, under its own face, lowest first", ok && count === triangles.length);
 }
 
-if (failed) process.exit(1);
-console.log("face-colours tests passed");
+done("face-colours tests passed");

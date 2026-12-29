@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
-import { boxSolid } from "./plugin-fixture";
 import { mockModelTree } from "./model-tree-mock";
+import { boxSolid, type V } from "./kit";
 
 /**
  * docs/plan-kicad-parts.md D8: the Boolean card's Place by. X, Y, Z are the tool's Corner (the min corner of its box
@@ -12,8 +12,6 @@ import { mockModelTree } from "./model-tree-mock";
  */
 const shots = process.env.LIME_SHOTS ? path.resolve(process.env.LIME_SHOTS) : path.resolve("test-results/model-place-by");
 fs.mkdirSync(shots, { recursive: true });
-
-type V = [number, number, number];
 
 async function openSolid(page: Page, probes: Record<string, unknown>[]) {
   const solid = boxSolid([20, 20, 10]);

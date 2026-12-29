@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { isHersheyFont, PEN_FONTS } from "../src/modeling/text-fonts.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("text-hershey: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -27,16 +27,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-text-hershey-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "40";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type Reply = { [key: string]: unknown; text?: { font?: string; surface?: string; build?: string } };
 const engine = loadEngineWorker(root);
@@ -101,10 +91,5 @@ for (const font of hershey) {
   const unknown = await call("model_apply", { object, op: { kind: "text", faceIndex: face, text: "x", font: "hershey-nope", height: 6, depth: 0.5 } });
   check("an unknown font names the Hershey ones", unknown.ok === false && /hershey-simplex/.test(JSON.stringify(unknown)), JSON.stringify(unknown).slice(0, 300));
 }
-
-if (failed > 0) {
-  console.error(`${failed} text-hershey checks failed`);
-  process.exit(1);
-}
-console.log("text-hershey: ok");
+done("text-hershey: ok");
 process.exit(0);

@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { anchorOutline, escapeWheel, graham, grahamRefusal, layout, outlinePoints, pivotDistance, restPose, wheelOutline, type Graham } from "../src/graham.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const lust = findLust();
@@ -19,13 +20,6 @@ if (!lust) {
   if (process.env.LIME_RECIPE_REQUIRED === "1") { console.error("graham-port: lust is required here (LIME_LUST)"); process.exit(1); }
   console.log("graham-port: skipped (set LIME_LUST to a lust build)");
   process.exit(0);
-}
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
 }
 
 const CASES: [number, number, number, number, number][] = [[30, 22.5, 17.5, 12, 7.5], [30, 22.5, 18, 10, 8.5], [40, 30, 25, 14, 10.5], [24, 15, 11, 12, 6.5]];
@@ -105,7 +99,5 @@ if (built.ok) {
   const bad: Graham[] = [{ ...g, dropDeg: 0 }, { ...g, dropDeg: 6 }, { ...g, impulseDeg: 8, friction: 0.6 }, { ...g, hubRadius: 9.5 }, base([30, 22.5, 21.5, 12, 7.5]), base([30, 22.5, 17.5, 12, 7])];
   bad.forEach((one, k) => check(`refusal ${k + 1} in horology's words: "${rows[CASES.length + k]}"`, grahamRefusal(one) === rows[CASES.length + k] && !!rows[CASES.length + k], grahamRefusal(one)));
 }
-
-if (failed > 0) { console.error(`graham-port: ${failed} failed`); process.exit(1); }
-console.log("graham-port: all passed");
+done("graham-port: all passed");
 process.exit(0);

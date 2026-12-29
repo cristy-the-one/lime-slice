@@ -28,7 +28,8 @@ import { fileURLToPath } from "node:url";
 
 import { parsePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, recipeCrateDir, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./recipe.ts";
-import { pathTo, type ModelTree } from "../src/model-tree.ts";
+import { pathTo } from "../src/model-tree.ts";
+import { type Internal } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const corpusDir = join(root, "mcp", "fixtures", "plugins");
@@ -67,9 +68,6 @@ class TapHost extends RecipeHost {
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
 type SessionT = InstanceType<typeof Session>;
-interface Internal {
-  find(id: string): { tree?: ModelTree } | undefined;
-}
 let previousSession: SessionT | null = null;
 /** Each fixture has a fresh session. Finish its pending autosave before the next uses the same workspace. */
 async function sessionWith(host: RecipeHost): Promise<{ session: SessionT; call: (name: string, args?: unknown) => Promise<Record<string, unknown>> }> {

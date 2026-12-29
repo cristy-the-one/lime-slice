@@ -9,7 +9,7 @@ import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
 import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turnDir, type Affine } from "../model-space.ts";
 import { meshSeat, meshToModel, modelPoseOf, withColor, withGlow, type PlateObject } from "../plate.ts";
-import { GLOW_REFUSAL, isGlow, MAX_GLOW, readPartColour } from "../part-colour.ts";
+import { GLOW_REFUSAL, isGlow, MAX_GLOW, plateColours, readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { densityOf, forShow, materialPhrase } from "../part-material.ts";
@@ -43,7 +43,7 @@ import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
-import { clearPlateSelection, exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
+import { clearPlateSelection, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
 import { setFitReason, setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
@@ -60,6 +60,10 @@ import type { MotionReport, MotionSpec } from "../motion.ts";
 import type { ContactAnswer, KernelVerdict } from "../contact.ts";
 import { memberNamesOf, membersMatching, missingMember } from "../anim-members.ts";
 import { clickFits, freeWayOf, ratchetFromStamps, ratchetStamp, readRatchet, RATCHET_CLICK, RATCHET_WHEEL, type CouplingPart } from "../plugins/clock-parts.ts";
+import { Redo2, Undo2 } from "lucide";
+import { keyOf, tipWithShortcut } from "../ui/commands.ts";
+import { icon, make } from "../ui/dom.ts";
+import { setHtml } from "../ui/html.ts";
 
 /** One turn of a train's first gear, in steps that are no whole number of teeth for any likely gear (as the MCP checks). */
 const CHECK_ANGLES = Array.from({ length: 24 }, (_, i) => (i * 360) / 23);
@@ -780,8 +784,8 @@ function animationValues(file: PluginFileInfo, assembly: Assembly | null): Recor
  * many parts it matches; a value that matches none shows "Choose a member", and Play then says which to set.
  */
 function memberSelect(name: string, label: string, value: string, rig: { name: string }[]): HTMLSelectElement {
-  const input = document.createElement("select"); input.dataset.poseAnimationMember = name; input.setAttribute("aria-label", label);
-  const option = (text: string, optionValue: string) => { const item = document.createElement("option"); item.value = optionValue; item.textContent = text; input.append(item); };
+  const input = make("select", { "data-pose-animation-member": name, "aria-label": label });
+  const option = (text: string, optionValue: string) => { const item = make("option", { value: optionValue, textContent: text }); input.append(item); };
   const matched = value ? membersMatching(rig, value) : [];
   if (!matched.length) option("Choose a member", "");
   if (matched.length && !rig.some((row) => row.name === value)) option(`${value} (${matched.length} ${matched.length === 1 ? "part" : "parts"})`, value);
@@ -877,13 +881,11 @@ export const pickFit = (): void => collisions.pickFit();
 function fitSection(panel: HTMLElement, assembly: Assembly, id: string): void {
   const rows = fitsOfPart(assembly, id);
   if (!rows.length) return;
-  const box = document.createElement("div");
-  box.dataset.poseFits = "";
+  const box = make("div", { "data-pose-fits": "" });
   panel.append(box);
   addText(box, "h3", FIT_LABEL);
   for (const { fit, other } of rows) {
-    const line = document.createElement("div");
-    line.className = "pose-coupling";
+    const line = make("div", { className: "pose-coupling" });
     addText(line, "p", `${FIT_TITLES[fit.kind]} with ${loopNames(other)}`);
     const remove = button(line, "Remove", "remove-fit");
     remove.dataset.fitWith = other;
@@ -1639,7 +1641,7 @@ export function syncPose(): void {
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
   const background = frame ? animation?.background ?? frame.background : undefined;
-  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1650,16 +1652,20 @@ export function syncPose(): void {
 }
 export function setPoseTheme(): void { view?.setTheme(); }
 
+/** "none" beside a heading with nothing under it yet; the sentence is its tip and what a screen reader says. */
+function noneYet(sentence: string): HTMLElement {
+  return make("span", { className: "pose-chip", "data-tip": sentence }, make("span", { textContent: "none yet", "aria-hidden": "true" }), make("span", { className: "sr-only", textContent: sentence }));
+}
 function addText(parent: HTMLElement, tag: string, text: string, className?: string): HTMLElement {
   const node = document.createElement(tag); node.textContent = text; if (className) node.className = className; parent.append(node); return node;
 }
 function button(parent: HTMLElement, text: string, action: string): HTMLButtonElement {
-  const node = document.createElement("button"); node.type = "button"; node.className = "btn"; node.dataset.poseAction = action; node.textContent = text; parent.append(node); return node;
+  const node = make("button", { type: "button", className: "btn", "data-pose-action": action, textContent: text }); parent.append(node); return node;
 }
 function field(parent: HTMLElement, label: string, name: string, value: number | undefined, placeholder = ""): void {
-  const wrap = document.createElement("label"); wrap.className = "pose-field";
+  const wrap = make("label", { className: "pose-field" });
   addText(wrap, "span", label);
-  const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.dataset.poseField = name; input.value = value === undefined ? "" : String(Math.round(value * 10000) / 10000); input.placeholder = placeholder; input.setAttribute("aria-label", label); wrap.append(input); parent.append(wrap);
+  const input = make("input", { type: "number", step: "any", "data-pose-field": name, value: value === undefined ? "" : String(Math.round(value * 10000) / 10000), placeholder, "aria-label": label }); wrap.append(input); parent.append(wrap);
 }
 /** The three steps of preparing an animation, in the order they run, as the panel names them. */
 const PREPARE_STEPS = [["build", "Build script"], ["run", "Run script"], ["frames", "Prepare frames"]] as const;
@@ -1681,20 +1687,19 @@ function progressWords(stage: AnimationStage | { stage: "start" }): { title: str
 }
 /** The progress block of the Animations section, while one is prepared. `drawProgress` fills it. */
 function progressBlock(panel: HTMLElement): void {
-  const block = document.createElement("div"); block.className = "pose-progress"; block.dataset.poseProgress = "";
-  const steps = document.createElement("ol"); steps.className = "pose-progress-steps"; steps.setAttribute("aria-hidden", "true");
-  for (const [, label] of PREPARE_STEPS) { const item = document.createElement("li"); const mark = document.createElement("span"); mark.className = "pose-progress-mark"; item.append(mark, document.createTextNode(label)); steps.append(item); }
-  const head = document.createElement("div"); head.className = "pose-progress-head";
+  const block = make("div", { className: "pose-progress", "data-pose-progress": "" });
+  const steps = make("ol", { className: "pose-progress-steps", "aria-hidden": "true" });
+  for (const [, label] of PREPARE_STEPS) { const item = document.createElement("li"); const mark = make("span", { className: "pose-progress-mark" }); item.append(mark, document.createTextNode(label)); steps.append(item); }
+  const head = make("div", { className: "pose-progress-head" });
   const title = addText(head, "span", "", "pose-progress-title"); title.dataset.poseProgressText = "";
   const share = addText(head, "span", "", "pose-progress-share"); share.dataset.poseProgressShare = "";
-  const bar = document.createElement("div"); bar.className = "pose-progress-bar"; bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-label", "Preparing the animation"); bar.dataset.poseProgressBar = "";
-  bar.append(document.createElement("span"));
-  const detail = document.createElement("p"); detail.className = "pose-progress-detail";
-  const foot = document.createElement("div"); foot.className = "pose-progress-foot"; foot.append(detail);
+  const bar = make("div", { className: "pose-progress-bar", role: "progressbar", "aria-label": "Preparing the animation", "data-pose-progress-bar": "" }, document.createElement("span"));
+  const detail = make("p", { className: "pose-progress-detail" });
+  const foot = make("div", { className: "pose-progress-foot" }, detail);
   const cancel = button(foot, "Cancel", "animation-cancel");
   cancel.dataset.tip = "Stop preparing this animation (Esc).";
   // Said once per stage, not per frame: the bar's value is there for whoever asks for it.
-  const live = document.createElement("span"); live.className = "sr-only"; live.setAttribute("aria-live", "polite"); live.dataset.poseProgressLive = "";
+  const live = make("span", { className: "sr-only", "aria-live": "polite", "data-pose-progress-live": "" });
   block.append(steps, head, bar, foot, live);
   panel.append(block);
   drawProgress();
@@ -1775,9 +1780,10 @@ function fillPanel(panel: HTMLElement): void {
   const list = posePartsList(selectFound);
   if (list.parentElement !== panel) panel.prepend(list);
   const assemblies = liveAssemblies();
-  glassCard(panel);
-  colourCard(panel);
-  glowCard(panel);
+  const look = make("div", { className: "pose-look" }); panel.append(look);
+  colourCard(look);
+  glassCard(look);
+  glowCard(look);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
   if (assemblies.some((assembly) => assembly.members.length > 1)) {
@@ -1787,35 +1793,24 @@ function fillPanel(panel: HTMLElement): void {
     const linked = assemblies.filter((assembly) => assembly.members.length > 1), picked = selected()?.assembly.id;
     buildRow.controls(panel, animation?.build ? "steps" : animation ? "animation" : null, linked.find((assembly) => assembly.id === (animation?.assembly ?? picked)) ?? linked[0]!, assemblies, overrides);
     if (animation?.build) {
-      const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
+      const actions = make("div", { className: "pose-buttons" }); panel.append(actions);
       const page = button(actions, "Save as a page…", "pose-export"); page.dataset.format = "steps"; page.dataset.assembly = animation.assembly;
       page.dataset.tip = "Export the parts list and a picture and a sentence for every step, as one page to print.";
       button(actions, "Save animation…", "animation-save").dataset.tip = "Save the build as a GIF, an animated PNG or PNG frames.";
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep the build as an animation script in your plugin library: a row a step, so the order can be corrected by hand.";
     }
   }
-  // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
-  if (assemblies.length) {
-    const exports = document.createElement("div"); exports.className = "pose-buttons"; panel.append(exports);
-    const openExport = button(exports, "Export…", "pose-export");
-    openExport.dataset.tip = "Export the posed assembly (or the stopped animation frame) as STEP, glTF, 3MF, STL, OBJ, a pose sheet, or build steps to print.";
-    for (const assembly of assemblies) {
-      const save = button(exports, assemblies.length === 1 ? "Save pose as STEP" : `Save ${assembly.name} as STEP`, "step");
-      save.dataset.assembly = assembly.id;
-      save.dataset.tip = "One STEP AP242 assembly of the posed parts.";
-    }
-  }
-  addText(panel, "h3", "Animations");
+  const animations = addText(panel, "h3", "Animations");
   if (animationFiles.length) {
-    const select = document.createElement("select"); select.dataset.poseAnimation = "choice"; select.setAttribute("aria-label", "Animation");
-    for (const file of animationFiles) { const option = document.createElement("option"); option.value = file.plugin; option.textContent = file.title; select.append(option); }
+    const select = make("select", { "data-pose-animation": "choice", "aria-label": "Animation" });
+    for (const file of animationFiles) { const option = make("option", { value: file.plugin, textContent: file.title }); select.append(option); }
     select.value = animationChoice; panel.append(select);
     const file = animationFiles.find((item) => item.plugin === animationChoice);
     const on = selected()?.assembly ?? null;
     const values = file ? animationValues(file, on) : {};
     for (const param of file?.params ?? []) {
       if (param.kind === "face" || param.kind === "outline") continue;
-      const label = document.createElement("label"); label.className = "pose-field"; addText(label, "span", param.label || param.name);
+      const label = make("label", { className: "pose-field" }); addText(label, "span", param.label || param.name);
       const value = values[param.name] ?? param.default;
       if (param.kind === "text" && file!.memberParams?.includes(param.name)) {
         // A member parameter: the selected assembly's members, so the same animation plays on parts named otherwise. A
@@ -1823,12 +1818,11 @@ function fillPanel(panel: HTMLElement): void {
         label.classList.add("pose-field-stacked");
         label.append(memberSelect(param.name, param.label || param.name, String(value ?? ""), on ? rigNamesOf(on) : []));
       } else if (param.kind === "choice") {
-        const input = document.createElement("select"); input.dataset.poseAnimationParam = param.name; input.setAttribute("aria-label", param.label || param.name);
-        for (const item of param.options ?? []) { const option = document.createElement("option"); option.value = item; option.textContent = item; input.append(option); }
+        const input = make("select", { "data-pose-animation-param": param.name, "aria-label": param.label || param.name });
+        for (const item of param.options ?? []) { const option = make("option", { value: item, textContent: item }); input.append(option); }
         input.value = String(value ?? ""); label.append(input);
       } else {
-        const input = document.createElement("input"); input.dataset.poseAnimationParam = param.name; input.setAttribute("aria-label", param.label || param.name);
-        input.type = param.kind === "toggle" ? "checkbox" : param.kind === "text" ? "text" : "number";
+        const input = make("input", { "data-pose-animation-param": param.name, "aria-label": param.label || param.name, type: param.kind === "toggle" ? "checkbox" : param.kind === "text" ? "text" : "number" });
         if (input.type === "checkbox") input.checked = value === true;
         else { input.value = String(value ?? ""); if (param.min !== undefined) input.min = String(param.min); if (param.max !== undefined) input.max = String(param.max); if (param.step !== undefined) input.step = String(param.step); }
         label.append(input);
@@ -1836,7 +1830,7 @@ function fillPanel(panel: HTMLElement): void {
       panel.append(label);
     }
     if (preparing) progressBlock(panel);
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; if (!preparing) panel.append(actions);
+    const actions = make("div", { className: "pose-buttons" }); if (!preparing) panel.append(actions);
     if (!preparing && !animation) button(actions, "Play", "animation-play");
     if (animation && !preparing && !animation.motion && !animation.spin && !animation.build) {
       button(actions, "Keep this frame", "animation-keep"); button(actions, "Save animation…", "animation-save");
@@ -1846,7 +1840,7 @@ function fillPanel(panel: HTMLElement): void {
       // Code the library does not hold yet (a project's animation, an edited one): keep it there, for any assembly.
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep this animation in your plugin library, so it plays on any assembly, its member names chosen there.";
     }
-  } else addText(panel, "p", "No animation plugins in this project or library.");
+  } else animations.append(noneYet("No animation plugins in this project or library."));
   // Turn stays on when a part is picked that it cannot turn: said here, or a drag that only turns the view says nothing.
   const still = !message && tool === "turn" && state.plate.selectedId ? turnCommandReason() : null;
   if (message || still) {
@@ -1869,20 +1863,26 @@ function fillPanel(panel: HTMLElement): void {
     }
     return;
   }
-  addText(panel, "h3", state.plate.objects.find((item) => item.id === row.member.object)?.name ?? row.member.object);
-  const parentName = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
-  addText(panel, "p", parentName ? `Parent: ${parentName}` : turnsOnPlate(row.member) ? "Assembly root (turns on the plate)" : "Assembly root (fixed)");
+  const title = addText(panel, "h3", loopNames(row.member.object));
+  title.dataset.posePart = "";
+  // What the part hangs on, beside its name: its parent, or that it is the assembly's root.
+  const parent = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
+  const turns = turnsOnPlate(row.member);
+  title.append(make("span", {
+    className: "pose-chip", textContent: parent ? `on ${parent}` : turns ? "root, turns" : "root",
+    "data-tip": parent ? `Parent: ${parent}. It rides that part.` : turns ? "The assembly's root. It turns on the plate." : "The assembly's root. It stays where it is; the other parts move from it.",
+  }));
   if (springOf(row.member.object)) springStatusSection(panel, row.assembly, row.member.object);
   if (bearingOf(row.member.object)) bearingStatusSection(panel, row.assembly, row.member.object);
   gearSection(panel, row.assembly);
   if (coupleDraftFor !== row.member.object) { coupleDraft = { ...EMPTY_DRAFT }; coupleNote = null; coupleDraftFor = row.member.object; }
   couplingSection(panel, row.assembly, row.member);
   const isRoot = !row.member.parent;
-  const label = document.createElement("label"); label.className = "pose-field"; addText(label, "span", "Joint");
-  const select = document.createElement("select"); select.dataset.poseField = "kind"; select.setAttribute("aria-label", "Joint kind");
+  const label = make("label", { className: "pose-field" }); addText(label, "span", "Joint");
+  const select = make("select", { "data-pose-field": "kind", "aria-label": "Joint kind" });
   // A root turns only on a hinge, on the plate. Held: fixed on purpose, and Couple gears leaves it so.
   const kinds = isRoot ? [["none", "Fixed"], ["hinge", "Hinge"], ["held", "Held"]] : [["none", "Fixed"], ["hinge", "Hinge"], ["ball", "Ball"], ["slide", "Slide"], ["held", "Held"]];
-  for (const [value, name] of kinds) { const option = document.createElement("option"); option.value = value!; option.textContent = name!; select.append(option); }
+  for (const [value, name] of kinds) { const option = make("option", { value: value!, textContent: name! }); select.append(option); }
   select.value = row.member.joint?.kind ?? (row.member.held ? "held" : "none"); label.append(select); panel.append(label);
   select.dataset.tip = "Fixed rides its parent. Held stays fixed on purpose: Couple gears never gives it a hinge.";
   // A seated spring has no joint: giving it one would drop its seats. The select stays, disabled, with the reason.
@@ -1912,13 +1912,20 @@ function fillPanel(panel: HTMLElement): void {
     loopSection(panel, row);
   }
   if (!bearingOf(row.member.object) && row.member.joint?.kind === "hinge") {
-    const spinBox = document.createElement("div"); spinBox.dataset.poseSpin = "hinge"; panel.append(spinBox);
+    const spinBox = make("div", { "data-pose-spin": "hinge" }); panel.append(spinBox);
     spinControlSection(spinBox, row.member.object);
   }
   contactSection(panel, row.assembly, row.member);
   fitSection(panel, row.assembly, row.member.object);
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
-  button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest"); button(actions, "Undo", "undo"); button(actions, "Redo", "redo");
+  const actions = make("div", { className: "pose-buttons" }); panel.append(actions);
+  button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest");
+  for (const [name, action, node] of [["Undo", "undo", Undo2], ["Redo", "redo", Redo2]] as const) {
+    const step = button(actions, "", action);
+    step.classList.add("pose-step-back");
+    step.setAttribute("aria-label", name);
+    step.dataset.tip = tipWithShortcut(name, keyOf(action));
+    setHtml(step, icon(node, 14));
+  }
   massSection(panel, row.assembly, row.member.object);
   motionSection(panel, row.assembly);
 }
@@ -1929,12 +1936,10 @@ function fillPanel(panel: HTMLElement): void {
  */
 /** Plant, in the Reach tool. The button stays on screen, disabled, when it cannot run. */
 function plantSection(panel: HTMLElement): void {
-  const box = document.createElement("div");
-  box.dataset.posePlant = "section";
+  const box = make("div", { "data-pose-plant": "section" });
   panel.append(box);
   addText(box, "h3", "Plant");
-  const actions = document.createElement("div");
-  actions.className = "pose-buttons";
+  const actions = make("div", { className: "pose-buttons" });
   box.append(actions);
   const control = button(actions, "Plant", "plant");
   control.setAttribute("aria-pressed", String(plantArmed));
@@ -1949,7 +1954,7 @@ function fmt3(at: Vec3): string {
 }
 /** Close a loop, in the Joint tool (docs/plan-pose-loops.md L3). The button stays, disabled, when it cannot run. */
 function loopSection(panel: HTMLElement, row: { assembly: Assembly; member: Member } | null): void {
-  const box = document.createElement("div"); box.dataset.poseLoop = "section"; panel.append(box);
+  const box = make("div", { "data-pose-loop": "section" }); panel.append(box);
   addText(box, "h3", "Close a loop");
   const memberId = row?.member.object ?? null;
   const draft = memberId ? loopDraftFor(memberId) : null;
@@ -1958,21 +1963,22 @@ function loopSection(panel: HTMLElement, row: { assembly: Assembly; member: Memb
     addText(box, "p", draft.at ? `On this part: ${fmt3(draft.at)}` : "Click this part, or one of its cylindrical faces.");
     const other = button(box, "Pick the other", "loop-arm"); other.dataset.loopArm = "b"; other.setAttribute("aria-pressed", String(draft.arm === "b"));
     addText(box, "p", draft.other && draft.toAt ? `On ${loopNames(draft.other)}: ${fmt3(draft.toAt)}` : "Then click the other part.");
-    const kindLabel = document.createElement("label"); kindLabel.className = "pose-field"; addText(kindLabel, "span", "Loop");
-    const select = document.createElement("select"); select.dataset.poseLoop = "kind"; select.setAttribute("aria-label", "Loop kind");
-    for (const [value, name] of [["pin", "Pin"], ["line", "Line"]] as const) { const option = document.createElement("option"); option.value = value; option.textContent = name; select.append(option); }
+    const kindLabel = make("label", { className: "pose-field" }); addText(kindLabel, "span", "Loop");
+    const select = make("select", { "data-pose-loop": "kind", "aria-label": "Loop kind" });
+    for (const [value, name] of [["pin", "Pin"], ["line", "Line"]] as const) { const option = make("option", { value, textContent: name }); select.append(option); }
     select.value = draft.kind; kindLabel.append(select); box.append(kindLabel);
     if (draft.kind === "line") {
       const hinted = draft.axisB ?? (draft.axisA && draft.other ? axisInFrame(draft.axisA, draft.forId, draft.other) : null);
       for (let i = 0; i < 3; i++) {
-        const wrap = document.createElement("label"); wrap.className = "pose-field"; addText(wrap, "span", `Line ${"XYZ"[i]}`);
-        const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.dataset.poseLoop = "xyz"[i]!;
-        input.value = draft.typed[i]; input.placeholder = hinted ? String(Math.round(hinted[i] * 10000) / 10000) : "";
-        input.setAttribute("aria-label", `Line ${"XYZ"[i]}`); wrap.append(input); box.append(wrap);
+        const wrap = make("label", { className: "pose-field" }); addText(wrap, "span", `Line ${"XYZ"[i]}`);
+        const input = make("input", {
+          type: "number", step: "any", "data-pose-loop": "xyz"[i]!, value: draft.typed[i], placeholder: hinted ? String(Math.round(hinted[i] * 10000) / 10000) : "",
+          "aria-label": `Line ${"XYZ"[i]}`,
+        }); wrap.append(input); box.append(wrap);
       }
     }
   }
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); box.append(actions);
   const close = button(actions, "Close loop", "close-loop");
   const reason = loopReason(memberId);
   if (reason) { close.setAttribute("aria-disabled", "true"); close.dataset.tip = `Close a loop.\n${reason}`; close.title = reason; }
@@ -1982,7 +1988,7 @@ function loopSection(panel: HTMLElement, row: { assembly: Assembly; member: Memb
   if (!loops.length) addText(box, "p", "No loops on this part.");
   for (const closure of loops) {
     const otherId = closure.a.member === row.member.object ? closure.b.member : closure.a.member;
-    const line = document.createElement("div"); line.className = "pose-coupling";
+    const line = make("div", { className: "pose-coupling" });
     addText(line, "p", `${closure.kind === "line" ? "Line" : "Pin"} to ${loopNames(otherId)}`);
     const remove = button(line, "Remove", "remove-loop"); remove.dataset.loopId = closure.id;
     box.append(line);
@@ -2024,13 +2030,13 @@ function stopShort(solved: SolvedSpring): string {
 }
 /** Selected spring's live sizing & seat status in Pose (docs/plan-spring.md §7, §8). */
 function springStatusSection(panel: HTMLElement, assembly: Assembly | null, springId: string): void {
-  const box = document.createElement("div"); box.dataset.poseSpring = "status"; panel.append(box);
+  const box = make("div", { "data-pose-spring": "status" }); panel.append(box);
   addText(box, "h3", "Spring");
   const seat = assembly ? springSeatOf(assembly, springId) : undefined;
   if (!assembly || !seat) {
     addText(box, "p", "Not seated. Open Joint (J) to seat it between two parts.");
     if (tool !== "joint") {
-      const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+      const actions = make("div", { className: "pose-buttons" }); box.append(actions);
       const seatBtn = button(actions, "Seat spring", "seat-spring");
       const reason = springSeatCommandReason(springId);
       if (reason) { seatBtn.setAttribute("aria-disabled", "true"); seatBtn.classList.add("is-disabled"); seatBtn.dataset.tip = `Seat spring.\n${reason}`; seatBtn.title = reason; }
@@ -2059,7 +2065,7 @@ function springStatusSection(panel: HTMLElement, assembly: Assembly | null, spri
   // The seats picked on faces that lean more than 3 degrees off the axis (docs/plan-spring.md §3: "the line says so").
   const solvedPoses = solveAssembly(assembly, poseOf).poses;
   for (const lean of springLeanLines(seat, solved, (id) => solvedPoses.get(id) ?? poseOf(id), loopNames)) addText(box, "p", lean, "warn-text").dataset.poseSpringLean = "";
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); box.append(actions);
   const edit = button(actions, "Edit seats", "seat-spring");
   edit.dataset.tip = "Edit this spring's seats in the Joint tool.";
   const remove = button(actions, "Remove seats", "remove-spring-seats");
@@ -2067,7 +2073,7 @@ function springStatusSection(panel: HTMLElement, assembly: Assembly | null, spri
 }
 /** Seat a spring, in the Joint tool beside Close a loop (docs/plan-spring.md §7). */
 function springSeatSection(panel: HTMLElement, springId: string | null): void {
-  const box = document.createElement("div"); box.dataset.poseSpring = "seat-section"; panel.append(box);
+  const box = make("div", { "data-pose-spring": "seat-section" }); panel.append(box);
   addText(box, "h3", "Seat a spring");
   // Shown in the Joint tool whatever is selected, disabled with its reason when the selection cannot be seated
   // (docs/plan-spring.md §7, question 4).
@@ -2094,7 +2100,7 @@ function springSeatSection(panel: HTMLElement, springId: string | null): void {
     };
     disabled(box, "Pick from seat", "spring-end").dataset.springEnd = "from";
     disabled(box, "Pick to seat", "spring-end").dataset.springEnd = "to";
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    const actions = make("div", { className: "pose-buttons" }); box.append(actions);
     disabled(actions, "Seat spring", "commit-spring-seat");
     return;
   }
@@ -2107,7 +2113,7 @@ function springSeatSection(panel: HTMLElement, springId: string | null): void {
   toBtn.dataset.springEnd = "to";
   toBtn.setAttribute("aria-pressed", String(draft.end === "to"));
   addText(box, "p", draft.to && draft.toAt ? `To ${loopNames(draft.to)}: ${fmt3(draft.toAt)}` : "Click the second seat on another part.");
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); box.append(actions);
   const commit = button(actions, "Seat spring", "commit-spring-seat");
   const reason = springSeatCommitReason(springId);
   if (reason) {
@@ -2146,12 +2152,10 @@ function dropSpringSeat(): void {
 }
 /** Shared Spin control (RPM input + Spin / Stop button), used on any hinge, in Seat a bearing, and on a seated bearing's panel line. */
 function spinControlSection(parent: HTMLElement, targetId: string | null): void {
-  const wrap = document.createElement("div"); wrap.className = "pose-buttons"; wrap.dataset.poseSpinControl = ""; parent.append(wrap);
-  const rpmLabel = document.createElement("label"); rpmLabel.className = "pose-field";
+  const wrap = make("div", { className: "pose-buttons", "data-pose-spin-control": "" }); parent.append(wrap);
+  const rpmLabel = make("label", { className: "pose-field" });
   addText(rpmLabel, "span", "RPM");
-  const rpmInput = document.createElement("input");
-  rpmInput.type = "number"; rpmInput.step = "any"; rpmInput.value = String(spinRpm);
-  rpmInput.dataset.poseSpinRpm = ""; rpmInput.setAttribute("aria-label", "Spin RPM");
+  const rpmInput = make("input", { type: "number", step: "any", value: String(spinRpm), "data-pose-spin-rpm": "", "aria-label": "Spin RPM" });
   rpmLabel.append(rpmInput); wrap.append(rpmLabel);
   if (animation?.spin) {
     const stopBtn = button(wrap, "Stop spin", "spin-stop");
@@ -2192,7 +2196,7 @@ function bearingStatusSection(panel: HTMLElement, assembly: Assembly, bearingId:
   if (!seat) return;
   const solved = solveBearings(assembly, poseOf, bearingOf, loopNames, bearingUnwrap).find((s) => s.bearing === bearingId);
   if (!solved) return;
-  const box = document.createElement("div"); box.dataset.poseBearing = "status"; panel.append(box);
+  const box = make("div", { "data-pose-bearing": "status" }); panel.append(box);
   addText(box, "h3", "Bearing");
   const kin = solved.kinematics;
   const line = `Seated on ${loopNames(seat.inner)} · μb ${solved.frictionMu} (${solved.frictionSource}) · cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`;
@@ -2200,7 +2204,7 @@ function bearingStatusSection(panel: HTMLElement, assembly: Assembly, bearingId:
   const hzLine = motionBearingHzLine(solved);
   if (hzLine) addText(box, "p", hzLine).dataset.poseBearingHz = "";
   if (solved.axisLine) addText(box, "p", solved.axisLine, "warn-text").dataset.poseBearingAxis = "";
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); box.append(actions);
   if (solved.makeHinge) {
     const mk = button(actions, "Make the hinge", "bearing-make-hinge");
     mk.dataset.tip = `Add a coaxial hinge on ${loopNames(seat.inner)} at the bearing's centre (one Undo).`;
@@ -2213,13 +2217,13 @@ function bearingStatusSection(panel: HTMLElement, assembly: Assembly, bearingId:
 }
 /** "Seat a bearing" section in the Joint tool, beside "Seat a spring" (docs/plan-bearings.md §6 Q2, M4). */
 function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void {
-  const box = document.createElement("div"); box.dataset.poseBearing = "seat-section"; panel.append(box);
+  const box = make("div", { "data-pose-bearing": "seat-section" }); panel.append(box);
   addText(box, "h3", "Seat a bearing");
   const cannot = bearingSeatCommandReason(bearingId);
   if (cannot || !bearingId) {
     const line = addText(box, "p", cannot ?? "");
     line.dataset.poseBearingHint = "";
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    const actions = make("div", { className: "pose-buttons" }); box.append(actions);
     const commit = button(actions, "Seat bearing", "commit-bearing-seat");
     commit.setAttribute("aria-disabled", "true");
     commit.classList.add("is-disabled");
@@ -2230,15 +2234,11 @@ function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void 
   const assembly = assemblyOf(liveAssemblies(), bearingId)!;
   const draft = bearingDraftFor(bearingId);
   const candidates = assembly.members.filter((m) => m.object !== bearingId);
-  const label = document.createElement("label"); label.className = "pose-field";
+  const label = make("label", { className: "pose-field" });
   addText(label, "span", "Inner member");
-  const select = document.createElement("select");
-  select.dataset.poseBearingInner = "";
-  select.setAttribute("aria-label", "Bearing inner member");
+  const select = make("select", { "data-pose-bearing-inner": "", "aria-label": "Bearing inner member" });
   for (const m of candidates) {
-    const opt = document.createElement("option");
-    opt.value = m.object;
-    opt.textContent = loopNames(m.object);
+    const opt = make("option", { value: m.object, textContent: loopNames(m.object) });
     select.append(opt);
   }
   if (draft.inner && candidates.some((m) => m.object === draft.inner)) select.value = draft.inner;
@@ -2248,19 +2248,17 @@ function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void 
 
   const params = bearingOf(bearingId);
   const defaultMu = params ? defaultBearingFrictionMu(params) : 0.0015;
-  const muLabel = document.createElement("label"); muLabel.className = "pose-field";
+  const muLabel = make("label", { className: "pose-field" });
   addText(muLabel, "span", "Friction μb");
-  const muInput = document.createElement("input");
-  muInput.type = "number"; muInput.step = "0.0001"; muInput.min = "0"; muInput.max = "0.05";
-  muInput.placeholder = String(defaultMu);
-  muInput.value = draft.frictionMu;
-  muInput.dataset.poseBearingMu = "";
-  muInput.setAttribute("aria-label", "Bearing friction coefficient");
+  const muInput = make("input", {
+    type: "number", step: "0.0001", min: "0", max: "0.05", placeholder: String(defaultMu), value: draft.frictionMu, "data-pose-bearing-mu": "",
+    "aria-label": "Bearing friction coefficient",
+  });
   muLabel.dataset.tip = `Rolling friction μb in motion runs (0 to 0.05; blank uses default ${defaultMu}).`;
   muLabel.append(muInput);
   box.append(muLabel);
 
-  const pickRow = document.createElement("div"); pickRow.className = "pose-buttons"; box.append(pickRow);
+  const pickRow = make("div", { className: "pose-buttons" }); box.append(pickRow);
   const pickBtn = button(pickRow, draft.picking ? "Click shaft…" : "Pick inner", "bearing-pick-inner");
   pickBtn.setAttribute("aria-pressed", String(draft.picking));
   const commit = button(pickRow, "Seat bearing", "commit-bearing-seat");
@@ -2278,7 +2276,7 @@ function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void 
       const kin = solved.kinematics;
       addText(box, "p", `Cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`).dataset.poseBearingReadout = "";
       if (solved.axisLine) addText(box, "p", solved.axisLine, "warn-text").dataset.poseBearingAxis = "";
-      const seatBtns = document.createElement("div"); seatBtns.className = "pose-buttons"; box.append(seatBtns);
+      const seatBtns = make("div", { className: "pose-buttons" }); box.append(seatBtns);
       if (solved.makeHinge) {
         const mk = button(seatBtns, "Make the hinge", "bearing-make-hinge");
         mk.dataset.tip = `Add a coaxial hinge on ${loopNames(existing.inner)} at the bearing's centre (one Undo).`;
@@ -2349,7 +2347,7 @@ function makeBearingHinge(): void {
 function massSection(panel: HTMLElement, assembly: Assembly, object: string): void {
   const moving = movingBody(assembly, object);
   if (!moving) return;
-  const box = document.createElement("div"); box.dataset.poseMass = ""; panel.append(box);
+  const box = make("div", { "data-pose-mass": "" }); panel.append(box);
   addText(box, "h3", "Mass");
   const density = state.profile.filamentDensityGCm3;
   const parts: BodyPart[] = [];
@@ -2392,14 +2390,14 @@ function jointedOf(assembly: Assembly): [string, string][] {
 }
 function motionSelect(parent: HTMLElement, label: string, key: keyof MotionDraft, options: [string, string][], value: string): void {
   // Stacked, as a member parameter is, so a part's whole name shows.
-  const wrap = document.createElement("label"); wrap.className = "pose-field pose-field-stacked"; addText(wrap, "span", label);
-  const select = document.createElement("select"); select.dataset.poseMotion = key; select.setAttribute("aria-label", label);
-  for (const [v, text] of options) { const option = document.createElement("option"); option.value = v; option.textContent = text; select.append(option); }
+  const wrap = make("label", { className: "pose-field pose-field-stacked" }); addText(wrap, "span", label);
+  const select = make("select", { "data-pose-motion": key, "aria-label": label });
+  for (const [v, text] of options) { const option = make("option", { value: v, textContent: text }); select.append(option); }
   select.value = value; wrap.append(select); parent.append(wrap);
 }
 function motionField(parent: HTMLElement, label: string, key: keyof MotionDraft, value: string, placeholder = ""): void {
-  const wrap = document.createElement("label"); wrap.className = "pose-field"; addText(wrap, "span", label);
-  const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.dataset.poseMotion = key; input.value = value; input.placeholder = placeholder; input.setAttribute("aria-label", label);
+  const wrap = make("label", { className: "pose-field" }); addText(wrap, "span", label);
+  const input = make("input", { type: "number", step: "any", "data-pose-motion": key, value, placeholder, "aria-label": label });
   wrap.append(input); parent.append(wrap);
 }
 /**
@@ -2414,7 +2412,7 @@ function motionSection(panel: HTMLElement, assembly: Assembly): void {
     motionDraft = { assembly: assembly.id, drive: jointed[0]![0], kind: "torque", amount: "0.25", wheel: "", anchor: "", teeth: "30", tip: "", root: "", lean: "", span: "", pendulum: "", friction: "0.3", seconds: "20" };
   }
   const draft = motionDraft;
-  const box = document.createElement("div"); box.dataset.poseMotion = "section"; panel.append(box);
+  const box = make("div", { "data-pose-motion": "section" }); panel.append(box);
   addText(box, "h3", "Run");
   addText(box, "p", "Runs the assembly in time: gravity, each part's mass from its mesh, the drive, and friction at the pins. Printed pivots' friction is not known, so each run also sweeps it.", "pose-help");
   motionSelect(box, "Drive part", "drive", jointed, draft.drive);
@@ -2433,13 +2431,13 @@ function motionSection(panel: HTMLElement, assembly: Assembly): void {
   motionField(box, "Seconds", "seconds", draft.seconds);
   if (motionRunning?.assembly === assembly.id) motionProgressBlock(box);
   else {
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    const actions = make("div", { className: "pose-buttons" }); box.append(actions);
     const run = button(actions, "Run", "motion-run");
     run.dataset.tip = "Run it from rest and from a push, each again at half the step to check the answer, then at friction 0.1 to 0.5.";
     run.disabled = !!motionRunning;
   }
   if (motionNote?.assembly === assembly.id) {
-    const note = document.createElement("div"); note.dataset.poseMotionReport = ""; note.setAttribute("role", "status"); box.append(note);
+    const note = make("div", { "data-pose-motion-report": "", role: "status" }); box.append(note);
     if (motionNote.verdict) addText(note, "p", VERDICT_WORDS[motionNote.verdict] ?? motionNote.verdict, "pose-motion-verdict").dataset.verdict = motionNote.verdict;
     for (const line of motionNote.lines) addText(note, "p", line, motionNote.error ? "pose-error" : undefined);
   }
@@ -2451,14 +2449,15 @@ const VERDICT_WORDS: Record<string, string> = {
   swings: "It swings", "swings, decaying": "It swings, decaying", still: "It hangs still", moves: "It moves",
 };
 function motionProgressBlock(parent: HTMLElement): void {
-  const block = document.createElement("div"); block.className = "pose-progress"; block.dataset.poseMotionProgress = "";
-  const head = document.createElement("div"); head.className = "pose-progress-head";
+  const block = make("div", { className: "pose-progress", "data-pose-motion-progress": "" });
+  const head = make("div", { className: "pose-progress-head" });
   addText(head, "span", "", "pose-progress-title").dataset.poseMotionStage = "";
   addText(head, "span", "", "pose-progress-share").dataset.poseMotionShare = "";
-  const bar = document.createElement("div"); bar.className = "pose-progress-bar"; bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-label", "Running the assembly"); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); bar.dataset.poseMotionBar = "";
-  bar.append(document.createElement("span"));
-  const foot = document.createElement("div"); foot.className = "pose-progress-foot";
-  const detail = document.createElement("p"); detail.className = "pose-progress-detail"; detail.textContent = "From rest and from a push, each again at half the step, then the friction sweep.";
+  const bar = make("div", { className: "pose-progress-bar", role: "progressbar", "aria-label": "Running the assembly", "aria-valuemin": "0", "aria-valuemax": "100", "data-pose-motion-bar": "" },
+    document.createElement("span"),
+  );
+  const foot = make("div", { className: "pose-progress-foot" });
+  const detail = make("p", { className: "pose-progress-detail", textContent: "From rest and from a push, each again at half the step, then the friction sweep." });
   foot.append(detail);
   button(foot, "Cancel", "motion-cancel").dataset.tip = "Stop the run (Esc). Nothing changes.";
   block.append(head, bar, foot);
@@ -2603,13 +2602,13 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   const joint = driven?.joint;
   // A seated spring: its seats set where it stands, so the reason is that sentence, on the button only.
   const block = seatedReason ?? fromContactBlock(joint);
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; actions.dataset.poseFromContact = ""; panel.append(actions);
+  const actions = make("div", { className: "pose-buttons", "data-pose-from-contact": "" }); panel.append(actions);
   const control = button(actions, "From contact", "from-contact");
   const minBlock = joint && drives(joint) ? slideSideBlock(joint, -1) : null;
   const maxBlock = joint && drives(joint) ? slideSideBlock(joint, 1) : null;
   if (block) {
     control.setAttribute("aria-disabled", "true");
-    if (seatedReason) control.classList.add("is-disabled");
+    control.classList.add("is-disabled");
     control.dataset.tip = `From contact.\n${block}`;
     control.title = block;
   } else {
@@ -2620,7 +2619,7 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   control.setAttribute("aria-pressed", String(fromContactRunning));
   const said = fromContactNote?.object === member.object ? fromContactNote.text : "";
   const waiting = !said && !block ? [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean).join(" ") : "";
-  const line = said || (seatedReason ? "" : block) || waiting;
+  const line = said || waiting;
   if (line) { const note = addText(panel, "p", line); note.dataset.poseFromContactNote = ""; note.setAttribute("role", "status"); }
 }
 /** "Until contact", one button for each way, and what the last press found. */
@@ -2629,7 +2628,7 @@ function contactSection(panel: HTMLElement, assembly: Assembly, member: Member):
   if (!body) return;
   const slide = body.joint?.kind === "slide";
   const verb = slide ? "Slide" : "Turn";
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; actions.dataset.poseContact = ""; panel.append(actions);
+  const actions = make("div", { className: "pose-buttons", "data-pose-contact": "" }); panel.append(actions);
   const back = button(actions, "◀ Until contact", "contact-back"), on = button(actions, "Until contact ▶", "contact-on");
   back.setAttribute("aria-label", `${verb} back until contact`); on.setAttribute("aria-label", `${verb} on until contact`);
   const what = body.object === member.object ? `this part's ${slide ? "slide" : "hinge"}` : `the ${slide ? "slide" : "hinge"} it rides on`;
@@ -2891,11 +2890,11 @@ function freeGearSection(panel: HTMLElement): boolean {
   if (!id || !parts.some((part) => part.id === id) || parts.length < 2) return false;
   addText(panel, "h3", state.plate.objects.find((item) => item.id === id)?.name ?? id);
   addText(panel, "h3", "Gears");
-  const list = document.createElement("div"); list.dataset.poseGears = ""; panel.append(list);
+  const list = make("div", { "data-pose-gears": "" }); panel.append(list);
   const notes = gearNotes?.assembly === `free:${id}` ? gearNotes.lines : [];
   for (const line of notes) addText(list, "p", line);
   if (!notes.length) addText(list, "p", "Couple the gears that mesh, so turning one turns its train. Each gear gets a hinge about its own axis.");
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); panel.append(actions);
   button(actions, "Couple gears", "couple-gears").dataset.tip = "Find the gears that mesh with this one, give each a hinge about its own axis, and couple them: turning one turns its train at the tooth ratio.";
   return true;
 }
@@ -2908,7 +2907,7 @@ function gearSection(panel: HTMLElement, assembly: Assembly): void {
   const gears = couplings.length || notes.length || made.length ? null : assemblyGears(assembly, solveAssembly(assembly, poseOf).poses);
   if (!couplings.length && !notes.length && !made.length && (gears?.length ?? 0) < 2) return;
   addText(panel, "h3", "Gears");
-  const list = document.createElement("div"); list.dataset.poseGears = ""; panel.append(list);
+  const list = make("div", { "data-pose-gears": "" }); panel.append(list);
   // What Couple gears made comes first: the hinges it gave, and the assembly it made.
   for (const line of made) addText(list, "p", line);
   for (const row of couplings) addText(list, "p", `${couplingLine(row)}.`);
@@ -2921,7 +2920,7 @@ function gearSection(panel: HTMLElement, assembly: Assembly): void {
   }
   for (const line of notes) addText(list, "p", line);
   if (!couplings.length && !notes.length && !made.length) addText(list, "p", "Couple the gears that mesh, so turning one turns its train.");
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
+  const actions = make("div", { className: "pose-buttons" }); panel.append(actions);
   button(actions, "Couple gears", "couple-gears").dataset.tip = "Find the gears that mesh, by the mesh check, and couple them: turning one turns its train at the tooth ratio.";
   if (couplings.length) button(actions, "Uncouple", "uncouple-gears");
 }
@@ -2935,10 +2934,10 @@ function couplingSection(panel: HTMLElement, assembly: Assembly, member: Member)
   const moves = !!body && !("reason" in body) && !body.fixed;
   if (!declared.length && !moves) return;
   const nameOf = (id: string) => state.plate.objects.find((part) => part.id === id)?.name ?? id;
-  const box = document.createElement("div"); box.dataset.poseCouplings = ""; panel.append(box);
+  const box = make("div", { "data-pose-couplings": "" }); panel.append(box);
   addText(box, "h3", "Couplings");
   for (const { row, index } of declared) {
-    const line = document.createElement("div"); line.className = "pose-coupling"; box.append(line);
+    const line = make("div", { className: "pose-coupling" }); box.append(line);
     addText(line, "p", `${couplingLine(row)}.`);
     const remove = button(line, "Remove", "remove-coupling");
     remove.dataset.index = String(index);
@@ -2969,7 +2968,7 @@ function couplingSection(panel: HTMLElement, assembly: Assembly, member: Member)
       clutch: "No torque is computed: the clutch slips only when the other part is held, stuck or turned by itself.",
     };
     addText(box, "p", help[draft.kind], "pose-couple-help");
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    const actions = make("div", { className: "pose-buttons" }); box.append(actions);
     const go = button(actions, "Couple", "couple-declared");
     go.dataset.tip = "Couple this part's joint to the other part's, as set above. Turning either then moves the other. One Undo.";
   }
@@ -3027,16 +3026,16 @@ function ratchetFields(box: HTMLElement, assembly: Assembly, member: Member, own
   coupleField(box, "Root radius mm", "root", draft.root, "");
 }
 function coupleSelect(parent: HTMLElement, label: string, name: keyof CoupleDraft, options: [string, string][], value: string): void {
-  const wrap = document.createElement("label"); wrap.className = "pose-field";
+  const wrap = make("label", { className: "pose-field" });
   addText(wrap, "span", label);
-  const select = document.createElement("select"); select.dataset.poseCouple = name; select.setAttribute("aria-label", label);
-  for (const [key, text] of options) { const option = document.createElement("option"); option.value = key; option.textContent = text; select.append(option); }
+  const select = make("select", { "data-pose-couple": name, "aria-label": label });
+  for (const [key, text] of options) { const option = make("option", { value: key, textContent: text }); select.append(option); }
   select.value = value; wrap.append(select); parent.append(wrap);
 }
 function coupleField(parent: HTMLElement, label: string, name: keyof CoupleDraft, value: string, placeholder: string): void {
-  const wrap = document.createElement("label"); wrap.className = "pose-field";
+  const wrap = make("label", { className: "pose-field" });
   addText(wrap, "span", label);
-  const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.dataset.poseCouple = name; input.value = value; input.placeholder = placeholder; input.setAttribute("aria-label", label);
+  const input = make("input", { type: "number", step: "any", "data-pose-couple": name, value, placeholder, "aria-label": label });
   wrap.append(input); parent.append(wrap);
 }
 /** Whether the parts give the ratchet's numbers, so the form shows them read. */
@@ -3215,16 +3214,6 @@ function panelClick(event: Event): void {
     ungroupAssembly(target.dataset.assembly);
     return;
   }
-  if (action === "assembly-export" && target.dataset.assembly) {
-    const assemblyId = target.dataset.assembly;
-    void import("./export-dialog.ts").then(({ showExport }) => {
-      void import("../modeling/partition-export.ts").then(({ exportStem }) => {
-        const name = liveAssemblies().find((row) => row.id === assemblyId)?.name ?? "assembly";
-        showExport({ scope: "assembly", format: "step", explicitFormat: true, assemblyId, fileName: `${exportStem(name)}.step` });
-      });
-    });
-    return;
-  }
   if (action === "deselect") {
     if (state.plate.selectedId !== null) {
       pickSerial++;
@@ -3276,11 +3265,6 @@ function panelClick(event: Event): void {
   }
   if (action === "undo") { undoUserEdit(); syncPose(); return; }
   if (action === "redo") { redoUserEdit(); syncPose(); return; }
-  if (action === "step" && target.dataset.assembly) {
-    target.disabled = true;
-    void exportAssembly(target.dataset.assembly).finally(() => { target.disabled = false; });
-    return;
-  }
   if (action === "couple-gears" || action === "uncouple-gears") {
     const row = selected();
     if (action === "couple-gears") { if (state.plate.selectedId) coupleGears(state.plate.selectedId); }
@@ -3382,10 +3366,9 @@ function panelClick(event: Event): void {
 function glassCard(panel: HTMLElement): void {
   const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
   if (!part) return;
-  const label = document.createElement("label"); label.className = "pose-field pose-glass";
+  const label = make("label", { className: "pose-field pose-glass" });
   addText(label, "span", "Glass");
-  const input = document.createElement("input"); input.type = "checkbox"; input.dataset.poseGlass = part.id; input.checked = part.glass === true;
-  input.setAttribute("aria-label", `Glass: ${part.name}`);
+  const input = make("input", { type: "checkbox", "data-pose-glass": part.id, checked: part.glass === true, "aria-label": `Glass: ${part.name}` });
   label.dataset.tip = "Draw this part see-through, here and in renders and animation frames, as a part of glass looks. Its outline stays. The print is not changed.";
   label.append(input); panel.append(label);
 }
@@ -3395,37 +3378,31 @@ function glassCard(panel: HTMLElement): void {
  */
 function colourCard(panel: HTMLElement): void {
   const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
-  const row = document.createElement("div"); row.className = "pose-field pose-colour";
+  const row = make("div", { className: "pose-field pose-colour" });
   addText(row, "span", "Colour");
-  const controls = document.createElement("div"); controls.className = "pose-colour-controls";
-  const input = document.createElement("input"); input.type = "color"; input.dataset.poseColour = part?.id ?? "";
-  input.value = part?.color ?? themeColors().context;
-  input.disabled = !part;
-  input.setAttribute("aria-label", part ? `Colour: ${part.name}` : "Colour");
+  const controls = make("div", { className: "pose-colour-controls" });
+  const input = make("input", {
+    type: "color", "data-pose-colour": part?.id ?? "", value: plateColours(state.plate.objects, liveAssemblies()).get(part?.id ?? "") ?? themeColors().context,
+    disabled: !part, "aria-label": part ? `Colour: ${part.name}` : "Colour",
+  });
   if (part && !part.color) input.dataset.poseColourNone = "true";
   const clear = button(controls, "Clear", "colour-clear");
   clear.dataset.poseColourOf = part?.id ?? "";
   clear.disabled = !part?.color;
   clear.setAttribute("aria-label", part ? `Clear the colour of ${part.name}` : "Clear the colour");
-  clear.dataset.tip = !part ? "Select a part." : part.color ? "Take the colour away: the part takes the palette in renders and files, and Pose's own look here." : "This part has no colour of its own.";
+  clear.dataset.tip = !part ? "Select a part." : part.color ? "Take the colour away: the part goes back to its place in the palette, here and in renders and files." : "This part has no colour of its own.";
   controls.prepend(input);
   row.dataset.tip = !part ? "Select a part." : "The part's colour: drawn here, in renders and animation frames, and written into every STEP, glb, 3MF and OBJ. The print is not changed.";
   row.append(controls); panel.append(row);
 }
 function glowCard(panel: HTMLElement): void {
   const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
-  const row = document.createElement("label");
-  row.className = "pose-field";
+  const row = make("label", { className: "pose-field" });
   addText(row, "span", "Glow");
-  const input = document.createElement("input");
-  input.type = "number";
-  input.min = "0";
-  input.max = String(MAX_GLOW);
-  input.step = "any";
-  input.value = String(part?.glow ?? 0);
-  input.dataset.poseGlow = part?.id ?? "";
-  input.disabled = !part;
-  input.setAttribute("aria-label", part ? `Glow: ${part.name}` : "Glow");
+  const input = make("input", {
+    type: "number", min: "0", max: String(MAX_GLOW), step: "any", value: String(part?.glow ?? 0), "data-pose-glow": part?.id ?? "", disabled: !part,
+    "aria-label": part ? `Glow: ${part.name}` : "Glow",
+  });
   row.dataset.tip = part
     ? `Emit light in this part’s colour in Raytrace Studio and Live RT. Set the strength from 0 (off) to ${MAX_GLOW}. Printing stays the same.`
     : "Select a part.";

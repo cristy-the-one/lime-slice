@@ -18,11 +18,11 @@ import { Session } from "./session.ts";
 import { base64ToBytes, bytesToBase64 } from "../src/base64.ts";
 import { decodeProject, encodeProject, plainDocument } from "../src/project-codec.ts";
 import { meshRecord } from "../src/project.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("text-user-fonts: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -36,15 +36,6 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-user-fonts-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (value: unknown, expected: number, tol = 0.01) => typeof value === "number" && Math.abs(value - expected) < tol;
 
 // --- The font files: copies of a bundled font with one thing changed in the copy.
@@ -217,12 +208,7 @@ check("a name the project does not have", unknown.ok === false && /There is no f
 const outside = await refused("model_apply", op({ weight: 1200, font: name }));
 check("a weight outside 100 to 900 is turned away by the schema", outside.ok === false, JSON.stringify(outside));
 check("every refusal left the block as it was", near(await volume(refusals.object), refusals.before, 1e-6));
-
-if (failed > 0) {
-  console.error(`${failed} text-user-fonts checks failed`);
-  process.exit(1);
-}
-console.log("text-user-fonts: ok");
+done("text-user-fonts: ok");
 process.exit(0);
 // Keep the helpers the type checker would call unused.
 void bytesToBase64;

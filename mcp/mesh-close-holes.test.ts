@@ -10,21 +10,11 @@ import { edgeReport } from "../src/mesh-check.ts";
 import { fakeEngine } from "./engine.ts";
 import { stlBytes } from "./request.ts";
 import { Session } from "./session.ts";
+import { check } from "../src/test-kit.ts";
+import { type V } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-close-holes-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
-type V = [number, number, number];
 
 /** A box of the given size as twelve outward triangles. */
 function box(size: V): number[] {
@@ -88,5 +78,3 @@ const undoId = String(third.object);
 await call("mesh_close_holes", { object: undoId });
 await call("plate_undo");
 check("plate_undo puts the old mesh back", session.find(undoId)!.triangles === trianglesBefore);
-
-if (failed > 0) process.exit(1);

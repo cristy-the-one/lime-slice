@@ -24,6 +24,8 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, fakeEngine, loadEngineWorker, type Engine } from "./engine.ts";
 import { findLust, RecipeHost, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -40,16 +42,6 @@ if (!lust) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-valve-spring-ws-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-valve-spring-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 interface Fixture {
   params: Record<string, number>;
@@ -95,7 +87,6 @@ function sessionWith(host: RecipeHost, engine: Engine = fakeEngine()): { session
 }
 
 // --- 1. lust and rustc: the same calls, the fixture's calls.
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(scratch, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr);
@@ -242,9 +233,7 @@ fn main() {
 }
 
 // --- 4. On real Open CASCADE: the fixture, at rest and through its animation.
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((p) => existsSync(p)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci || process.env.LIME_REQUIRE_OCCT === "1") check("LIME_OCCT_BRIDGE and the MCP addon are here", false);
   else console.log("valve-spring: the real-kernel part skipped (set LIME_OCCT_BRIDGE and build lime-mcp-engine)");
@@ -283,10 +272,5 @@ if (!bridge || !existsSync(bridge) || !addon) {
   const unbored = await control.call("model_check", { object: "Block", interference: true });
   check("control: without the bore the check finds the Valve crossing the Block", ((unbored.pairs ?? []) as { names: string[]; verdict: string }[]).some((row) => row.verdict === "crossing" && row.names.includes("Valve") && row.names.includes("Block")), unbored.pairs);
 }
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("valve-spring: all passed");
+done("valve-spring: all passed");
 process.exit(0);

@@ -3,14 +3,7 @@ import {
   type Footprint, type Screen, type SnapTarget,
 } from "./place-snap.ts";
 import { solidFootprint } from "./place-snap-scene.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(name: string, actual: number, expected: number, tol = 1e-9): void {
   check(name, Math.abs(actual - expected) <= tol, `got ${actual}, want ${expected}`);
@@ -208,7 +201,6 @@ check("a slanted side lays against a slanted side", faceHit?.kinds[0] === "face"
 }
 check("sides that do not face each other do not snap", snapMove({ moving: lone(0, 0, [], [{ a: [0, 0], b: [-5, 8.66], n: [-c30, -s30] }]), targets: [slantedTarget], bed: null, axes: ["x", "y"], screen }) === null);
 
-
 // Align --------------------------------------------------------------------------------------------------------
 
 const a = { min: [10, 20, 0], max: [30, 50, 8] } as const;
@@ -257,8 +249,4 @@ const slid = solidFootprint(slab, { m: quarter.m, t: [110, 50, 3] });
 near("a move reuses the held outline and shifts it", slid.box.min[0], 100);
 check("the held outline is the turn's, not the last move's", turnedSlab.box.min[0] === 90);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("place-snap: footprints, nearest snap, bed edges, stacking and align ok");
+done("place-snap: footprints, nearest snap, bed edges, stacking and align ok");

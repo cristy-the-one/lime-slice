@@ -15,6 +15,7 @@ import { springParamsOfTree, springStopLength } from "../src/pose-springs.ts";
 import { SpringSolids } from "./session/model.ts";
 import { springMeshAt } from "./spring-meshes.ts";
 import type { SpringExportRow } from "../src/pose-export.ts";
+import { type Box } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-springs-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-springs-plugins-"));
@@ -130,7 +131,6 @@ assert.equal(sprRow.force, 30.8);
 assert.equal(sprRow.rateFrom, "steel");
 assert.match(String(seated.note), /21\.00 mm, 3\.00 mm compressed \(30\.8 N in steel\)/);
 // The spring's reported box is its box at its seated length, 21 mm from the Block's top face, not its 24 mm print solid's.
-type Box = { min: number[]; max: number[] };
 const near = (a: number | undefined, b: number, tol = 0.01) => a !== undefined && Math.abs(a - b) <= tol;
 const springBoxIs = (box: Box | undefined, from: number, length: number) => !!box && near(box.min[2], from) && near(box.max[2], from + length) && near(box.max[0] - box.min[0], 16.8, 0.05);
 const seatedMoved = (seated.moved as { object: string; assembledMm?: Box }[] | undefined)?.find((row) => row.object === spring);

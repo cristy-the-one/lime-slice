@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("contact-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -27,16 +27,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-contact-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
 
 // A reply is read field by field below; the shape is the server's, not this test's.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -114,10 +104,5 @@ const roundPair = await kernelSays(pin);
 check("model_check {interference, exact} agrees: the wheel and the pin do not cross where it stopped", clearOrTouch(roundPair), roundPair);
 console.log(`     round pin: ${round.angle} deg (facets meet at ${facets}), exact ${JSON.stringify(round.exact)}, kernel now ${JSON.stringify(roundPair ?? "clear")}`);
 console.log(`     note: ${String(round.note)}`);
-
-if (failed) {
-  console.error(`contact-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("contact-occt: ok");
+done("contact-occt: ok");
 process.exit(0);

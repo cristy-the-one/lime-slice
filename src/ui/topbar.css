@@ -58,43 +58,22 @@
   box-shadow: var(--shadow-pop);
 }
 .popover select { width: 100%; }
-/* Printers is the home of the library, machine settings, and the current printer. The chip opens this same panel. */
-#printersMenu > .printers-panel {
+/* The chip is the one home of the printer, its filament and nozzle, the library and the machine settings. */
+.printers-panel {
   position: absolute;
   z-index: var(--z-menu);
   margin-top: var(--space-1);
   width: 260px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
   padding: var(--space-3);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
 }
-#printersMenu .menu-note { margin: 0; font-size: var(--fs-2); color: var(--muted); }
-#printersMenu > .printers-panel > .popover {
-  position: static;
-  width: auto;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-}
-#printersMenu > .printers-panel > nav {
-  position: static;
-  z-index: auto;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
+.printers-panel > .popover { position: static; width: auto; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; }
+.printers-panel > .btn { width: 100%; margin-top: var(--space-2); }
 
-/* The stage tabs never shrink under the estimate; the printer chip and the estimate give way first. */
+/* The stage tabs never shrink; the estimate gives way first, then the printer chip. */
 .title-tabs { flex: 0 0 auto; margin: 0 auto; }
 #printerChip { flex: 0 1 auto; min-width: 96px; }
 #printerChip > .btn.chip { max-width: min(260px, 100%); }
@@ -106,12 +85,29 @@
   opacity: 0.6;
 }
 .title-tabs .btn.mode[aria-pressed="true"]::after { opacity: 0.85; }
+/* Each stage has its hue: on its tab, and on the edge of the panel it owns (docs/plan-beta-interface.md B6). */
+.title-tabs .btn.mode::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hue);
+  opacity: 0.55;
+  transition: opacity var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
 .modes.title-tabs .btn.mode[aria-selected="true"],
 .modes.title-tabs .btn.mode[aria-selected="true"]:hover {
-  color: var(--accent-text);
-  background: var(--selection);
-  box-shadow: inset 0 0 0 1px var(--selection-edge);
+  color: var(--text);
+  background: color-mix(in srgb, var(--hue) 16%, var(--surface-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 55%, var(--border));
 }
+.title-tabs .btn.mode[aria-selected="true"]::before { opacity: 1; box-shadow: 0 0 8px var(--hue); }
+[data-tab="model"], [data-stage="model"] { --hue: var(--stage-model); }
+[data-tab="pose"], [data-stage="pose"] { --hue: var(--stage-pose); }
+[data-tab="prepare"], [data-stage="prepare"] { --hue: var(--stage-prepare); }
+[data-tab="preview"], [data-stage="preview"] { --hue: var(--stage-preview); }
+[data-tab="gcode"], [data-stage="gcode"] { --hue: var(--stage-gcode); }
+.dock.left > .dock-head { box-shadow: inset 0 2px var(--hue); }
 .title-tabs .btn.mode:focus-visible { outline-offset: 0; }
 /* Design, then print. A mark only: it is not a control, and the arrow keys skip it. */
 .title-tabs .stage-split {
@@ -125,7 +121,8 @@
 
 /* The slot takes what the bar can spare; the estimate drops price, then mass, to stay whole in it. */
 /* The time and results icon alone need 120px, even after mass and price drop away. */
-.estimate-slot { flex: 0 1 252px; min-width: 120px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
+/* It gives way alone until it is at its smallest: a quarter pixel off the printer chip already cuts "0.4 mm" to "0.4 …". */
+.estimate-slot { flex: 0 9999 252px; min-width: 120px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
 /* Before a slice the estimate is only its dock icon, so results stay one click away. */
 .estimate-slot:has(.estimate:empty) { flex: 0 0 var(--control-h); min-width: var(--control-h); }
 /*
@@ -164,10 +161,9 @@
 }
 .split-more > summary .caret { margin: 0; }
 .split-more.is-off { visibility: hidden; }
+#slice:not(.primary) + .split-more > summary { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 .split-more > nav { right: 0; }
 #slice { width: 132px; min-width: 132px; max-width: 132px; }
-#slice.show-result + .split-more > summary { background: var(--panel-2); color: var(--text); border-color: var(--line); }
-#slice.reslice + .split-more > summary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
 .status { padding: 0 var(--space-3); font-size: var(--fs-1); }
 .status-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
@@ -188,8 +184,9 @@
 
 /* Slice and Export trade the accent; one weight keeps both widths, so neither moves under the pointer. */
 .action-row .btn { font-weight: 600; }
+.rt-tool { padding: 0 var(--space-1); }
 .rt-tool svg {
-  display: none;
+  display: block;
   width: 16px;
   height: 16px;
   fill: none;
@@ -198,21 +195,14 @@
   stroke-linejoin: round;
   stroke-linecap: round;
 }
-/* Keep both render actions reachable without pushing Slice and Export out of the window. */
-@media (max-width: 1360px) {
-  .action-row .rt-tool { padding: 0; width: var(--control-h); }
-  .rt-tool svg { display: block; }
-  .rt-tool span { display: none; }
-}
 @media (min-width: 961px) and (max-width: 1360px) {
   .top, .action-row { gap: var(--space-1); }
   .title-tabs .btn.mode, .top > .menu > summary { padding-inline: var(--space-1); }
   #printerChip { min-width: 44px; }
 }
 .estimate:empty { width: var(--control-h); padding: 0; justify-content: center; }
-/* Below 1200 the stage tabs need the room; the window title still names the project. */
 @media (max-width: 1200px) and (min-width: 961px) {
-  .project-title { display: none; }
+  .project-title { max-width: 8rem; }
   /* The number keys stay in the tooltips and the shortcut sheet. */
   .title-tabs .btn.mode[data-key]::after { display: none; }
 }

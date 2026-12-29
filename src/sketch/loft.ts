@@ -16,7 +16,6 @@ import { copyLoop, drawLoop, lineLoop, sampleLoopPoints, sentence } from "./loop
 
 export const COPLANAR_REFUSAL = "The shapes are all on one plane, so the loft has no volume. Pick a shape on another plane, at another height.";
 export const SECTIONS_REFUSAL = "A loft needs a second shape at another height. Click another sketch's card, or a flat face of the part.";
-export const FACE_SOLID_REFUSAL = "A face section needs a solid. Pick a shape in a sketch instead.";
 const FACE_FLAT = "Face loops are for a flat face.";
 const FACE_OUTLINE = "Open CASCADE could not read this face's outline.";
 

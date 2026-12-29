@@ -1,17 +1,7 @@
 import { treeOf, exactVerdict, interference, MESH_TOLERANCE_MM, trianglesCross } from "./interference.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 // Partly filled last levels and repeated centres must preserve the stable triangle order.
 for (let count = 1; count <= 257; count++) {
@@ -181,8 +171,4 @@ eq("under a millionth of the smaller part is a touch", exactVerdict(0.5, [1e6, 1
 eq("a millionth of the smaller part crosses", exactVerdict(1, [1e6, 1e7]), "crossing");
 eq("14.2 mm³ of a pin in a hole crosses", exactVerdict(14.2, [300, 28000]), "crossing");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log(`interference: clear, touch, crossing, nested, posed, ${farMs.toFixed(0)} ms for 2 x 20000 triangles ok`);
+done(`interference: clear, touch, crossing, nested, posed, ${farMs.toFixed(0)} ms for 2 x 20000 triangles ok`);

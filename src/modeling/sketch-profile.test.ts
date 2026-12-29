@@ -5,14 +5,7 @@
  */
 import { CHAIN_MISSES, CHAIN_NEEDED, CROSSES_ITSELF, ONE_CHAIN, chainFromSketch, chainPoints, chainRefusal, chainSummary, crossesItself, longestLine, readChain, sketchFromChain, thinnestWall, type Chain, type ProfileSlice } from "./sketch-profile.ts";
 import type { SketchData } from "../sketch/model.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-const eq = (name: string, actual: unknown, expected: unknown) => check(name, JSON.stringify(actual) === JSON.stringify(expected), `${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+import { check, done, eq } from "../test-kit.ts";
 
 /** A step up 6 mm at U = −5, a half circle of radius 5 on the upper flat, then on past the side. */
 const stepAndArc: Chain = {
@@ -84,8 +77,4 @@ eq("a branch is not a chain", chainFromSketch({ ...drawn, points: [...drawn.poin
 eq("a closed loop is not open", chainFromSketch({ ...drawn, entities: [...drawn.entities, { id: 9, kind: "line", a: 5, b: 1 }] }), { reason: ONE_CHAIN });
 eq("an empty sketch says to draw it", chainFromSketch({ ...drawn, points: [], entities: [] }), { reason: CHAIN_NEEDED });
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sketch profile: ok");
+done("sketch profile: ok");

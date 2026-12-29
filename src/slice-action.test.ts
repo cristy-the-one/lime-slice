@@ -1,17 +1,5 @@
 import { atOnceWait, autoSliceAllowed, autoSliceDeferred, coverageWarning, feed, fnv1aHex, inAirWarning, meshKeyHex, partFrameKey, recipeKey, sliceAction, sliceAtOnceDeferred, sliceBusyLabel, sliceErrorRetryable, storesReply } from "./slice-action.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const none = sliceAction({ cached: false, settingsChanged: false, force: false });
 eq("none state", none.state, "none");
@@ -157,5 +145,4 @@ eq("a 21 s slice goes manual", autoSliceAllowed({ lastSliceMs: 21_000, triangles
 eq("before any slice, 199,999 triangles", autoSliceAllowed({ lastSliceMs: null, triangles: 199_999 }), true);
 eq("before any slice, 200,000 triangles", autoSliceAllowed({ lastSliceMs: null, triangles: 200_000 }), false);
 
-if (failed) throw new Error(`${failed} slice-action checks failed`);
-console.log("slice-action: none, cached, changed, force ok");
+done("slice-action: none, cached, changed, force ok");

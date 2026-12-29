@@ -1,13 +1,6 @@
 import { encode3mf } from "./mesh-place.ts";
 import { extractForeign3mfRecipe, foreign3mfMessage, foreignRecipeOffer, foreignSlicer3mf, zipEntryNames } from "./foreign-3mf.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function zipNamed(name: string): Uint8Array {
   const named = new TextEncoder().encode(name);
@@ -119,8 +112,4 @@ for (const chunk of chunks) {
 const deflated = await extractForeign3mfRecipe(storedZip("Metadata/Slic3r_PE.config", "layer_height = 0.2\nperimeters = 2\nfill_density = 10%\n", 8, packed));
 check("a deflated Prusa config still reads", deflated?.layerHeightMm === 0.2 && deflated.walls === 2 && deflated.infill === 0.1);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("foreign-3mf: vendor notes ok");
+done("foreign-3mf: vendor notes ok");

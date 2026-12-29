@@ -5,8 +5,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { expect, test } from "@playwright/test";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
 import { solveAssembly, type Member } from "../src/assembly.ts";
@@ -45,7 +45,7 @@ interface SavedObject { id: string; name: string; fileName?: string; mesh?: { na
 interface SavedDocument { objects: SavedObject[]; assemblies: unknown[]; [key: string]: unknown }
 
 const fixture = JSON.parse(fs.readFileSync(path.join("e2e", "fixtures", "can-press", "press.json"), "utf8")) as PressFixture;
-const shots = path.join("docs", "screenshots", "l3b-loop-picks");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "l3b-loop-picks");
 
 function floats(encoded: string): number[] {
   const bytes = Buffer.from(encoded, "base64");
@@ -72,8 +72,7 @@ test("hole snap and a coaxial pin close both can-press loops, and the lever drag
   test.setTimeout(180_000);
   fs.mkdirSync(shots, { recursive: true });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", async (route) => {
     const body = route.request().postDataJSON() as { filename?: string };
     const name = (body.filename ?? "").replace(/\.step$/i, "");
@@ -95,8 +94,7 @@ test("hole snap and a coaxial pin close both can-press loops, and the lever drag
     },
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   const step = (name: string) => ({ name: `${name}.step`, mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;") });
   for (const part of fixture.parts) {

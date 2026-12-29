@@ -4,8 +4,9 @@ import { FIT_LABEL, FIT_TITLES } from "../fits.ts";
 import { prefs } from "../prefs.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { assemblyClashes, measureClashes, type Clash, type ClashReport } from "./pose-clashes.ts";
-import { reviewButton as button, reviewCard } from "./pose-review-card.ts";
+import { checkRow, reviewButton as button, reviewCard } from "./pose-review-card.ts";
 import { state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 const AUTO_CHECK = "lime-slice-pose-auto-check";
 
@@ -17,14 +18,12 @@ const nameOf = (id: string) => state.plate.objects.find((obj) => obj.id === id)?
  * taken off in the same place.
  */
 function fitPick(a: string, b: string, kind: FitKind | null, pick: (kind: FitKind | null) => void): HTMLSelectElement {
-  const select = document.createElement("select");
-  select.dataset.poseFit = `${a} ${b}`;
-  select.setAttribute("aria-label", `${FIT_LABEL}: ${nameOf(a)} and ${nameOf(b)}`);
-  select.dataset.tip = kind ? "How the two hold each other. Not tight: the checks look at the pair again." : "Say it once: the checks then leave this pair out, here, in animations and in Can it go together?";
+  const select = make("select", {
+    "data-pose-fit": `${a} ${b}`, "aria-label": `${FIT_LABEL}: ${nameOf(a)} and ${nameOf(b)}`,
+    "data-tip": kind ? "How the two hold each other. Not tight: the checks look at the pair again." : "Say it once: the checks then leave this pair out, here, in animations and in Can it go together?",
+  });
   for (const [value, text] of [...(kind ? [] : [["", FIT_LABEL]]), ...FIT_KINDS.map((one) => [one, FIT_TITLES[one]]), ...(kind ? [["none", "Not tight"]] : [])] as [string, string][]) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = text;
+    const option = make("option", { value, textContent: text });
     select.append(option);
   }
   select.value = kind ?? "";
@@ -131,16 +130,8 @@ export function createCollisionReview(syncPose: () => void, outline: (parts: rea
   }
 
   function controls(panel: HTMLElement, playing: boolean) {
-    const group = document.createElement("div");
-    group.className = "pose-collisions";
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", "Collisions");
     const count = playing || !report ? undefined : unsaid(report).length;
     const listed = count !== undefined && count + fits.length > 0;
-    const summary = document.createElement("span");
-    summary.textContent = count === undefined ? "Collisions" : `${count} ${count === 1 ? "collision" : "collisions"}${fits.length ? `, ${fits.length} meant to be tight` : ""}`;
-    summary.setAttribute("role", "status");
-    if (count) summary.className = "warn-text";
     const action = button(listed ? "Review" : "Check");
     action.dataset.poseCollisions = "";
     action.disabled = playing;
@@ -158,10 +149,7 @@ export function createCollisionReview(syncPose: () => void, outline: (parts: rea
     };
     trigger = action;
     const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.checked = auto;
-    input.disabled = playing;
+    const input = make("input", { type: "checkbox", checked: auto, disabled: playing });
     label.dataset.tip = "Check for collisions automatically after changes in Pose.";
     input.onchange = () => {
       auto = input.checked;
@@ -170,8 +158,8 @@ export function createCollisionReview(syncPose: () => void, outline: (parts: rea
       panel.querySelector<HTMLInputElement>(".pose-collisions input")?.focus({ preventScroll: true });
     };
     label.append(input, "Auto");
-    group.append(summary, action, label);
-    panel.append(group);
+    const says = count === undefined ? "Collisions" : `${count} ${count === 1 ? "collision" : "collisions"}${fits.length ? `, ${fits.length} meant to be tight` : ""}`;
+    checkRow(panel, "Collisions", says, count === undefined ? null : count ? { mark: "warn", word: String(count) } : { mark: "ok", word: "none" }, "pose-collisions", action, label);
   }
 
   /** Why no pair can be marked now; null when one can. */

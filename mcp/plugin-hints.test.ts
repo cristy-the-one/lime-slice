@@ -4,16 +4,7 @@
  */
 import { MANY_PARAMS, pluginHints } from "./plugin-hints.ts";
 import type { PluginParam } from "./plugins.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const num = (name: string): PluginParam => ({ name, kind: "number", default: 1 });
 const face = (name: string, curved = false): PluginParam => ({ name, kind: "face", default: null, ...(curved ? { curved: true } : {}) });
@@ -83,8 +74,4 @@ check("moon v1-like gets four hints", has(v1, READ) && has(v1, REFUSE) && has(v1
 const v2 = pluginHints({ params: [num("face")], target: "object", description: "Spiderweb cut on a part" }, "s.apply(&p, o);");
 check("spiderweb v2-like gets the pick and refuse hints", has(v2, PICK) && has(v2, REFUSE) && v2.length === 2, v2);
 
-if (failed) {
-  console.error(`${failed} plugin-hints check(s) failed`);
-  process.exit(1);
-}
-console.log("plugin-hints: all passed");
+done("plugin-hints: all passed");

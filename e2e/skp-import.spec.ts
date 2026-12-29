@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /**
  * SketchUp files in the window (docs/plan-skp-import.md, milestone 2; section 9's e2e). The engine is mocked as
@@ -116,11 +116,9 @@ async function start(page: Page) {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 async function withCube(page: Page) {

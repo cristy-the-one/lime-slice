@@ -59,6 +59,7 @@ import { openObject } from "./workplane";
 import { mountModelInspect } from "../../ui/model-inspect";
 import { plateObjectSizes } from "../settings";
 import { posedFace } from "./workplane";
+import { setText } from "../../ui/dom.ts";
 
 /** Each solid's, and each plate mesh's, box in its own frame. */
 const ownBoxes = new WeakMap<Float32Array, Bounds>();
@@ -213,12 +214,9 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
     sheetBar.hidden = !isSheet;
     if (isSheet) {
       const n = parsed.nakedEdges?.length ?? 0;
-      const label = document.querySelector<HTMLElement>("#modelSheetText");
-      if (label) {
-        label.textContent = n > 0
+      setText("modelSheetText", n > 0
           ? `Open sheet · ${n} open border${n === 1 ? "" : "s"} — thicken or cap & sew to make a printable solid.`
-          : "Open sheet — thicken or cap & sew to make a printable solid.";
-      }
+          : "Open sheet — thicken or cap & sew to make a printable solid.");
     }
   }
   syncModelSolid();

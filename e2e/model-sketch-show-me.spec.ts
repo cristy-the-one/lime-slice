@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { DEMO_DONE, DEMOS, type DemoKind } from "../src/sketch/demos.ts";
+import { boxFaces, shots, type V } from "./kit";
 
 /**
  * --- Sketch for people, milestone 5 (docs/plan-sketch-for-people.md, P2): Show me. Each Make tool's demo opens from a
@@ -9,28 +10,11 @@ import { DEMO_DONE, DEMOS, type DemoKind } from "../src/sketch/demos.ts";
  * and Back to my sketch puts the person's own sketch and feature back as they were. A broken tool or demo fails here. ---
  */
 
-type V = [number, number, number];
-
 /** A box the modeler can pick. Face 1 is +Z. */
 function boxSolid(size: V = [20, 20, 10]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   const faces = quads.map((_, id) => ({ id, areaMm2: id < 2 ? sx * sy : id < 4 ? sx * sz : sy * sz }));
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges: [] };
 }
@@ -46,8 +30,7 @@ async function start(page: Page): Promise<TreeMock> {
     apply: (_request, parent) => parent,
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptySketch").click();
   await expect(page.locator("#model")).toHaveAttribute("data-sketch", "editing");
@@ -98,8 +81,6 @@ async function made(page: Page, tree: TreeMock, kind: DemoKind, calls: number, o
   expect(tree.calls.length, "the demo sent nothing to the modeler").toBe(calls);
   await expect(page.locator("#objectList .obj")).toHaveCount(objects);
 }
-
-const shots = process.env.LIME_SHOTS;
 
 test("Extrude: Show me from the How, 8 and Enter, then back to the person's own extrude, which still applies", async ({ page }) => {
   const tree = await start(page);

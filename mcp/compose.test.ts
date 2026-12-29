@@ -16,19 +16,12 @@ import type { PrimitiveSpec } from "../src/model-primitive.ts";
 import { eulerOrient } from "../src/mesh-place.ts";
 import { historyLayout, presentedRows } from "../src/model-history.ts";
 import { loadedTree, readSavedTree, withSavedNames } from "../src/model-tree-file.ts";
+import { check, done } from "../src/test-kit.ts";
+import { toPart } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-compose-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 const nearAll = (a: readonly number[], b: readonly number[], eps = 1e-6) => a.length === b.length && a.every((value, i) => near(value, b[i]!, eps));
 
@@ -80,10 +73,6 @@ const wedge = primitiveFrom({ primitive: "wedge", dx: 4, dy: 4, dz: 4 }) as Prim
 check("a wedge mirror is refused", "reason" in movedSpec(wedge, { m: [-1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], reflect: true }));
 
 const globalCtx: ExpandContext = { plane: GLOBAL_WORKPLANE, face: () => ({ reason: "no faces" }), faceBy: () => ({ reason: "no faces" }) };
-const toPart = (op: Record<string, unknown>): Piece | { reason: string } => {
-  const spec = primitiveFrom(op);
-  return "reason" in spec ? spec : { op: op.op === "fuse" ? "fuse" : "cut", spec };
-};
 const post = { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 1, height: 5, origin: [0, 0, 0] };
 const row = expand({ kind: "pattern", op: post, linear: { step: [10, 0, 0], count: 4, step2: [0, 5, 0], count2: 2 } }, globalCtx, toPart) as Piece[];
 check("a linear grid makes count times count2 steps", Array.isArray(row) && row.length === 8 && nearAll(row[7]!.spec.origin, [30, 5, 0]), JSON.stringify(row.map((p) => p.spec.origin)));
@@ -423,8 +412,4 @@ check("a box on a moved part's face workplane is stored as on the part where it 
   check("pattern and mirror rows read as the app's", row.ok === true && mirrored.ok === true && labels.includes("Pattern × 3") && labels.includes("Mirror across X"), JSON.stringify(labels));
 }
 
-if (failed > 0) {
-  console.error(`compose: ${failed} failed`);
-  process.exit(1);
-}
-console.log("compose: ok");
+done("compose: ok");

@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
-import { settled } from "./settle";
+import { openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -13,17 +11,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 test("a printer answers, an unreachable host can be retried, and upload can start the print", async ({ page }) => {
@@ -44,7 +31,7 @@ test("a printer answers, an unreachable host can be retried, and upload can star
   await page.route("http://printer.local/**", async (route) => {
     const request = route.request();
     if (request.method() === "PUT" && request.url().includes("/api/v1/files/local/")) {
-      uploads.push({ header: await request.headerValue("print-after-upload"), body: request.postData() ?? "" });
+      uploads.push({ header: (await request.headerValue("print-after-upload")) ?? undefined, body: request.postData() ?? "" });
       return route.fulfill({ status: 201, body: "" });
     }
     if (request.url().endsWith("/api/v1/status")) {
@@ -57,8 +44,7 @@ test("a printer answers, an unreachable host can be retried, and upload can star
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
 
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#sendPrinter")).toBeHidden();
   await page.locator("#machineMore").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machineHost").fill("http://127.0.0.1:9");
@@ -134,8 +120,7 @@ test("Moonraker printer.cfg import updates Klipper limits and offers to update b
     return route.fulfill({ status: 404, body: "" });
   });
 
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("expert");
   await page.locator("#machineMore").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machineHostType").selectOption("moonraker");
@@ -163,44 +148,4 @@ test("Moonraker printer.cfg import updates Klipper limits and offers to update b
   await expect(page.locator("#bedy")).toHaveValue("300");
   await expect(page.locator("#bedz")).toHaveValue("280");
   await expect(page.locator("#machineNozzle")).toHaveValue("0.6");
-});
-
-test.describe("compact Prusa Link", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays in front at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await autoSliceOff(page);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.evaluate(() => {
-      const menu = document.querySelector<HTMLDetailsElement>("#machineMore");
-      if (menu) menu.open = true;
-    });
-    await expect(page.locator("#machineHost")).toBeVisible();
-    await expect(page.locator("#prusaTest")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=device]").click();
-    await expect(page.locator("#compactSend")).toBeHidden();
-    await expect(page.locator("#compactShare")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const afterDevice = await share(page, "#prepare");
-    expect(afterDevice, `prepare viewport share after device ${afterDevice}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

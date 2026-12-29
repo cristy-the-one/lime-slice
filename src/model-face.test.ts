@@ -10,15 +10,7 @@ import { toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
 import { childWithOp, newTree, opLabel, withChild, type FaceRef, type ModelOp, type Vec3 } from "./model-tree.ts";
 import { eulerOrient } from "./mesh-place.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const face: FaceRef = { index: 5, mid: [10, 10, 10], areaMm2: 400 };
 const pull = moveFacesOp([{ face: 5, distance: 5 }]);
@@ -120,8 +112,4 @@ eq(
 for (const id of [1, 2]) eq(`step ${id} opens Push/Pull`, loaded && editRefusal(loaded, id), null);
 eq("a shell step can be edited", loaded && editRefusal(loaded, 3), null);
 
-if (failed) {
-  console.error(`model-face: ${failed} failed`);
-  throw new Error(`model-face: ${failed} failed`);
-}
-console.log("model-face: face extrude and move faces ok");
+done("model-face: face extrude and move faces ok");

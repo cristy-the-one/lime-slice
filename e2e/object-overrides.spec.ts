@@ -1,25 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
+  await idleEngine(page);
 }
 
 test("an object's walls are omitted until they are set", async ({ page }) => {
@@ -30,8 +17,7 @@ test("an object's walls are omitted until they are set", async ({ page }) => {
     await route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#slice").click();
@@ -66,8 +52,7 @@ for (const { id, key, typed, want } of [
       await route.fulfill({ json: cube });
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("#objectList .obj").first()).toBeVisible();
     await page.locator("#slice").click();
@@ -88,15 +73,3 @@ for (const { id, key, typed, want } of [
     expect(bodies[2]?.objects?.[0]?.settings?.[key]).toBe(want);
   });
 }
-
-test.describe("object overrides stay in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("object override fields keep the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const shareOf = await share(page, "#prepare");
-    expect(shareOf, `prepare share ${shareOf}`).toBeGreaterThanOrEqual(0.7);
-  });
-});

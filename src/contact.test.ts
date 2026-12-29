@@ -9,13 +9,7 @@ import { box as boxMesh, turned as lathe } from "./take-apart-shapes.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A closed box from (x0, y0, z0) to (x1, y1, z1), two triangles a face, wound outward. */
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
@@ -223,8 +217,4 @@ check("tolerance has a floor", "reason" in firstContact(rig(), poseOf, parts, { 
   check("a bar through a block crosses it", crossesDeep(bar, block, 0.05) !== null && crossesDeep(block, bar, 0.05) !== null);
 }
 
-if (failed) {
-  console.error(`contact: ${failed} failed`);
-  process.exit(1);
-}
-console.log("contact: ok");
+done("contact: ok");

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOnState, ORIGIN } from "../playwright.config";
 import { settled } from "./settle";
+import { idleEngine } from "./auto-slice";
 
 /**
  * Slice at once after each change: a switch the user turns on by hand, for quick feedback while painting and editing
@@ -17,8 +18,7 @@ const mark = (page: Page) => page.locator("#sliceAtOnceMark");
 async function mockEngine(page: Page, coreMs = cube.coreMs as number) {
   const slices: Record<string, unknown>[] = [];
   let gate: Promise<void> | null = null;
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     slices.push(route.request().postDataJSON() as Record<string, unknown>);
     const held = gate;

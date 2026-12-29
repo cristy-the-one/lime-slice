@@ -1,13 +1,6 @@
 import { boundaryLoops, edgeRun, labelFaceRegions, nearestOnLoop, pointAt, regionSurface, stripSamples, type EdgeLoop } from "./edge-strip.ts";
 import type { Vec3 } from "./support-paint.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function soupOf(tris: number[][][]): Float32Array {
   return new Float32Array(tris.flat(2));
@@ -220,5 +213,4 @@ check("two quads at a 10° bend are 1 region", labelFaceRegions(fold(10)).count 
   check("the hole at the apex is one loop of 3 points", loops.length === 1 && loops[0]!.points.length === 3, loops.map((l) => l.points.length).join());
 }
 
-if (failed) throw new Error(`${failed} edge-strip checks failed`);
-console.log("edge-strip: ok");
+done("edge-strip: ok");

@@ -9,6 +9,7 @@ import { openDock } from "./dock-reveal.ts";
 
 import { setHtml } from "./html.ts";
 import { inspectRowsHtml, type InspectObject } from "./name-lists.ts";
+import { hide, setText } from "./dom.ts";
 
 export type { InspectObject };
 
@@ -78,8 +79,7 @@ export function mountModelInspect(next: ModelInspectHooks) {
 export function setInspectVolume(text: string) {
   if (volume === text) return;
   volume = text;
-  const node = document.querySelector("#modelInspectVolume");
-  if (node) node.textContent = text;
+  setText("modelInspectVolume", text);
 }
 
 /** The object the last Check was for: another object open says it is not checked yet. */
@@ -126,8 +126,7 @@ export function paintModelInspect(force = false) {
   const objects = hooks.objects();
   // The rebuilt rows keep the keyboard where it was: the same button of the same object, else the first row.
   const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
-  const showAll = document.querySelector<HTMLElement>("#modelInspectShowAll");
-  if (showAll) showAll.hidden = hiddenCount() === 0;
+  hide("modelInspectShowAll", hiddenCount() === 0);
   const action = focused ? ["data-plate-select", "data-plate-eye", "data-plate-check", "data-plate-frame", "data-plate-remove"].find((attr) => focused.hasAttribute(attr)) : undefined;
   const target = action ? focused!.getAttribute(action) : null;
   setHtml(list, inspectRowsHtml(objects, openId));

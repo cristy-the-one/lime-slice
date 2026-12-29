@@ -1,18 +1,6 @@
 import { readFileSync } from "node:fs";
 import { COMMANDS, STAGE_UNDO, sheetGroups, contextOf, filterHelp, fires, fuzzyScore, groupsForStage, helpGroups, MOUSE_HINTS, paletteCommands, rankCommands, resolveKey, screensOf, shortcutOf, tipWithShortcut, undoCommandLabel, type KeyContext, type KeyEventLike } from "./commands.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 eq("empty query keeps registry order", rankCommands(COMMANDS, "").map((command) => command.id), COMMANDS.map((command) => command.id));
 eq("blank query keeps registry order", rankCommands(COMMANDS, "  ").map((command) => command.id), COMMANDS.map((command) => command.id));
@@ -309,8 +297,10 @@ for (const [chord, where] of Object.entries(STAGE_KEYS)) {
 const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | "model" | "pose")[]> = {
   "#leftToggle": ["prepare", "preview", "gcode", "model", "pose"],
   "#timing": ["prepare", "preview", "gcode", "model", "pose"],
-  "#raytraceBtn": ["prepare", "preview", "gcode", "model", "pose"],
-  "#liveRaytraceBtn": ["prepare", "preview", "gcode", "model", "pose"],
+  "#issues > summary": ["prepare", "preview", "gcode", "model", "pose"],
+  "#raytraceModel": ["prepare", "preview", "gcode", "model", "pose"],
+  "#raytraceBtn": ["pose"],
+  "#liveRaytraceBtn": ["pose"],
   "#contextBarRestore": ["model"],
   "#compactChromeShow": ["prepare", "preview", "gcode", "model", "pose"],
   "#slice": ["prepare", "preview", "gcode", "model", "pose"],
@@ -439,7 +429,6 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '#toolRail [data-tool="paint"]': ["preview"],
   '#toolRail [data-tool="calibrate"]': ["prepare"],
   "#machineOpen": ["prepare", "preview", "gcode", "model", "pose"],
-  "#machineSettings": ["prepare", "preview", "gcode", "model", "pose"],
   '#toolRail [data-tool="seam"]': ["prepare"],
   '#toolRail [data-tool="reinforce"]': ["prepare"],
   // Undo and Redo run in every stage. The Model buttons are the tooltip targets, and the handler clicks them only in Model.
@@ -495,12 +484,13 @@ const TARGET_LAYOUTS: Record<string, readonly ("desktop" | "compact")[]> = {
   "#compactIso": ["compact"],
   "#measureField": ["desktop"],
   "#timing": ["desktop"],
+  "#issues > summary": ["desktop", "compact"],
+  "#raytraceModel": ["desktop"],
   "#raytraceBtn": ["desktop"],
   "#liveRaytraceBtn": ["desktop"],
   "#export": ["desktop"],
   "#force": ["desktop"],
   "#machineOpen": ["desktop"],
-  "#machineSettings": ["desktop"],
   "#modelHistoryOpen": ["compact"],
   "#compactChromeShow": ["compact"],
 };
@@ -776,7 +766,6 @@ const BY_ID: Record<string, string> = {
   exportModel: "export-model",
   calibrateOpen: "calibrate",
   machineOpen: "printer-edit",
-  machineSettings: "machine-settings",
   force: "force-slice",
   modelMenuParameters: "model-parameters",
   modelMenuPlugins: "model-plugins",
@@ -835,9 +824,8 @@ for (const match of appMarkup.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g)) {
   const tag = match[1] ?? "";
   if (/\bdata-sample=/.test(tag)) continue;
   const id = attr(tag, "id");
-  const printers = id === "machineOpen" || id === "machineSettings";
-  const control = buttonTag(tag, match[2] ?? "", printers ? "printers menu" : "file menu");
-  if (control.file || control.id === "exportModel" || printers || control.id === "force") controls.push(control);
+  const control = buttonTag(tag, match[2] ?? "", id === "machineOpen" ? "printer chip" : "file menu");
+  if (control.file || ["exportModel", "raytraceModel", "machineOpen", "force"].includes(control.id)) controls.push(control);
 }
 for (const match of chromeSource.matchAll(/toolButton\(\s*"([^"]+)"/g)) {
   const tool = match[1]!;
@@ -909,11 +897,7 @@ check("I6 calibrate is a Prepare command", calibrate?.when === "prepare" && cali
 check("I6 calibrate has no key", !calibrate?.keys?.length);
 check("I6 calibrate targets the Prepare rail", (calibrate?.target ?? "").includes('[data-tool="calibrate"]'));
 check("I6 Calibrate is on the Prepare rail in the markup check", controls.some((control) => control.tool === "calibrate"));
-check("I6 Printers menu entries are in the markup check", ["machineOpen", "machineSettings"].every((id) => controls.some((control) => control.id === id && control.where === "printers menu")));
-check("I6 File menu no longer holds Calibrate or Printers", !appMarkup.includes("calibrateOpen") && appMarkup.indexOf('id="fileMenu"') < appMarkup.indexOf('id="printersMenu"') && appMarkup.indexOf('id="printersMenu"') < appMarkup.indexOf('id="printerChip"'));
+check("Edit printer is in the printer chip", controls.some((control) => control.id === "machineOpen" && control.where === "printer chip"));
+check("the printer has one menu, and it is not in File", appMarkup.split('id="machineOpen"').length === 2 && appMarkup.indexOf('id="fileMenu"') < appMarkup.indexOf('id="printerChip"') && appMarkup.indexOf('id="printerChip"') < appMarkup.indexOf('id="machineOpen"'));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("commands: registry, key map, fuzzy, R3 and R4 ok");
+done("commands: registry, key map, fuzzy, R3 and R4 ok");

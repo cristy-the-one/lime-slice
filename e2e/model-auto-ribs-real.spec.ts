@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { cardBox, findFloor, labels, openCard, openPart, planRibs, primary, shot } from "./auto-ribs-box";
+import { cardBox, findFloor, openCard, openPart, planRibs, primary, shot } from "./auto-ribs-box";
+import { api, labels } from "./kit";
 
 /**
  * Auto ribs planned by the engine: the card's plan goes to `lime-slice serve`'s /api/ribs routes (the desktop's
@@ -10,7 +11,6 @@ import { cardBox, findFloor, labels, openCard, openPart, planRibs, primary, shot
  *
  * Bound a run with Playwright's own timeout, never with a shell `timeout` around `npx playwright`.
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);

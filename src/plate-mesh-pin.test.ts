@@ -13,14 +13,7 @@ import {
   type PlateState,
 } from "./plate.ts";
 import { cloneSnap, sameSnap, type EditSnap } from "./ui/edit-history.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function bytesOf(values: number[]): ArrayBuffer {
   const bytes = new Uint8Array(values);
@@ -155,8 +148,4 @@ check("a mesh pin change is a different step", !sameSnap(historySnap("m1"), hist
   check("undefined removes the STEP", !("brep" in withBrepFor(written, meshTokenOf(mesh), undefined).objects[0]!));
 }
 
-if (failed) {
-  console.error(`plate-mesh-pin: ${failed} failed`);
-  throw new Error(`plate-mesh-pin: ${failed} failed`);
-}
-console.log("plate-mesh-pin: pins, recall, and B-rep undo ok");
+done("plate-mesh-pin: pins, recall, and B-rep undo ok");

@@ -11,20 +11,11 @@ import { fileURLToPath } from "node:url";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { plainDocument } from "../src/project-codec.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-review-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const plate = new Session(fakeEngine());
 const plateCall = (name: string, args: unknown = {}) => plate.call(name, args);
@@ -131,8 +122,4 @@ check(
   JSON.stringify({ stuckImport, keptApply, resets: keptEngine.resets, previewResets: keptEngine.previewResets }),
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("session-review: ok");
+done("session-review: ok");

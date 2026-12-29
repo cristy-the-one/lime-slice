@@ -3,15 +3,7 @@
  * sentence and code for one that does not build here, decided before anything is built. Shared by the MCP and the app.
  */
 import { apiVerdict, crateApiOf, newerApiSentence, parseApiLevel } from "./api-level.ts";
-
-let failed = 0;
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  if (a === b) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${a} vs ${b}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 eq("a level parses", parseApiLevel(" 1.4 "), [1, 4]);
 eq("not a level", [parseApiLevel("1"), parseApiLevel("1.x"), parseApiLevel("v1.2")], [null, null, null]);
@@ -33,8 +25,4 @@ eq("a 1.x minor newer than the shipped 1.x crate names that crate's level", apiV
 eq("2.1 names the current level", apiVerdict("2.1", two), { ok: false, code: "plugin-unsupported", reason: newerApiSentence([2, 1], [2, 0]) });
 eq("a dropped 1.x (only 2.0 ships)", apiVerdict("1.4", [[2, 0]]).ok === false && (apiVerdict("1.4", [[2, 0]]) as { code: string }).code, "plugin-api-retired");
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("api-level: all passed");
+done("api-level: all passed");

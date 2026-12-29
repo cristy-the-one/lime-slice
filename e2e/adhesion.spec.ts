@@ -1,14 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: { adhesion?: string; brimWidthMm?: number; skirtLoops?: number }[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON());
@@ -19,8 +18,7 @@ async function quiet(page: Page) {
 
 test("a skirt is left off the slice, and a brim is sent when chosen", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -38,8 +36,7 @@ test("a skirt is left off the slice, and a brim is sent when chosen", async ({ p
 
 test("ABS offers mouse ears and a 5 mm brim", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machineFilament").selectOption("lime-abs");
   const toast = page.locator("#toasts").getByRole("status").filter({ hasText: "ABS lifts at the corners" });

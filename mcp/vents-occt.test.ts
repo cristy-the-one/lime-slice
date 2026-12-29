@@ -20,11 +20,11 @@ import { fileURLToPath } from "node:url";
 import { CUT_REFUSED, FOLDED_NOTE, GIVEN_AXIS, NO_RESIN_PRINTER, PART_CUPS, TOO_SHORT } from "../src/modeling/vents.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("vents-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -37,16 +37,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-vents-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
@@ -264,10 +254,5 @@ const resinKeys = Object.keys(floorPlan?.plan ?? {}).filter((key) => key !== "ve
 check("aside from vents, notes and moulding, the plan keys match", chosen !== null && JSON.stringify(filamentKeys) === JSON.stringify(mouldedKeys) && JSON.stringify(filamentKeys) === JSON.stringify(resinKeys), JSON.stringify({ filamentKeys, mouldedKeys, resinKeys }));
 
 console.log(`vents-occt: ${chosen?.name ?? "none"} ${chosen?.seconds.toFixed(1) ?? "-"} s, ${pockets.length} pockets, gaps ${gaps.map((g) => g.toFixed(3)).join(" ") || "-"} mm, unvented ${unvented.length}, before ${vents?.factorBefore} after ${vents?.factorAfter}; filament ${filamentS.toFixed(1)} s; plan ends ${gapMm(ribs).toFixed(3)} mm`);
-
-if (failed) {
-  console.error(`vents-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("vents-occt: ok");
+done("vents-occt: ok");
 process.exit(0);

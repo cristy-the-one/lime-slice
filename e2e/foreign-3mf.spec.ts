@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { share } from "./kit";
 
 const shots = "/opt/cursor/artifacts/foreign-recipe";
 
@@ -47,17 +47,6 @@ async function quiet(page: Page) {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] } }));
 }
 
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
-}
-
 test("a slicer 3MF opens as a mesh and says its settings were not imported", async ({ page }) => {
   await quiet(page);
   await page.goto("/");
@@ -84,8 +73,7 @@ test("a slicer 3MF opens as a mesh and says its settings were not imported", asy
 test("Apply to Recipe copies geometry and leaves temperatures alone", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({
     name: "bench.3mf",
     mimeType: "model/3mf",

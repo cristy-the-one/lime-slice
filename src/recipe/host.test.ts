@@ -3,13 +3,7 @@
  * recipe's side of protocol v1, so the same run loop the MCP server and the app use is checked call for call.
  */
 import { ANIMATION_LIMITS, applyAllEdits, applyAutoEdits, buildRecipe, memorySentence, onlySays, parseDiagnostics, RECIPE_MEMORY_BYTES, rewriteOf, runRecipe, utf8Bytes, type CompileResult, type RecipeCallSite, type RecipeLimits, type RecipeProcessEvents, type RecipeReply, type RecipeSpawn } from "./host.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /**
  * A scripted recipe: `script` gets each line the host writes and answers with lines of its own (or an exit). The
@@ -385,10 +379,5 @@ const ok = async (site: RecipeCallSite): Promise<RecipeReply> => (site.tool === 
   check("no auto edits is null", applyAutoEdits(src, [{ code: "x", message: "", line: 1, col: 1, fix: "", edits: [{ start: 0, end: 1, replacement: "y", auto: false }] }]) === null);
   check("an edit past the end is null", applyAutoEdits("ab", [{ code: "x", message: "", line: 1, col: 1, fix: "", edits: [{ start: 1, end: 9, replacement: "y", auto: true }] }]) === null);
 }
-
-if (failed) {
-  console.error(`recipe host: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe host: ok");
+done("recipe host: ok");
 process.exit(0);

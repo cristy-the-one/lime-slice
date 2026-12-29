@@ -12,3 +12,15 @@ export async function autoSliceOff(page: Page) {
   else await box.evaluate((el: HTMLInputElement) => { el.checked = false; el.dispatchEvent(new Event("input", { bubbles: true })); });
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
 }
+
+/** The app, opened, with auto-slice off. */
+export async function openApp(page: Page) {
+  await page.goto("/");
+  await autoSliceOff(page);
+}
+
+/** An engine that answers and has no job running. A spec that slices or models adds its own replies. */
+export async function idleEngine(page: Page) {
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+}

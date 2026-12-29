@@ -1,39 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { boxEdges, boxFaces, overlaps, type V } from "./kit";
 
 /** A 20 mm box. Face 1 is the top. Face 5 can be reported as a cylinder. */
 function boxSolid(cylinderFace = false) {
   const [sx, sy, sz] = [20, 20, 20];
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   const faces = quads.map((_, id) =>
     cylinderFace && id === 1
-      ? { id, areaMm2: sx * sy, surface: "cylinder", radiusMm: 10, axisPoint: [10, 10, 10], axis: [0, 0, 1] }
+      ? { id, areaMm2: sx * sy, surface: "cylinder" as const, radiusMm: 10, axisPoint: [10, 10, 10] as V, axis: [0, 0, 1] as V }
       : { id, areaMm2: 0 },
   );
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges };
@@ -45,17 +23,12 @@ async function openModel(page: Page, cylinderFace = false) {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: solid.positions } }));
   await mockModelTree(page, { open: () => solid, probe: () => ({ ok: true }) });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume");
   await expect(page.locator("#modelContextBar")).toBeHidden();
-}
-
-function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 async function facePoint(page: Page, want: (normal: number[]) => boolean): Promise<{ x: number; y: number }> {

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 
 const shots = path.resolve("/opt/cursor/artifacts/plate-frame");
 fs.mkdirSync(shots, { recursive: true });
@@ -40,8 +40,7 @@ async function framed(page: Page) {
 test("Frame shows the named solid and does not become an undo step", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.screenshot({ path: path.join(shots, "before-frame.png") });
   const home = await cam(page);

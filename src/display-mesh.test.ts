@@ -8,16 +8,7 @@ import { decodeSolid, encodeSolid, type ParsedSolid } from "./model-reply.ts";
 import { drawnSolid } from "./model-view/types.ts";
 import { applyPose } from "./model-space.ts";
 import { chooseStudyMesh } from "./sim/study-mesh.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** Two triangles a face on a 10 mm square, and the same faces finer (eight triangles each) for display. */
 const coarse = [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 0, 0, 10, 10, 0, 0, 10, 0];
@@ -67,8 +58,4 @@ check("the viewport draws the display mesh, its normals and its face of each tri
 check("with no display mesh the viewport draws the plate mesh", drawnSolid(plain) === plain);
 check("a display triangle naming a face the solid does not have is refused", typeof decodeSolid({ id: 2, ...encodeSolid({ ...base, display: { positions: coarse, triangles: [0, 5] } }), fingerprint: null }) === "string");
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("display mesh: plate readers unchanged, viewport draws display: ok");
+done("display mesh: plate readers unchanged, viewport draws display: ok");

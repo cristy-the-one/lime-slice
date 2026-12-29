@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api } from "./kit";
 
 /**
  * Prepare and Pose shade a part that has a solid with the solid's exact normals, on the plate mesh's own triangles
@@ -12,7 +13,6 @@ import { autoSliceOff } from "./auto-slice";
  *   lime-slice serve --port 43218 (with the OCCT bridge)
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test plate-shading-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(240_000);
@@ -51,8 +51,7 @@ test("a solid is drawn smooth in Prepare and Pose on its own plate mesh; a mesh 
   await page.setViewportSize({ width: 1440, height: 900 });
   await proxy(page);
   const step = await roundedBoxStep(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   // A rounded box opened as STEP: one kernel call on the file brings its normals, and the box it draws takes them.
   await page.locator("#file").setInputFiles({ name: "rounded-box.step", mimeType: "model/step", buffer: step });

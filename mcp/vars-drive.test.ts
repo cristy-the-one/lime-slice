@@ -14,11 +14,11 @@ import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { usedByCount } from "../src/modeling/params.ts";
 import type { ModelOp } from "../src/model-tree.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("vars-drive: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,16 +30,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-vars-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type Box = { min?: number[]; max?: number[] };
 type Reply = { [key: string]: unknown; ok?: boolean; bounds?: Box; volumeMm3?: number; check?: { ok?: boolean }; resumed?: { newBase?: boolean; reusedOps?: number; ranOps?: number }; rebuilt?: Reply[] };
@@ -164,10 +154,5 @@ check("a rerun uses the project's w", followed.ok === true && sameBox(followed.b
   check("a goto to the step under an edited root works", went.ok === true, JSON.stringify(went));
   check("and builds that step on the new root", near(at.volumeMm3, 30 * 20 * 10 - 64, 0.5), String(at.volumeMm3));
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("mcp vars-drive: ok");
+done("mcp vars-drive: ok");
 process.exit(0);

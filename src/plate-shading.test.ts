@@ -9,16 +9,7 @@ import { drawnSolid } from "./model-view/types.ts";
 import { encodeStl, scaledCanonical, settleBy } from "./mesh-place.ts";
 import { closeCracks } from "./mesh-check.ts";
 import { aliasShading, giveShading, plateNormalsOf, hasShadeSource, isCreased, isShaded, onShading, plateGeometry, reachFor, shadeFromSolid, shadeGeometry, shadingOf, transferNormals } from "./plate-shading-carry.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const DEG = Math.PI / 180;
 
@@ -278,8 +269,4 @@ const took = performance.now() - started;
 console.log(`transfer: ${bigTarget.positions.length / 9} triangles from ${big.positions.length / 9} in ${took.toFixed(0)} ms`);
 check("a large part's normals are carried over", !!bigCarried && worstOnSphere(bigTarget.positions, bigCarried.normals, [0, 0, 0]) < 1);
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("plate shading: exact normals on the plate mesh's own triangles: ok");
+done("plate shading: exact normals on the plate mesh's own triangles: ok");

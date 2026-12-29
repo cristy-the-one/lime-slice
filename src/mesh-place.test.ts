@@ -1,13 +1,6 @@
 import { fnv1aHex } from "./slice-action.ts";
 import { boundsOf, encodeStl, eulerOrient, matMul, orientEuler, parseStl, placeMesh, poseAffine, readStl, settle, settleBy, rotX, rotY, rotZ, rotAbout, scaledCanonical, transformPositions, turnFields, gimbalAxes, type Mat3, type MeshShift } from "./mesh-place.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const hash = (bytes: ArrayBuffer | Float32Array | Uint8Array) =>
   fnv1aHex(bytes instanceof Uint8Array ? bytes : bytes instanceof Float32Array ? new Uint8Array(bytes.buffer) : new Uint8Array(bytes));
@@ -143,5 +136,4 @@ for (const [rx, ry, rz] of [[0, 0, 0], [20, 30, 40], [-35, 60, 110]] as const) {
 }
 eq("at Z 90 the X field turns about print Y", gimbalAxes(eulerOrient(0, 0, 90)).x.map((v) => Math.round(v * 1e6) / 1e6 + 0), [0, 1, 0]);
 
-if (failed) throw new Error(`${failed} mesh-place check(s) failed`);
-console.log("mesh-place: ok");
+done("mesh-place: ok");

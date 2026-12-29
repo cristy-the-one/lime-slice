@@ -1,32 +1,15 @@
+import { partAction, partIds } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { boxFaces, STEP, type V } from "./kit";
 
 /** A 20 × 20 × 10 mm box, as the modeler reports a solid. */
 function boxSolid() {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: 4000, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
-
-const STEP = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 async function openModel(page: Page, size: { width: number; height: number }) {
   const solid = boxSolid();
@@ -35,8 +18,7 @@ async function openModel(page: Page, size: { width: number; height: number }) {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: solid.positions } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: () => solid, probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: STEP });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
   await page.locator("#tabModel").click();
@@ -225,8 +207,11 @@ test("Inspect lists the plate with the Prepare list's actions, and the size", as
   await expect(inspect.locator("[data-plate-select]")).toHaveAttribute("aria-pressed", "true");
   await inspect.locator("#modelInspectDuplicate").click();
   await expect(inspect.locator("[data-plate-select]")).toHaveCount(2);
-  await expect(inspect.locator("[data-plate-remove]")).toHaveCount(2);
-  await inspect.locator("[data-plate-remove]").nth(1).click();
+  // One part is worked on at a time: only the open one has its actions.
+  await expect(inspect.locator("[data-plate-remove]")).toHaveCount(1);
+  const [first, second] = await partIds(page, "#modelInspect");
+  const open = await inspect.locator("[data-plate-select][aria-pressed='true']").getAttribute("data-plate-select");
+  await (await partAction(page, open === first ? second! : first!, "remove", "#modelInspect")).click();
   await expect(inspect.locator("[data-plate-select]")).toHaveCount(1);
 });
 

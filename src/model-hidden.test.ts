@@ -1,11 +1,5 @@
 import { hiddenCount, isHidden, isolate, pruneHidden, setHidden, showAll, visibleParts } from "./model-hidden.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const parts = [{ id: "a" }, { id: "b" }, { id: "c" }];
 const ids = ["a", "b", "c"];
@@ -31,5 +25,4 @@ setHidden("c", true);
 showAll();
 check("show all clears", hiddenCount() === 0);
 
-if (failed > 0) process.exit(1);
-console.log("model-hidden tests passed");
+done("model-hidden tests passed");

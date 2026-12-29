@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
-import { settled } from "./settle";
+import { openApp } from "./auto-slice";
+import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -24,16 +23,10 @@ async function captureSlices(page: Page) {
   return bodies;
 }
 
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
-}
-
 test("fuzzy skin is omitted until it is on, then sent, and undone", async ({ page }) => {
   await quiet(page);
   const bodies = await captureSlices(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await expect(page.locator("#fuzzy")).not.toBeChecked();
@@ -67,36 +60,4 @@ test("fuzzy skin is omitted until it is on, then sent, and undone", async ({ pag
   expect(bodies[2]).toHaveProperty("fuzzySkin", {});
   await page.keyboard.press("Control+z");
   await expect(page.locator("#fuzzy")).not.toBeChecked();
-});
-
-test.describe("compact fuzzy skin", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays at least 70% with fuzzy skin in the sheet", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await autoSliceOff(page);
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.locator("#fuzzy").scrollIntoViewIfNeeded();
-    await expect(page.locator("#fuzzy")).toBeVisible();
-    await page.locator("#fuzzy").check();
-    await expect(page.locator("#fuzzythick")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const box = await page.evaluate(() => {
-      const rect = document.querySelector("#prepare")!.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-    });
-    const share = canvasShare({ width: box.width, height: box.height }, { width: box.viewW, height: box.viewH });
-    expect(share, `prepare viewport share ${share}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

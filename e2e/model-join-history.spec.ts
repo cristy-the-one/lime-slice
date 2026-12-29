@@ -1,10 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
-
-type V = [number, number, number];
+import { canvas, objects, readout, rows, STEP, type V } from "./kit";
 
 function primitiveSolid(spec: PrimitiveSpec): MockSolid {
   const mesh = primitiveMesh(spec);
@@ -29,12 +28,7 @@ function built(request: Body, parent: MockSolid, tool?: MockSolid): Built {
   return at(parent.volumeMm3 - 100);
 }
 
-const STEP = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
 const row = (page: Page, key: string) => page.locator(`#modelHistoryTree [data-row="${key}"]`);
-const objects = (page: Page) => page.locator("#objectList .obj");
-const canvas = (page: Page) => page.locator("#model");
 const head = (page: Page) => page.locator("#modelEditHead");
 
 /**
@@ -51,8 +45,7 @@ async function start(page: Page, preview = false): Promise<TreeMock> {
     apply: built,
     ...(preview ? { preview: (request: Body, on: MockSolid, tool?: MockSolid) => { const made = built(request, on, tool); return "volumeMm3" in made ? made : null; } } : {}),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: STEP });
   await expect(objects(page)).toHaveCount(1);
   await page.locator("#tabModel").click();

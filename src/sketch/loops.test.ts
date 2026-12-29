@@ -4,13 +4,7 @@
 import { copyLoop, drawLoop, lineLoop, sampleLoopPoints, sentence } from "./loops.ts";
 import { emptySketch } from "./model.ts";
 import { sampleSpline } from "./geom.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  if (JSON.stringify(got) === JSON.stringify(want)) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const square = lineLoop([[0, 0], [4, 0], [4, 4], [0, 4]]);
 eq("a point profile closes back to its start", square.segments.map((segment) => segment.to), [[4, 0], [4, 4], [0, 4], [0, 0]]);
@@ -26,8 +20,4 @@ const drawn = sampleSpline([[0, 0], [5, 3], [10, 0]], false, 1);
 eq("the spline's ghost is the sketch's curve", ghost.slice(0, drawn.length), drawn);
 eq("an engine reason ends with a full stop", [sentence(" no solid "), sentence("Done.")], ["no solid.", "Done."]);
 
-if (failed) {
-  console.error(`loops: ${failed} failed`);
-  process.exit(1);
-}
-console.log("loops: ok");
+done("loops: ok");

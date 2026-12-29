@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { askSheet, answerSheet } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 const out = path.resolve("artifacts/project");
 fs.mkdirSync(out, { recursive: true });
@@ -10,8 +10,7 @@ fs.mkdirSync(out, { recursive: true });
 test("save a project, refuse a damaged file, and open it again", async ({ page }) => {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -86,7 +85,7 @@ test.describe("compact project menu", () => {
     await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
     await page.goto("/?layout=compact");
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.locator("#compactTop summary").click();
+    await page.locator("#compactTop").getByLabel("More", { exact: true }).click();
     await expect(page.getByRole("button", { name: "Save project" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open project" })).toBeVisible();
     await page.screenshot({ path: path.join(out, "compact-menu.png") });

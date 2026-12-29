@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /**
  * One setting, "Names on tool buttons", draws a short name under every rail icon.
@@ -14,13 +14,11 @@ const STAGES = [
   ["gcode", "#tabGcode"],
 ] as const;
 
-async function openApp(page: Page, size: { width: number; height: number }) {
+async function openAt(page: Page, size: { width: number; height: number }) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize(size);
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await idleEngine(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#railModel[data-no-solid]").waitFor({ state: "attached" });
   await page.evaluate(() => document.fonts.ready);
@@ -99,7 +97,7 @@ for (const size of [
   { width: 1280, height: 720 },
 ] as const) {
   test(`names under every rail icon at ${size.width}×${size.height}, and none when the setting is off`, async ({ page }) => {
-    await openApp(page, size);
+    await openAt(page, size);
     for (const [stage, tab] of STAGES) {
       await page.locator(tab).click();
       await expect(page.locator("html")).toHaveAttribute("data-stage", stage);
@@ -122,7 +120,7 @@ for (const size of [
 }
 
 test("Model's rail from Make through Frame fits a 1440×900 window with whole captions", async ({ page }) => {
-  await openApp(page, { width: 1440, height: 900 });
+  await openAt(page, { width: 1440, height: 900 });
   await showSolidTools(page);
   await expect(page.locator("#toolRail")).toBeVisible();
   const fit = await page.locator("#toolRail").evaluate((rail) => rail.scrollHeight <= rail.clientHeight + 1);
@@ -139,7 +137,7 @@ test("Model's rail from Make through Frame fits a 1440×900 window with whole ca
 });
 
 test("search for tool labels, rail labels, captions, or names finds the one setting", async ({ page }) => {
-  await openApp(page, { width: 1440, height: 1000 });
+  await openAt(page, { width: 1440, height: 1000 });
   await expect(page.locator("#railLabels")).toHaveCount(0);
   const row = page.locator("label.setting").filter({ has: page.locator("#railCaptions") });
   await expect(row.locator(".row-label")).toHaveText("Names on tool buttons");

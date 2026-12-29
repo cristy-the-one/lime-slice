@@ -9,16 +9,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { beadWidth, CHAMFER_DEG, chooseSection, dropStraightPoints, fitFlanges, flangeUndersides, footHalf, isOverhang, MOULD_BASE_RATIO, MOULD_DRAFT_DEG, MOULD_ROOT_FLOOR, mouldedDefaultRoot, mouldedDefaultWidth, mouldedPlanRoot, narrowWidth, planFlange, remapFaces, ribNetOf, ribRules, sectionArea, sectionLeast, splitByHeight, teeMinHeight, trimThinEnds, type Section } from "./auto-ribs.ts";
 import { RibSurface, ribNetPlan, ribShape } from "./rib-net.ts";
 import { ribWall, type RibWallSolid } from "./rib-wall.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 type V3 = [number, number, number];
 const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol;
 
@@ -267,8 +259,4 @@ const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol;
   check("a plain rib is cut for its width as before, 1.5 mm at 35° and 2.75 mm at 15°, and builds", plain35.refused === null && plain15.refused === null && near(plain35.t.trimmedMm[0], 1.5) && near(plain15.t.trimmedMm[0], 2.75) && plain35.t.rootless === undefined && plain15.t.rootless === undefined, JSON.stringify({ p35: plain35.t.trimmedMm, p15: plain15.t.trimmedMm, r35: plain35.refused, r15: plain15.refused }));
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("auto-ribs: ok");
+done("auto-ribs: ok");

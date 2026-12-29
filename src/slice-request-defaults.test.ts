@@ -7,13 +7,7 @@ import type { BeltSettings } from "./belt.ts";
 import { emptyOverrides } from "./overrides.ts";
 import { DEFAULT_PRESET, type PresetSettings } from "./presets.ts";
 import { sliceRequest } from "./slice-request.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check } from "./test-kit.ts";
 
 const BELT: BeltSettings = { angleDeg: 45, axis: "z", direction: 1, widthMm: 250, maxLengthMm: null, copies: 1, gapMm: 10, raftLayers: 0 };
 
@@ -111,8 +105,3 @@ for (const key of ["supportAvoidance", "supportSlowFragile", "supportZGapMm", "s
   check(`an object's own supports send ${key} as the plate would`, sentOn[key] === platePlusOn[key], JSON.stringify(sentOn));
 }
 check("an object's own supports send no plate supportSource", !("supportSource" in sentOn));
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}

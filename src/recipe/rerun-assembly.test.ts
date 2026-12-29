@@ -5,14 +5,7 @@
  */
 import type { Assembly, Coupling } from "../assembly.ts";
 import { lostLoops, lostLoopsSentence, rerunAssemblies, rerunSet } from "./rerun-assembly.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got), right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const hinge = { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [0, 0, 1] as [number, number, number], angle: 0 };
 const member = (object: string, parent: string | null, joint = true) => ({ object, parent, offset: [0, 0, 0], turn: [0, 0, 0], ...(joint && parent !== null ? { joint: hinge } : {}) });
@@ -88,8 +81,4 @@ eq("a ratchet's click names the old handle", rows[2]!.click?.object, "o4");
   eq("nothing set, no fields", Object.keys(rerunAssemblies([old, { ...built, couplings: [] }], renamed)[0]!).sort(), ["id", "members", "name"]);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("rerun-assembly: ok");
+done("rerun-assembly: ok");

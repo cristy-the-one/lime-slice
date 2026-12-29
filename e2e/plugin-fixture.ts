@@ -1,38 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { openApp } from "./auto-slice";
+import { mockModelTree, type Body } from "./model-tree-mock";
+import { boxSolid } from "./kit";
 
 /**
  * --- Plugin steps. The fixture the plugin step specs share: a part the app built with three cuts, saved, then written
  * as the MCP writes a plugin run (docs/plan-recipe-plugins.md D8): the cuts are the run of `stud-row` v3, and the
  * project carries the plugin's file.
  */
-
-type V = [number, number, number];
-
-export function boxSolid(size: V): MockSolid {
-  const [sx, sy, sz] = size;
-  const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
-}
 
 export const ROOT = boxSolid([20, 20, 10]);
 
@@ -88,8 +65,7 @@ export async function pluginProject(page: Page, opts: { copy?: (file: string) =>
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: () => ROOT, apply: (request: Body) => boxSolid([20, 20, (request.op as { size: number[] }).size[0]!]) });
   await opts.before?.(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

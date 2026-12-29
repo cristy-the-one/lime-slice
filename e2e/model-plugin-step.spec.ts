@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { FILE, pluginProject, ROOT, SHA, type Doc } from "./plugin-fixture";
+import { readout, rows } from "./kit";
 
 /**
  * --- Plugin steps (docs/plan-recipe-plugins.md milestone 4). A project the MCP built with a plugin: its run reads as one
@@ -9,8 +10,6 @@ import { FILE, pluginProject, ROOT, SHA, type Doc } from "./plugin-fixture";
  * says why in one sentence. The fixture is a project the app saves, with the MCP's stamp and plugin copy written in.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
 const shots = "test-results/plugin-step";
 
 test("a plugin run reads as one History row; its values open read-only, beside its code", async ({ page }) => {

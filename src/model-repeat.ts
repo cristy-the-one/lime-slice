@@ -36,15 +36,10 @@ export const REPEAT_AXIS = "Pick an edge or a round face for the axis, or choose
 
 export const REPEAT_FACE = "Pick a flat face, or choose X, Y, or Z.";
 
-
 type Vec3 = [number, number, number];
 
 export function isRepeatTool(tool: unknown): tool is RepeatTool {
   return tool === "pattern" || tool === "mirror";
-}
-
-export function repeatName(tool: RepeatTool): string {
-  return tool === "pattern" ? "Pattern" : "Mirror";
 }
 
 /** The panel's choices, which are not number fields. `of` is the history steps, in the order they were picked. */
@@ -62,17 +57,6 @@ export interface RepeatChoices {
   /** A pattern's copies built at once, in one boolean, and checked together. Off when absent. */
   combine?: boolean;
 }
-
-export const REPEAT_CHOICE_DEFAULTS: RepeatChoices = {
-  mode: "linear",
-  axis: "z",
-  axisVec: null,
-  align: true,
-  plane: "z",
-  normal: null,
-  points: [],
-  of: [],
-};
 
 function numOf(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -441,7 +425,6 @@ export function repeatTargets(of: readonly number[], has: (id: number) => boolea
 /** The panel's picks, apart from the number fields: the steps, the path, and a saved axis or face normal. */
 let axisVec: Vec3 | null = null;
 let mirrorNormal: Vec3 | null = null;
-let mirrorFaceLock = false;
 let pathPoints: Vec3[] = [];
 let sourceIds: number[] = [];
 
@@ -477,7 +460,6 @@ export function repeatModeNow(): PatternMode {
 export function setRepeatDraft(next: RepeatChoices) {
   axisVec = next.axisVec ? [...next.axisVec] : null;
   mirrorNormal = next.normal ? [...next.normal] : null;
-  mirrorFaceLock = next.plane === "face" && next.normal != null;
   pathPoints = next.points.map((point) => [...point]);
   sourceIds = [...next.of];
 }
@@ -486,7 +468,6 @@ export function setRepeatDraft(next: RepeatChoices) {
 export function resetRepeatDraft() {
   axisVec = null;
   mirrorNormal = null;
-  mirrorFaceLock = false;
   pathPoints = [];
   sourceIds = [];
 }
@@ -533,16 +514,10 @@ export function setHeldAxis(axis: Vec3 | null) {
 
 export function lockMirrorFace(normal: Vec3) {
   mirrorNormal = [normal[0], normal[1], normal[2]];
-  mirrorFaceLock = true;
-}
-
-export function mirrorFaceLocked(): boolean {
-  return mirrorFaceLock;
 }
 
 /** A drag of the plane point keeps the face's normal and leaves the face. */
 export function unlockMirrorFace() {
-  mirrorFaceLock = false;
 }
 
 // --- A4. Several faces offer Pattern and Mirror. The bar clicks their rail buttons (E3). ---

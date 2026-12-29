@@ -15,6 +15,7 @@ import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, 
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
+import { mountLightPools, type PooledPart } from "./light-pool";
 import { posedBounds } from "./model-space";
 import { sharpEdges } from "./mesh-edges";
 import { creasedNormals } from "./mesh-crease";
@@ -46,6 +47,8 @@ export interface PoseScene extends PoseLooks {
    * drawn in it, under a frame's colour; selected or in the chain it keeps its colour, tinted toward that look.
    */
   partColors?: ReadonlyMap<string, string>;
+  /** The colour of each part that has none of its own (`plateColours`), so the list, this view, renders and files agree. */
+  palette?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: PoseGizmo;
@@ -175,6 +178,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   mountStudioLights(scene, "z-up");
   const viewHelper = mountViewHelper(camera, canvas);
   const bedRef = mountBedReference(scene, "z-up");
+  const pools = mountLightPools(scene, (x, y, z) => [x, y, z]);
   let colors: ThemeColors = themeColors();
   let background: string | null = null;
   const clearColor = () => hexToThree(background ?? colors.stage);
@@ -226,8 +230,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     held.delete(color);
     return [material];
   });
-  /** A part's own colour in a look: plain, or tinted toward the selection or the chain so the look still reads. */
-  const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
+  /** A part's own colour in a look: plain, lit up in its own colour when selected (the outline says the rest), or tinted toward the chain. */
+  const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0, emissive: 0.26 }, chain: { mix: 0.18, emissive: 0.06 } };
   const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }>();
   const paintOwn = (entry: { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }) => {
     const toward = entry.look === "selected" ? colors.pose : entry.look === "chain" ? colors.poseChain : entry.color;
@@ -452,12 +456,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     else delete canvas.dataset.animationBackground;
     const colorsInFrame = new Set(next.colors?.values() ?? []);
     const idleSolid = idle(animationMaterials, colorsInFrame), idleGlass = idle(animationGlass, colorsInFrame);
-    const ownInScene = new Set(next.partColors?.values() ?? []);
+    const ownInScene = new Set([...(next.partColors?.values() ?? []), ...(next.palette?.values() ?? [])]);
     for (const [key, entry] of ownMaterials) if (!ownInScene.has(entry.color)) { entry.material.dispose(); ownMaterials.delete(key); }
     const drawnOwn: string[] = [];
     const glassIds: string[] = [];
     const published: string[] = [];
     const looks: string[] = [];
+    const pooled: PooledPart[] = [];
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
     let grabBox: Bounds | null = null;
@@ -494,7 +499,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else if (own) {
         material = ownMaterial(own, look, glass);
         drawnOwn.push(`${part.id}:${own}`);
-      }
+      } else if (next.palette?.has(part.id)) material = ownMaterial(next.palette.get(part.id)!, look, glass);
       const bDraw = bearingById.get(part.id);
       if (bDraw) {
         const partsMesh = cachedBearingParts(bDraw.params);
@@ -561,10 +566,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           ? { min: [Math.min(union.min[0], one.min[0]), Math.min(union.min[1], one.min[1]), Math.min(union.min[2], one.min[2])], max: [Math.max(union.max[0], one.max[0]), Math.max(union.max[1], one.max[1]), Math.max(union.max[2], one.max[2])] }
           : one;
       }
+      if (one) pooled.push({ ...one, colour: own ?? next.palette?.get(part.id) ?? colors.context });
       if (part.id === next.selectedId && one) selectedBox = one;
       if (next.gizmo?.kind === "grab" && part.id === next.gizmo.key && one) grabBox = one;
       if (look !== "part") looks.push(`${part.id}:${look}`);
     }
+    // A playing animation brings its own colours, and a background that is the whole backdrop.
+    pools.set(next.colors || next.background ? [] : pooled, (union as Bounds | null)?.min[2] ?? 0);
     for (const material of [...idleSolid, ...idleGlass]) material.dispose();
     // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
     for (const [k, oldInst] of bearingInstanced) {

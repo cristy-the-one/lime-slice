@@ -51,22 +51,23 @@
   pointer-events: none;
 }
 .find-box input:focus + kbd, .find-box input:not(:placeholder-shown) + kbd { display: none; }
-.level-pick { flex: 0 0 auto; width: 104px; }
+.level-pick { flex: 0 0 auto; width: 92px; }
 /* Below the width where a pair of controls fits one line, each takes its own line. */
-@container left (max-width: 298px) {
-  .find-row { flex-wrap: wrap; }
-  .find-box, .level-pick { flex: 1 1 100%; width: auto; }
-}
 @container left (max-width: 238px) {
   .find-box kbd { display: none; }
   .find-box input { padding-right: var(--space-2); }
 }
 @container left (max-width: 278px) {
+  .find-row { flex-wrap: wrap; }
+  .find-box, .level-pick { flex: 1 1 100%; width: auto; }
   .profile-row { flex-wrap: wrap; }
   .profile-row select { flex: 1 1 100%; }
   .profile-row > .btn, .profile-row > .profile-more { flex: 1 1 0; }
   .profile-more > summary { justify-content: center; width: 100%; }
 }
+
+/* The plate's parts are Prepare's job; Preview and G-code keep only the settings a slice is made of. */
+html:is([data-stage="preview"], [data-stage="gcode"]):not(.layout-compact) #left .group[data-group="objects"] { display: none; }
 
 /* Cards */
 .group {
@@ -199,38 +200,19 @@ input.switch:checked::after { transform: translateX(13px); background: var(--on-
 .seg-opt:has(input:checked) { background: color-mix(in srgb, var(--accent) 80%, #000); color: var(--on-accent); }
 .seg-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Strategy rows */
-.strat-list { display: grid; gap: 3px; padding-top: var(--space-2); }
-.strat {
-  display: grid;
-  grid-template-columns: 10px 72px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2);
-  height: 30px;
-  padding: 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-}
-.strat:hover { background: var(--surface-2); }
-.strat[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.strat-swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+/* Strategy: five tiles in a row, each under the colour the preview and the legend give it. What it does is in its tip. */
+.strat-list { display: grid; grid-template-columns: repeat(5, auto); gap: 3px; padding-top: var(--space-2); }
+@container left (max-width: 278px) { .strat-list { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); } }
+.strat { display: grid; gap: 6px; padding: 0 0 6px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-dim); font: inherit; font-size: 10px; text-align: center; }
+.strat:hover { background: var(--surface-3); color: var(--text); }
+.strat[aria-pressed="true"] { border-color: var(--accent); background: var(--selection); color: var(--text); font-weight: 600; }
+.strat-swatch { height: 6px; background: var(--accent); }
 .strat-swatch[data-swatch="efficiency"] { background: var(--amber); }
 .strat-swatch[data-swatch="toughness"] { background: var(--teal); }
-.strat-swatch[data-swatch="layer"] { background: linear-gradient(var(--teal), var(--accent)); }
+.strat-swatch[data-swatch="layer"] { background: linear-gradient(var(--teal) 50%, var(--accent) 50%); }
 .strat-swatch[data-swatch="region"] { background: linear-gradient(90deg, var(--teal) 50%, var(--accent) 50%); }
-.strat-name { font-weight: 500; }
-.strat small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: var(--fs-1); }
-.strat kbd, .row-tools kbd { padding: 0 var(--space-1); font-size: var(--fs-1); color: var(--text-faint); background: transparent; border-color: transparent; }
-.strat kbd { justify-self: end; }
-/* The descriptor is also the row's tooltip, so a narrow panel drops it. */
-@container left (max-width: 298px) {
-  .strat { grid-template-columns: 10px minmax(0, 1fr) auto; }
-  .strat small { display: none; }
-}
+.strat-name { padding: 0 2px; letter-spacing: -0.02em; white-space: nowrap; }
+.row-tools kbd { padding: 0 var(--space-1); font-size: var(--fs-1); color: var(--text-faint); background: transparent; border-color: transparent; }
 
 /* Object toolbar, list, and placement grid */
 .separate-row { padding-top: var(--space-2); }
@@ -269,48 +251,70 @@ input.switch:checked::after { transform: translateX(13px); background: var(--on-
 .tool-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .tool-btn sub { position: absolute; right: 4px; bottom: 3px; font-size: var(--fs-1); line-height: 1; font-family: var(--font-mono); }
 .tool-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); }
-.object-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin-top: var(--space-2); }
-.obj { display: grid; gap: 2px; min-width: 0; padding: var(--space-2) var(--space-2); border: 1px solid transparent; border-radius: 6px; background: var(--surface-3); font-size: var(--fs-3); }
-.obj-row { grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 0; scroll-margin-top: 9rem; }
-/* The tools drop under the name, so a long name has the row's width. Only a wide column puts them beside it. */
-.obj-row .obj-actions { grid-column: 1; justify-content: flex-end; padding: 0 var(--space-2) var(--space-1); }
-@container left (min-width: 460px) {
-  .obj-row:not(:has(.obj-attach)):not(.obj-member) { grid-template-columns: minmax(0, 1fr) auto; }
-  .obj-row:not(:has(.obj-attach)):not(.obj-member) .obj-actions { grid-column: auto; padding: 0; }
+/* One part, one line: its colour in the views, its name, its size (docs/plan-beta-interface.md B3). What can be done to it
+   shows on the row under the pointer, and under the selected row. The list scrolls by itself, so the settings under a
+   plate of many parts stay near. */
+.object-list { display: grid; grid-template-columns: minmax(0, 1fr); margin: var(--space-2) calc(-1 * var(--space-2)) 0; max-height: max(224px, 44vh); overflow-y: auto; scrollbar-width: thin; }
+.obj { min-width: 0; font-size: var(--fs-3); }
+.obj-row, .obj-group { position: relative; border-radius: var(--radius-md); }
+.obj-row:hover, .obj-group:hover { background: var(--surface-2); }
+.obj-row[data-selected="true"], .obj-group[data-selected="true"] { background: var(--selection); box-shadow: inset 2px 0 var(--accent); }
+.obj-select, .obj-group-name {
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--space-2);
+  width: 100%; min-width: 0; min-height: 28px; padding: 2px var(--space-2);
+  border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-.obj-row[data-selected="true"] {
-  background: var(--selection);
-  border-color: var(--selection-edge);
-  box-shadow: inset 2px 0 var(--accent);
-}
+.obj-select b, .obj-group-name b { flex: 1 1 0; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj-group-name b { font-weight: 600; }
+/* The selected part says its whole name, up to three lines; the others end in an ellipsis and say it in their tip. */
+.obj-row[data-selected="true"] .obj-select b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+.obj-select > span, .obj-group-name > span { flex: none; color: var(--text-faint); font: var(--fs-1) var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.obj-select u { display: none; }
+.obj-group-name[aria-expanded="true"] .group-chev { transform: rotate(45deg); }
+.part-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--part); box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 18%, transparent); }
+.obj-row[data-overlap="true"] .part-dot { outline: 2px solid var(--warn); outline-offset: 2px; }
+.obj-facts { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 0 var(--space-2); padding-left: 17px; font-size: var(--fs-1); color: var(--text-faint); }
+.obj-facts .obj-not-printed, .obj-note { color: var(--warn); font-style: normal; }
+/* The quick actions lie over the size. A switched-off eye or printer stays, as it says how the part is. */
+.obj-quick, .obj-group-actions { position: absolute; top: 2px; right: var(--space-1); display: flex; border-radius: var(--radius-sm); }
+:is(.obj-quick, .obj-group-actions) .btn { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border-color: transparent; background: transparent; color: var(--text-dim); }
+:is(.obj-quick, .obj-group-actions) .btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.obj-quick .btn:disabled { opacity: 0.35; cursor: default; }
+.obj-quick .btn:not([aria-pressed="true"]), .obj-group-actions .btn { opacity: 0; }
+:is(.obj-row, .obj-group):is(:hover, :focus-within) :is(.obj-quick, .obj-group-actions) .btn:not(:disabled) { opacity: 1; }
+:is(.obj-row, .obj-group):is(:hover, :focus-within) :is(.obj-quick, .obj-group-actions) { background: inherit; }
+.obj-row:is(:hover, :focus-within, [data-selected="true"]) .obj-select > span,
+.obj-row:has(.obj-quick [aria-pressed="true"]) .obj-select > span,
+.obj-group:is(:hover, :focus-within) .obj-group-name > span { visibility: hidden; }
+.obj-row[data-selected="true"] .obj-quick .btn { opacity: 1; }
+.obj-row[data-selected="true"] .obj-quick .btn:disabled { opacity: 0.35; }
+.obj-row[data-selected="true"] .obj-select { padding-right: 60px; }
+.obj-row[data-selected="true"] .obj-select > span { visibility: visible; order: 3; flex: 1 1 100%; padding-left: 17px; }
+.obj-row[data-selected="true"] .obj-select u { display: inline; text-decoration: none; }
+.obj-quick .obj-print[aria-pressed="true"] { color: var(--warn); }
+.obj-quick .obj-eye[aria-pressed="true"] { color: var(--text-faint); }
+.obj-row[data-hidden="true"] .obj-select { opacity: 0.5; }
+.obj-actions { display: flex; flex-wrap: wrap; gap: 0 2px; padding: 0 0 var(--space-1) 17px; background: var(--selection); box-shadow: inset 2px 0 var(--accent); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.obj-row:has(+ .obj-actions) { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.obj-member + .obj-actions { margin-left: var(--space-3); }
+#plateOverlap { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); padding: 4px 4px 4px var(--space-2); border-left: 3px solid var(--warn); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text); font: var(--fs-2)/1.35 inherit; }
+#plateOverlap .btn { flex: none; margin-left: auto; height: 24px; padding: 0 var(--space-2); font-size: var(--fs-2); }
+.obj-actions .btn { height: 24px; padding: 0 6px; font-size: var(--fs-2); border-color: transparent; background: transparent; color: var(--text-dim); }
+.obj-actions .btn:hover { background: var(--surface-3); color: var(--text); }
+.obj-actions .obj-material[data-set="true"] { color: var(--accent-text); }
+.obj-actions .obj-remove:hover { color: var(--danger); }
+.obj-member { margin-left: var(--space-3); }
+.obj-split { margin: 0; padding: 0 var(--space-2) var(--space-1) 25px; font-size: var(--fs-1); color: var(--text-faint); }
+/* A finger has no hover: every row shows its quick actions. */
+@media (hover: none) { .obj-quick .btn, .obj-group-actions .btn { opacity: 1; } .obj-select { padding-right: 84px; } .obj-row:not([data-selected="true"]) .obj-select > span { display: none; } }
 .obj-rename { position: fixed; z-index: 45; }
 .obj-rename input { display: block; width: 100%; height: 24px; margin-top: -12px; outline: none; padding: 0 5px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .obj-rename p { margin: 2px 0 0; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--warn); font-size: 12px; }
 .obj-rename p:empty { display: none; }
-.obj-select { display: grid; gap: 1px; min-width: 0; padding: var(--space-2) var(--space-2); text-align: left; background: transparent; border: 0; border-radius: 5px; color: inherit; cursor: pointer; }
-.obj-select b, .obj > b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A part's name wraps to three lines, then ends in an ellipsis; the row's tooltip has the whole name. */
-.obj-select b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; white-space: normal; overflow-wrap: anywhere; }
-.obj span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-1); }
-.obj-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: var(--fs-1); color: var(--warn); }
-.obj-split { grid-column: 1 / -1; margin: 0; padding: 0 var(--space-2) var(--space-2); font-size: var(--fs-1); color: var(--text-faint); }
 /* --- Print transitions: steps made for another pose, under the object, with Re-aim and Keep. */
-.obj-stale { grid-column: 1 / -1; margin: 0 var(--space-2) var(--space-2); padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.obj-stale { margin: 0 var(--space-2) var(--space-2); padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .obj-stale p { margin: 0 0 6px; color: var(--text); font-size: var(--fs-1); line-height: 1.35; }
 .obj-stale-actions { display: flex; gap: var(--space-2); }
-.obj-actions { display: flex; gap: 2px; align-items: center; }
-.obj-check, .obj-frame, .obj-remove, .obj-attach, .obj-ungroup, .obj-layout, .obj-step { height: 24px; padding: 0 var(--space-2); font-size: var(--fs-2); }
-/* An assembly: a header row, then its parts indented under it with a rule on their left. */
-.obj-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: 6px; font-size: var(--fs-3); }
-.obj-group span { color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-1); white-space: nowrap; }
-.obj-group-name { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
-.obj-group-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.obj-group-name span { flex: none; }
-/* Three tools on an assembly's header: they drop under its name, so the name stays readable. */
-.obj-group:has(.obj-layout) { grid-template-columns: minmax(0, 1fr); }
-.obj-group .obj-actions { justify-content: flex-end; }
-.obj-member { margin-left: var(--space-3); position: relative; }
-.obj-member::before { content: ""; position: absolute; left: calc(-1 * var(--space-2)); top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--border); }
 .warn-text { color: var(--warn); overflow-wrap: anywhere; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); gap: var(--space-2); padding-top: var(--space-2); }
 .grid3 label { white-space: nowrap; display: grid; gap: 3px; min-width: 0; font-size: var(--fs-1); color: var(--text-faint); }
@@ -516,18 +520,6 @@ table.params th:first-child, table.params td:first-child { text-align: left; fon
 .subgroup-sum { font-weight: 400; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .subgroup-body { padding-bottom: var(--space-2); }
 
-/* The eye in Prepare's Objects list: hides the part in the 3D view only; it is still sliced and printed. It sits in the row's corner, so the buttons keep their room. */
-#objectList .obj-eye { position: absolute; top: 4px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#objectList .obj-row:has(.obj-print) { position: relative; }
-#objectList .obj-row:has(.obj-print) .obj-select { padding-right: 38px; }
-#objectList .obj-row:has(.obj-eye) .obj-select { padding-right: 68px; }
-#objectList .obj-print { position: absolute; top: 4px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#objectList .obj-row:has(.obj-eye) .obj-print { right: 34px; }
-#objectList .obj-print[aria-pressed="true"] { color: var(--warn); }
-/* What the part is made of, under Don't print: the two that say how a part comes to be. A name keeps its width. */
-#objectList .obj-material { position: absolute; top: 30px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#objectList .obj-row:has(.obj-eye) .obj-material { right: 34px; }
-#objectList .obj-material[data-set="true"] { color: var(--accent); }
 .obj-material-menu {
   position: fixed; z-index: 45; display: grid; min-width: 190px; padding: 4px;
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-pop);
@@ -540,9 +532,5 @@ table.params th:first-child, table.params td:first-child { text-align: left; fon
 .obj-material-menu button span:last-child { color: var(--text-dim); font-family: var(--font-mono); }
 .obj-material-menu label { height: 32px; margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0; }
 .obj-material-menu input { width: 72px; height: 24px; text-align: right; }
-.obj-select .obj-not-printed { color: var(--warn); }
-#objectList .obj-eye[aria-pressed="true"] { color: var(--text-faint); }
-#objectList .obj-eye:disabled { opacity: 0.4; cursor: default; }
-.obj-row[data-hidden="true"] .obj-select { opacity: 0.5; }
 .obj-hidden-note { font-family: inherit; font-size: var(--fs-1); display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .obj-hidden-note .btn { height: 22px; padding: 0 var(--space-2); font-size: var(--fs-1); flex: none; }

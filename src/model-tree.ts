@@ -1513,6 +1513,21 @@ function featureMode(op: BooleanKind): string {
  * The history row for a sketch feature. `fallback` is the stored label (`opLabel`), used for MCP-made
  * steps and for anything that was not drawn from a sketch.
  */
+export type StepEffect = "add" | "cut" | "round" | "repeat";
+
+/** What a step does to the material, for its colour in History. Null for one that only moves, cleans or splits. */
+export function stepEffect(op: ModelOp | null): StepEffect | null {
+  if (!op) return null;
+  const composite = op.kind === "group" ? (op.source as { kind?: unknown } | undefined)?.kind : undefined;
+  if (composite === "pattern" || composite === "mirror") return "repeat";
+  if (op.kind === "group") return op.combine ? effectOf(op.combine) : stepEffect(op.steps.at(-1) ?? null);
+  if (op.kind === "fillet" || op.kind === "chamfer") return "round";
+  if (op.kind === "hole" || op.kind === "shell") return "cut";
+  return "op" in op && typeof op.op === "string" ? effectOf(op.op) : op.kind === "root" ? "add" : null;
+}
+
+const effectOf = (kind: string): StepEffect => (kind === "fuse" ? "add" : "cut");
+
 export function historyCaption(op: ModelOp | null, fallback: string): string {
   const n = formatMm;
   if (!op) return fallback;

@@ -2,15 +2,7 @@ import { appendEdit, clearEdits, editTitle, undoLast } from "../../support-edit-
 import { indexSkeleton, pickLimb, regrowFor, selectLimbs, sitesOf, type Visible } from "../../support-pick.ts";
 import type { CoverageGap, SupportSkeleton } from "../../support-edits.ts";
 import { chipAction, peekLine, scopeForGesture, selectionLabel } from "./support-gesture.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "../../test-kit.ts";
 
 const skel: SupportSkeleton = {
   id: [1, 2],
@@ -95,8 +87,4 @@ list = undoLast(list);
 eq("undo drops the regrow", list.map((entry) => entry.id), [1]);
 eq("clear empties the list", clearEdits(), []);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("compact support edit: pick, chip, prune, regrow, undo ok");
+done("compact support edit: pick, chip, prune, regrow, undo ok");

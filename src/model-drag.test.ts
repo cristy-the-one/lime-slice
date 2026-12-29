@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DOCK_KNOB_REACH, HANDLE_KNOB_PICK } from "./gizmo-math.ts";
 import {
-  DRAG_FIELDS,
   MODEL_TOOLS,
   axisValues,
   dragLabel,
@@ -24,20 +23,9 @@ import {
 import { extentAlong, planeFor, splitBase, tiltedNormal } from "./model-plane.ts";
 import { PRIMITIVES } from "./model-primitive.ts";
 import { GLOBAL_WORKPLANE, axesOf, workplaneOnFace } from "./workplane.ts";
+import { toolCard } from "./ui/model-cards.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-6) {
   return Math.abs(a - b) < tol;
 }
@@ -45,7 +33,7 @@ function nearVec(a: readonly number[], b: readonly number[], tol = 1e-6) {
   return a.every((value, i) => near(value, b[i]!, tol));
 }
 
-// Checklist: every toolbar tool has a viewport drag for every number its panel shows.
+// Checklist: every toolbar tool has a viewport drag for every number its card shows.
 // Model's markup, written when its module loads (src/app/model/markup.ts).
 const markup = readFileSync(new URL("./app/model/markup.ts", import.meta.url), "utf8");
 const toolbar = [...markup.matchAll(/class="model-tool"[^>]*data-tool="(\w+)"/g)].map((match) => match[1]!);
@@ -53,16 +41,15 @@ check("the Model toolbar has tools", toolbar.length >= 7);
 for (const tool of toolbar) check(`${tool} is on the drag checklist`, (MODEL_TOOLS as readonly string[]).includes(tool));
 for (const tool of MODEL_TOOLS) check(`${tool} is on the toolbar`, toolbar.includes(tool));
 
-const numberFields = [...markup.matchAll(/<label data-for="([\w ]+)"[^>]*>.*?<input id="(\w+)" type="number"/g)].map((match) => ({
+const numberFields = [...toolCard().markup.matchAll(/<label[^>]*? data-for="([\w ]+)"[^>]*>.*?<input id="(\w+)" type="number"/g)].map((match) => ({
   tools: match[1]!.split(" "),
   id: match[2]!,
 }));
 check("the Model panel has number fields", numberFields.length >= 20);
-for (const tool of MODEL_TOOLS) {
-  const shown = numberFields.filter((field) => field.tools.includes(tool)).map((field) => field.id);
-  for (const id of shown) check(`${tool} drags ${id}`, DRAG_FIELDS[tool].includes(id));
-  for (const id of DRAG_FIELDS[tool]) check(`${tool} shows ${id} as a number`, shown.includes(id));
-}
+const onCard = new Set([...toolCard().markup.matchAll(/<input id="(\w+)" type="number"/g)].map((match) => match[1]!));
+/** A bearing's rolling elements come from its catalogue row: typed for a custom one, with no knob in the view. */
+const TYPED_ONLY = ["modelPartElements", "modelPartElementDiameter", "modelPartElementLength"];
+const shownBy = (tool: string) => numberFields.filter((field) => field.tools.includes(tool) && !TYPED_ONLY.includes(field.id)).map((field) => field.id);
 
 const values: Record<string, number> = {
   modelX: 2, modelY: 3, modelZ: 10, modelDx: 4, modelDy: 6, modelDz: 8, modelRadius: 5, modelHeight: 10,
@@ -106,7 +93,9 @@ for (const tool of MODEL_TOOLS) {
       }
     }
   }
-  for (const field of DRAG_FIELDS[tool]) check(`${tool} has a handle for ${field}`, dragged.has(field));
+  // Check's threshold is typed in Prepare's list, not on this card.
+  if (tool !== "check") for (const field of dragged) check(`${tool}'s handle for ${field} writes a field of the card`, onCard.has(field));
+  for (const field of shownBy(tool)) check(`${tool} has a handle for ${field}`, dragged.has(field));
 }
 check("a fillet with no edge has no handle yet", handlesFor("fillet", context("box", { edge: null })).length === 0);
 check("push/pull with no face has no arrow yet", handlesFor("pushpull", context("box", { pull: null })).length === 0);
@@ -354,8 +343,4 @@ const sideSlides = handlesFor("hole", context("box", { frame: sideFace })).filte
 eq("a turned frame slides a hole along U and V, one field each", sideSlides.map((handle) => [handle.fields, handle.dir]), [[["modelX"], sideAxes[0]], [["modelY"], sideAxes[1]]]);
 eq("a split on a workplane names its arrow by U, V, W", handlesFor("split", context("box", { frame: sideFace })).find((handle) => handle.id === "plane")!.label, "Plane W");
 
-if (failed) {
-  console.error(`model-drag: ${failed} failed`);
-  throw new Error(`model-drag: ${failed} failed`);
-}
-console.log("model-drag: every tool drags every number, with fine and snap ok");
+done("model-drag: every tool drags every number, with fine and snap ok");

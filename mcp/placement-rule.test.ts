@@ -25,37 +25,16 @@ import { primitiveBounds, turnCentre, type PrimitiveSpec } from "../src/model-pr
 import { pathTo } from "../src/model-tree.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { KINDS, type V } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-placement-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_FAKE = "1";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
-type V = [number, number, number];
 const near = (a: readonly number[], b: readonly number[], eps = 1e-9) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= eps);
 
 // --- 1. The table, kind by kind.
-const KINDS: Record<string, unknown>[] = [
-  { primitive: "box", dx: 12, dy: 8, dz: 6 },
-  { primitive: "wedge", dx: 12, dy: 8, dz: 6, topX: 4 },
-  { primitive: "cylinder", radius: 3, height: 10 },
-  { primitive: "cone", radius: 4, topRadius: 1.5, height: 9 },
-  { primitive: "tube", radius: 5, innerRadius: 3, height: 7 },
-  { primitive: "polygon", sides: 6, across: 10, flats: true, height: 4 },
-  { primitive: "sphere", radius: 4 },
-  { primitive: "ellipsoid", dx: 10, dy: 6, dz: 4 },
-  { primitive: "torus", radius: 8, tubeRadius: 2 },
-  { primitive: "gear", teeth: 18, module: 1.5, thickness: 6 },
-  { primitive: "part", partKind: "nut", nominal: "M6" },
-];
 const TURNS: V[] = [[0, 0, 0], [0, 90, 0], [30, 0, 45]];
 const at: V = [7, -3, 2];
 
@@ -226,10 +205,5 @@ check("a patch on a stored origin step keeps its place", patched.ok === true && 
 check("a plugin of API 1.23 (part colour) keeps origin, and 1.22 and 1.0", keepsOrigin("1.23") && keepsOrigin("1.22") && keepsOrigin("1.0"));
 check("API 1.24 and a recipe with none refuse it", !keepsOrigin("1.24") && !keepsOrigin("2.0") && !keepsOrigin(null) && !keepsOrigin(undefined));
 check("a recipe's //! api: is read", declaredApi("//! ---\n//! api: 1.22\n//! ---\nfn main() {}") === "1.22" && declaredApi("fn main() {}") === null);
-
-if (failed) {
-  console.error(`placement-rule: ${failed} failed`);
-  process.exit(1);
-}
-console.log("placement-rule: ok");
+done("placement-rule: ok");
 process.exit(0);

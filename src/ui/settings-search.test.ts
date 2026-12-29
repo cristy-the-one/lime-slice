@@ -1,13 +1,6 @@
 import { keywordsOf } from "./settings-schema.ts";
 import { settingMatches } from "./settings-search.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "../test-kit.ts";
 
 check("empty query matches", settingMatches("", "Layer height mm"));
 check("blank query matches", settingMatches("  ", "Layer height mm"));
@@ -29,8 +22,4 @@ check("a unit token stays whole", settingMatches("mm/s", "Bridge speed mm/s"));
 check("a percent sign stays", settingMatches("fan %", "Bridge fan %"));
 check("a cubic millimetre stays", settingMatches("mm³", "Max flow mm³/s"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("settings-search: label and keyword filter ok");
+done("settings-search: label and keyword filter ok");

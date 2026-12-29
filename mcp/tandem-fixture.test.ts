@@ -16,14 +16,13 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { mirror } from "./bridge-client.ts";
 import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } from "../src/bridge.ts";
+import { receipts, sent } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-fixture-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-tandem-fixture-plugins-"));
 delete process.env.LIME_MCP_BRIDGE_FILE;
 
 const FIXTURE = fileURLToPath(new URL("../e2e/fixtures/tandem-session.json", import.meta.url));
-const sent: BridgeMessage[] = [];
-const receipts: Record<string, unknown>[] = [];
 let desktop: MirrorObject<null>[] = [];
 let seen: BridgeSeen = { session: "", seq: 0 };
 let owned = new Set<string>();

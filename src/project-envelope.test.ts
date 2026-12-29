@@ -10,13 +10,7 @@ import { defaultProfile } from "./profiles.ts";
 import { DEFAULT_PRESET } from "./presets.ts";
 import { meshRecord, readModelSections, type LimeProject } from "./project.ts";
 import { decodeProject, decodeProjectEnvelope, encodeProject, plainDocument } from "./project-codec.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const sections = (doc: Record<string, unknown>) =>
   JSON.stringify({ trees: (doc.objects as Record<string, unknown>[]).map((row) => row.modelTree), tools: doc.modelTools, held: doc.heldPieces });
@@ -96,8 +90,4 @@ if (oneFull.ok && oneEnvelope.ok) {
   check("one object with a damaged tree opens", false);
 }
 
-if (failed > 0) {
-  console.error(`project-envelope: ${failed} failed`);
-  process.exit(1);
-}
-console.log(`project-envelope: ${files.length} repo .lime files round-trip through the envelope; plain, damaged and one-object cases ok`);
+done(`project-envelope: ${files.length} repo .lime files round-trip through the envelope; plain, damaged and one-object cases ok`);

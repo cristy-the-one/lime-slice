@@ -9,16 +9,7 @@ import { join } from "node:path";
 import { pluginFileText, readPluginFile } from "../src/plugin-file.ts";
 import { carriedData, splitPluginData, withPluginData } from "../src/recipe/plugin-data.ts";
 import { apiRefusal, bodyHash, listLibrary, oneLine, paramSummary, parsePlugin, pluginAppId, pluginAuthor, pluginText, queryScore, readPlugin, removePlugin, slugOf, writePlugin, type PluginHeader } from "./plugins.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const body = "use lime_recipe::{ops, Session};\n\nfn main() {\n    let mut s = Session::start();\n    let p = s.solid_new(ops::cuboid(10.0, 10.0, 10.0)).unwrap();\n    s.done(&p);\n}\n";
 const header = (version: number, text = body): PluginHeader => ({
@@ -119,8 +110,4 @@ delete process.env.LIME_PLUGIN_AUTHOR;
 check("a damaged settings file is unknown", pluginAuthor(dir) === "unknown");
 if (named !== undefined) process.env.LIME_PLUGIN_AUTHOR = named;
 
-if (failed > 0) {
-  console.error(`plugins-file: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugins-file: all passed");
+done("plugins-file: all passed");

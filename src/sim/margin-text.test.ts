@@ -1,15 +1,6 @@
 import { governsSentence, marginSentence } from "./margin-text.ts";
 import type { SlicedMargin } from "./study.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const safety: SlicedMargin = {
   kind: "minSafetyFactor",
@@ -43,8 +34,4 @@ check(
     && governsSentence("along-bead", "wall").includes("nearestFace"),
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("margin text: ok");
+done("margin text: ok");

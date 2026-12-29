@@ -1,18 +1,6 @@
 import { isLimeProject, planFileDrop } from "./file-drop.ts";
 import { planFilePick } from "./file-pick.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 eq("no files does nothing", planFileDrop(true, true, []), null);
 eq("a plain drop replaces with the first file", planFileDrop(false, true, ["a.stl", "b.stl"]), { kind: "replace", index: 0 });
@@ -66,8 +54,4 @@ check("a .lime project is not a mesh object", isLimeProject("plate.lime") && isL
 check("a mesh name is not a project", !isLimeProject("part.stl") && !isLimeProject("part.3mf") && !isLimeProject("part.step") && !isLimeProject("part.stp"));
 check("a name that only contains lime is still a mesh", !isLimeProject("lime-cube.stl") && !isLimeProject("notes.lime.txt"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("file drop: plain replaces, Shift adds, empty plate ignores Shift; picks: Open replaces once and adds the rest, Add adds");
+done("file drop: plain replaces, Shift adds, empty plate ignores Shift; picks: Open replaces once and adds the rest, Add adds");

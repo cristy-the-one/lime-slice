@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 import { applyPose, IDENTITY_POSE, type Affine } from "../src/model-space.ts";
 import type { Member } from "../src/assembly.ts";
+import { type TestObject } from "./kit";
 
-interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[] }[]; [key: string]: unknown }
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "pose-reach");
 async function save(page: Page): Promise<TestDocument> {
@@ -17,11 +17,9 @@ function coords(raw: string | null): [number, number] { const values = (raw ?? "
 
 test("Reach drags the grabbed surface point on a three-hinge chain, with one undo", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
@@ -108,8 +106,7 @@ test("Reach drags the grabbed surface point on a three-hinge chain, with one und
   expect(cancelled.objects.find((part) => part.id === "tip")!.modelPose).toEqual(redone.objects.find((part) => part.id === "tip")!.modelPose);
 });
 test("Reach turns a cone-limited ball joint", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/"); await autoSliceOff(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());

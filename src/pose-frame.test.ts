@@ -13,13 +13,8 @@ import { closureGapMm, solveLoops } from "./pose-loops.ts";
 import { solvePose, turnHinge } from "./pose.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
-}
 const poseGround = (id: string): Affine | undefined => id === "ground" || id === "frame" || id === "base" || id === "Body" ? IDENTITY_POSE : undefined;
 
 function world(assembly: Assembly, member: string, at: Vec3): Vec3 {
@@ -345,8 +340,4 @@ check(
   check("the keyed-body frame solves in under 1 ms", median < 1, String(median));
 }
 
-if (failed) {
-  console.error(`${failed} frame-solve checks failed`);
-  process.exit(1);
-}
-console.log("pose frame: keyed body, clamp, one reach, rest bias, loop, swapped shin, coupling and timing ok");
+done("pose frame: keyed body, clamp, one reach, rest bias, loop, swapped shin, coupling and timing ok");

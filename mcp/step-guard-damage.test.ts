@@ -9,18 +9,9 @@ import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-step-guard-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const extrudeCut = { kind: "extrude", op: "cut", origin: [0, 0, 20], turn: [0, 0, 0], profile: [[-4, -4], [4, -4], [4, 4], [-4, 4]], depth: -2 };
@@ -61,9 +52,4 @@ const damaged = /^Open CASCADE returned a damaged solid for this step: 5 new edg
     cut.ok === false && cut.code === "model-runaway" && cut.treeLost === true && String(cut.reason).startsWith("This section did not finish in 1 s, so it was stopped.") && Date.now() - started < 5000,
     JSON.stringify(cut),
   );
-}
-
-if (failed > 0) {
-  console.error(`${failed} step guard check(s) failed`);
-  process.exit(1);
 }

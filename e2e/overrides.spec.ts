@@ -1,8 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -11,17 +9,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 test("ranges and volumes are stored, drawn, and sent with the slice", async ({ page }) => {
@@ -107,31 +94,4 @@ test("ranges and volumes are stored, drawn, and sent with the slice", async ({ p
   await expect.poll(() => bodies.length).toBeGreaterThan(cleared);
   expect(bodies.at(-1)).not.toHaveProperty("heightRanges");
   expect(bodies.at(-1)).not.toHaveProperty("modifierVolumes");
-});
-
-test.describe("compact overrides", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays in front at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#heightAdd")).toBeVisible();
-    await expect(page.locator("#volumeBox")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

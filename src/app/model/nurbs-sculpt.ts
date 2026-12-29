@@ -54,6 +54,7 @@ import { S, solids, STILL_WORKING } from "./shared";
 import { lastGood, showNode } from "./tree";
 import { syncUndo } from "./undo";
 import { openPose, present } from "./view";
+import { make } from "../../ui/dom.ts";
 
 /** Samples along each span of the live preview. */
 const DENSITY = DEFAULT_PREVIEW_DENSITY;
@@ -388,21 +389,16 @@ let scratch = new Float64Array(0);
 let projected = new Float64Array(0);
 
 function poleButton(): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "nurbs-pole";
-  button.tabIndex = -1;
-  return button;
+  return make("button", { type: "button", className: "nurbs-pole", tabIndex: -1 });
 }
 
 function ensureAxes(at: HTMLElement) {
   if (axisButtons.length > 0) return;
   for (const [axis, label] of [["x", "X"], ["y", "Y"], ["z", "Z"], ["normal", "N"]] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.cvAxis = axis;
-    button.textContent = label;
-    button.setAttribute("aria-label", `Move along ${axis === "normal" ? "the surface normal" : `the part's ${label}`}: drag, or arrow keys`);
+    const button = make("button", {
+      type: "button", "data-cv-axis": axis, textContent: label,
+      "aria-label": `Move along ${axis === "normal" ? "the surface normal" : `the part's ${label}`}: drag, or arrow keys`,
+    });
     axisButtons.push(button);
     at.append(button);
   }

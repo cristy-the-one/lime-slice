@@ -3,14 +3,7 @@ import { shellGroups, takeGroups } from "./mesh-shells.ts";
 import { boxUnder } from "./model-space.ts";
 import { meshToModel, oneObjectPlate, placeObject, replaceWithSolids, setMeshSeat } from "./plate.ts";
 import { pieceFileName, separateBy, solidNames, solidsOffer, stepSolidHint } from "./step-solids.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(actual: number, expected: number, eps = 0.02): boolean {
   return Math.abs(actual - expected) <= eps;
@@ -135,5 +128,4 @@ check("an uncounted STEP separates by shells", separateBy("cube.step", undefined
   );
 }
 
-if (failed) throw new Error(`${failed} step-solids check(s) failed`);
-console.log("step-solids: ok");
+done("step-solids: ok");

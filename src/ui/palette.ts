@@ -36,6 +36,7 @@ import { loadRecent, pushRecent, withRecents } from "./palette-recent";
 import { toggleDock } from "./splitters";
 import { pushToast } from "./toasts";
 import "./phase2.css";
+import { make } from "./dom.ts";
 
 const MAX_ROWS = 12;
 const PALETTE_CHORD = shortcutOf(COMMANDS.find((command) => command.id === "palette")!)!;
@@ -68,13 +69,7 @@ export function mountStageTabs() {
 }
 
 export function mountPalette() {
-  const root = document.createElement("div");
-  root.id = "palette";
-  root.className = "palette";
-  root.hidden = true;
-  root.setAttribute("role", "dialog");
-  root.setAttribute("aria-modal", "true");
-  root.setAttribute("aria-labelledby", "paletteLabel");
+  const root = make("div", { id: "palette", className: "palette", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "paletteLabel" });
   root.innerHTML = `
     <div class="palette-card">
       <div class="palette-head">
@@ -428,6 +423,10 @@ export function runCommand(id: string) {
     case "raytrace-render":
       void import("../app/raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
       return;
+    // Off Pose this opens Pose first; its button is only there.
+    case "raytrace-live":
+      void import("../app/raytrace-live.ts").then(({ toggleLiveRaytrace }) => toggleLiveRaytrace());
+      return;
     case "samples": {
       const file = document.querySelector<HTMLDetailsElement>("#fileMenu");
       const menu = document.querySelector<HTMLDetailsElement>("#samples");
@@ -436,7 +435,7 @@ export function runCommand(id: string) {
       return;
     }
     case "printer-pick": {
-      const menu = document.querySelector<HTMLDetailsElement>("#printersMenu");
+      const menu = document.querySelector<HTMLDetailsElement>("#printerChip");
       if (menu) menu.open = true;
       document.querySelector<HTMLSelectElement>("#machinePrinter")?.focus();
       return;

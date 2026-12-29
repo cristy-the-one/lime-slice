@@ -1,31 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { railClick } from "./rail";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
-import { settled } from "./settle";
-
-type V = [number, number, number];
+import { boxFaces, canvas, restingCamera, STEP, type V } from "./kit";
 
 /** A box the modeler reports as a solid, in its own CAD frame, from `at`. */
 function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
   const c = (x: number, y: number, z: number): V => [at[0] + x * size[0], at[1] + y * size[1], at[2] + z * size[2]];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: size[0] * size[1] * size[2], positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -38,8 +21,6 @@ function built(request: Body): Built {
   }
   return boxSolid([20, 20, 5]);
 }
-
-const STEP = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 /**
  * STEP files by name, each a box in its own coordinates. The first opens; the rest are added.
@@ -61,8 +42,7 @@ async function openFiles(page: Page, files: Record<string, MockSolid>, reportSea
   });
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, { open: (request) => named(request.filename), apply: built });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const names = Object.keys(files);
   await page.locator("#file").setInputFiles({ name: names[0]!, mimeType: "model/step", buffer: STEP });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
@@ -75,8 +55,6 @@ async function openFiles(page: Page, files: Record<string, MockSolid>, reportSea
   await expect(page.locator("#modelReadout")).toContainText("Volume");
   return tree;
 }
-
-const canvas = (page: Page) => page.locator("#model");
 
 /** A numeric `data-*` list off the Model canvas. */
 async function numbers(page: Page, attribute: string): Promise<number[]> {
@@ -91,14 +69,6 @@ async function contextBoxes(page: Page): Promise<Record<string, number[]>> {
     const [id, list] = entry.split(":");
     return [id!, list!.split(",").map(Number)];
   }));
-}
-
-/** The camera once it has stopped gliding. */
-async function restingCamera(page: Page): Promise<string> {
-  // A damped orbit creeps for a while after the pointer stops; a tenth of a millimetre can hold for a few frames.
-  // About 0.6 s of unchanged camera, as four still 150 ms samples were; bounded as the 60 samples were.
-  await settled(page, { frames: 36, timeout: 9_000 });
-  return (await canvas(page).getAttribute("data-camera")) ?? "";
 }
 
 /** Zoom in and orbit over empty space, so the view is not the one Model opened with. */

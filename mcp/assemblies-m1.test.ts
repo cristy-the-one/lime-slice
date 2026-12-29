@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { TOOLS } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, near } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("assemblies-m1: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -31,18 +31,6 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-assemblies-m1-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-const near = (value: unknown, expected: number, tol = 1e-3) => typeof value === "number" && Math.abs(value - expected) < tol;
-
-type Box = { min: number[]; max: number[] };
 type Row = { object: string; bboxMm: Box; assembledMm?: Box; frame?: string };
 type Reply = { [key: string]: unknown; assembledMm?: Box };
 const session = new Session(loadEngineWorker(root));
@@ -160,10 +148,5 @@ check("the schema no longer says the bed moves at model_commit", !schemaText.inc
   const plain = JSON.parse(readFileSync(join(workspace, "frame-model.lime"), "utf8")) as { objects?: Record<string, unknown>[] };
   check("a model-frame object writes no frame key", !plain.objects?.some((row) => "frame" in row));
 }
-
-if (failed > 0) {
-  console.error(`assemblies-m1: ${failed} failed`);
-  process.exit(1);
-}
-console.log("assemblies-m1: ok");
+done("assemblies-m1: ok");
 process.exit(0);

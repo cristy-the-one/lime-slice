@@ -17,6 +17,7 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { bridgeStatus, bridgeTarget, mirror } from "./bridge-client.ts";
 import { openInApp } from "./app-open.ts";
+import { receipts } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-live-"));
 delete process.env.LIME_MCP_BRIDGE;
@@ -25,7 +26,6 @@ delete process.env.LIME_MCP_BRIDGE_FILE;
 
 /** How the stand-in window answers the next snapshot: a receipt after `delayMs`, or none. */
 let answer: { outcome: string; delayMs: number; replaced?: unknown[]; reason?: string } | null = { outcome: "applied", delayMs: 20 };
-const receipts: Record<string, unknown>[] = [];
 let stage = "prepare";
 const activity: { id: string; phase: string; tool?: string }[] = [];
 const window: Server = createServer((request, response) => {

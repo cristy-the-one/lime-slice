@@ -20,20 +20,8 @@ import {
   tiltedNormal,
   type Vec3,
 } from "./model-plane.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const r4 = (value: unknown): unknown => {
   if (typeof value === "number") return Math.round(value * 1e4) / 1e4 + 0;
   if (Array.isArray(value)) return value.map(r4);
@@ -199,8 +187,4 @@ const first = memo(soup, diagonal);
 check("the same solid and normal give the kept extent", first !== null && memo(soup, diagonal) === first);
 check("another solid measures again", memo(new Float32Array(cube.positions), diagonal) !== first);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model-plane: axis, face, tilt, range, margin, and labels ok");
+done("model-plane: axis, face, tilt, range, margin, and labels ok");

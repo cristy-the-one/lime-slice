@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { arrowUnitPx } from "../src/gizmo-math.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 
 const shots = path.resolve("/opt/cursor/artifacts/compact-gizmo");
 fs.mkdirSync(shots, { recursive: true });
@@ -67,8 +67,7 @@ test.describe("phone prepare", () => {
 test("a desktop prepare draws the arrows at their one size and frames the part in the middle", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-px", "96");
   await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "part");

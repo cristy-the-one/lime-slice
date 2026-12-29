@@ -25,13 +25,7 @@ import {
   type Vec3,
 } from "./nurbs-eval.ts";
 import { boxPoint, opBox } from "./anchors.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /** A domed, twisted 8×8 grid with weights that are not 1. */
 function curvedGrid(nu = 8, nv = 8): Vec3[][] {
@@ -371,5 +365,4 @@ function moved(before: readonly (readonly Vec3[])[], after: readonly (readonly V
 check("elevateU below the current degree is refused", applyRefinements({ poles: bicubicGrid(5, 5), degreeU: 3, degreeV: 3 }, { elevateU: 2 }) === "A NURBS surface's degree in U is 3; elevateU raises it and cannot lower it to 2.");
 check("elevateV to the current degree changes nothing", typeof applyRefinements({ poles: bicubicGrid(5, 5), degreeU: 3, degreeV: 3 }, { elevateV: 3 }) !== "string");
 
-if (failed) throw new Error(`${failed} nurbs surface checks failed`);
-console.log("nurbs-surface-eval: ok");
+done("nurbs-surface-eval: ok");

@@ -11,18 +11,10 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { stepOutOfDate, usedByCount } from "../src/modeling/params.ts";
 import type { ModelOp } from "../src/model-tree.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-vars-links-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const json = (value: unknown) => JSON.stringify(value);
 
 type Reply = { [key: string]: unknown; notLinked?: { text: string }[]; faces?: { index?: number }[]; resumed?: { newBase?: boolean }; params?: { w?: number } };
@@ -179,8 +171,4 @@ await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "bool
   check("an empty project needs no discard", blank.ok === true, json(blank));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("mcp vars-links: ok");
+done("mcp vars-links: ok");

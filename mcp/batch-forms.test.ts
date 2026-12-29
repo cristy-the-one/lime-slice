@@ -9,19 +9,11 @@ import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-batch-forms-"));
 process.env.LIME_MCP_BRIDGE = "0";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 500)}` : ""}`);
-}
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -88,8 +80,4 @@ const planned = await call("plan_run", { results: "all", steps: [{ tool: "model_
 check("commit: true works as a plan's step", planned.ok === true && planned.steps[0].result.committed === true, planned);
 console.log(`model_apply_batch then model_commit: ${bytes(batch)} bytes in one reply; two calls were ${bytes({ ...batch, committed: undefined, commit: undefined })} + ${bytes(separate)} bytes and one more round trip`);
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("batch forms: all checks passed");
+done("batch forms: all checks passed");

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Clip, loadSample, openApp, still } from "./media";
+import { Clip, loadSample, openApp, still, turnOnSupports } from "./media";
 
 /** The layer slider's top, as a person drags it. */
 async function showLayer(page: Page, layer: number) {
@@ -35,15 +35,14 @@ async function zoom(page: Page, at: { x: number; y: number }, ticks: number) {
 
 /**
  * Prepare and Preview on samples/overhang_ledge.stl, Lime 220, PLA, speed strategy, with supports turned on from the
- * banner the window shows (organic tree supports by default).
+ * issues pill in the top bar (organic tree supports by default).
  */
 test("overhang with tree supports", async ({ page }) => {
   await openApp(page);
   await loadSample(page, "Overhang");
-  // Auto-slice runs in Preview only, so the banner's button appears after the first slice there.
+  // Auto-slice runs in Preview only, so the issues pill offers supports after the first slice there.
   await page.locator("#tabPreview").click();
-  await page.getByRole("button", { name: "Turn on supports" }).click();
-  await page.waitForTimeout(2000);
+  await turnOnSupports(page);
   await sliced(page);
   await page.locator("#tabPrepare").click();
   await page.mouse.move(1100, 900);
@@ -85,10 +84,9 @@ test("overhang with tree supports", async ({ page }) => {
 test("support brush in Preview", async ({ page }) => {
   await openApp(page);
   await loadSample(page, "Overhang");
-  // Auto-slice runs in Preview only, so the banner's button appears after the first slice there.
+  // Auto-slice runs in Preview only, so the issues pill offers supports after the first slice there.
   await page.locator("#tabPreview").click();
-  await page.getByRole("button", { name: "Turn on supports" }).click();
-  await page.waitForTimeout(2000);
+  await turnOnSupports(page);
   await sliced(page);
   await zoom(page, { x: 910, y: 480 }, 10);
   await page.keyboard.press("b");

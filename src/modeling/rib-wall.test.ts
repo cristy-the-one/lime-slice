@@ -5,16 +5,7 @@
  * determinism, and the time for a wall of about 20 thousand triangles.
  */
 import { ribPathsFromPlan, ribWall, wallFaces, type RibWall, type RibWallOptions, type RibWallSolid } from "./rib-wall.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -603,8 +594,4 @@ const chan = channel(100, 30, 2, 6, 150).solid();
   check("timing curved: quality floor, thickness 2.5", w.report.quality.under15Share <= 0.01 && near(w.report.thickness.medianMm, 2.5, 0.02), JSON.stringify(w.report.quality));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("rib-wall: ok");
+done("rib-wall: ok");

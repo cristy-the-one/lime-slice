@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { pluginProject } from "./plugin-fixture";
 import { plateClick } from "./plate-rows";
+import { type V } from "./kit";
 
 /**
  * The Check list's KiCad model section (docs/plan-kicad-parts.md, milestone 7): the same synthetic four-lead SMD switch
@@ -15,8 +16,6 @@ import { plateClick } from "./plate-rows";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "kicad-check");
 const FOOTPRINT = path.join("mcp", "fixtures", "kicad", "SW_Lime_4Lead.kicad_mod");
-
-type V = [number, number, number];
 
 function triangles(boxes: [V, V][]): number[][] {
   const tris: number[][] = [];
@@ -59,11 +58,9 @@ async function loadSwitch(page: Page, turned = false, format: "stl" | "step" = "
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const tris = switchTriangles(turned);
   if (format === "step") {
     await page.route("**/api/mesh", route => route.fulfill({ json: { positions: tris.flat(), seatMm: 0 } }));

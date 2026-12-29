@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api } from "./kit";
 
 /**
  * Face push/pull against the real modeler:
  *   lime-slice serve --port 43218   (with LIME_OCCT_BRIDGE set)
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test model-push-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -32,8 +32,7 @@ async function proxy(page: Page) {
 async function newSolid(page: Page, kind: string, fields: Record<string, number>) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await proxy(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator(`#modelPrim [data-kind="${kind}"]`).click();

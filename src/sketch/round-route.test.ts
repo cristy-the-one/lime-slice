@@ -9,20 +9,7 @@ import { sharpCorners } from "./reasons.ts";
 import { sketchRegions } from "./regions.ts";
 import { roundRouteCorners, roundUpRadius, routeCornerLines, smallestRouteRadius } from "./round-route.ts";
 import { SHARP_CORNER, buildSketchSweep, oneSketchSweep, openChain, pipeProfile, standUpProfile } from "./sweep.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 /** An L route on the bed: 40 mm along X from (10, 0), then 30 mm along Y. Lines 1 and 2 share the corner (50, 0). */
 function lRoute(sketch: SketchData): { sketch: SketchData; lines: [number, number] } {
@@ -126,8 +113,4 @@ eq("a radius rounds up to half millimetres", [roundUpRadius(3), roundUpRadius(3.
   eq("nothing is offered when no radius fits", smallestRouteRadius(short, ids, 45, () => true), null);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("round route tests passed");
+done("round route tests passed");

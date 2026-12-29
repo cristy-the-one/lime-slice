@@ -1,12 +1,5 @@
 import { formatProgress, mockSliceProgress, progressFromEvent } from "./slice-progress.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const held = mockSliceProgress(0);
 check("mock holds indeterminate at start", held.fraction === 0 && held.source === "mock" && held.etaSeconds == null);
@@ -24,8 +17,4 @@ check("event label has no estimate prefix", formatProgress(real) === "25% · ~12
 check("unknown event stays blank", formatProgress(progressFromEvent(0, 1000)) === "");
 check("finished event has no eta", progressFromEvent(1, 1000).etaSeconds == null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("slice-progress: event and mock ok");
+done("slice-progress: event and mock ok");

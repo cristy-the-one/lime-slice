@@ -1,43 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
-import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { boxFaces, f32b64, type V, volumeOf } from "./kit";
 
 /** A 10 mm box, or `size` long. Faces 0 to 5: bottom, top, front (-Y), back (+Y), left (-X), right (+X). */
 export function boxSolid(volumeMm3: number, size: V = [10, 10, 10]): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * size[0], y * size[1], z * size[2]];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 100 })), edges: [] };
-}
-
-function volumeOf(request: Body): number {
-  const primitive = request.primitive as { size?: number[] } | undefined;
-  const op = request.op as { kind?: string; size?: number[] } | undefined;
-  const size = primitive?.size ?? (op?.kind === "root" ? op.size : undefined);
-  if (size && size.length >= 3) return (size[0] ?? 0) * (size[1] ?? 0) * (size[2] ?? 0);
-  return 4000;
-}
-
-function f32b64(values: number[]): string {
-  const buf = Buffer.alloc(values.length * 4);
-  values.forEach((value, index) => buf.writeFloatLE(value, index * 4));
-  return buf.toString("base64");
 }
 
 /** A one-triangle reply the spec controls. */

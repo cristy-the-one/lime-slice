@@ -2,38 +2,14 @@
  * The Model dock's sections share its height: none covers another, and the line between two drags.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { openApp } from "./auto-slice";
+import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { boxFaces, type V, volumeOf } from "./kit";
 
 function boxSolid(volumeMm3: number): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 10, y * 10, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 100 })), edges: [] };
-}
-
-function volumeOf(request: Body): number {
-  const primitive = request.primitive as { size?: number[] } | undefined;
-  const op = request.op as { kind?: string; size?: number[] } | undefined;
-  const size = primitive?.size ?? (op?.kind === "root" ? op.size : undefined);
-  if (size && size.length >= 3) return (size[0] ?? 0) * (size[1] ?? 0) * (size[2] ?? 0);
-  return 4000;
 }
 
 async function openModel(page: Page) {
@@ -46,15 +22,13 @@ async function openModel(page: Page) {
     apply: (request) => boxSolid(volumeOf(request)),
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume 4000 mm³");
   return tree;
 }
-
 
 /** Sections in the dock, top to bottom, as the user sees them. */
 async function boxes(page: Page) {

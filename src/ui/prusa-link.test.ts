@@ -20,14 +20,7 @@ import {
   uploadRequest,
   versionRequest,
 } from "./prusa-link-net.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 check("origin keeps the host", parsePrusaOrigin("http://printer.local/extra") === "http://printer.local");
 check("a bare name is refused", parsePrusaOrigin("printer.local") === null);
@@ -225,8 +218,4 @@ check(
     octoUpload.body?.includes('name="print"\r\n\r\ntrue\r\n') === true,
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("prusa-link: requests, status, and mocked send ok");
+done("prusa-link: requests, status, and mocked send ok");

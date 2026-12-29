@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
-
-type V = [number, number, number];
+import { hueOf, rgbAt, type V } from "./kit";
 
 /** A box the modeler reports as a solid, in its own CAD frame. */
 function boxSolid(size: V): MockSolid {
@@ -57,8 +56,7 @@ async function openModel(page: Page) {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: root.positions } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: () => root, apply: () => fused(root) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -99,23 +97,6 @@ test("colour by step shows two colours, and a section offset is typed or dragged
   await page.mouse.up();
   await expect(page.locator("#model")).not.toHaveAttribute("data-section", "10.00 10.00 8.00 0.00 0.00 1.00");
 });
-
-/** One pixel of the page, as red, green and blue. */
-async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
-  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
-  return page.evaluate(async (bytes) => {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
-    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
-    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
-    const d = g.getImageData(0, 0, 1, 1).data;
-    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
-  }, [...png]);
-}
-
-function hueOf([r, g, b]: [number, number, number]): number {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min || 1;
-  return ((max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60);
-}
 
 test("the section arrow keeps one size on screen and keeps its colour, lighter, when hot", async ({ page }) => {
   await openModel(page);

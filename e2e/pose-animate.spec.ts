@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { unzipSync } from "fflate";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
 test("Pose plays, scrubs and keeps an animation without changing the pose until kept", async ({ page }) => {
@@ -37,8 +37,7 @@ test("Pose plays, scrubs and keeps an animation without changing the pose until 
       listen: async (event: string, handler: (event: { payload: unknown }) => void) => { const set = handlers.get(event) ?? new Set(); set.add(handler); handlers.set(event, set); return () => set.delete(handler); },
     };
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/"); await autoSliceOff(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());

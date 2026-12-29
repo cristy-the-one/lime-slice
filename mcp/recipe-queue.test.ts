@@ -15,7 +15,9 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, fakeEngine, loadEngineWorker } from "./engine.ts";
 import { findLust, lustFeatures, RecipeHost } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { pathTo, type ModelTree } from "../src/model-tree.ts";
+import { pathTo } from "../src/model-tree.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, type Internal, type R } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -37,20 +39,6 @@ if (!lustFeatures(lust).markUnread) {
 }
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-queue-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
-
-type R = Record<string, unknown>;
-interface Internal {
-  find(id: string): { tree?: ModelTree } | undefined;
-}
 function opsOf(session: Session, object: string): string[] {
   const tree = (session as unknown as Internal).find(object)?.tree;
   if (!tree) return [];
@@ -298,7 +286,6 @@ fn main() {
 }
 
 // --- Real Open CASCADE.
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 if (!bridge || !existsSync(bridge) || !addon) {
@@ -436,10 +423,5 @@ fn main() {
   check("OCCT: the corner cut was built again one by one and refused at its line", late.on.reply.ok === true && JSON.stringify(late.on.reply.replayed) === JSON.stringify({ line: 8 }) && JSON.stringify(late.on.reply.metrics) === JSON.stringify({ made: 2 }), late.on.reply);
   check("OCCT: as with queuing off", JSON.stringify(late.on.reply.metrics) === JSON.stringify(late.off.reply.metrics) && JSON.stringify(late.on.ops) === JSON.stringify(late.off.ops), { on: late.on.reply, off: late.off.reply });
 }
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-queue: all passed");
+done("recipe-queue: all passed");
 process.exit(0);

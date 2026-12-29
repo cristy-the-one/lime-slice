@@ -4,16 +4,7 @@
  */
 import { creasedNormals } from "./mesh-crease.ts";
 import { sharpEdges } from "./mesh-edges.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 type V = [number, number, number];
 
@@ -151,5 +142,4 @@ const degrees = (dot: number) => (Math.acos(Math.min(1, Math.max(-1, dot))) * 18
   check("a 100k-triangle mesh is shaded in under 400 ms", ms < 400, `${ms.toFixed(0)} ms`);
 }
 
-if (failed) throw new Error(`${failed} mesh-crease checks failed`);
-console.log("mesh-crease: ok");
+done("mesh-crease: ok");

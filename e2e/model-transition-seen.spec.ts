@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
 import { encodePaths } from "../src/preview-wire";
+import { FILE, quad, readout, type V, WIDTH } from "./kit";
 
 /**
  * --- Print transitions, step 6b (docs/plan-belt-transitions.md, decision 7): Find's rows checked against the last slice,
@@ -16,12 +17,10 @@ import { encodePaths } from "../src/preview-wire";
  * and counts the skin patch away from every edge.
  */
 
-type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "transition-seen");
 const shotName = (name: string) => `${name}-${test.info().repeatEachIndex}.png`;
 
 const PROFILE: [number, number][] = [[0, 0], [40, 0], [40, 30], [30, 30], [30, 10], [10, 10], [10, 20], [0, 20]];
-const WIDTH = 20;
 const ORDER = [4, 5, 6, 7, 0, 1, 2, 3];
 const BACK = 0;
 const FRONT = 1;
@@ -34,18 +33,6 @@ const NORMALS: V[] = [[0, 0, -1], [0, 1, 0], [0, 0, 1], [0, -1, 0], [0, 0, 1], [
 const BASE_VOLUME = 40 * 10 * WIDTH + 10 * 20 * WIDTH + 10 * 10 * WIDTH;
 const CONVEX_SENTENCE = "Both faces at this edge look up the build, so nothing here hangs.";
 const LIP_SENTENCE = "There is nothing of the part under this lip within 20 mm along the build, so a gusset would itself start in the air. Supports or a split are the way here, or a larger maxMm.";
-
-function quad(positions: number[], triangles: number[], face: number, corners: V[], normal: V) {
-  const [a, b, c] = corners;
-  const u = [b![0] - a![0], b![1] - a![1], b![2] - a![2]];
-  const v = [c![0] - a![0], c![1] - a![1], c![2] - a![2]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-  const ordered = n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2] >= 0 ? corners : [...corners].reverse();
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    for (const i of tri) positions.push(...ordered[i]!);
-    triangles.push(face);
-  }
-}
 
 /** The U as the modeler reports it: the side view in Y and Z, extruded 20 mm along X. */
 function uPart(): MockSolid {
@@ -69,7 +56,6 @@ function uPart(): MockSolid {
 }
 
 const PART = uPart();
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 /** A corner's 2 mm wedge, as the kernel answers it for a build down the part's Z. */
 function wedgeRow(edge: number) {
@@ -100,7 +86,7 @@ function patch(pose: Pose, mm: number, span: number, layers: [number, number], p
 /** The slice: one outer loop for the preview, and the part beads on nothing when the request asks for them. */
 function sliceReply(body: Body) {
   const pose = body.pose as Pose;
-  const placed = [];
+  const placed: V[] = [];
   for (let i = 0; i < PART.positions.length; i += 3) placed.push(onPlate(pose, [PART.positions[i]!, PART.positions[i + 1]!, PART.positions[i + 2]!]));
   const min = [0, 1, 2].map((k) => Math.min(...placed.map((p) => p[k]!)));
   const max = [0, 1, 2].map((k) => Math.max(...placed.map((p) => p[k]!)));
@@ -158,13 +144,11 @@ async function openPart(page: Page, slices: Body[]) {
       return { id: node, rows: [...corners, ...lips], curvedSkipped: 0 };
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "u-part.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const card = (page: Page) => page.locator("#modelTransition");
 const rows = (page: Page) => page.locator("#modelTransList .tc-found-row");
 const row = (page: Page, edge: number) => page.locator(`#modelTransList [data-found="${edge}"]`);

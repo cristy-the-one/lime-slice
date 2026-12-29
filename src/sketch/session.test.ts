@@ -30,15 +30,7 @@ import {
   type SketchPointer,
   type SketchTool,
 } from "./session.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 /** 4 pixels per mm, the plane's origin at pixel (0, 0), V up the screen. A hit reaches 2 mm. */
 const env: SketchEnv = { mmPerPx: 0.25, project: (at: Pt) => ({ x: at[0] * 4, y: -at[1] * 4 }) };
@@ -268,8 +260,4 @@ function editing(sketch: SketchData, tool: SketchTool = "select"): SketchEditor 
   eq("the edit opens with no picks and no label open", { picks: reopened.constrain.picks.length, hud: reopened.constrain.hud, selected: reopened.constrain.selected }, { picks: 0, hud: null, selected: null });
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("session tests passed");
+done("session tests passed");

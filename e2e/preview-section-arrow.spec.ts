@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { serveSliceJob } from "./serve-job";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { previewStill } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -86,8 +86,7 @@ async function openSection(page: Page, belt: boolean) {
     await serveSliceJob(page, cube);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   if (belt) {
     await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
     await page.locator("#machinePrinter").selectOption("ideaformer-ir3-v2");

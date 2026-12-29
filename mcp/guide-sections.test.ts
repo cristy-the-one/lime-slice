@@ -7,16 +7,8 @@ import { guideByUri, guideSections } from "./guides.ts";
 import { handleRpc } from "./protocol.ts";
 import { OP_KINDS } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 400)}` : ""}`);
-}
 const tokens = (value: unknown) => Math.ceil(Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value)) / 4);
 
 process.env.LIME_INGREDIENTS_DIR ??= "";
@@ -56,8 +48,4 @@ const short = await call("guide", { topic: "slice" });
 check("a short guide is still its text", short.ok === true && short.text === guideByUri("lime://guide/slice")!.text);
 check("the pivot rule is in the boolean section", String((await call("guide", { topic: "ops", section: "boolean" })).text).includes("turn pivots about the primitive's own centre"));
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("guide sections: all checks passed");
+done("guide sections: all checks passed");

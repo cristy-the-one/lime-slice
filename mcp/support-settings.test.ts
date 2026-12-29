@@ -12,18 +12,9 @@ import { engineCandidates, fakeEngine, loadNativeEngine } from "./engine.ts";
 import { EXAMPLES } from "./examples.ts";
 import { GUIDES } from "./guides.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-support-settings-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const engine = fakeEngine();
 const session = new Session(engine);
@@ -138,8 +129,4 @@ if (engineCandidates(engineRoot).some((path) => existsSync(path))) {
   console.log("real engine support check: skipped (build lime-mcp-engine to run)");
 }
 
-if (failed > 0) {
-  console.error(`support-settings: ${failed} failed`);
-  process.exit(1);
-}
-console.log("support-settings: ok");
+done("support-settings: ok");

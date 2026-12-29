@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { settled } from "./settle";
+import { commit } from "./kit";
 
 /**
  * Pose M1 (docs/plan-pose.md, section 4). A fifth stage draws every object at its assembled pose, solid in Model's
@@ -14,11 +15,6 @@ import { settled } from "./settle";
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "pose");
 
 type Box = number[];
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
 
 function boxes(raw: string | null): Record<string, Box> {
   return Object.fromEntries((raw ?? "").split(" ").filter(Boolean).map((entry) => {
@@ -33,11 +29,9 @@ async function cubeAndLedge(page: Page): Promise<string> {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 100);
@@ -233,7 +227,6 @@ test("Pose with an empty plate says what to do", async ({ page }) => {
   await expect(page.locator("#poseBody")).toBeVisible();
   await expect(page.locator("#poseEmpty")).toBeVisible();
 });
-
 
 test("Pose tints the selected part's joint chain up to its fixed anchor", async ({ page }) => {
   const ledge = await cubeAndLedge(page);

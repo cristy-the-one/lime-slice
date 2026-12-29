@@ -5,20 +5,7 @@
 import { buildRayTree, boxCandidates } from "../model-view/ray-tree.ts";
 import { blendSize, edgeAppliedNote, edgeDragEdges, edgeDragNote, edgeDragOp, edgeDragRefusal, edgeHoverHint, edgeIsSmooth, edgeSides, edgeSizeRefusal, facesOnEdge, smoothEdge, tabStillOpen, EDGE_ACTIONS, EDGE_EDIT_MS } from "./edge-drag.ts";
 import type { Vec3 } from "../model-drag.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 eq("a hovered edge that is not selected moves alone", edgeDragEdges(4, [1, 3]), [4]);
 eq("a hovered edge that is selected moves every selected edge, in pick order", edgeDragEdges(1, [5, 1, 3, 1]), [5, 1, 3]);
@@ -106,8 +93,4 @@ eq("a typed 2 is taken", edgeSizeRefusal("fillet", 2), null);
   eq("into the top is +Y, into the front is −Z", round(sides[1]!.n1[2] === 1 ? sides[1]!.w1 : sides[1]!.w2), [0, 1, 0]);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("edge drag: bisector, edges, clamp, and notes ok");
+done("edge drag: bisector, edges, clamp, and notes ok");

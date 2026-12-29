@@ -8,20 +8,7 @@ import { planeOf, originFrame } from "./frame.ts";
 import { addCircle, addLine, emptySketch, readSketch, sketchJson, sketchPoint, type Pt, type SketchData } from "./model.ts";
 import { activeSketch, commitSizes, constrainChoices, enterSketch, inferenceMarks, sketchKey, sketchOff, sketchPointer, sketchReadout, undoSketch, withTool, type SketchEditor, type SketchEnv, type SketchPointer } from "./session.ts";
 import { constraintStatus, dragSketch, parseConstraints } from "./solve.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 // 20 px per mm would be too coarse to tell a rule from the grid: 0.05 mm a pixel puts the reach of every rule at 0.4 mm
 // and the grid at 1 mm.
@@ -220,8 +207,4 @@ check("the editor reads its own selection", (() => {
   return constrainChoices(e) === null;
 })());
 
-if (failed) {
-  console.error(`${failed} infer checks failed`);
-  process.exit(1);
-}
-console.log("infer ok");
+done("infer ok");

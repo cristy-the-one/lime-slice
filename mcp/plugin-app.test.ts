@@ -19,6 +19,8 @@ import { engineCandidates, fakeEngine, loadEngineWorker, type Engine } from "./e
 import { findLust, RecipeHost, recipeCrateDir } from "./recipe.ts";
 import { bodyHash, readPlugin, writePlugin } from "./plugins.ts";
 import { ingredientsDir, resolveIngredients, type KeptIngredient } from "./ingredients.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -35,20 +37,9 @@ process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-plugin-app-lib-"
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 const real = !!bridge && existsSync(bridge) && !!addon;
 console.log(`plugin-app: ${real ? "real Open CASCADE" : "stand-in engine"}`);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { Session } = await import("./session.ts");
 const { typedPoseOf } = await import("../src/model-space.ts");
@@ -597,10 +588,5 @@ if (real) {
   check("pads: the same solid and mesh as with every group meshed", lean.solid !== "none" && lean.solid === full.solid, { lean: lean.solid.length, full: full.solid.length });
   check("pads: the same stored steps, the root and one for each apply", lean.ops.length === 10 && JSON.stringify(lean.ops) === JSON.stringify(full.ops), { lean: lean.ops.length, full: full.ops.length });
 }
-
-if (failed) {
-  console.error(`plugin-app: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-app: ok");
+done("plugin-app: ok");
 process.exit(0);

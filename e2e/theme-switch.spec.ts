@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { idleEngine } from "./auto-slice";
 
 async function setTheme(page: Page, theme: "light" | "dark") {
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
@@ -25,8 +26,7 @@ async function optionColors(page: Page, selector: string) {
 }
 
 test("select options keep readable colors through light, dark, and light again", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.goto("/");
   for (const theme of ["light", "dark", "light"] as const) {
     await setTheme(page, theme);

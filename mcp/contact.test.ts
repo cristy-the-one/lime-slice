@@ -27,19 +27,10 @@ import { seatLift } from "../src/model-space.ts";
 import { animationRig, sampleAnimation, type AnimationPart, type PoseAnimation } from "../src/pose-anim.ts";
 import { rigRead, RIG_READ_TOOLS } from "../src/rig-reads.ts";
 import { posedPositions } from "./session/shared.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-contact-"));
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 const call = async (name: string, input: Reply = {}) => (await s.call(name, input)) as Reply;
 const solid = async (dx: number, dy: number, dz: number, name: string) => {
@@ -328,8 +319,4 @@ fn main() {
   }
 }
 
-if (failed) {
-  console.error(`contact: ${failed} failed`);
-  process.exit(1);
-}
-console.log("contact: ok");
+done("contact: ok");

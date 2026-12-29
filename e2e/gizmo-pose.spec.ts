@@ -6,7 +6,7 @@ import { ARROW_UNIT_PX, gizmoRadiusForPixels, snapStep } from "../src/gizmo-math
 import { applyRigidPose, boundsOf, centeringShift, ID_MATRIX, placeMesh, rotX, rotZ, scaledCanonical, transformPositions, type Mat3, type MeshShift, type RigidPose } from "../src/mesh-place";
 import { encodePaths } from "../src/preview-wire";
 import { placeText } from "./place";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
 
 const out = path.resolve("artifacts/gizmo-pose");
@@ -88,8 +88,7 @@ test("scaled canonical plus pose matches placement", () => {
 
 test("zoom keeps the gizmo the same size and an arrow move is what gets sliced", async ({ page }) => {
   let captured: { buf: Buffer; pose?: RigidPose } | null = null;
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     const body = route.request().postDataJSON() as { dataB64: string; pose?: RigidPose };
     const buf = Buffer.from(body.dataB64, "base64");
@@ -99,8 +98,7 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   });
   // The arrow drags below were tuned on a 1008 x 794 stage: 1440 x 900 with both side panels docked before the 40 px band.
   await page.setViewportSize({ width: 1344, height: 894 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -370,10 +368,6 @@ function gizmoFamily(r: number, g: number, b: number): "x" | "y" | "z" | null {
 
 function isMesh(r: number, g: number, b: number) {
   return g > r + 8 && g > b + 25 && r > 80 && r < 185 && g > 110 && g < 198 && b > 30 && b < 115;
-}
-
-function near(value: number, target: number, tol: number) {
-  return Math.abs(value - target) <= tol;
 }
 
 function posedBounds(buf: Buffer, pose: RigidPose) {

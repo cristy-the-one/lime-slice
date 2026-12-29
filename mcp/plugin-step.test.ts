@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, fakeEngine, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -29,20 +31,9 @@ process.env.LIME_PLUGINS_DIR = library;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 const real = !!bridge && existsSync(bridge) && !!addon;
 console.log(`plugin-step: ${real ? "real Open CASCADE" : "stand-in engine"}`);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { Session } = await import("./session.ts");
 const engine = () => (real ? loadEngineWorker(root) : fakeEngine());
@@ -201,11 +192,6 @@ const undoMade = await call("model_undo", { object: part });
 check("one undo puts the old tree back", undoMade.ok === true && near(await volume(part), madeBefore) && shownPath(await history(part))[0]!.plugin?.params.width === undefined, undoMade);
 const redoMade = await call("model_redo", { object: part });
 check("one redo brings the rebuild again", redoMade.ok === true && shownPath(await history(part))[0]!.plugin?.params.width === 50, redoMade);
-
-if (failed > 0) {
-  console.error(`plugin-step: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-step: all passed");
+done("plugin-step: all passed");
 // The session leaves its engine and lust children running; end the process, as recipe-reads does, or the CI step waits for its timeout.
 process.exit(0);

@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { FILE, findEdges, labels, quad, readout, type V, WIDTH } from "./kit";
 
 /**
  * --- Print transitions, step 3 (docs/plan-belt-transitions.md, section 5): the card in the Model tab on a synthetic
@@ -11,28 +12,14 @@ import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model
  * wedge fixes. The mocked kernel answers the probe as `tree/transition.rs` would for that pose.
  */
 
-type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "transition-card");
 
 /** The L's side view in Y and Z, extruded 20 mm along X. E is the concave corner, F the base's convex front edge. */
 const PROFILE: [number, number][] = [[0, 0], [30, 0], [30, 30], [20, 30], [20, 10], [0, 10]];
-const WIDTH = 20;
 const CONCAVE = 0;
 const CONVEX = 1;
 const FLOOR = 4;
 const WALL = 3;
-
-function quad(positions: number[], triangles: number[], face: number, corners: V[], normal: V) {
-  const [a, b, c] = corners;
-  const u = [b![0] - a![0], b![1] - a![1], b![2] - a![2]];
-  const v = [c![0] - a![0], c![1] - a![1], c![2] - a![2]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-  const ordered = n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2] >= 0 ? corners : [...corners].reverse();
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    for (const i of tri) positions.push(...ordered[i]!);
-    triangles.push(face);
-  }
-}
 
 /** The L as the modeler reports it, with each flat face's outward normal. */
 function lPart(volumeMm3 = 10000): MockSolid {
@@ -59,7 +46,6 @@ function lPart(volumeMm3 = 10000): MockSolid {
 }
 
 const PART = lPart();
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 /** Upside down, the base's front edge F is a lip whose gusset would land 20 mm down the build, at the post's end: past the limit. */
 const LIP_SENTENCE = "There is nothing of the part under this lip within 20 mm along the build, so a gusset would itself start in the air. Supports or a split are the way here, or a larger maxMm.";
 
@@ -107,33 +93,13 @@ async function openPart(page: Page): Promise<TreeMock> {
     },
     probe: (request) => ((request.op as Body).kind === "transition" ? wedge(request.op as Body) : { ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "corner.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const card = (page: Page) => page.locator("#modelTransition");
-const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
-
-/** Where on the view each of `wanted` edges can be clicked: a scan in Edge mode, read from the readout ("Edge 1" is index 0). */
-async function findEdges(page: Page, wanted: number[]): Promise<Map<number, { x: number; y: number }>> {
-  const box = (await page.locator("#model").boundingBox())!;
-  const hits = new Map<number, { x: number; y: number }>();
-  for (let row = 0; row < 24 && hits.size < wanted.length; row += 1) {
-    for (let col = 0; col < 24 && hits.size < wanted.length; col += 1) {
-      const x = box.x + box.width * (0.2 + col * 0.026);
-      const y = box.y + box.height * (0.15 + row * 0.03);
-      await page.mouse.click(x, y);
-      const match = (await readout(page).innerText()).match(/^Edge (\d+) /);
-      const edge = match ? Number(match[1]) - 1 : null;
-      if (edge != null && wanted.includes(edge) && !hits.has(edge)) hits.set(edge, { x, y });
-    }
-  }
-  return hits;
-}
 
 async function shot(page: Page, name: string) {
   fs.mkdirSync(out, { recursive: true });

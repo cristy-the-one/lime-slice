@@ -22,11 +22,11 @@ import { newSolidRequest } from "../src/model-request.ts";
 import type { PrimitiveSpec } from "../src/model-primitive.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("spring: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -40,20 +40,8 @@ process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-spring-"))
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-spring-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 
 /** Shortest distance from point P to triangle ABC. */
 function pointToTriDistSq(
@@ -364,10 +352,5 @@ if ("reason" in resolved) {
     );
   }
 }
-
-if (failed > 0) {
-  console.error(`${failed} MCP spring test(s) failed`);
-  process.exit(1);
-}
-console.log("all MCP spring tests passed");
+done("all MCP spring tests passed");
 process.exit(0);

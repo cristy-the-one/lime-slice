@@ -17,6 +17,7 @@ import { livePlate, objectPlacement, printFileStem } from "./files.ts";
 import { currentPoseCamera, currentPoseScene } from "./pose.ts";
 import { saveBytes } from "./save-bytes.ts";
 import { state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 interface RaytracePartPayload {
   stlB64: string;
@@ -146,8 +147,7 @@ let stylesMounted = false;
 function ensureStyles(): void {
   if (stylesMounted) return;
   stylesMounted = true;
-  const style = document.createElement("style");
-  style.textContent = `
+  const style = make("style", { textContent: `
     dialog.raytrace-dialog {
       width: min(1120px, 94vw);
       max-height: 92vh;
@@ -308,7 +308,7 @@ function ensureStyles(): void {
       gap: 8px;
       flex-shrink: 0;
     }
-  `;
+  ` });
   document.head.append(style);
 }
 
@@ -396,10 +396,7 @@ export function openRaytraceDialog(): void {
   if (existing?.open) return;
   existing?.remove();
 
-  const dlg = document.createElement("dialog");
-  dlg.id = "raytraceDialog";
-  dlg.className = "raytrace-dialog";
-  dlg.setAttribute("aria-labelledby", "rtHeading");
+  const dlg = make("dialog", { id: "raytraceDialog", className: "raytrace-dialog", "aria-labelledby": "rtHeading" });
   dlg.innerHTML = `
     <div class="rt-shell">
       <div class="rt-head">

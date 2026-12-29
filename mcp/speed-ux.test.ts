@@ -14,20 +14,11 @@ import { fileURLToPath } from "node:url";
 import { nearestTools, search } from "./catalog.ts";
 import { fakeEngine, withMesh } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-speed-ux-"));
 delete process.env.LIME_MCP_BRIDGE;
 delete process.env.LIME_MCP_BRIDGE_TOKEN;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 400)}` : ""}`);
-}
 
 // 1. Discovery search: silent-e stemming and everyday CAD/3D-printing synonyms.
 check("search('slicing a mesh') finds slice_start", search("slicing a mesh", 5).some((h) => h.label === "slice_start"), search("slicing a mesh", 5).map((h) => h.label));
@@ -165,8 +156,4 @@ check("nearestTools('model_aply') suggests model_apply first", nearestTools("mod
   check("withMesh preserves existing non-empty dataB64", existing.dataB64 === "KEEP", existing);
 }
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("speed-ux: all checks passed");
+done("speed-ux: all checks passed");

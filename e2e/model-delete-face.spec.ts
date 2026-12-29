@@ -1,38 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { boxFaces, canvas, readout, type V } from "./kit";
 
 /**
  * DE4 (docs/plan-direct-edit.md): Delete on a picked face, from the selection bar, the Delete key and the palette, on a
  * mocked engine. With LIME_EDIT_API the last test runs it against the real modeler.
  */
-type V = [number, number, number];
+
 type Op = { kind?: string; faces?: (number | { index: number })[] };
 
 function boxSolid(volume = 24_000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 40, y * 30, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
+  const { quads, positions, triangles } = boxFaces(c);
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
   return { volumeMm3: volume, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! })), edges: [{ id: 0, lengthMm: 40, points: [0, 0, 0, 40, 0, 0] }] };
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const readout = (page: Page) => page.locator("#modelReadout");
 const bar = (page: Page) => page.locator("#modelContextBar");
 
 async function openBox(page: Page, refused = "") {
@@ -47,8 +31,7 @@ async function openBox(page: Page, refused = "") {
       return boxSolid(24_500);
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -118,8 +101,7 @@ test("on the real modeler a hole's wall fills the hole, and Undo has it back", a
   await page.route("http://127.0.0.1:43118/**", async (route) => {
     await route.fulfill({ response: await route.fetch({ url: route.request().url().replace("http://127.0.0.1:43118", api!), timeout: 120_000 }) });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();

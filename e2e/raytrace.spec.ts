@@ -1,10 +1,11 @@
+import { partAction } from "./plate-rows";
 import { expect, test } from "@playwright/test";
+import { idleEngine } from "./auto-slice";
 
 const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
@@ -53,7 +54,7 @@ test("reopening Studio previews the composition without repeating an expensive G
     pngB64,
   } }));
   const first = page.waitForRequest("**/api/raytrace/render");
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   expect((await first).postDataJSON()).toMatchObject({ engine: "eevee", samples: 1, width: 640, height: 360 });
   await expect(page.locator("#rtRun")).toBeEnabled();
   await expect(page.locator("#rtSave")).toBeDisabled();
@@ -70,14 +71,14 @@ test("reopening Studio previews the composition without repeating an expensive G
 test("a show-only part stays out of Pose and bed renders even with a material override", async ({ page }) => {
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
-  await page.locator('#objectList [data-part-material="part"]').click();
+  await (await partAction(page, "part", "material")).click();
   await page.locator('#partMaterialMenu [data-material="nothing"]').click();
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
   await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
     ok: true, device: "rust-cpu", width: 1, height: 1, engine: "cycles",
     pngB64,
   } }));
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   await page.locator("#rtMaterial").selectOption("glass");
   for (const scene of ["pose", "bed"]) {
     await page.locator("#rtScene").selectOption(scene);
@@ -100,6 +101,7 @@ test("Live RT uploads geometry changes and releases each scene when done", async
     released.push(route.request().postDataJSON().sceneId);
     return route.fulfill({ json: { ok: true } });
   });
+  await page.locator("#tabPose").click();
   await page.locator("#liveRaytraceBtn").click();
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
   await page.locator("[data-pose-glass]").check();
@@ -115,12 +117,13 @@ test("A missing renderer leaves Pose usable", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/api/raytrace/**", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   await expect(page.locator("#rtBadge")).toHaveText("Unavailable");
   await expect(page.locator("#rtRun")).toBeDisabled();
   await expect(page.locator("#rtLiveBtn")).toBeDisabled();
   await page.locator("#rtClose").click();
   const request = page.waitForResponse("**/api/raytrace/scene", { timeout: 10000 });
+  await page.locator("#tabPose").click();
   await page.locator("#liveRaytraceBtn").click();
   await request;
   await expect(page.locator("#liveRaytraceBtn")).toHaveAttribute("aria-pressed", "false");
@@ -146,7 +149,7 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
   await lamp.fill("8");
   await lamp.press("Tab");
   await expect(lamp).toHaveValue("8");
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   await page.locator("#rtLighting").selectOption("night");
   await page.locator("#rtUseBackdrop").check();
   await page.locator("#rtBackdrop").fill("#121b32");
@@ -160,7 +163,7 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
     width: 2048, height: 2048, lighting: "night", backdrop: "#121b32", denoise: 72, parts: [{ glow: 8 }],
   });
   await page.locator("#rtClose").click();
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   await expect(page.locator("#rtRes")).toHaveValue("2048x2048");
   await expect(page.locator("#rtAmount")).toHaveText("72%");
   await page.locator("#rtRes").selectOption("3840x2160");
@@ -205,7 +208,7 @@ test("Denoise adjusts the original still, remembers the strength and never retra
     await route.fulfill({ json: { ok: true, pngB64 } });
   });
   await page.route("**/api/raytrace/release", route => route.fulfill({ json: { ok: true } }));
-  await page.locator("#raytraceBtn").click();
+  await page.keyboard.press("Control+Shift+r");
   await page.locator("#rtRun").click();
   const save = page.locator("#rtSave");
   await expect(save).toBeEnabled();

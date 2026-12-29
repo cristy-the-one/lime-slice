@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, near } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("kernel-gaps: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -38,7 +37,6 @@ function check(name: string, ok: boolean, detail = "") {
   failed += 1;
   console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
 }
-const near = (value: unknown, expected: number, tol = 1e-3) => typeof value === "number" && Math.abs(value - expected) < tol;
 
 type Row = { index: number; mid: number[]; centre: number[]; areaMm2: number; normal: number[]; lengthMm: number };
 type Reply = { [key: string]: unknown; failed?: { reason?: string }; reason?: string; thinWalls?: { regions?: unknown[] }; firstFaces?: { normal?: number[] }[]; faces?: Row[]; objects?: { object?: string }[] };

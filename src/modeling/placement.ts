@@ -31,11 +31,6 @@ export const PLACEMENT_TABLE: readonly { kinds: string; centre: string; corner: 
   { kinds: "sphere, ellipsoid, torus", centre: "the centre", corner: "the min corner of the box round it", origin: "the centre" },
 ];
 
-/** The table as one line of text, for a schema description or a guide line. */
-export function placementLine(): string {
-  return PLACEMENT_TABLE.map((row) => `${row.kinds}: centre is ${row.centre}, corner ${row.corner}; a stored origin was ${row.origin}`).join(". ") + ".";
-}
-
 /** The min corner of the tool's own box, from its origin, before the turn. */
 function cornerOffset(spec: PrimitiveSpec): Vec3 {
   const at0 = primitiveBounds({ ...spec, origin: [0, 0, 0] });

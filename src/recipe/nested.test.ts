@@ -6,13 +6,7 @@
  */
 import { runRecipe, type RecipeProcessEvents, type RecipeSpawn } from "./host.ts";
 import { MAX_PLUGIN_DEPTH, nestedLimits, nestedRefusal, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode, type PluginSources } from "./nested.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 // --- What plugin_run takes.
 {
@@ -110,10 +104,5 @@ function check(name: string, ok: boolean, detail: unknown = "") {
   check("no plugin of that id", "reason" in none && none.reason === "No plugin is named gear-on-arbor in your library, so it did not run.", none);
   check("pins of the plugins a run ran", JSON.stringify(pinsOf(new Map([["gear-on-arbor", v1]]))) === JSON.stringify({ "gear-on-arbor": { version: 1, sha256: v1.sha256 } }) && pinsOf(new Map()) === undefined);
 }
-
-if (failed > 0) {
-  console.error(`nested: ${failed} failed`);
-  process.exit(1);
-}
-console.log("nested: all passed");
+done("nested: all passed");
 process.exit(0);

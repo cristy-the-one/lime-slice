@@ -4,13 +4,8 @@
  */
 import { choiceAt, jointDown, jointFaces, jointPlanes, noJointSentence, storedOrient, type Mat3 } from "./joint-down.ts";
 import type { Vec3 } from "./partition.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const near = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 const show = (value: unknown) => JSON.stringify(value);
 
@@ -156,8 +151,4 @@ check("a chain of arcs alone has no flat", jointPlanes([flatless]).length === 0)
 check("and the piece says so when it is set to joint", noJointSentence(2, [flatless]) === "Part 2 has no flat joint face: cut 1 is a sketch with no straight segment, so the part keeps its orientation.", noJointSentence(2, [flatless]));
 check("any other piece with no cut face keeps the old sentence", noJointSentence(2, [sketched]) === "Part 2 has no cut face, so it keeps its orientation.");
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("joint-down: ok");
+done("joint-down: ok");

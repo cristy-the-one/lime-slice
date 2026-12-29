@@ -1,35 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
 import { unpackLime } from "./lime-file";
 import { encodeSolid } from "../src/model-reply";
 import { closeCracks } from "../src/mesh-check";
-
-type V = [number, number, number];
+import { boxFaces, type V } from "./kit";
 
 /** A box the modeler reports as a solid, in its own CAD frame, from `z0` up. */
 function boxSolid(size: V, z0 = 0) {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z0 + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, face) => ({ id: face, areaMm2: 0 })), edges: [] };
 }
 
@@ -74,8 +58,7 @@ async function modeler(page: Page, exportMs = 0): Promise<Calls> {
 }
 
 async function openModel(page: Page) {
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -381,8 +364,7 @@ test("hovering and dragging a face of a part with thousands of faces keeps the v
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: SOLID.positions } }));
   await mockModelTree(page, { open: () => slab, probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -432,8 +414,7 @@ test("a two second knob drag on a 3,000 face part stays with the orbit @perf", a
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: SOLID.positions } }));
   await mockModelTree(page, { open: () => slab, probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

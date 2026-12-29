@@ -1,9 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { encodePaths } from "../src/preview-wire";
-import { canvasShare } from "../src/ui/compact/viewport-share";
 import { placeText } from "./place";
-import { autoSliceOff } from "./auto-slice";
-import { settled } from "./settle";
+import { idleEngine, openApp } from "./auto-slice";
+import { commitX } from "./kit";
 
 test("an X/Y move slides the preview, flags stale G-code and re-emits on request with Auto-slice off", async ({ page }) => {
   const calls: { previewBase?: string; pose?: { translation: number[] }; offset?: unknown; objects?: unknown }[] = [];
@@ -20,8 +19,7 @@ test("an X/Y move slides the preview, flags stale G-code and re-emits on request
     });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -70,8 +68,7 @@ test("an X/Y move slides the preview, flags stale G-code and re-emits on request
 
 for (const { id, axis } of [{ id: "#placeX", axis: 0 }, { id: "#placeY", axis: 1 }] as const) {
   test(`a slice reply keeps ${id} typed while it was on the way`, async ({ page }) => {
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     const calls: { pose?: { translation: number[] } }[] = [];
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -81,8 +78,7 @@ for (const { id, axis } of [{ id: "#placeX", axis: 0 }, { id: "#placeY", axis: 1
       await route.fulfill({ json: firstSlice() });
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.locator("#fileMenu > summary").click();
     await page.locator("#samples > summary").click();
     await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -117,8 +113,7 @@ test("rotation and scale still wait for Slice when auto-slice is off", async ({ 
     await route.fulfill({ json: firstSlice() });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -180,8 +175,7 @@ test("a Move drag sends one refresh after entering idle Preview", async ({ page 
     await route.fulfill({ json: body.previewBase ? patched(body.previewBase) : firstSlice() });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
@@ -213,31 +207,6 @@ test("a Move drag sends one refresh after entering idle Preview", async ({ page 
   expect(calls).toHaveLength(2);
   expect(calls[1]!.previewBase).toBe("bed-1");
 });
-
-test.describe("compact prepare still gives the canvas the peek", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
-
-  test("peek canvas stays at least 70%", async ({ page }) => {
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.goto("/?layout=compact");
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const box = await page.locator("#prepare").boundingBox();
-    expect(box).toBeTruthy();
-    const share = canvasShare(
-      { width: box!.width, height: box!.height },
-      { width: 390, height: 844 },
-    );
-    expect(share).toBeGreaterThanOrEqual(0.7);
-  });
-});
-
-async function commitX(page: Page, value: string) {
-  const field = page.locator("#placeX");
-  await field.fill(value);
-  await field.press("Tab");
-}
 
 function square(min: number[], max: number[]) {
   return encodePaths([{

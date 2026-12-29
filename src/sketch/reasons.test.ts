@@ -8,20 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { addArc, addCircle, addLine, emptySketch, type SketchData } from "./model.ts";
 import { ASSIST_PURPOSE, axisCrossings, namesOpenEnds, blockedTip, EDIT_BUTTONS, endsWithAction, MAKE_BUTTONS, noShapeReason, openEnds, PURPOSE, REASON, sharpCorners } from "./reasons.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 // P1: one purpose per card button, and no purpose for a button the card doesn't have.
 const buttons = [...EDIT_BUTTONS, ...MAKE_BUTTONS];
@@ -101,8 +88,4 @@ const box: [number, number][] = [[-5, 0], [5, 0], [5, 10], [-5, 10]];
 eq("a box across the Y axis crosses it twice", axisCrossings(box, { origin: [0, 0], dir: [0, 1], kind: "v" } as never), [[0, 0], [0, 10]]);
 eq("a box beside the axis doesn't cross it", axisCrossings(box.map(([x, y]) => [x + 6, y] as [number, number]), { origin: [0, 0], dir: [0, 1], kind: "v" } as never), []);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("reasons ok");
+done("reasons ok");

@@ -16,11 +16,11 @@ import { addNurbs, emptySketch } from "../src/sketch/model.ts";
 import { sketchRegions, toLoops } from "../src/sketch/regions.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("sketch-nurbs-closed-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -32,16 +32,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-sketch-nurbs-closed-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
 await call("project_create", {});
@@ -94,11 +84,6 @@ if (loop) {
   console.log(`SKETCH_NURBS_CLOSED volume=${volume.toFixed(2)} expected=${expected.toFixed(2)} previewArea=${Math.abs(previewArea).toFixed(2)}`);
   check("the solid's volume is the preview region's (within 1 %)", Math.abs(volume - expected) < 0.01 * expected, `volume=${volume} expected=${expected}`);
 }
-
-if (failed) {
-  console.error(`sketch-nurbs-closed-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("sketch-nurbs-closed-occt: ok");
+done("sketch-nurbs-closed-occt: ok");
 // The engine workers are child processes. Without this the test stays up and the OCCT job hits its time limit.
 process.exit(0);

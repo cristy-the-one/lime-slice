@@ -20,14 +20,7 @@ import {
   type ChainObject,
 } from "./chain.ts";
 import type { Vec3 } from "./pivot.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(name: string, actual: readonly number[] | undefined, expected: readonly number[], tol = 0.05): void {
   const ok = !!actual && actual.length === expected.length && actual.every((value, index) => Math.abs(value - expected[index]!) <= tol);
@@ -165,8 +158,4 @@ check("a damaged chain row is dropped", readChain({ parent: "root", offset: [1],
 check("a pivot reads", JSON.stringify(readPivot([1, 2, 3])) === JSON.stringify([1, 2, 3]));
 check("a damaged pivot is dropped", readPivot([1, 2]) === undefined);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("chain tests passed");
+done("chain tests passed");

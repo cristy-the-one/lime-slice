@@ -14,11 +14,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker, type Engine } from "./engine.ts";
 import { findLust, RecipeHost, recipeCrateDir } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Row, type V3 } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 const lust = findLust();
 if (!bridge || !existsSync(bridge) || !addon || !lust) {
   if (ci || process.env.LIME_RECIPE_REQUIRED === "1") {
@@ -33,16 +33,6 @@ process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-recipe-fra
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-recipe-frame-lib-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
 const { Session } = await import("./session.ts");
 const { applyPose, typedPoseOf } = await import("../src/model-space.ts");
 const { runPluginFresh } = await import("../src/recipe/apply.ts");
@@ -51,8 +41,6 @@ const { solidView } = await import("../src/modeling/model-calls.ts");
 const { gotoRequest } = await import("../src/model-request.ts");
 type Affine = import("../src/model-space.ts").Affine;
 type AppEngine = import("../src/recipe/app-calls.ts").AppEngine;
-type Row = Record<string, unknown>;
-type V3 = [number, number, number];
 
 const host = new RecipeHost({ crateDir: recipeCrateDir(new URL("./recipe.ts", import.meta.url).href), root: mkdtempSync(join(tmpdir(), "lime-recipe-frame-host-")), lust });
 const engine: Engine = loadEngineWorker(root);
@@ -189,10 +177,5 @@ for (const c of cases) {
 }
 
 console.log(JSON.stringify(refusals, null, 1));
-
-if (failed) {
-  console.error(`recipe-frame: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-frame: all passed");
+done("recipe-frame: all passed");
 process.exit(0);

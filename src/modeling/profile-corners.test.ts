@@ -4,16 +4,8 @@
  * corner, is refused with a sentence.
  */
 import { opWithRoundedCorners, roundedCornersAsLoops, roundedProfileLoop } from "./profile-corners.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
 const near = (a: readonly number[], b: readonly number[], eps = 1e-6) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= eps);
 
 // A 20 x 10 rectangle with its corner at [20, 0] rounded 2 mm.
@@ -80,8 +72,4 @@ check("a part started from a loft is rounded in each section", !("reason" in lof
 check("a part started from a primitive is left alone", JSON.stringify(roundedCornersAsLoops("solid_new", { primitive: "box", dx: 1, dy: 1, dz: 1 })) === JSON.stringify({ args: { primitive: "box", dx: 1, dy: 1, dz: 1 }, made: [] }));
 check("a tool without ops is left alone", JSON.stringify(roundedCornersAsLoops("plate_list", { x: 1 })) === JSON.stringify({ args: { x: 1 }, made: [] }));
 
-if (failed) {
-  console.error(`profile-corners: ${failed} failed`);
-  process.exit(1);
-}
-console.log("profile-corners: all passed");
+done("profile-corners: all passed");

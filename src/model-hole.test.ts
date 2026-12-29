@@ -6,18 +6,7 @@ import { IDENTITY_POSE, placeFields, poseFromPlace, type Affine } from "./model-
 import { toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
 import { newTree, opLabel, reserveId, withChild, type HoleOp, type ModelOp, type ModelTree } from "./model-tree.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  check(name, a === b, `${a} vs ${b}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const plain: HoleOp = { kind: "hole", origin: [5, 5, 10], axis: [0, 0, -1], radius: 2.5, depth: 8 };
 const through: HoleOp = { ...plain, radius: 1.7, through: true };
@@ -112,7 +101,4 @@ eq("a turn about the centre shows only the turn", positionText(placeFields(turne
 eq("both", positionText(placeFields(poseFromPlace(turned, pivot, "y", 4), pivot)), "Y 4 · Turn Z 30°");
 eq("a hair off is still at the file position", positionText({ x: 0.001, y: -0.004, z: 0, rx: 0.002, ry: 0, rz: 0 }), "Placed as in the file");
 
-if (failed > 0) {
-  throw new Error(`model-hole: ${failed} failed`);
-}
-console.log("model-hole: ok");
+done("model-hole: ok");

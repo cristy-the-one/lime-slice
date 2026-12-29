@@ -2,14 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import type { Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
+import { hueOf, numbers, rgbAt, type TestObject } from "./kit";
 
-interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[] }[]; plugins?: Record<string, string>; [key: string]: unknown }
 
-const shotDir = path.join("docs", "screenshots", "l1-slides");
+const shotDir = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "l1-slides");
 
 /** The scripted recipe runner, keying the assembly's slide from 0 to 20 mm. */
 async function scriptSlide(page: Page): Promise<void> {
@@ -51,11 +51,9 @@ async function scriptSlide(page: Page): Promise<void> {
 /** The press with a slide joint on `ram`; its axis runs along X through `pivot`, in model space (the ram spans 40–60, 0–20, 0–20). */
 async function loadSlide(page: Page, plugin: boolean, pivot: [number, number, number] = [0, 0, 0]): Promise<void> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -88,11 +86,6 @@ function axisX(raw: string | null, id: string): { min: number; max: number } {
   if (!row) throw new Error(`no posed box for ${id}`);
   const nums = row.slice(id.length + 1).split(",").map(Number);
   return { min: nums[0]!, max: nums[3]! };
-}
-
-function numbers(raw: string | null): [number, number] {
-  const row = (raw ?? "").split(",").map(Number);
-  return [row[0]!, row[1]!];
 }
 
 test("pose_animate keys a slide in millimetres and a frame shows that travel", async ({ page }) => {
@@ -196,23 +189,6 @@ test("dragging the slide arrow moves travel, and Ctrl+Z restores it", async ({ p
   await page.keyboard.press("Control+z");
   await expect(panel.getByLabel("Travel mm")).toHaveValue("0");
 });
-
-/** One pixel of the page, as red, green and blue. */
-async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
-  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
-  return page.evaluate(async (bytes) => {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
-    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
-    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
-    const d = g.getImageData(0, 0, 1, 1).data;
-    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
-  }, [...png]);
-}
-
-function hueOf([r, g, b]: [number, number, number]): number {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min || 1;
-  return ((max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60);
-}
 
 test("the slide arrow keeps one size on screen, both ways from its seat, and keeps the joint colour when hot", async ({ page }) => {
   // The axis through the ram's middle, so the arrow lies across the part and not along its outlined edge.

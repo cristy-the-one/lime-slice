@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -26,16 +27,6 @@ if (!lust) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-ingredient-ws-"));
 const library = mkdtempSync(join(tmpdir(), "lime-ingredient-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { builtText, ingredientsDir, resolveIngredients } = await import("./ingredients.ts");
 const { bodyHash, removePlugin, writePlugin } = await import("./plugins.ts");
@@ -164,8 +155,4 @@ else {
   }
 }
 
-if (failed > 0) {
-  console.error(`ingredient: ${failed} failed`);
-  process.exit(1);
-}
-console.log("ingredient: all passed");
+done("ingredient: all passed");

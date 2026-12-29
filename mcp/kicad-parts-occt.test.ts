@@ -31,11 +31,11 @@ import { Session } from "./session.ts";
 import type { ParamRow } from "../src/recipe/provenance.ts";
 import { DIODE_SMD } from "../src/plugins/kicad-diode.ts";
 import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, extent, within } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("kicad-parts-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -59,16 +59,6 @@ process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
 for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod", "SOT23_Lime_5.kicad_mod", "LQFP_Lime_64_10x10.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
-}
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
 }
 
 // Inspect the public recipe_run reply rather than just the geometry or the plugin header.
@@ -140,15 +130,7 @@ function writeChip(name: string, l: number, w: number, band: number): string {
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
-type Box = { min: number[]; max: number[] };
 type Report = Record<string, unknown> & { passed?: unknown; verdict?: unknown; standoffMm?: unknown; seating?: { leadsFrom?: string } };
-function extent(box: Box | undefined): number[] | null {
-  if (!box?.min || !box?.max || box.min.length < 3 || box.max.length < 3) return null;
-  return [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
-}
-function within(got: number[] | null, want: number[], tol = 0.1) {
-  return !!got && got.length === want.length && got.every((v, i) => Math.abs(v - want[i]!) <= tol);
-}
 
 await call("project_create", {});
 
@@ -948,10 +930,5 @@ if (process.env.LIME_KICAD_SWEEP === "1") {
   const again = await call("recipe_run", { plugin: CHIP_RC, params: { kind: "capacitor", size: "2512", footprint: inductor } });
   check("2512 capacitor is refused", again.ok === false && String(again.reason).includes("No standard MLCC thickness for 2512"), again.reason);
 }
-
-if (failed) {
-  console.error(`kicad-parts-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("kicad-parts-occt: all passed");
+done("kicad-parts-occt: all passed");
 process.exit(0);

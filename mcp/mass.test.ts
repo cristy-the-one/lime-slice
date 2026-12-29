@@ -14,12 +14,11 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 import { G_MM_S2 } from "../src/mass.ts";
+import { type Reply, show } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mass-"));
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 const call = async (name: string, input: Record<string, unknown> = {}) => (await s.call(name, input)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 const near = (a: unknown, b: number, rel = 1e-5) => typeof a === "number" && Math.abs(a - b) <= rel * Math.max(1, Math.abs(b));
 const solid = async (input: Reply) => {
   const made = await call("solid_new", input);

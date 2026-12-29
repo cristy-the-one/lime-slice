@@ -9,16 +9,7 @@ import { type Affine } from "../model-space.ts";
 import { toSolidOp } from "../model-solid-op.ts";
 import type { GroupOp, LetteringOp } from "../model-tree.ts";
 import { GLOBAL_WORKPLANE } from "../workplane.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === undefined ? "" : `\n  ${JSON.stringify(detail)}`}`);
-}
-function eq(name: string, got: unknown, want: unknown) {
-  check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
-}
+import { check, done, eq } from "../test-kit.ts";
 
 /**
  * A cylinder R 20, z 0 to 40, about the Z axis, with 48 columns of triangles on its wall and its seam at +X: face 0 the wall (a
@@ -156,8 +147,4 @@ const stored = toSolidOp(groupFromPieces("Text", { kind: "text" }, expand(text({
 const placed = stored.steps[0] as LetteringOp;
 check("the anchor goes through the pose and the direction stays", JSON.stringify(placed.origin) !== JSON.stringify([-20, 0, 12.5]) && placed.along === "axis" && placed.flip === true, placed);
 
-if (failed) {
-  console.error(`${failed} lettering-round check(s) failed`);
-  process.exit(1);
-}
-console.log("lettering-round: ok");
+done("lettering-round: ok");

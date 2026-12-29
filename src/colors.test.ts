@@ -1,12 +1,5 @@
 import { FEATURE_COLOR, hexRgb, OTHER_COLOR, rampColor, SPEED_RAMP, WEIGHT_RAMP, colorForPath, SPEED_RANGE_MM_S } from "./colors.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 type Lab = [number, number, number];
 
@@ -178,8 +171,4 @@ check("#f808 drops its alpha", hexRgb("#f808").join() === "255,136,0", hexRgb("#
 check("#ff880080 drops its alpha", hexRgb("#ff880080").join() === "255,136,0", hexRgb("#ff880080").join());
 check("not a color reads as black", hexRgb("teal").join() === "0,0,0", hexRgb("teal").join());
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("colors.test.ts ok");
+done("colors.test.ts ok");

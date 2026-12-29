@@ -17,10 +17,9 @@ import { sectionLoops } from "../src/section-cap.ts";
 import { storedPartition } from "../src/split-print.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { type V } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-assembly-dowels-"));
-
-type V = [number, number, number];
 
 /** The loft's solid: a box from the two sections, not on the origin. */
 const min: V = [30, -20, 8];

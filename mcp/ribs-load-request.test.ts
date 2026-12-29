@@ -11,16 +11,8 @@ import type { StudyLoad } from "../src/sim/study.ts";
 
 import { ribsLoadRequest } from "./session/ribs.ts";
 import { stressMethods } from "./session/stress.ts";
-
-let failed = 0;
-function eq(name: string, actual: unknown, expected: unknown) {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}\n  got ${JSON.stringify(actual)}\n  want ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "../src/test-kit.ts";
+import { type V3 } from "./test-kit.ts";
 
 const read = (value: unknown) => stressMethods.readLoads.call(null as never, value);
 const one = (raw: unknown): StudyLoad => {
@@ -29,7 +21,6 @@ const one = (raw: unknown): StudyLoad => {
   return got[0]!;
 };
 
-type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -150,8 +141,4 @@ if ("reason" in foldedWall) {
 }
 eq("a folded wall's plan options ask for creases", planOptions(foldedWall, true), { baselines: true, creases: true });
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("ribs-load-request: ok");
+done("ribs-load-request: ok");

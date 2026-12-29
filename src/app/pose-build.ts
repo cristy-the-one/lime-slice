@@ -8,7 +8,8 @@ import { NO_STEPS } from "../take-apart-words.ts";
 import { html, setHtml } from "../ui/html.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import type { createTogetherCheck } from "./pose-together.ts";
-import { reviewButton } from "./pose-review-card.ts";
+import { checkRow, reviewButton } from "./pose-review-card.ts";
+import { make } from "../ui/dom.ts";
 
 export interface Build { steps: BuildStep[]; show: BuildShow }
 
@@ -41,16 +42,9 @@ export function createBuildSteps(hooks: {
 
   /** `playing`: what the view plays now, these steps or an animation. `on`: the assembly the row is about. */
   function controls(panel: HTMLElement, playing: "steps" | "animation" | null, on: Assembly, assemblies: readonly Assembly[], overrides: () => ReadonlyMap<string, MeshOverride>): HTMLElement {
-    const group = document.createElement("div");
-    group.className = "pose-collisions pose-build";
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", "Build steps");
-    const status = document.createElement("span");
-    status.setAttribute("role", "status");
     const known = hooks.together.known(on.id);
     const none = known && !known.answer.steps.length;
-    status.textContent = asked ? "Working out the order…" : failed ?? (assemblies.length > 1 ? `Build steps of ${on.name}` : "Build steps");
-    if (failed) status.className = "warn-text";
+    const name = assemblies.length > 1 ? `Build steps of ${on.name}` : "Build steps";
     trigger = reviewButton(playing === "steps" ? "Stop" : "Show");
     trigger.dataset.poseBuild = "";
     const why = playing === "animation" ? "Stop the animation to see the build steps." : none ? NO_STEPS : asked ? "The check above is working out the order." : null;
@@ -60,9 +54,7 @@ export function createBuildSteps(hooks: {
       if (playing === "steps") hooks.stop();
       else void show(on, assemblies, overrides());
     };
-    group.append(status, trigger);
-    panel.append(group);
-    return group;
+    return checkRow(panel, name, asked ? "Working out the order…" : failed ?? name, asked ? { mark: "busy", word: "ordering" } : failed ? { mark: "bad", word: "none" } : null, "pose-build", trigger);
   }
 
   /** The assembly changed: what was said about it is over. */
@@ -72,15 +64,9 @@ export function createBuildSteps(hooks: {
 
 /** The line over the transport that says what a step does, with a way to the step before and after. */
 export function stepCaption(build: Build, playStep: (index: number) => void): { bar: HTMLElement; update(frame: number): void } {
-  const bar = document.createElement("div");
-  bar.className = "pose-step";
-  bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Build steps");
+  const bar = make("div", { className: "pose-step", role: "group", "aria-label": "Build steps" });
   const arrow = (label: string, path: string) => {
-    const node = document.createElement("button");
-    node.type = "button";
-    node.setAttribute("aria-label", label);
-    node.dataset.tip = label;
+    const node = make("button", { type: "button", "aria-label": label, "data-tip": label });
     setHtml(node, html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`);
     return node;
   };

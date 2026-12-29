@@ -1,15 +1,7 @@
 import { applyRequest, crossEditRequest, editRequest, exportRequest, isBrep, joinOp, newSolidRequest, openRequest, probeRequest, solidFileName, wholeTreeRequest } from "./model-request.ts";
 import { newTree, withChild, type ModelOp } from "./model-tree.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const typed: PrimitiveSpec = { primitive: "box", origin: [3, 3, 3], size: [20, 10, 4], radius: 5, height: 10, turn: [0, 0, 30] };
 eq("New solid opens the root standing at the origin, with only the box's fields", newSolidRequest("obj-1#a.1", typed, 0.1), {
@@ -108,8 +100,4 @@ eq("a dry-run asks for its shape only with a chord", [probeRequest("k", 2, wider
   { call: "probe", key: "k", node: 2, op: wider, preview: true, chordMm: 0.05 },
 ]);
 
-if (failed) {
-  console.error(`model-request: ${failed} failed`);
-  throw new Error(`model-request: ${failed} failed`);
-}
-console.log("model-request: the requests the engine reads ok");
+done("model-request: the requests the engine reads ok");

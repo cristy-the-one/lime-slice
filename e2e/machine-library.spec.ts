@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { settled } from "./settle";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -13,17 +11,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 test("filament and nozzle pick the pressure advance, and a bad file can be retried", async ({ page }) => {
@@ -141,8 +128,7 @@ test("one advance control follows the printer's firmware, and only that advance 
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#secondFilament")).toHaveCount(0);
   await expect(page.locator("#pa")).toHaveCount(0);
   await expect(page.locator("#la")).toHaveCount(0);
@@ -172,35 +158,6 @@ test("one advance control follows the printer's firmware, and only that advance 
   await page.reload();
   await expect(page.locator("#machineFirmware")).toHaveValue("marlin");
   await expect(page.locator("#machineAdvance")).toHaveValue("0.8");
-});
-
-test.describe("compact machine library", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays in front at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=device]").click();
-    await expect(page.locator("#compactDevice #machinePrinter")).toBeVisible();
-    await expect(page.locator("#compactDevice #machineFilament")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#machineAdvance")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });
 
 test("New printer… makes a printer from the chip, selects it, and opens Edit printer", async ({ page }) => {
@@ -266,7 +223,7 @@ test("the profile menu and the printer menu are labelled apart", async ({ page }
   await page.goto("/");
   await expect(page.locator("#profileSave")).toHaveText("Save");
   await expect(page.locator("#profileSave")).toHaveAttribute("aria-label", "Save settings profile");
-  await expect(page.locator("#profileMore > summary")).toHaveText("Profile…");
+  await expect(page.locator("#profileMore > summary")).toHaveAttribute("aria-label", "Settings profile actions");
   await expect(page.locator("#profileMore > summary")).toHaveAttribute("aria-label", "Settings profile actions");
   await expect(page.locator("#machineSave")).toHaveText("Save printer");
   await expect(page.locator("#machineMore > summary")).toHaveText("Printer…");

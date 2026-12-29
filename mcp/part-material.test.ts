@@ -12,14 +12,13 @@ import { G_MM_S2 } from "../src/mass.ts";
 import { fakeEngine } from "./engine.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { type Reply, show } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-material-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-type Reply = Record<string, unknown>;
 const engine = fakeEngine();
 const session = new Session(engine);
 const call = async (name: string, args: Reply = {}) => (await session.call(name, args)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 const near = (a: unknown, b: number, rel = 1e-5) => typeof a === "number" && Math.abs(a - b) <= rel * Math.max(1, Math.abs(b));
 const solid = async (input: Reply) => {
   const made = await call("solid_new", { primitive: "box", ...input });

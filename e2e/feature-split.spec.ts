@@ -4,6 +4,7 @@ import { groupFeatures } from "../src/estimate";
 import { buildWirePreview, fillHiddenKindMask, KIND_SHIFT } from "../src/preview-geom";
 import { encodePaths } from "../src/preview-wire";
 import { settled as settledView } from "./settle";
+import { idleEngine } from "./auto-slice";
 
 const THIN = FEATURE_COLOR["thin-wall"];
 const GAP = FEATURE_COLOR["gap-fill"];
@@ -118,8 +119,7 @@ function voidSlice() {
 
 test("legend toggles and the estimate table keep thin wall and gap fill apart", async ({ page }) => {
   const slice = voidSlice();
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: slice }));
   await page.goto("/");
   await page.locator("#fileMenu > summary").click();

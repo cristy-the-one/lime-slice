@@ -1,17 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api, SLICE_MS } from "./kit";
 
 /**
  * A chiral part sliced for the IR3 V2 by a real engine prints with the part's own hand.
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test belt-handedness
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
 
 /** Three posts of different heights at spots no symmetry maps onto each other: x0, y0, x1, y1, height. */
 const POSTS: [number, number, number, number, number][] = [
@@ -96,8 +94,7 @@ function machineBeads(gcode: string) {
 test("a chiral part printed on the IR3 V2 has the part's hand and its high-Y end first", async ({ page }) => {
   const { bodies, replies } = await proxy(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machinePrinter").selectOption("ideaformer-ir3-v2");
   await page.locator("#file").setInputFiles({ name: "posts.stl", mimeType: "model/stl", buffer: Buffer.from(postsStl()) });

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { scrubTravel } from "../src/ui/scrub.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { serveSliceJob } from "./serve-job";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -17,8 +17,7 @@ async function quiet(page: Page) {
 async function loadCube(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]'));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await expect(page.locator("#placeRx")).toBeVisible();
@@ -80,8 +79,7 @@ test("section offset is a number and the axis select aims the plane", async ({ p
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await serveSliceJob(page, cube);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();

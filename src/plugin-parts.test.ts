@@ -6,13 +6,7 @@ import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { newTree, withChild, type ModelOp, type ModelTree } from "./model-tree.ts";
 import { madePoses, mergedSolid, partNames, runSiblings } from "./plugin-parts.ts";
 import { markedRun } from "./plugin-step.ts";
-
-let failed = 0;
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 /** A 10 × 10 × 10 box's corners as a flat mesh (two triangles are enough for bounds and merging). */
 const cube = (s = 10) => new Float32Array([0, 0, 0, s, 0, 0, s, s, s, 0, 0, 0, s, s, s, 0, s, 0]);
@@ -72,8 +66,4 @@ eq("many names", partNames(["Lid", "Base", "Gear", "Pin", "Dial"]), "Lid, Base, 
   eq("a run of one part has none", runSiblings(parts, "deadbeef", "c"), []);
 }
 
-if (failed) {
-  console.error(`plugin-parts: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-parts: ok");
+done("plugin-parts: ok");

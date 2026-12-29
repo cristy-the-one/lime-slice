@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { answerSheet } from "./ask-sheet";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import type { Affine } from "../src/model-space.ts";
+import { shots } from "./kit";
 
 /**
  * Pose's list of parts as a tree: a + or − before each parent, a field that finds a part by name, and the list going to
@@ -12,7 +13,6 @@ import type { Affine } from "../src/model-space.ts";
  */
 interface Doc { objects: { id: string; name: string; modelPose?: Affine; [key: string]: unknown }[]; assemblies: { members: unknown[] }[] }
 
-const shots = process.env.LIME_SHOTS;
 /** Name, parent, and where it stands along X and Y, mm. The cams make the list longer than its window. */
 const MACHINE: [string, string | null, number, number][] = [
   ["Frame", null, 0, 0],
@@ -27,11 +27,9 @@ const id = (name: string) => (name === "Frame" ? "part" : `m-${name.toLowerCase(
 
 async function machine(page: Page): Promise<Doc> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/calibration_cube_20mm.stl");
@@ -169,7 +167,7 @@ test("a part is found by name, with what it stands on", async ({ page }) => {
   await page.locator("[data-pose-tool='link']").click();
   await field.press("Enter");
   await expect(canvas).toHaveAttribute("data-selected", id("Handle"));
-  await expect(page.locator("#posePanel")).toContainText("Parent: Crank");
+  await expect(page.locator("#posePanel [data-pose-part]")).toContainText("on Crank");
   await expect(page.locator("#posePanel")).not.toContainText("Now choose the child.");
 });
 

@@ -4,13 +4,8 @@
  */
 import { cutsInModel, EXPLODE_GAP_MM, explodeShifts, posedCentre, shiftedPose, shownPartition } from "./model-explode.ts";
 import { newTree, withChild, type PartitionModelOp } from "./model-tree.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const show = (value: unknown) => JSON.stringify(value);
 
 type V = [number, number, number];
@@ -47,8 +42,4 @@ tree = withChild(tree, 0, { id: 1, op, label: "Split to print, 3 parts", fingerp
 tree = withChild(tree, 1, { id: 2, op: { kind: "scale", factor: 2 }, label: "Scale", fingerprint: fp });
 check("the split to print on the way is found with its pieces", show(shownPartition(tree)) === show({ op, pieces: ["bar-2", "bar-3"] }), show(shownPartition(tree)));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model explode: ok");
+done("model explode: ok");

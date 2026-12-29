@@ -39,14 +39,7 @@ import {
   type PlateObject,
   type PlateState,
 } from "./plate.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(actual: number, expected: number, eps = 0.05): boolean {
   return Math.abs(actual - expected) <= eps;
@@ -501,8 +494,4 @@ check("an object's mesh goes up by its seat before its pose", JSON.stringify(mes
   const thick = part(slab(40, 40, 24), rotX(90));
   check("a part more than half as thick as it is wide is not flat and is left standing", laidFlat(thick, 200, 200) === thick);
 }
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("plate: overlap, arrange, undo snap, and slice adapter ok");
+done("plate: overlap, arrange, undo snap, and slice adapter ok");

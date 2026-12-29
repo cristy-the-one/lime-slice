@@ -37,6 +37,7 @@ import { type ExtrudePreset } from "../sketch/extrude";
 import { type RevolvePreset } from "../sketch/revolve";
 import { type LoftPreset } from "../sketch/loft";
 import { type SweepPreset } from "../sketch/sweep";
+import { make } from "../ui/dom.ts";
 
 export type { ProfileSketchRequest, SketchHost } from "./sketch/types";
 export { PROFILE_SKETCH_STEPS } from "./sketch/helpers";
@@ -141,9 +142,7 @@ export function mountSketch(host: SketchHost): { sync(): void } {
   if (button && !button.querySelector(".ico")) {
     const label = button.textContent?.trim() || "Sketch";
     button.replaceChildren(createElement(Pencil, { width: 14, height: 14, "aria-hidden": "true", class: "ico" }));
-    const text = document.createElement("span");
-    text.className = "model-tool-label";
-    text.textContent = label;
+    const text = make("span", { className: "model-tool-label", textContent: label });
     button.append(text);
     button.setAttribute("aria-label", label);
     button.classList.add("is-icon");

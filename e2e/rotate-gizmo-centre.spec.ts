@@ -1,15 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { placeText } from "./place";
 import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ? path.resolve(process.env.LIME_SHOTS) : "";
 
 async function open(page: Page, printer: string | null) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ status: 404, json: { error: "off" } }));
   await page.addInitScript(() => {
     localStorage.setItem("lime-slice-theme", "dark");
@@ -17,8 +15,7 @@ async function open(page: Page, printer: string | null) {
     localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]');
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   if (printer) {
     await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
     await page.locator("#machinePrinter").selectOption(printer);

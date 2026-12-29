@@ -27,13 +27,8 @@ import {
   type SketchEnv,
 } from "./session.ts";
 import { armOffset, DRAW_MENU, freshDraw, noCrossing, USE_MISSING } from "./tools.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === undefined ? "" : `\n  ${JSON.stringify(detail)}`}`);
-}
 const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol;
 
 /** A closed polygon of lines through `corners`, counter-clockwise as given. */
@@ -335,8 +330,4 @@ const drawn = (sketch: SketchData, tool: SketchEditor["tool"]) => withTool(enter
   check("the demo's line can be armed for a typed distance", armed.gesture?.kind === "offset");
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("edit tools ok");
+done("edit tools ok");

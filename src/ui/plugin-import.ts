@@ -31,6 +31,7 @@ import {
 } from "../plugins/share";
 import { showTrust } from "./plugin-trust";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 /** What the import flow needs of the Plugins panel: the library read again, and the panel opened on a plugin. */
 export interface ShareHost {
@@ -101,9 +102,7 @@ export async function exportPluginFile(file: PluginFileInfo, inLibrary: boolean)
     const saved = await invoke<boolean>("save_text_file", { text, defaultName: name, extension: "rs" });
     if (!saved) return null;
   } else {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/x-rust" }));
-    a.download = name;
+    const a = make("a", { href: URL.createObjectURL(new Blob([text], { type: "text/x-rust" })), download: name });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }

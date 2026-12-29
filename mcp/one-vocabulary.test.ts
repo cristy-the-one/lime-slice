@@ -13,28 +13,12 @@ import { GLOBAL_WORKPLANE } from "../src/workplane.ts";
 import { fakeEngine } from "./engine.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { callOf, opOf, type R } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-e2-ws-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
-
-type R = Record<string, unknown>;
 const square = [[-8, -8], [8, -8], [8, 8], [-8, 8]];
-const callOf = (session: Session) => async (name: string, args: unknown = {}): Promise<R> => {
-  try {
-    return await session.call(name, args) as R;
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-};
 
 function redPixels(png: Uint8Array): number {
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
@@ -62,12 +46,6 @@ function redPixels(png: Uint8Array): number {
     if (r > 80 && r > g + 40 && r > b + 40) red += 1;
   }
   return red;
-}
-
-function opOf(session: Session, object: unknown, node: unknown): R | undefined {
-  const obj = session.objects.find((row) => row.id === object);
-  const id = typeof node === "string" ? Number(node.replace("node_", "")) : NaN;
-  return obj?.tree?.nodes.get(id)?.op as R | undefined;
 }
 
 // --- Item 1. solid_new {feature} opens from an extrude, a revolve, a loft or a sweep. No box underneath.
@@ -266,8 +244,4 @@ function opOf(session: Session, object: unknown, node: unknown): R | undefined {
   );
 }
 
-if (failed > 0) {
-  console.error(`one-vocabulary: ${failed} failed`);
-  process.exit(1);
-}
-console.log("one-vocabulary: ok");
+done("one-vocabulary: ok");

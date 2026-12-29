@@ -2,14 +2,7 @@ import { avoidanceSliceField, beltAnchorSliceField, bridgeSupportSliceField, gen
 import { DEFAULT_PRESET } from "./presets.ts";
 import { recipeKey } from "./slice-action.ts";
 import { shallowSkinsSliceField, solidUnderWallsSliceField } from "./slice-request.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 check("off is omitted", Object.keys(avoidanceSliceField(false)).length === 0);
 check("on is sent", avoidanceSliceField(true).supportAvoidance === true);
@@ -67,8 +60,4 @@ check("solid under walls on is sent", solidUnderWallsSliceField(true).solidUnder
 check("omitted solid under walls leaves the recipe key", recipeKey({ ...base, ...solidUnderWallsSliceField(false) }, "mesh") === recipeKey(base, "mesh"));
 check("asking for solid under walls changes the recipe", recipeKey({ ...base, ...solidUnderWallsSliceField(true) }, "mesh") !== recipeKey(base, "mesh"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("support avoidance ok");
+done("support avoidance ok");

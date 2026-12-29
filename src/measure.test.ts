@@ -2,19 +2,7 @@ import {
   chooseEdges, clearOfBox, commonDiameter, cullByDistance, cullLabels, featureCalloutTexts, flatEdges, formatMm, keepLonger, labelBeside, majorTicks, nearBedEdges, niceLengthMm, overlaps, sameBox, scaleBar, segmentHitsRect, tickPriority, unionBox,
   type Box, type Point, type Rect,
 } from "./measure.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 // Labels -------------------------------------------------------------------------------------------------------
 
@@ -162,8 +150,4 @@ eq("a label below a point has its top edge the gap below it", [beside.x, beside.
 const right = labelBeside([100, 100], [1, 0], 40, 14, 6);
 eq("a label right of a point has its left edge the gap away", [right.x, right.y], [106, 93]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("measure: scale bar, callout edges, culling and bed numbers ok");
+done("measure: scale bar, callout edges, culling and bed numbers ok");

@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { check, done } from "../src/test-kit.ts";
+import { rpc } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = fileURLToPath(new URL("./server.ts", import.meta.url));
@@ -17,16 +19,6 @@ const skillFile = fileURLToPath(new URL("./skills/lime-slice/SKILL.md", import.m
 const SKILLS = "io.modelcontextprotocol/skills";
 const TASKS = "io.modelcontextprotocol/tasks";
 const LIST_TTL_MS = 86_400_000;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function digestOf(bytes: Buffer): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -141,12 +133,6 @@ interface Row {
     contents?: { uri?: string; mimeType?: string; text?: string; blob?: string }[];
   };
   error?: { code?: number; message?: string };
-}
-
-function rpc(id: number, method: string, params?: Record<string, unknown>): string {
-  const message: Record<string, unknown> = { jsonrpc: "2.0", id, method };
-  if (params) message.params = params;
-  return `${JSON.stringify(message)}\n`;
 }
 
 function modern(params: Record<string, unknown> = {}): Record<string, unknown> {
@@ -611,8 +597,4 @@ if (existsSync(join(bundleDir, "server.mjs"))) {
 }
 rmSync(bundleDir, { recursive: true, force: true });
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("skills: ok");
+done("skills: ok");

@@ -36,6 +36,13 @@ export async function loadSample(page: Page, name: string) {
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
 
+/** Supports, turned on where the window offers them: the issues pill in the top bar. */
+export async function turnOnSupports(page: Page) {
+  await page.locator("#issues > summary").click({ timeout: 120_000 });
+  await page.getByRole("button", { name: "Turn on supports" }).click();
+  await page.waitForTimeout(2000);
+}
+
 /** A file from the repository, opened through the window's file input. */
 export async function openFile(page: Page, file: string) {
   await page.locator("#file").setInputFiles(resolve(ROOT, file));

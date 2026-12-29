@@ -27,6 +27,7 @@ import { workplaneOwn, workplaneOnFace, workplaneIn } from "../../workplane";
 import { sampleLoop } from "../../sketch/extrude";
 import { toLoops } from "../../sketch/regions";
 import { regionCrossesAxis } from "../../sketch/revolve";
+import { hide } from "../../ui/dom.ts";
 
 export const sync = () => {
   if (S.editor.phase === "off") return;
@@ -151,8 +152,7 @@ export function publish(hudMode: "open" | "values" | "skip") {
   paintLoft();
   paintSweep();
   // --- F1. The empty-plate card sits on the plane. Hide it while drawing so a click reaches the sketch. ---
-  const empty = document.querySelector<HTMLElement>("#modelEmpty");
-  if (empty) empty.hidden = sketchBusy(S.editor) || S.host.solid() != null;
+  hide("modelEmpty", sketchBusy(S.editor) || S.host.solid() != null);
   const history = S.editor.phase === "editing" ? `${canUndoSketch(S.editor)}:${canRedoSketch(S.editor)}` : S.editor.phase;
   if (history !== S.historyKey) {
     S.historyKey = history;

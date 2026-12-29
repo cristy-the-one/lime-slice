@@ -3,7 +3,7 @@ import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
 import { decodePaths, type PathColumns } from "../src/preview-wire";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { previewStill, settled } from "./settle";
 
 function withLayerGcode(src: { gcode?: string; layers: { index: number; z: number; height: number; paths: PathColumns }[] }) {
@@ -61,8 +61,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await shot(page, "v3-01-empty.png");
 
   await page.locator("#fileMenu > summary").click();
@@ -206,8 +205,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   page.once("dialog", (dialog) => void dialog.accept());
   await page.unroute("**/api/health");
   await page.route("**/api/health", (route) => route.abort());
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#banner")).toContainText("Slicer engine not running");
   await expect(page.locator("#banner")).toContainText("127.0.0.1:43118");
   await shot(page, "v3-11-error-banner.png");

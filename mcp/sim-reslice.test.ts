@@ -7,16 +7,7 @@ import { fileURLToPath } from "node:url";
 import { fakeEngine, loadNativeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { RESLICE_BEAM, RESLICE_PARAMETERS, RESLICE_PATTERN_KEEP, SLICED_SWEEP } from "./sim.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const native = loadNativeEngine(root);
@@ -89,8 +80,4 @@ const beam = await session.call("sim_setup", {
 const beamSweep = await session.call("sim_sweep", { object: beam.object, reslice: true, variants: [{ walls: 3 }] });
 check("reslice on a generated beam is refused", beamSweep.ok === false && beamSweep.reason === RESLICE_BEAM, String(beamSweep.reason));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sim-reslice: ok");
+done("sim-reslice: ok");

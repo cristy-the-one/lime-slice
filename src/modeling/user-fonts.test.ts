@@ -9,16 +9,7 @@ import { meshRecord, parseProject, readFonts, serializeProject, type LimeProject
 import { decodeProject, encodeProject, ENCODING_GZIP } from "../project-codec.ts";
 import { isUserFont } from "./text-fonts.ts";
 import { faceOfKey, recordKey, restrictedNote, textsNeedingFonts, UserFontShelf, userFontIdsOf, userFontUses, userStyleRefusal, type EngineCall } from "./user-fonts.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === undefined ? "" : `\n  ${JSON.stringify(detail)}`}`);
-}
-function eq(name: string, got: unknown, want: unknown) {
-  check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
-}
+import { check, done, eq } from "../test-kit.ts";
 
 // --- A fake engine. A "font file" is JSON: {name, family, restricted?, weight?, bold?, faces?, letters?}; a pack is {pack: true, ...}.
 const enc = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
@@ -233,8 +224,4 @@ const treesOf = (...ops: unknown[]) => ({ objects: [{ modelTree: { nodes: ops.ma
   eq("none is none", readFonts({ nope: 1 }), undefined);
 }
 
-if (failed > 0) {
-  console.error(`${failed} user-font checks failed`);
-  process.exit(1);
-}
-console.log("user-fonts: ok");
+done("user-fonts: ok");

@@ -19,16 +19,7 @@ import {
 import { base64ToBytes } from "./base64.ts";
 import { meshRecord } from "./project-envelope.ts";
 import { fnv1aHex } from "./slice-action.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function makeBytes(length: number, seed: number): Uint8Array {
   // Pseudo-random bytes so gzip does not collapse everything to a tiny constant.
@@ -164,8 +155,4 @@ resetPackCache();
   check("a piece of a buffer has its own fingerprint", part.hash === fnv1aHex(bytes.slice(16, 1040)) && part.hash === copy.hash && part.hash !== first.hash);
 }
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("project-pack: all checks passed");
+done("project-pack: all checks passed");

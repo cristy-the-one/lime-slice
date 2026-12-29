@@ -14,13 +14,7 @@ import { sampleAnimation } from "./pose-anim.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { closureGapMm, loopNumericJacobian, solveLoops } from "./pose-loops.ts";
 import { moveSlide, turnHinge, turnInAssembly } from "./pose.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const RAD = Math.PI / 180;
 const DT = 5e-5;
@@ -611,5 +605,4 @@ function gated(loop: boolean, limit = 12): { assembly: Assembly; parts: DynPart[
   refuse("wheel");
 }
 
-if (failed) { console.error(`loop-dynamics: ${failed} failed`); process.exit(1); }
-console.log("loop-dynamics: all passed");
+done("loop-dynamics: all passed");

@@ -1,19 +1,7 @@
 import { buildWirePreview, type PreviewGeometry } from "./preview-geom.ts";
 import { patchGeometry, patchLayers, type PreviewPatch } from "./preview-patch.ts";
 import { decodePaths, encodePaths, type PreviewPath } from "./preview-wire.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const bead = (kind: string, x: number, zs?: number[]): Partial<PreviewPath> => ({ kind, strategy: "toughness", pts: [[x, 0], [x + 1, 0], [x + 1, 1]], zs, width: 0.45, speed: 40, toughness: 1 });
 const hop = (x: number): Partial<PreviewPath> => ({ kind: "travel", pts: [[x, 0], [x + 5, 5]], speed: 150 });
@@ -96,8 +84,4 @@ for (let i = 0; i < 2; i++) {
   check("a complete replacement reuses the worker's buffers", updated.chunks[3 * i + 2] === replacement.chunks[i]);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("preview-patch: layers and buffers ok");
+done("preview-patch: layers and buffers ok");

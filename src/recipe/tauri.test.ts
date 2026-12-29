@@ -3,13 +3,7 @@
  * it reads, and the shared host's run on top. No Tauri and no lust.
  */
 import { AppRecipes, type Invoke, type Listen, type RecipeExitPayload, type RecipeLinePayload } from "./tauri.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /**
  * A runner stand-in. `recipe` plays the program: it gets each line the window sends and answers with lines or an
@@ -132,10 +126,5 @@ const pair = (r: { invoke: Invoke; listen: Listen }): [Invoke, Listen] => [r.inv
   const built = await app.build("x", "fn main() {}", false);
   check("a failed build carries lust's words", !built.ok && built.reason === "lust failed: boom", built);
 }
-
-if (failed) {
-  console.error(`recipe tauri: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe tauri: ok");
+done("recipe tauri: ok");
 process.exit(0);

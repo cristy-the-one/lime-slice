@@ -3,31 +3,7 @@ import { railClick } from "./rail";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
-
-type V = [number, number, number];
-
-/** A box the modeler reports as a solid, in its own CAD frame. */
-function boxSolid(size: V): MockSolid {
-  const [sx, sy, sz] = size;
-  const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
-}
+import { boxSolid, readout, row, rows } from "./kit";
 
 const ROOT = boxSolid([20, 20, 10]);
 
@@ -49,9 +25,6 @@ async function openModel(page: Page, url = "/", part: { root: MockSolid; name: s
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const row = (page: Page, label: string) => page.getByRole("treeitem", { name: new RegExp(`^${label}`) });
 const volume = (dx: number) => `Volume ${400 * dx} mm³`;
 
 /** Hold the engine's answer to a jump to `node` for `ms`, counting the asks and the answers. */

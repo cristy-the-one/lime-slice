@@ -17,19 +17,10 @@ import { exportGcode } from "./export-gcode.ts";
 import { TOOLS } from "./schema.ts";
 import { Session } from "./session.ts";
 import { standsOnNothing } from "./session/shared.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-numbers-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const engine = fakeEngine();
 const session = new Session(engine);
@@ -228,8 +219,4 @@ check("the settings mirror carries 0.28", settingsMirror?.layerHeight === 0.28);
   );
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("numbers: ok");
+done("numbers: ok");

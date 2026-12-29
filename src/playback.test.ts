@@ -1,12 +1,5 @@
 import { layerClasses } from "./playback.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 /** The per-bar classifier the histogram used before it classed a whole result at once, kept as the oracle. */
 function layerClass(seconds: number[], index: number, floorS = 8): "slow" | "fast" | "ok" {
@@ -43,5 +36,4 @@ for (let trial = 0; trial < 300; trial++) {
   eq(`random print ${trial} (${length} layers)`, layerClasses(times), want);
 }
 
-if (failed) throw new Error(`${failed} playback check(s) failed`);
-console.log("playback: layer classes ok");
+done("playback: layer classes ok");

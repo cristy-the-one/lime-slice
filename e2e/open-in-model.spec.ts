@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { boxFaces, type V } from "./kit";
 
 /**
  * Open in Model (docs/plan-skp-import.md, milestone 5): a mesh part's flat faces sewn as drawn, then opened as the root
@@ -12,27 +13,10 @@ import { mockModelTree, type MockSolid } from "./model-tree-mock";
 
 const shots = process.env.OPEN_MESH_SHOTS ?? "";
 
-type V = [number, number, number];
-
 /** A 20 mm cube, as the modeler reports a solid: six faces of two triangles. */
 function cube(): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
   const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
   const edges = pairs.map(([a, b], id) => ({ id, lengthMm: 20, points: [...corners[a!]!, ...corners[b!]!] }));
@@ -63,8 +47,7 @@ const SEWN = {
 /** The engine: the tree mock, with `sewMesh` answered here. `hold` keeps the sewing running until released. */
 async function mockEngine(page: Page) {
   const sewing = { asked: [] as Record<string, unknown>[], hold: null as Promise<void> | null };
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const tree = await mockModelTree(page, { open: () => cube() });
   // Registered after the mock, so it is asked first: `sewMesh` is answered here, every other call falls through.
   await page.route("**/api/model/tree", async (route) => {
@@ -80,8 +63,7 @@ async function mockEngine(page: Page) {
 async function start(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 async function shot(page: Page, name: string) {

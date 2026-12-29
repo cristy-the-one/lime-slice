@@ -11,6 +11,7 @@ import type { CheckRow, ModelCheckReport, MmBox } from "../model-check.ts";
 import { selection } from "./machine-library.ts";
 import { setInspectCheck } from "./model-inspect.ts";
 import { fillPartPercent } from "../scale-fill.ts";
+import { put, setText, make } from "./dom.ts";
 
 /**
  * The same pause as a typed Model number (`PROBE_WAIT_MS` in model-feasibility.ts).
@@ -90,12 +91,7 @@ export function mountPrepareCheck() {
   const host = document.querySelector("#prepareBody");
   if (!host) return;
   mounted = true;
-  const root = document.createElement("div");
-  root.id = "prepareCheck";
-  root.className = "prepare-check";
-  root.hidden = true;
-  root.setAttribute("role", "region");
-  root.setAttribute("aria-label", "Check");
+  const root = make("div", { id: "prepareCheck", className: "prepare-check", hidden: true, role: "region", "aria-label": "Check" });
   root.innerHTML = `
     <div class="prepare-check-head">
       <span>Check</span>
@@ -228,8 +224,7 @@ export function openPrepareCheck(objectId?: string) {
   }
   void checkApi().then(({ defaultThinMm }) => {
     if (!open) return;
-    const input = document.querySelector<HTMLInputElement>("#prepareThin");
-    if (input) input.value = String(defaultThinMm(state.profile.nozzleDiameter));
+    put("prepareThin", String(defaultThinMm(state.profile.nozzleDiameter)));
     queueModelCheck(false);
   });
 }
@@ -245,8 +240,7 @@ export function closeModelCheck() {
   if (root) root.hidden = true;
   render([]);
   fx.prepare?.setCheckBox(null);
-  const status = document.querySelector("#prepareCheckNote");
-  if (status) status.textContent = "";
+  setText("prepareCheckNote", "");
 }
 
 /** The part on screen changed while Check stays open. The threshold is left as it is. */
@@ -319,8 +313,7 @@ function applyReport(report: ModelCheckReport) {
 
 function setNote(next: string) {
   note = next;
-  const status = document.querySelector("#prepareCheckNote");
-  if (status) status.textContent = next;
+  setText("prepareCheckNote", next);
 }
 
 const FIX: Record<CheckRow["kind"], { command: string; label: string } | null> = {
@@ -336,23 +329,12 @@ function render(list: readonly CheckRow[]) {
   if (!root) return;
   root.replaceChildren(
     ...list.map((row, index) => {
-      const item = document.createElement("div");
-      item.setAttribute("role", "listitem");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = row.bad ? "model-check-row is-bad" : "model-check-row";
-      button.dataset.checkRow = String(index);
-      button.setAttribute("aria-pressed", "false");
-      button.textContent = row.text;
+      const item = make("div", { role: "listitem" });
+      const button = make("button", { type: "button", className: row.bad ? "model-check-row is-bad" : "model-check-row", "data-check-row": String(index), "aria-pressed": "false", textContent: row.text });
       item.append(button);
       const fix = row.bad ? FIX[row.kind] : null;
       if (fix && (row.kind !== "fit" || row.scale != null)) {
-        const action = document.createElement("button");
-        action.type = "button";
-        action.className = "btn model-check-fix";
-        action.dataset.checkFix = String(index);
-        action.dataset.checkCommand = fix.command;
-        action.textContent = fix.label;
+        const action = make("button", { type: "button", className: "btn model-check-fix", "data-check-fix": String(index), "data-check-command": fix.command, textContent: fix.label });
         item.append(action);
       }
       return item;

@@ -11,6 +11,7 @@ import { pushToast } from "./toasts";
 import { chipAction, peekLine, scopeForGesture, selectionLabel, type CompactSelection } from "./compact/support-gesture";
 import "./support-edit.css";
 import { html, setHtml } from "./html";
+import { make } from "./dom.ts";
 
 /** What the edit UI reads from the app each time it paints or picks. */
 export interface SupportEditView {
@@ -55,12 +56,7 @@ const X_ICON = createElement(X, { width: 14, height: 14, "aria-hidden": "true", 
 export function mountSupportEdits(view3d: SliceView3d, hooks: SupportEditHooks) {
   const pane = document.querySelector<HTMLElement>("#pane3d")!;
   const toggle = document.querySelector<HTMLButtonElement>('#toolRail [data-tool="supports"]');
-  const bar = document.createElement("div");
-  bar.className = "support-editbar";
-  bar.id = "supportEditbar";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "Edit supports");
-  bar.hidden = true;
+  const bar = make("div", { className: "support-editbar", id: "supportEditbar", role: "toolbar", "aria-label": "Edit supports", hidden: true });
   setHtml(bar, html`
     <div class="se-scope" role="group" aria-label="Pick scope">
       <button type="button" data-scope="branch">${SCOPE_LABEL.branch}</button><button type="button" data-scope="tree">${SCOPE_LABEL.tree}</button>
@@ -80,23 +76,13 @@ export function mountSupportEdits(view3d: SliceView3d, hooks: SupportEditHooks) 
   const growGroup = bar.querySelector<HTMLElement>(".se-grow")!;
   const growButton = bar.querySelector<HTMLButtonElement>('[data-action="grow"]')!;
   const growCount = bar.querySelector<HTMLInputElement>("#supportGrowCount")!;
-  const panel = document.createElement("section");
-  panel.className = "support-edits";
-  panel.id = "supportEdits";
-  panel.setAttribute("aria-label", "Support edits");
-  panel.hidden = true;
+  const panel = make("section", { className: "support-edits", id: "supportEdits", "aria-label": "Support edits", hidden: true });
   pane.append(bar, panel);
 
-  const compactBtn = document.createElement("button");
-  compactBtn.type = "button";
-  compactBtn.id = "compactSupportEdit";
-  compactBtn.className = "compact-hit";
-  compactBtn.setAttribute("aria-label", "Edit supports");
-  compactBtn.hidden = true;
-  compactBtn.append(createElement(TreeDeciduous, { width: 18, height: 18, "aria-hidden": "true", class: "ico" }));
-  const compactChip = document.createElement("div");
-  compactChip.id = "compactSupportChip";
-  compactChip.hidden = true;
+  const compactBtn = make("button", { type: "button", id: "compactSupportEdit", className: "compact-hit", "aria-label": "Edit supports", hidden: true },
+    createElement(TreeDeciduous, { width: 18, height: 18, "aria-hidden": "true", class: "ico" }),
+  );
+  const compactChip = make("div", { id: "compactSupportChip", hidden: true });
   compactChip.innerHTML = `<span id="compactSupportChipLabel"></span><button type="button" id="compactSupportChipAction"></button>`;
   const chipLabel = compactChip.querySelector<HTMLElement>("#compactSupportChipLabel")!;
   const chipButton = compactChip.querySelector<HTMLButtonElement>("#compactSupportChipAction")!;

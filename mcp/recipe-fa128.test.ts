@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe, PADS } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -25,24 +27,6 @@ if (!lust) {
   console.log("recipe-fa128: skipped (set LIME_LUST to a lust build)");
   process.exit(0);
 }
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
-/** FA-128_E_Ver2.1 page 6, recommended footprint, in the footprint's own numbers. Pin 1 is bottom-left. */
-const PADS = [
-  { number: "1", x: -0.725, y: 0.575, w: 0.95, h: 0.85 },
-  { number: "2", x: 0.725, y: 0.575, w: 0.95, h: 0.85 },
-  { number: "3", x: 0.725, y: -0.575, w: 0.95, h: 0.85 },
-  { number: "4", x: -0.725, y: -0.575, w: 0.95, h: 0.85 },
-];
 
 /** The reader's model frame (R8): y negated, corners of the rectangle. */
 function footprintReply(): Record<string, unknown> {
@@ -99,7 +83,6 @@ if (main) {
   check("lust check --sandbox accepts the FA-128 recipe", checked.status === 0, `${checked.stdout}\n${checked.stderr}`.slice(0, 2000));
 }
 
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(dir, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8", timeout: 180_000 });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr?.slice(0, 2000));
@@ -154,8 +137,4 @@ if (built.ok && built.exe && rustcRecipe?.status === 0) {
   check("the run lists the height's source and the cover inset as estimated", readA?.value === 0.5 && typeof readA?.source === "string" && readInset?.estimated === true && readInset?.value === 0.1, read);
 }
 
-if (failed > 0) {
-  console.error(`recipe-fa128: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-fa128: all passed");
+done("recipe-fa128: all passed");

@@ -20,11 +20,10 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, type Reply } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("fuse-volume: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -58,7 +57,6 @@ function check(name: string, ok: boolean, detail = "") {
   console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
 }
 
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 async function call(tool: string, args: Record<string, unknown>): Promise<Reply> {
   try {

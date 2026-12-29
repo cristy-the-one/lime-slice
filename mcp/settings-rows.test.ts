@@ -1,13 +1,6 @@
 import { DEFAULT_PRESET, type PresetSettings } from "../src/presets.ts";
 import { applyObjectSetting, applySetting, inactiveWarning, printerWarning, settingRows } from "./settings-rows.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${detail}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const ctx = { belt: false, lineWidth: 0.45 };
 const on: PresetSettings = { ...DEFAULT_PRESET, supports: true, supportSource: "auto" };
@@ -81,8 +74,4 @@ check("a gentle accel is taken", "settings" in gentle && gentle.settings.support
 const autoAccel = "settings" in gentle ? set(gentle.settings, "supportGentleAccelMmS2", null) : gentle;
 check("null puts the gentle accel back to Auto", "settings" in autoAccel && autoAccel.settings.supportGentleAccelMmS2 === null, JSON.stringify(autoAccel));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("settings rows: supports booleans, choice checks, listed options ok");
+done("settings rows: supports booleans, choice checks, listed options ok");

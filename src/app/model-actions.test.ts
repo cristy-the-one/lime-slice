@@ -3,6 +3,7 @@
  * and a build that finishes inside the show delay never paints the buttons disabled.
  */
 import { register } from "node:module";
+import { check, done } from "../test-kit.ts";
 
 register(new URL("../model-view/resolve-ts.mjs", import.meta.url).href, import.meta.url);
 (globalThis as { Worker?: unknown }).Worker = class {
@@ -21,13 +22,6 @@ bindModelActionReason(modelActionReason);
 const stage = state.stage;
 const busy = S.busy;
 const jumping = S.jumping;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 state.stage = "model";
 S.busy = true;
@@ -86,8 +80,4 @@ bindModelHistoryLocal(() => false);
 bindModelActionRepaint(() => {});
 bindModelActionReason(() => null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model actions: busy and jumping block the kernel commands, and a short build does not show");
+done("model actions: busy and jumping block the kernel commands, and a short build does not show");

@@ -1,45 +1,24 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { boxEdges, boxFaces, canvas, readout, type V } from "./kit";
 
 /**
  * DE2b (docs/plan-direct-edit.md): with Edge and Move chosen, a dragged edge moves, on a mocked engine. The same against the real
  * kernel, with exact volumes, is in model-edge-move-real.spec.ts.
  */
-type V = [number, number, number];
+
 type Op = { kind?: string; edges?: (number | { index: number })[]; offset?: V; settle?: boolean; stay?: V; faces?: unknown[] };
 
 /** A 40 × 30 × 20 box with the kernel's normals. Edge 6 is the far top one, along X at y = 30. */
 function boxSolid(volume = 24_000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 40, y * 30, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
+  const { quads, positions, triangles } = boxFaces(c);
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const [p, q] = [corners[a!]!, corners[b!]!];
-    return { id, lengthMm: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), points: [...p, ...q] };
-  });
+  const edges = boxEdges(c);
   return { volumeMm3: volume, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! })), edges };
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const readout = (page: Page) => page.locator("#modelReadout");
 const box = (page: Page) => page.locator(".interact-hud:not([hidden])");
 
 async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }), edges = true, refused = "") {
@@ -56,8 +35,7 @@ async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }
     probe: (request) => probe(request.op as Op),
     preview: () => boxSolid(23_500),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

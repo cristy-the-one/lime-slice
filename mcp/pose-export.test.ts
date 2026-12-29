@@ -14,11 +14,11 @@ import { unzipSync } from "fflate";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((p) => existsSync(p)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("pose-export: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -33,17 +33,6 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-pose-export-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
-type Box = { min: number[]; max: number[] };
 type Row = { object: string; name: string; bboxMm: Box; assembledMm?: Box; assembly?: string };
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
@@ -54,7 +43,6 @@ const unionBoxes = (boxes: Box[]): Box => ({
 });
 const sameBox = (a: Box | undefined, b: Box | undefined, tol = 0.05) =>
   !!a && !!b && [...a.min, ...a.max].every((v, i) => Math.abs(v - [...b.min, ...b.max][i]!) <= tol);
-const show = (value: unknown) => JSON.stringify(value);
 
 function parseBinaryStlBounds(bytes: Uint8Array): { triangles: number; box: Box } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -365,10 +353,5 @@ fn main() {
   const box = high ? parseBinaryStlBounds(files[high]!).box : undefined;
   check("STL: and so it is in a mesh", !!box && Math.abs(box.min[2]! - 30) < 0.01 && Math.abs(box.max[2]! - 34) < 0.01, show(box));
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("pose-export mcp: ok");
+done("pose-export mcp: ok");
 process.exit(0);

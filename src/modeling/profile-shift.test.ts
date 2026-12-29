@@ -10,14 +10,8 @@ import { cardFromOp, cardOp, cutFromPlane, emptyCard, storedPartition, withProfi
 import type { PartitionModelOp, Vec3 } from "../model-tree.ts";
 import { autoPick, bandWidths, candidates, clearRanges, linesWall, phase, planZigzag, sectionRuns, sliverFloor, wallOf, zigzagFlanks } from "./profile-shift.ts";
 import type { PartitionOp } from "./partition.ts";
+import { check, done, eq } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-const eq = (name: string, actual: unknown, expected: unknown) => check(name, JSON.stringify(actual) === JSON.stringify(expected), `${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
 const near = (name: string, actual: number, expected: number, tol = 1e-6) => check(name, Math.abs(actual - expected) <= tol, `${actual} !== ${expected}`);
 
 type Rect = [number, number, number, number];
@@ -158,8 +152,4 @@ const thinProfile = "op" in thinTongue ? (thinTongue.op.cuts[0]!.profile as unkn
 check("a tongue with no place that keeps its walls is left out: the cut is straight, the tongue kept for the pencil, and said", !!thinProfile && thinProfile.kind === "straight" && (thinProfile.wanted as { kind?: string })?.kind === "tongue" && "op" in thinTongue && thinTongue.notes.includes("Cut 1: the tongue has no place that keeps every wall at 0.8 mm, so the cut is straight."), JSON.stringify("op" in thinTongue ? [thinProfile, thinTongue.notes] : thinTongue));
 eq("and the pencil reopens it as the tongue", "op" in thinTongue ? cardFromOp(thinTongue.op, IDENTITY_POSE, tubeCenter, null, "lime-220").cuts[0]!.profile : null, { kind: "tongue", width: 6, depth: 3, side: "positive" });
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("profile shift: ok");
+done("profile shift: ok");

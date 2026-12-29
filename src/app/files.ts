@@ -34,6 +34,8 @@ import { emptyOverrides } from "../overrides";
 import { isLimeProject, isSkpName } from "../file-drop";
 import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withColor, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
+import { plateColours } from "../part-colour";
+import { liveAssemblies } from "./assemblies";
 import { plateShading } from "../plate-shading";
 import { isHidden, pruneHidden, visibleParts } from "../model-hidden";
 import { syncAssemblyView } from "./assemblies.ts";
@@ -41,6 +43,7 @@ import { supportModeState } from "../support-source";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync";
 import { heldPivotPose, pivotOrCentre, centreOf, sourceToBedPoint, usingCustomPivot } from "../pivot.ts";
 import { refreshOwnLink, scaledDescendants, solveDescendants } from "../chain.ts";
+import { make } from "../ui/dom.ts";
 
 export async function loadNamed(name: string) {
   state.error = "";
@@ -298,7 +301,8 @@ export function syncPlateView() {
   forgetGone(objectMeshes);
   pruneHidden(state.plate.objects.map((obj) => obj.id), state.plate.selectedId);
   const entries = boundEntries(state.plate, bedX, bedY).filter((entry) => !isHidden(entry.id));
-  fx.prepare.setPlate(entries, visibleParts(bedParts(state.plate.objects, state.plate.selectedId, bedX, bedY)));
+  const colours = plateColours(state.plate.objects, liveAssemblies());
+  fx.prepare.setPlate(entries, visibleParts(bedParts(state.plate.objects, state.plate.selectedId, bedX, bedY)).map((part) => ({ ...part, colour: colours.get(part.id) })));
   warmShadingLater();
 }
 
@@ -731,9 +735,7 @@ export async function exportPrintLayoutStl(fileName: string, mode: "one" | "each
 }
 
 export function download(data: string | Blob, name: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(typeof data === "string" ? new Blob([data], { type: "text/plain" }) : data);
-  a.download = name;
+  const a = make("a", { href: URL.createObjectURL(typeof data === "string" ? new Blob([data], { type: "text/plain" }) : data), download: name });
   a.click();
   URL.revokeObjectURL(a.href);
 }

@@ -1,25 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { boxFaces, openPalette } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.goto("/");
   await expect(page.locator("#tabPreview")).toBeVisible();
 });
 
 function row(page: Page, id: string) {
   return page.locator(`#paletteList [data-id="${id}"]`);
-}
-
-async function openPalette(page: Page, query: string) {
-  await page.keyboard.press("Control+K");
-  const input = page.locator("#paletteInput");
-  await expect(input).toBeVisible();
-  await input.fill(query);
 }
 
 async function closePalette(page: Page) {
@@ -128,22 +122,7 @@ test("Pose lists the animation commands disabled until an animation can play", a
 /** A 20 × 20 × 10 box. Enough for the Features menu and Print transition to see a solid. */
 function boxSolid(): MockSolid {
   const c = (x: number, y: number, z: number): [number, number, number] => [x * 20, y * 20, z * 10];
-  const quads: [number, number, number][][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]] as const) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: 4000, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 400 })), edges: [] };
 }
 

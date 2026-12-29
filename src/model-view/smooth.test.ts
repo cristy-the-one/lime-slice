@@ -1,11 +1,5 @@
 import { drawnEdgeSegments, smoothNormals } from "./smooth.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /** A ring of `n` flat quads around Z (as a faceted cylinder wall), each quad two triangles, all one face, the seam doubled. */
 function wall(n: number, face: number): { positions: number[]; triangles: number[] } {
@@ -56,5 +50,4 @@ const drawn = drawnEdgeSegments(lines, [1]);
 check("a seam is not drawn", drawn.drawn === 2 && drawn.segments.length === 12);
 check("no seams draws every edge", drawnEdgeSegments(lines, undefined).segments.length === 24);
 
-if (failed > 0) process.exit(1);
-console.log("smooth tests passed");
+done("smooth tests passed");

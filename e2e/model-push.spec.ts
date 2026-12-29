@@ -1,37 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { bounds, boxEdges, boxFaces, facePoint, type V } from "./kit";
 
 /** A box the modeler can draw, with the kernel's planar normals. Face 0 is −Z, 1 is +Z, 2 is y = 0, 3 is y = 1, 4 is x = 0, 5 is x = 1. */
 function boxSolid(min: V = [0, 0, 0], size: V = [20, 20, 20]) {
   const [ox, oy, oz] = min;
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [ox + x * sx, oy + y * sy, oz + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   const area = (face: number) => {
     const q = quads[face]!;
     const u = [q[1]![0] - q[0]![0], q[1]![1] - q[0]![1], q[1]![2] - q[0]![2]];
@@ -43,19 +21,6 @@ function boxSolid(min: V = [0, 0, 0], size: V = [20, 20, 20]) {
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
   const faces = quads.map((_, id) => ({ id, areaMm2: area(id), normal: normals[id]! }));
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges };
-}
-
-function bounds(positions: number[]): { min: V; max: V } {
-  const min: V = [Infinity, Infinity, Infinity];
-  const max: V = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i + 2 < positions.length; i += 3) {
-    for (let axis = 0; axis < 3; axis += 1) {
-      const value = positions[i + axis]!;
-      min[axis] = Math.min(min[axis], value);
-      max[axis] = Math.max(max[axis], value);
-    }
-  }
-  return { min, max };
 }
 
 /** Grow the parent along the face's outward axis by `distance`. Face 1 is +Z, face 5 is +X. */
@@ -94,8 +59,7 @@ test("dragging a face pulls it, Alt adds a prism, and Tab edits the distance", a
     },
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -122,30 +86,6 @@ test("dragging a face pulls it, Alt adds a prism, and Tab edits the distance", a
   expect(edited[0]).toBeCloseTo(32, 0);
   expect(edited[2]).toBeCloseTo(30, 0);
 });
-
-async function facePoint(page: Page, want: (normal: number[]) => boolean): Promise<{ x: number; y: number }> {
-  // data-solid changes as soon as a new solid is set, but the face list is redone when the next frame draws. Two
-  // frames make sure that draw has run, so a point is never read off the solid before (on a slow runner, ~300 ms).
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  // The list is cleared for a frame while a dry-run replaces the solid, so the point is taken from the same read.
-  let found: { x: number; y: number } | null = null;
-  await expect.poll(async () => {
-    const text = (await page.locator("#model").getAttribute("data-faces")) ?? "";
-    const box = await page.locator("#model").boundingBox();
-    if (!box || text === "") return "";
-    for (const item of text.split(" ").filter(Boolean)) {
-      const [, xy, normalText] = item.split(":");
-      const normal = normalText!.split(",").map(Number);
-      if (!want(normal)) continue;
-      const [x, y] = xy!.split(",").map(Number);
-      found = { x: box.x + x!, y: box.y + y! };
-      return text;
-    }
-    return "";
-  }).not.toBe("");
-  if (!found) throw new Error("no face");
-  return found;
-}
 
 /**
  * Drag from `at` until Shift snaps the distance to `target`. The arrow on the hovered face is the
@@ -242,8 +182,7 @@ async function openPushBox(page: Page, refuse: (op: { kind?: string; faces?: { d
       return error ? { ok: false, error } : { ok: true };
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -462,8 +401,7 @@ test("a drag that rests three times waits for each dry-run before it sends the n
       return { ok: true };
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

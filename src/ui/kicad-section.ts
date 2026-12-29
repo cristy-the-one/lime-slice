@@ -15,6 +15,7 @@ import { IDENTITY_POSE, seatLift, thenPose } from "../model-space.ts";
 import { checkMember, projectFootprint, readSnapshot } from "../kicad-project.ts";
 import { modelTrees } from "../app/model-trees.ts";
 import { meshSeat, type PlateObject } from "../plate.ts";
+import { disable, put, setText, tick, make } from "./dom.ts";
 
 /** Why the section cannot run: nothing selected. Shown in the tips of its controls, never hidden (rule 4). */
 export const KICAD_NO_PART = "Select a part or an assembly.";
@@ -32,10 +33,7 @@ const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: 
 /** The section's markup, appended to the Check list. */
 export function mountKicadSection(host: HTMLElement): void {
   if (host.querySelector("#prepareKicad")) return;
-  const section = document.createElement("section");
-  section.id = "prepareKicad";
-  section.className = "prepare-kicad";
-  section.setAttribute("aria-label", "KiCad model");
+  const section = make("section", { id: "prepareKicad", className: "prepare-kicad", "aria-label": "KiCad model" });
   section.innerHTML = `
     <div class="prepare-check-head"><span>KiCad model</span></div>
     <div class="prepare-kicad-row">
@@ -91,18 +89,15 @@ export async function pickFootprint(file: { name: string; size: number; text(): 
 }
 
 function setSource(read: ReturnType<typeof readFootprint> | null, file: string, stored: boolean) {
-  const toggle = document.querySelector<HTMLInputElement>("#prepareKicadUseEntry");
-  if (toggle) toggle.checked = false;
+  tick("prepareKicadUseEntry", false);
   fromProject = stored;
   footprintFile = file;
   footprint = read && !("reason" in read) ? read : null;
   readError = read && "reason" in read ? read.reason : "";
   const kind = document.querySelector<HTMLSelectElement>("#prepareKicadKind");
   if (kind && footprint) kind.value = footprint.kind;
-  const label = document.querySelector("#prepareKicadFile");
-  if (label) label.textContent = footprint ? `${stored ? "Saved · " : ""}${file} · ${footprint.pads.length} pads` : "No footprint";
-  const pads = document.querySelector<HTMLTextAreaElement>("#prepareKicadPads");
-  if (pads) pads.disabled = !!read;
+  setText("prepareKicadFile", footprint ? `${stored ? "Saved · " : ""}${file} · ${footprint.pads.length} pads` : "No footprint");
+  disable("prepareKicadPads", !!read);
 }
 
 function restoreSaved() {
@@ -130,8 +125,7 @@ export function refreshKicadSection(): void {
     owner = key;
     saved = snapshot;
     restoreSaved();
-    const pads = document.querySelector<HTMLTextAreaElement>("#prepareKicadPads");
-    if (pads) pads.value = "";
+    put("prepareKicadPads", "");
   }
   const reset = document.querySelector<HTMLButtonElement>("#prepareKicadReset");
   if (reset) {
@@ -241,11 +235,8 @@ function render(rows: readonly KicadRow[]): void {
   const list = document.querySelector("#prepareKicadList");
   if (!list) return;
   list.replaceChildren(...rows.map((row) => {
-    const item = document.createElement("div");
-    item.setAttribute("role", "listitem");
-    const line = document.createElement("div");
-    line.className = `model-check-row prepare-kicad-line${row.ok ? "" : " is-bad"}${row.warn ? " is-warn" : ""}`;
-    line.dataset.kicadCheck = row.check;
+    const item = make("div", { role: "listitem" });
+    const line = make("div", { className: `model-check-row prepare-kicad-line${row.ok ? "" : " is-bad"}${row.warn ? " is-warn" : ""}`, "data-kicad-check": row.check });
     const label = CHECK_LABEL[row.check];
     line.textContent = label ? `${label} ${row.text}` : row.text;
     item.append(line);

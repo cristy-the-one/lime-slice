@@ -10,6 +10,7 @@ import { haptic } from "./haptics";
 import { pushToast } from "./toasts";
 import "./support-paint.css";
 import { html, setHtml } from "./html";
+import { make } from "./dom.ts";
 
 export interface SeamPaintHooks {
   view(): { disks: readonly SeamDisk[]; hasMesh: boolean };
@@ -24,23 +25,15 @@ export interface SeamPaintHooks {
 
 export function mountSeamPaint(prepare: PrepareView, hooks: SeamPaintHooks) {
   const rail = document.querySelector<HTMLElement>("#toolRail");
-  const tool = document.createElement("button");
-  tool.type = "button";
-  tool.className = "tool";
-  tool.dataset.tool = "seam";
-  tool.dataset.cap = "Seam";
-  tool.dataset.tip = "Paint where the seam should sit. The picker stays until a disk covers a wall.";
-  tool.setAttribute("aria-label", "Paint seam");
-  tool.setAttribute("aria-pressed", "false");
-  tool.append(createElement(Spline, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }));
+  const tool = make("button", {
+    type: "button", className: "tool", "data-tool": "seam", "data-cap": "Seam",
+    "data-tip": "Paint where the seam should sit. The picker stays until a disk covers a wall.", "aria-label": "Paint seam", "aria-pressed": "false",
+  },
+    createElement(Spline, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }),
+  );
   rail?.querySelector("#railPaint")?.append(tool);
 
-  const bar = document.createElement("div");
-  bar.className = "paint-bar";
-  bar.id = "seamBar";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "Paint seam");
-  bar.hidden = true;
+  const bar = make("div", { className: "paint-bar", id: "seamBar", role: "toolbar", "aria-label": "Paint seam", hidden: true });
   setHtml(bar, html`
     <label class="pb-radius">
       <span class="scrub-label" data-scrub="field">Radius</span>

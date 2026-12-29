@@ -11,8 +11,9 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 const lust = findLust();
@@ -27,16 +28,6 @@ if (!bridge || !existsSync(bridge) || !addon || !lust) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-recipe-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
 
 const session = new Session(loadEngineWorker(root));
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -188,10 +179,5 @@ let bar = "";
   const b = await call("model_describe", { object: String(byId.object) });
   check("run by id, it builds the same solid", byId.ok === true && !!a.fingerprint && JSON.stringify(a.fingerprint) === JSON.stringify(b.fingerprint), { a: a.fingerprint, b: b.fingerprint, byId });
 }
-
-if (failed > 0) {
-  console.error(`recipe-session: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-session: all passed");
+done("recipe-session: all passed");
 process.exit(0);

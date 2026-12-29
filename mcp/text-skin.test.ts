@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("text-skin: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -27,16 +27,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-text-skin-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "40";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
@@ -126,10 +116,5 @@ const text = (face: number, extra: Record<string, unknown> = {}) => ({ kind: "te
   check("guide {kind:\"text\"} explains a sphere, a torus and a freeform face", /sphere/.test(guide) && /torus/.test(guide) && /freeform/.test(guide) && /wrap/.test(guide) && /project/.test(guide), guide.slice(0, 300));
   check("and the new refusals", /pole of this sphere/.test(guide) && /too big for this curve/.test(guide), guide.slice(0, 300));
 }
-
-if (failed > 0) {
-  console.error(`${failed} text-skin checks failed`);
-  process.exit(1);
-}
-console.log("text-skin: ok");
+done("text-skin: ok");
 process.exit(0);

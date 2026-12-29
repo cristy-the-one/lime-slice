@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { grips, labels, note, readout, setField, type V } from "./kit";
 
 /** Triangles as the modeler sends them: a soup and one face id per triangle. */
 function solidOf(faces: V[][][], volumeMm3: number): MockSolid {
@@ -58,8 +57,7 @@ async function openModel(page: Page, root = ROOT): Promise<TreeMock> {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: root.positions } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, { open: () => root, apply: built });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -67,30 +65,9 @@ async function openModel(page: Page, root = ROOT): Promise<TreeMock> {
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const note = (page: Page) => page.locator("#modelNote");
-const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
-
-async function grips(page: Page): Promise<Record<string, { x: number; y: number }>> {
-  const text = (await page.locator("#model").getAttribute("data-handles")) ?? "";
-  const box = (await page.locator("#model").boundingBox())!;
-  const map: Record<string, { x: number; y: number }> = {};
-  for (const item of text.split(" ").filter(Boolean)) {
-    const [id, at] = item.split(":");
-    const [x, y] = at!.split(",").map(Number);
-    map[id!] = { x: box.x + x!, y: box.y + y! };
-  }
-  return map;
-}
-
 async function grip(page: Page, id: string) {
   await expect.poll(async () => Object.keys(await grips(page))).toContain(id);
   return (await grips(page))[id]!;
-}
-
-async function setField(page: Page, id: string, text: string) {
-  await page.locator(`#${id}`).fill(text);
-  await page.locator(`#${id}`).dispatchEvent("input");
 }
 
 /** Where the middle of the solid's top face is on screen: the Hole tool's origin dot starts there. */

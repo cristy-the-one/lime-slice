@@ -14,12 +14,12 @@ import { bearingParamsOfTree } from "../src/pose-bearings.ts";
 import { buildSpinAnimation } from "../src/pose-spin.ts";
 import { engineCandidates, fakeEngine, loadEngineWorker, type Engine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { type Reply } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-dont-print-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 
 const sample = (name: string) => fileURLToPath(new URL(`../samples/${name}.stl`, import.meta.url));
-type Reply = Record<string, unknown>;
 
 async function plate(engine: Engine) {
   const session = new Session(engine);

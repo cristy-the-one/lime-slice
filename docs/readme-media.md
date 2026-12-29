@@ -4,7 +4,7 @@ The pictures and clips in `README.md` are made by `tools/readme-media`, so they 
 
 | File | Made by | What it shows |
 | --- | --- | --- |
-| `preview-3d.png`, `prepare.png`, `clip-slice.gif`, `layer-estimate.png`, `settings-search.png` | `slice.media.ts` | `samples/overhang_ledge.stl` on the Lime 220, PLA, speed strategy, supports turned on from the banner |
+| `preview-3d.png`, `prepare.png`, `clip-slice.gif`, `layer-estimate.png`, `settings-search.png` | `slice.media.ts` | `samples/overhang_ledge.stl` on the Lime 220, PLA, speed strategy, supports turned on from the issues pill |
 | `belt-preview.png`, `clip-belt.gif` | `belt.media.ts` | the same sample on the Ideaformer IR3 V2 belt, supports on |
 | `clip-model.gif`, `model-history.png` | `model.media.ts` | a sketch extruded, a hole cut through it, the first step edited from History |
 | `model-text.png` | `model.media.ts` | a cylinder with text wrapped round it, built by `mcp-media.ts` |
@@ -30,6 +30,8 @@ The other files in `docs/screenshots` belong to other documents (`docs/step-mode
   LIME_OCCT_BRIDGE=/path/to/lime_model_occt.dll target/release/lime-slice serve --port 43218
   ```
 
+  On Windows the Open CASCADE libraries must sit in the same folder as the bridge; on `PATH` they are not found.
+
   `LIME_MEDIA_API` points the window at another engine (default `http://127.0.0.1:43218`).
 - For `mcp-media.ts`: the MCP engine library (`LIME_MCP_ENGINE`, for example `target/release/lime_mcp_engine.dll`) and `LIME_OCCT_BRIDGE`. It uses a fresh workspace and an empty plugin library of its own.
 - `ffmpeg` and ImageMagick's `magick` on `PATH` (or `FFMPEG` and `MAGICK`): ffmpeg encodes the GIFs, ImageMagick compresses the PNGs to 256 colours.
@@ -43,7 +45,7 @@ node --experimental-strip-types --no-warnings tools/readme-media/mcp-media.ts
 npx playwright test -c tools/readme-media/playwright.config.ts
 ```
 
-One spec at a time: `npx playwright test -c tools/readme-media/playwright.config.ts slice.media`. `LIME_PW_PORT` moves the preview server, and `LIME_MEDIA_OUT` writes into another folder, to compare before replacing. Headless Chromium only, one worker. Auto-slice runs in Preview only, so the specs that show the supports banner open Preview first, wait for the slice, then press "Turn on supports".
+One spec at a time: `npx playwright test -c tools/readme-media/playwright.config.ts slice.media`. `LIME_PW_PORT` moves the preview server, and `LIME_MEDIA_OUT` writes into another folder, to compare before replacing. Headless Chromium only, one worker. Auto-slice runs in Preview only, so the specs that turn supports on open Preview first, wait for the slice, then press "Turn on supports" in the issues pill (`turnOnSupports` in `media.ts`).
 
 The files go straight into `docs/screenshots` (a Playwright run empties `test-results/`). Open every picture and look at a few frames of every clip before committing: no empty view, no half-loaded panel, no error toast. Keep each clip under about 1.5 MB.
 

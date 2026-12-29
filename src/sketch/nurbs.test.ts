@@ -15,16 +15,7 @@ import { addCircle, addLine, addNurbs, creaseSplineAt, emptySketch, insertSpline
 import { sketchRegions, toLoops } from "./regions.ts";
 import { enterSketch, sketchOff, withCurvatureComb, withSplineMode } from "./session.ts";
 import { buildKernelSweep, sketchChainToCurve3D, sweepEditOf } from "./sweep.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 // 1. Exact rational NURBS quarter circle in a 2D sketch -> exact ProfileSegment::Nurbs emission.
 const w = Math.SQRT1_2;
@@ -208,8 +199,4 @@ check(
   `referenceGap=${referenceGap} openGap=${openGap} seam=${seam} samples=${preview.length}`,
 );
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("sketch nurbs & kernel sweep: ok");
+done("sketch nurbs & kernel sweep: ok");

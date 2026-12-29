@@ -14,15 +14,14 @@ import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } f
 import { fakeEngine } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { receipts, type Reply, sent } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-pace-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-pace-plugins-"));
 delete process.env.LIME_MCP_BRIDGE_FILE;
 
 const ANSWER_MS = 250;
-const sent: BridgeMessage[] = [];
 let activity = 0;
-const receipts: Record<string, unknown>[] = [];
 let desktop: MirrorObject<null>[] = [];
 let seen: BridgeSeen = { session: "", seq: 0 };
 let owned = new Set<string>();
@@ -60,7 +59,6 @@ process.env.LIME_MCP_BRIDGE = `http://127.0.0.1:${address.port}/`;
 process.env.LIME_MCP_BRIDGE_TOKEN = "test-token";
 
 const session = new Session(fakeEngine());
-type Reply = Record<string, unknown>;
 const call = async (name: string, args: Reply = {}) => (await session.call(name, args)) as Reply;
 const settle = async () => {
   for (let last = -1; last !== sent.length;) {

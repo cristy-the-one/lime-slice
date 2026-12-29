@@ -1,12 +1,6 @@
 /** The crack closer: a seam cut at other corners closes, and open edges stacked on one line end instead of growing. */
 import { closeCracks, edgeReport } from "./mesh-check.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return console.log(name);
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 // A square beside a strip whose shared side has `n` more corners: every one of them is a crack until the square is cut there.
 {
@@ -30,5 +24,4 @@ function check(name: string, ok: boolean, detail = "") {
   check("and at once", took < 20_000, `${Math.round(took)} ms`);
 }
 
-if (failed) process.exit(1);
-console.log("mesh-check: all passed");
+done("mesh-check: all passed");

@@ -15,14 +15,7 @@ import {
   type ReinforceDisk,
   type ReinforceRegion,
 } from "./reinforcement.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const frame = { centre: [10, 20, 30] as [number, number, number], scale: 2 };
 const dab: ReinforceDisk = { p: [11, 22, 33], n: [0, 0, 1], r: 3 };
@@ -187,8 +180,4 @@ check(
       "The reinforcement in this project is damaged.",
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("reinforcement: regions, request field, and project read ok");
+done("reinforcement: regions, request field, and project read ok");

@@ -234,6 +234,8 @@ export function actionReason(id: string): string | null {
   const modelTool = MODEL_TOOLS[id];
   if (modelTool) return state.stage === "model" ? null : `${modelTool} is in Model.`;
   switch (id) {
+    case "issues":
+      return document.querySelector<HTMLElement>("#issues")?.hidden === false ? null : "Nothing needs a look.";
     case "pose-move":
     case "pose-move-push":
     case "pose-move-place":

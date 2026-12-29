@@ -3,27 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
 import { settled } from "./settle";
+import { skeleton } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 const out = path.resolve("artifacts/compact");
 fs.mkdirSync(out, { recursive: true });
 
 const hull = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/hull-speed.json"), "utf8"));
-
-/** A trunk through the hull center, so a tap in the middle of the 3D view hits it. */
-const skeleton = {
-  id: [1, 2],
-  tree: [1, 1],
-  into: [0, 1],
-  live: [1, 1],
-  siteX: [0, 6],
-  siteY: [0, 2],
-  siteZ: [20, 12],
-  start: [0, 2, 4],
-  xs: [0, 0, 6, 3],
-  ys: [0, 0, 2, 1],
-  zs: [20, 0, 12, 4],
-  rs: [2.4, 3, 1.2, 1.6],
-};
 
 const gap = {
   z: [14, 22] as [number, number],
@@ -90,8 +76,7 @@ test.describe("compact support editing", () => {
       localStorage.setItem("lime-slice-theme", "dark");
       localStorage.setItem("lime-slice-settings-level", "simple");
     });
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.route("**/api/slice", async (route) => {
       const edits = (route.request().postDataJSON()?.supportEdits ?? []) as { kind: string }[];
       requests.push(edits);
@@ -146,6 +131,14 @@ test.describe("compact support editing", () => {
 
     await page.locator("#compactSupportChipAction").click();
     await expect(page.locator("#banner")).toContainText("unheld");
+    // The desktop bar is hidden on a phone: the pill has to be in the phone's own header, and its list within the screen.
+    await page.locator("#compactTop #issues > summary").click();
+    const list = (await page.locator("#banner").boundingBox())!;
+    expect(list.x).toBeGreaterThanOrEqual(0);
+    expect(list.x + list.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await expect(page.locator("#banner .banner").first()).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#banner")).toBeHidden();
     await expect.poll(() => requests.at(-1)?.length ?? 0).toBe(1);
     expect(requests.at(-1)?.[0].kind).toBe("prune");
     await dismissToasts(page);
@@ -193,8 +186,7 @@ test.describe("compact support editing", () => {
       localStorage.setItem("lime-slice-theme", "dark");
       localStorage.setItem("lime-slice-settings-level", "simple");
     });
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.route("**/api/slice", async (route) => {
       const edits = (route.request().postDataJSON()?.supportEdits ?? []) as { kind: string }[];
       requests.push(edits);

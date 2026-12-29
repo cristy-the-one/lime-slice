@@ -12,16 +12,8 @@ import { newTree, withChild, type ModelOp } from "./model-tree.ts";
 import { readLoftBoundaryField as readLoftBoundary } from "./modeling/bake.ts";
 import { addNurbs, emptySketch, readSketch, sketchJson as sketchJsonOf } from "./sketch/model.ts";
 import { curveOf } from "./sketch/geom.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const near = (a: unknown, b: unknown) => JSON.stringify(a, (_k, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v)) === JSON.stringify(b, (_k, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v));
 
@@ -93,8 +85,4 @@ check("normal and tangent conditions are still taken", !("reason" in readLoftBou
   check("a saved loft with maxDegree 12 opens, capped at 10", read?.nodes?.[1]?.op?.maxDegree === 10, JSON.stringify(read?.nodes?.[1]?.op));
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("organic round trip: ok");
+done("organic round trip: ok");

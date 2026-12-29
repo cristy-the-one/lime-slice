@@ -16,11 +16,11 @@ import { fileURLToPath } from "node:url";
 import { thinWalls } from "../src/modeling/thin.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("thin-spline-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -32,16 +32,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-thin-spline-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail.slice(0, 1500)}` : ""}`);
-}
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
 await call("project_create", {});
@@ -103,10 +93,5 @@ for (const [name, object] of [["spline", spline], ["polyline", poly]] as const) 
   const old = thinWalls(positions, 0.8, 6000, { facingDeg: 180 });
   console.log(`  ${name}: ${positions.length / 9} triangles; counting every face, the scan reads ${old.regions.length} regions, ${old.areaMm2} mm², thinnest ${old.regions.length ? Math.min(...old.regions.map((row) => row.thinnestMm)) : "none"} mm`);
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("thin-spline-occt: ok");
+done("thin-spline-occt: ok");
 process.exit(0);

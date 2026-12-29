@@ -1,18 +1,5 @@
 import { ADVANCE, ARCS_OFF_REASON, LOCKABLE, LOCKED_ON, SHALLOW_SKINS_ON_REASON, orderFields, sequentialClearance, settingsRules, tallestLast, type PrintOrder, type RuleInput } from "./settings-rules.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq(name: string, got: unknown, want: unknown): void {
-  const a = JSON.stringify(got);
-  const b = JSON.stringify(want);
-  check(name, a === b, `${a} vs ${b}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const flat: RuleInput = { kind: "cartesian", belt: { raftLayers: 0, maxLengthMm: null }, firmware: "klipper", objects: 1 };
 const belt: RuleInput = { ...flat, kind: "belt" };
@@ -38,7 +25,6 @@ eq("a sequential plate sends the order and its clearance", orderFields(settingsR
 eq("a sequential plate sends the gantry too, capped", orderFields(settingsRules({ ...flat, objects: 2 }), { printOrder: "sequential", clearanceMm: 0, gantryMm: 900 }), { printOrder: "sequential", sequentialGantryMm: 500 });
 eq("all at once sends nothing", orderFields(settingsRules({ ...flat, objects: 2 }), { printOrder: "all-at-once", clearanceMm: 40, gantryMm: 0 }), {});
 eq("the order keys are dropped from a belt's hash input", settingsRules(belt).coerce({ printOrder: "sequential", sequentialClearanceMm: 40, sequentialGantryMm: 20, mesh: "m" }), { mesh: "m" });
-
 
 // Ruling 6: sequential Arrange keeps the toolhead clearance.
 eq("a sequential plate arranges with the typed clearance", sequentialClearance(settingsRules({ ...flat, objects: 2 }), sequential), 40);
@@ -121,8 +107,4 @@ check("a flat printer leaves it to the user", !settingsRules(flat).disabled.has(
 eq("a belt request keeps the user's choice", settingsRules(belt).coerce({ shallowSkins: true }), { shallowSkins: true });
 eq("a Marlin request drops the Klipper firmware name but keeps firmwareArcs", settingsRules({ ...flat, firmware: "marlin" }).coerce({ printer: { firmware: "klipper", firmwareArcs: true, maxAccel: 5000 } }), { printer: { firmwareArcs: true, maxAccel: 5000 } });
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("settings-rules: hidden controls, request coercion, order ok");
+done("settings-rules: hidden controls, request coercion, order ok");

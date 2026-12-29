@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type Body } from "./model-tree-mock";
-import { boxSolid } from "./plugin-fixture";
+import { boxSolid, card, objects, readout } from "./kit";
 
 /**
  * --- The clock parts that ship with the app (docs/plan-clock-parts.md), in the window with no recipe and no agent. From
@@ -17,9 +17,7 @@ import { boxSolid } from "./plugin-fixture";
  * The recipe runner is played in the page: each shipped plugin's program sends the calls it sends under lust with its
  * defaults (`e2e/fixtures/clock-parts-calls.json`, kept by `mcp/clock-parts.test.ts`); the engine is the tree mock.
  */
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
-const objects = (page: Page) => page.locator("#objectList .obj");
+
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "clock-parts");
 const CALLS = JSON.parse(fs.readFileSync(path.join("e2e", "fixtures", "clock-parts-calls.json"), "utf8")) as Record<string, [string, Record<string, unknown>][]>;
 
@@ -111,16 +109,14 @@ test("apply Ratchet wheel and Ratchet click with nothing open, then couple them 
   fs.mkdirSync(shots, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request: Body) => boxSolid(((request.primitive as { size?: number[] } | undefined)?.size ?? [20, 20, 3]) as [number, number, number]),
     apply: (_request: Body, parent) => parent,
   });
   await emptyLibrary(page);
   await replayRunner(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(objects(page)).toHaveCount(0);
 
   // The Plugins panel with nothing open: the clock parts are built in, though the library folder is empty.

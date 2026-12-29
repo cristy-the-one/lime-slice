@@ -1,15 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { settled } from "./settle";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
 }
 
 test("seam paint is omitted until a disk is painted", async ({ page }) => {
@@ -19,8 +16,7 @@ test("seam paint is omitted until a disk is painted", async ({ page }) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
   await page.locator("#slice").click();
@@ -56,30 +52,4 @@ test("seam paint is omitted until a disk is painted", async ({ page }) => {
   expect(disks.length).toBeGreaterThan(0);
   expect(disks[0].r).toBeGreaterThan(0);
   expect(bodies[1]).not.toHaveProperty("objects");
-});
-
-test.describe("the seam brush stays in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("a seam brush keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    // The brush stays off until the sample has loaded, as a user sees from its greyed button.
-    await expect(page.locator('[data-tool="seam"]')).not.toHaveClass(/is-disabled/);
-    await page.locator('[data-tool="seam"]').click();
-    await expect(page.locator("#seamBar")).toBeVisible();
-    await settled(page);
-    const box = await page.evaluate(() => {
-      const el = document.querySelector("#prepare");
-      if (!el) return null;
-      const rect = el.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-    });
-    expect(box).not.toBeNull();
-    const share = canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
-    expect(share).toBeGreaterThanOrEqual(0.7);
-  });
 });

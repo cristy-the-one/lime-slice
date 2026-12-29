@@ -2,14 +2,7 @@ import { ID_MATRIX, placeMesh, rotX, rotZ, type Bounds } from "./mesh-place.ts";
 import { assemblyNotice, shellCount, shellGroups, takeGroups } from "./mesh-shells.ts";
 import { boxUnder } from "./model-space.ts";
 import { meshToModel, oneObjectPlate, placeObject, replaceWithShells, setMeshSeat } from "./plate.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(actual: number, expected: number, eps = 0.02): boolean {
   return Math.abs(actual - expected) <= eps;
@@ -154,5 +147,4 @@ check("one STEP solid does not get the offer", assemblyNotice("asm.step", 1) ===
 const offer = assemblyNotice("asm.stp", 3);
 check("a STEP assembly offers a split", offer?.message === "Imported assembly with 3 solids." && offer.label === "Split into 3 objects");
 
-if (failed) throw new Error(`${failed} mesh-shells check(s) failed`);
-console.log("mesh-shells: ok");
+done("mesh-shells: ok");

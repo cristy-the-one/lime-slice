@@ -1,19 +1,6 @@
 import { bytesToBase64 } from "./base64.ts";
 import { DAMAGED, MISMATCHED, SOLID_FORMAT, decodeSolid, decodeSurfaceInspect, encodeSolid, unpackModelReply, type ParsedSolid } from "./model-reply.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const solid = (body: Record<string, unknown>): ParsedSolid => {
   const decoded = decodeSolid(body);
@@ -213,5 +200,4 @@ function packLmb1(header: Record<string, unknown>, blobs: Uint8Array[]): ArrayBu
   check("out-of-bounds LMB1 $bin descriptor throws", threw);
 }
 
-if (failed) throw new Error(`${failed} model reply checks failed`);
-console.log("model-reply: ok");
+done("model-reply: ok");

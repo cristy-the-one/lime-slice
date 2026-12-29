@@ -6,18 +6,7 @@ import type { Assembly } from "./assembly.ts";
 import { eulerOrient, ID_MATRIX, type Mat3 } from "./mesh-place.ts";
 import { orientMember } from "./orient-list.ts";
 import { beginGesture, commitGesture, emptyHistory, undoSnap, type EditSnap } from "./ui/edit-history.ts";
-
-let failed = 0;
-
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const pose = { m: [0, -1, 0, 1, 0, 0, 0, 0, 1] as Mat3, t: [30, 0, 10] as [number, number, number] };
 const joint = { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [0, 0, 1] as [number, number, number], angle: 15, min: -20, max: 40 };
@@ -66,8 +55,4 @@ const undone = undoSnap(history, snap(next.object.orient, next.assembly));
 check("undo restores the print turn", JSON.stringify(undone?.restore.placement.orient) === JSON.stringify([...member.orient]));
 check("undo keeps the assembly", JSON.stringify(undone?.restore.assemblies) === JSON.stringify([assembly]));
 
-if (failed) {
-  console.error(`orient-member: ${failed} failed`);
-  process.exit(1);
-}
-console.log("orient-member: ok");
+done("orient-member: ok");

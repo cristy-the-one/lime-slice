@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { check, done } from "../src/test-kit.ts";
 
 const library = mkdtempSync(join(tmpdir(), "lime-ingredients-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
@@ -13,16 +14,6 @@ process.env.LIME_PLUGINS_DIR = library;
 const { bodyProblem, builtText, carriedIngredients, codeOnly, hasOwnIngredients, ingredientRefs, ingredientsDir, isIngredientId, lineMap, lineText, locate, resolveIngredients } = await import("./ingredients.ts");
 const { bodyHash, listLibrary, parsePlugin, pluginText, readPlugin, writePlugin } = await import("./plugins.ts");
 type PluginHeader = import("./plugins.ts").PluginHeader;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
 
 const dir = ingredientsDir();
 check("ingredients live in the library's ingredients folder", dir === join(library, "ingredients"), dir);
@@ -116,8 +107,4 @@ check("new source reads the library", !("reason" in fresh) && fresh.used.honeyco
 const gone = resolveIngredients("use ingredients::lattice_extra::*;\nfn main() {}\n", { kept: { lattice_extra: { ...kept, id: "lattice-extra" } } });
 check("a name the library no longer has builds from the kept copy", !("reason" in gone) && gone.used.lattice_extra?.id === "lattice-extra", gone);
 
-if (failed) {
-  console.error(`\n${failed} check(s) failed`);
-  process.exit(1);
-}
-console.log("\ningredients-file: all checks passed");
+done("\ningredients-file: all checks passed");

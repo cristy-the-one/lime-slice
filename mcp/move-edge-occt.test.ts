@@ -13,11 +13,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type Reply } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("move-edge-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,17 +29,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-move-edge-occt-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
-
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 async function call(tool: string, args: Reply): Promise<Reply> {
   let reply = await session.call(tool, args);
@@ -228,10 +217,5 @@ check("and a delete", near(await volume(listed[6]!.object), 24_000) && !!last.no
 check("and a turned face, and a moved hole", near(await volume(listed[4]!.object), leaning) && near(await volume(listed[5]!.object), drilled), [await volume(listed[4]!.object), await volume(listed[5]!.object)]);
 
 check("and a bevel moved as one, and a settled pull", near(await volume(listed[7]!.object), plate(32, 1.5, 2.1)) && near(await volume(listed[8]!.object), 18_000 + 600 * raised), [await volume(listed[7]!.object), await volume(listed[8]!.object)]);
-
-if (failed > 0) {
-  console.error(`move-edge-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("move-edge-occt: ok");
+done("move-edge-occt: ok");
 process.exit(0);

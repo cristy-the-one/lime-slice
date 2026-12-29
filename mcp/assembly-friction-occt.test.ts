@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("assembly-friction-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -26,16 +26,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-friction-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 // A reply is read field by field below; the shape is the server's, not this test's.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -100,10 +90,5 @@ check("and stays editable by a later rebuild of its own", (await call("model_bui
 check("which unlinks it", session.find(twin)!.linkedTo === undefined && session.find(arm)!.linkedTo === undefined);
 const again = await call("model_build", { object: arm, base: armBase, ops: [hole(1.5)] });
 check("so the original's next rebuild leaves it", again.ok === true && volume(twin) > volume(arm) + 1, `${volume(twin)} vs ${volume(arm)}`);
-
-if (failed > 0) {
-  console.error(`assembly-friction-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("assembly-friction-occt: ok");
+done("assembly-friction-occt: ok");
 process.exit(0);

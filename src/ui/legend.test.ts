@@ -1,14 +1,5 @@
 import { featureRows, featureTableMarkup, legendMarkup } from "./legend.ts";
-
-let failed = 0;
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  if (a === e) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${a}, expected ${e}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const rows = featureRows({
   kinds: ["outer", "thin-wall", "gap-fill", "travel"],
@@ -43,5 +34,4 @@ const untimed = featureRows({ kinds: ["support"], hidden: new Set(), showTravel:
 eq("a kind without an estimate still gets a flyout toggle", untimed.map((row) => [row.kind, row.seconds]), [["support", null]]);
 eq("and stays out of the results table", featureTableMarkup(untimed, () => 0), "");
 
-if (failed) throw new Error(`${failed} legend checks failed`);
-console.log("legend: one feature list for the flyout and the results");
+done("legend: one feature list for the flyout and the results");

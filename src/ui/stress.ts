@@ -3,7 +3,7 @@
  * Run does not draw the canned beam. That field is a Playwright fixture only.
  * Undo of a hold or a load is a plate step.
  */
-import { Check, MousePointerClick, X, createElement } from "lucide";
+import { MousePointerClick, createElement } from "lucide";
 import { mountHud, type HudMount } from "../interact/hud.ts";
 import type { ModelView, StressDraw } from "../model-view.ts";
 import { buildStudyBody, inSolidFrame, surfaceResult, type FaceTriangles, type StudyTarget } from "../sim/bridge-body.ts";
@@ -44,6 +44,9 @@ import {
 } from "../sim/study.ts";
 import { openDock } from "./dock-reveal.ts";
 import { prefs } from "../prefs.ts";
+import { faceChips, stepMark } from "./card-kit.ts";
+import { press } from "./dom.ts";
+import { html, joinHtml, setHtml } from "./html";
 
 export interface StressHooks {
   study(): ObjectStudy | null;
@@ -154,10 +157,7 @@ function setCheck(id: string, on: boolean) {
 }
 
 function setPressed(id: string, on: boolean) {
-  const el = byId(id);
-  if (!el) return;
-  el.setAttribute("aria-pressed", on ? "true" : "false");
-  el.classList.toggle("on", on);
+  press(byId(id), on);
 }
 
 function show(id: string, on: boolean) {
@@ -594,24 +594,10 @@ function paintSweep(rows: SweepRow[]) {
   const table = byId<HTMLElement>("#stressSweepTable");
   const body = byId("#stressSweepBody");
   if (!table || !body) return;
-  body.replaceChildren(
-    ...rows.map((row) => {
-      const tr = document.createElement("tr");
-      const cells = [
-        row.label,
-        row.deflection == null ? "" : row.deflection.toFixed(3),
-        row.safety == null ? "not defined" : row.safety.toFixed(2),
-        row.met ? "met" : "not met",
-        row.reason,
-      ];
-      for (const text of cells) {
-        const td = document.createElement("td");
-        td.textContent = text;
-        tr.append(td);
-      }
-      return tr;
-    }),
-  );
+  setHtml(body, joinHtml(rows.map((row) => {
+    const cells = [row.label, row.deflection?.toFixed(3) ?? "", row.safety?.toFixed(2) ?? "not defined", row.met ? "met" : "not met", row.reason];
+    return html`<tr>${cells.map((text) => html`<td>${text}</td>`)}</tr>`;
+  })));
   table.hidden = false;
 }
 
@@ -953,14 +939,7 @@ function paintCards() {
   if (!select) return;
   const cards = hooks?.cards() ?? [];
   const chosen = draft.cardId;
-  select.replaceChildren(
-    ...cards.map((card) => {
-      const option = document.createElement("option");
-      option.value = card.id;
-      option.textContent = card.polymer;
-      return option;
-    }),
-  );
+  select.replaceChildren(...cards.map((card) => new Option(card.polymer, card.id)));
   if (cards.some((card) => card.id === chosen)) select.value = chosen;
   else if (cards[0]) draft.cardId = cards[0].id;
 }
@@ -1007,51 +986,18 @@ function paintSetup() {
     const input = byId<HTMLInputElement>(id);
     if (input) input.disabled = draft.printer;
   }
-  paintMark("#stressHoldStep", "1", holdRefusal(draft) == null);
-  paintMark("#stressLoadStep", "2", loadGap(draft) == null);
-  paintMark("#stressMaterialStep", "3", currentCard() != null);
+  stepMark("stressHoldStep", "1", holdRefusal(draft) == null);
+  stepMark("stressLoadStep", "2", loadGap(draft) == null);
+  stepMark("stressMaterialStep", "3", currentCard() != null);
   paintStatus();
 }
 
 function paintChips(id: string, faces: readonly number[], which: PickTarget) {
   const list = byId(id);
-  if (!list) return;
-  const shown = list.dataset.faces ?? "";
   const next = faces.join(" ");
-  if (shown === next && list.childElementCount === faces.length) return;
+  if (!list || ((list.dataset.faces ?? "") === next && list.childElementCount === faces.length)) return;
   list.dataset.faces = next;
-  list.replaceChildren(
-    ...faces.map((face) => {
-      const item = document.createElement("li");
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "stress-chip";
-      chip.dataset.face = String(face);
-      chip.dataset.chip = which;
-      chip.setAttribute("aria-label", `Remove face ${face + 1}`);
-      chip.append(`Face ${face + 1}`, createElement(X, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-      item.append(chip);
-      return item;
-    }),
-  );
-}
-
-function paintMark(id: string, number: string, done: boolean) {
-  const step = byId(id);
-  const mark = step?.querySelector<HTMLElement>("[data-step-mark]");
-  if (!step || !mark) return;
-  if (step.hasAttribute("data-done") === done && mark.dataset.painted) return;
-  mark.dataset.painted = "1";
-  step.toggleAttribute("data-done", done);
-  if (done) {
-    mark.replaceChildren(createElement(Check, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-    mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", "Done");
-  } else {
-    mark.textContent = number;
-    mark.removeAttribute("role");
-    mark.removeAttribute("aria-label");
-  }
+  setHtml(list, faceChips(faces, which));
 }
 
 function setSolving(next: boolean) {
@@ -1182,21 +1128,7 @@ function paintLegend() {
 function paintMargins() {
   const host = byId("#stressMargins");
   if (!host) return;
-  host.replaceChildren();
-  if (!result?.margins?.length || !active) return;
-  for (const margin of result.margins) {
-    const row = document.createElement("p");
-    row.className = "stress-note";
-    row.dataset.margin = margin.kind;
-    row.textContent = marginSentence(margin);
-    host.append(row);
-    if (!margin.governs) continue;
-    const advice = document.createElement("p");
-    advice.className = "stress-note";
-    advice.dataset.governs = margin.governs;
-    advice.textContent = governsSentence(margin.governs, margin.role);
-    host.append(advice);
-  }
+  setHtml(host, joinHtml((active ? result?.margins ?? [] : []).map((margin) => html`<p class="stress-note" data-margin="${margin.kind}">${marginSentence(margin)}</p>${margin.governs ? html`<p class="stress-note" data-governs="${margin.governs}">${governsSentence(margin.governs, margin.role)}</p>` : ""}`)));
 }
 
 function hideLegend() {

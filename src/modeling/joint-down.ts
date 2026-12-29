@@ -160,11 +160,6 @@ export function storedOrient(choices: readonly OrientChoice[]): "keep" | OrientC
   return choices.some((one) => one === "joint") ? [...choices] : "keep";
 }
 
-/** A matrix as the plate keeps it, with its rows read back: the rotation that puts `outward` along −Z, for the sentence. */
-export function facesDown(orient: Mat3, outward: Vec3): number {
-  return orient[6] * outward[0] + orient[7] * outward[1] + orient[8] * outward[2];
-}
-
 /**
  * The planes a piece's joint faces can lie on, from the op's cuts in the piece's frame: a straight cut's one plane; a
  * lap's two flats (the cut's plane and the plane its step carries the second flat to); a tongue's plane and the plane of

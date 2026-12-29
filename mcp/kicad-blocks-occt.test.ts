@@ -17,11 +17,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, extent, within } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("kicad-blocks-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -45,16 +45,6 @@ process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
 for (const name of ["R_Lime_0603.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
-}
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
 }
 
 const engine = loadEngineWorker(root);
@@ -165,15 +155,6 @@ const REFUSAL = [
 
 const BANDS = "The two terminal bands (2 × 0.8 mm) leave less than 0.1 mm of body in a 1.6 mm chip.";
 
-type Box = { min: number[]; max: number[] };
-function extent(box: Box | undefined): number[] | null {
-  if (!box?.min || !box?.max || box.min.length < 3 || box.max.length < 3) return null;
-  return [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
-}
-function within(got: number[] | null, want: number[], tol = 0.1) {
-  return !!got && got.length === want.length && got.every((v, i) => Math.abs(v - want[i]!) <= tol);
-}
-
 const refused = await call("recipe_run", { source: REFUSAL, name: "kicad_bands" });
 const plate = await call("plate_list", {});
 const left = Array.isArray(plate.objects) ? plate.objects.length : -1;
@@ -217,10 +198,5 @@ check(
   { box: qfnExport.bboxMm },
 );
 check("the QFN-16 standoff is 0.02 mm", qfnKicad.standoffMm === 0.02, qfnKicad.standoffMm);
-
-if (failed) {
-  console.error(`kicad-blocks-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("kicad-blocks-occt: all checks passed");
+done("kicad-blocks-occt: all checks passed");
 process.exit(0);

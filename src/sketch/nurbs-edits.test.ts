@@ -10,16 +10,7 @@ import { sketchRegions } from "./regions.ts";
 import { enterSketch, sketchOff, withSplineMode, withTool } from "./session.ts";
 import { originFrame, planeOf } from "./frame.ts";
 import { readSavedTree } from "../model-tree-file.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type Spline = Extract<SketchEntity, { kind: "spline" }>;
 const spline = (s: SketchData, id: number) => s.entities.find((e) => e.id === id) as Spline;
@@ -171,8 +162,4 @@ const sameSamples = (a: Pt[], b: Pt[]) => a.length === b.length && a.every((p, i
   check("and back", fresh().draw.splineMode === "cv");
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("CV spline edits and copies: ok");
+done("CV spline edits and copies: ok");

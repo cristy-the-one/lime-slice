@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { findLust, RecipeHost, type RecipeCallSite } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe, stub } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -24,19 +26,8 @@ if (!lust) {
   process.exit(0);
 }
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
 const dir = mkdtempSync(join(tmpdir(), "lime-recipe-horology-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 
 const source = `use lime_recipe::{ops, Json, Session};
 use lime_recipe::gears::mate_phase;
@@ -167,14 +158,6 @@ fn main() {
 }
 `;
 
-function stub(log: RecipeCallSite[]) {
-  return async (site: RecipeCallSite): Promise<RecipeReply> => {
-    log.push(site);
-    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: "obj_1" } };
-    return { ok: true, result: { ok: true, volumeMm3: 1000 } };
-  };
-}
-
 const rlib = join(dir, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr);
@@ -206,8 +189,4 @@ if (lib.status === 0) {
   }
 }
 
-if (failed > 0) {
-  console.error(`recipe-horology: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-horology: all passed");
+done("recipe-horology: all passed");

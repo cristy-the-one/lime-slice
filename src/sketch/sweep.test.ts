@@ -8,20 +8,8 @@ import { frameOf, planeOf, toWorld } from "./frame.ts";
 import { addArc, addCircle, addLine, emptySketch, type SketchData } from "./model.ts";
 import { sketchRegions, toLoops } from "./regions.ts";
 import { PIPE_DIAMETER_REFUSAL, PIPE_WALL_REFUSAL, SHARP_CORNER, alongRefusal, oneSketchSweep, pipeProfile, standUpProfile, buildSketchSweep, extendPath, openChain, sharpCorner, sweepEditOf, turningDeg } from "./sweep.ts";
+import { check, done, eq } from "../test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-3) {
   return Math.abs(a - b) < tol;
 }
@@ -218,8 +206,4 @@ function sectionPointsNear(a: Vec3, b: Vec3): boolean {
   return near(a[0], b[0]) && near(a[1], b[1]) && near(a[2], b[2]);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sweep tests passed");
+done("sweep tests passed");

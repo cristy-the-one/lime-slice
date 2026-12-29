@@ -2,19 +2,7 @@ import { eulerOrient, type Mat3 } from "./mesh-place.ts";
 import { IDENTITY_POSE, applyPose, boxUnder, duplicatePose, inversePose, isRigid, isIdentity, movedPose, newSolidPose, placeFields, poseFromPlace, posedBounds, relativePose, steadyTurn, thenPose, turnDir, typedPoseOf, viewFrameOf, type Affine } from "./model-space.ts";
 import { toSolidOp } from "./model-solid-op.ts";
 import { opLabel, type ModelOp, type Vec3 } from "./model-tree.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 function nearVec(a: readonly number[], b: readonly number[], tol = 1e-9): boolean {
   return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) < tol);
@@ -258,8 +246,4 @@ eq("rigid: a turn and a move are; a scale, a mirror and a shear are not", [
   check("solid frame and back is the blend as typed", rA.every((p, i) => nearVec(p, [[0, 0, 0], [10, 0, 0]][i] as Vec3)) && rB.every((p, i) => nearVec(p, [[0, 5, 8], [5, 7, 9], [10, 5, 8]][i] as Vec3)));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model space: poses, tool conversion, place fields ok");
+done("model space: poses, tool conversion, place fields ok");

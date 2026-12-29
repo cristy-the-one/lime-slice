@@ -10,16 +10,7 @@ import type { GroupOp, LetteringOp } from "../model-tree.ts";
 import { loadedTree, readSavedTree, savedTree } from "../model-tree-file.ts";
 import { newTree, opLabel, withChild } from "../model-tree.ts";
 import { GLOBAL_WORKPLANE } from "../workplane.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === undefined ? "" : `\n  ${JSON.stringify(detail)}`}`);
-}
-function eq(name: string, got: unknown, want: unknown) {
-  check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
-}
+import { check, done, eq } from "../test-kit.ts";
 
 /** A 20 × 20 × 10 box from the origin. Face 1 is the top, facing +Z. */
 function boxSolid() {
@@ -160,8 +151,4 @@ eq("a text saved before fonts reopens as the stroke font", [old.feature.font, ol
 const fresh = featurePanel({ kind: "text", text: "Hi", height: 8, depth: 1, faceIndex: 2, font: "mono@1", style: "italic", spacing: 0.4, lineSpacing: 1.5, align: "right" });
 eq("a text in a font reopens in it", [fresh.feature.font, fresh.feature.style, fresh.feature.align, fresh.fields.modelTextTrack, fresh.fields.modelTextLines], ["mono@1", "italic", "right", 0.4, 1.5]);
 
-if (failed > 0) {
-  console.error(`${failed} lettering checks failed`);
-  process.exit(1);
-}
-console.log("lettering: one step per text, the old stroke font unchanged ok");
+done("lettering: one step per text, the old stroke font unchanged ok");

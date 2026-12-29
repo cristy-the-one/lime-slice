@@ -1002,8 +1002,7 @@ export function machineChipLabel(library: MachineLibrary): string {
   return `${picked.printer.name} · ${picked.filament.name} · ${nozzleKey(library.nozzleMm)} mm`;
 }
 
-/** The printer, filament, and nozzle pickers of the printer chip. `heat` is the print's resolved temperatures. */
-/** The printer chip's popover: printer, filament and nozzle. Printer and filament names are escaped by `html`. */
+/** The printer chip's pickers: printer, filament and nozzle. `heat` is the print's resolved temperatures. Names are escaped by `html`. */
 export function machinePickHtml(library: MachineLibrary, heat?: Heat): Html {
   const picked = selection(library);
   const nozzles: number[] = [...NOZZLE_MM];
@@ -1023,7 +1022,6 @@ export function machinePickHtml(library: MachineLibrary, heat?: Heat): Html {
       <select id="machineNozzle" aria-label="Nozzle size">${nozzleOptions}</select>
     </label>
     ${picked ? heatNoteHtml(heat ?? heatFor(picked.printer, picked.filament.nozzleTemp, picked.filament.bedTemp), picked.filament.name, "printerHeatNote") : ""}
-    <button class="btn" id="editPrinter" type="button">Edit printer…</button>
     <button class="btn" id="newPrinter" type="button" aria-expanded="false" aria-controls="newPrinterRow">New printer…</button>
     <div class="row" id="newPrinterRow" hidden>
       <input id="newPrinterName" type="text" aria-label="New printer name" placeholder="Name of the new printer" autocomplete="off" />

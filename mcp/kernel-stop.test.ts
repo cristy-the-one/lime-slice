@@ -12,16 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { EngineStopped, engineCandidates, engineCapMb, fakeEngine, loadEngineWorker, stopReason } from "./engine.ts";
 import { Session } from "./session.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 // --- Why a process ended, in words.
 check("an access violation is named", stopReason(0xc0000005, null) === "an access violation in the kernel");
@@ -104,10 +95,5 @@ if (engineCandidates(root).some((path) => existsSync(path))) {
 } else {
   console.log("skip the memory cap on a real engine process (no lime-mcp-engine build)");
 }
-
-if (failed > 0) {
-  console.error(`kernel-stop: ${failed} failed`);
-  process.exit(1);
-}
-console.log("kernel-stop: all passed");
+done("kernel-stop: all passed");
 process.exit(0);

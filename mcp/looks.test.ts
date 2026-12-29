@@ -12,18 +12,9 @@ import { Session } from "./session.ts";
 import { pathSamples } from "../src/modeling/sweep.ts";
 import { textStrokes } from "../src/modeling/text.ts";
 import { thinWalls } from "../src/modeling/thin.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-looks-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function box(min: number[], max: number[]): number[] {
   const [x0, y0, z0] = min as [number, number, number];
@@ -105,8 +96,4 @@ check("a colour that is not a hex code is refused", badColour.ok === false && St
 const checked = await call("model_check", { object: built.object });
 check("model_check measures thin walls", !!checked.thinWalls && (checked.notChecked as unknown[]).length === 0, JSON.stringify(checked.thinWalls));
 
-if (failed > 0) {
-  console.error(`looks: ${failed} failed`);
-  process.exit(1);
-}
-console.log("looks: ok");
+done("looks: ok");

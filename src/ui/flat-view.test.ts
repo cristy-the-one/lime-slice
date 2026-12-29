@@ -1,12 +1,5 @@
 import { fitFlatView, frameFlatView, holdFlatView, mapFlat, panFlat, screenBox, unmapFlat, wheelKind, wheelZoomFactor, zoomFlat, type XyBounds } from "./flat-view.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 function near(name: string, actual: number, expected: number, tol = 1e-6): void {
   check(name, Math.abs(actual - expected) <= tol, `got ${actual}, want ${expected}`);
@@ -65,8 +58,4 @@ check("a fractional trackpad scroll pans", wheelKind(0, -3.5, 0, false, false) =
 check("scroll down zooms out", wheelZoomFactor(100, 0) < 1);
 check("scroll up zooms in", wheelZoomFactor(-100, 0) > 1);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("flat view: frame, pan, and zoom ok");
+done("flat view: frame, pan, and zoom ok");

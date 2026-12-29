@@ -5,18 +5,9 @@ import { fileURLToPath } from "node:url";
 
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -47,5 +38,3 @@ check("layFlat then settle lands on a flat face", flat.ok === true && Math.abs((
 
 const undone = await call("plate_undo", {});
 check("one settle is one undo step", undone.ok === true && undone.label === "Place", JSON.stringify(undone));
-
-if (failed > 0) process.exit(1);

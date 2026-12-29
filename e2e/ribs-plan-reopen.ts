@@ -115,8 +115,8 @@ export async function plannedProject(): Promise<Buffer> {
   const id = String(made.object);
   const solid = session.find(id)?.solid;
   if (!solid) throw new Error("solid_new left no solid");
-  solid.positions = box.positions;
-  solid.triangles = box.triangles;
+  solid.positions = new Float32Array(box.positions);
+  solid.triangles = new Uint32Array(box.triangles);
   const request = {
     object: id,
     wall: { faces: [6] },

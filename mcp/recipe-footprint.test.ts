@@ -27,6 +27,7 @@ import { recipeFootprint } from "./session/kicad.ts";
 import { EMBEDDED_FOOTPRINT, FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, footprintSource, padsFootprint } from "../src/recipe/footprint.ts";
 import { RECIPE_TOOLS } from "../src/recipe/host.ts";
 import { AppRecipeCalls } from "../src/recipe/app-calls.ts";
+import { type R } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-footprint-"));
@@ -45,7 +46,6 @@ function check(name: string, ok: boolean, detail: unknown = "") {
   failed += 1;
   console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
 }
-type R = Record<string, unknown>;
 
 // --- No lust needed: the call is a recipe call, and the shared order and the window's answers.
 check("footprint is a recipe call", RECIPE_TOOLS.has("footprint"));

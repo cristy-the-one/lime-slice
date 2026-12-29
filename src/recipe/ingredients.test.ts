@@ -4,16 +4,7 @@
  * is built as it stands; a copy that is missing is a sentence.
  */
 import { hasOwnIngredients, inlineIngredients, ingredientRefs, keptCopy, refKey, type KeptIngredient } from "./ingredients.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const spacing: KeptIngredient = { id: "spacing", version: 2, sha256: "a".repeat(64), body: "pub fn hole_x(w: f64) -> f64 {\n    w / 2.0\n}\n" };
 const old: KeptIngredient = { id: "spacing", version: 1, sha256: "b".repeat(64), body: "use ingredients::rounding::*;\npub fn hole_x(w: f64) -> f64 { round(w) }\n" };
@@ -38,8 +29,4 @@ check("a source that carries its own ingredients builds as it stands", hasOwnIng
 })());
 check("a project's copy is read back, and one with no hash is not", keptCopy({ ...spacing }) !== null && keptCopy({ id: "x", version: 1, body: "" }) === null);
 
-if (failed) {
-  console.error(`ingredients: ${failed} failed`);
-  process.exit(1);
-}
-console.log("src/recipe/ingredients: ok");
+done("src/recipe/ingredients: ok");

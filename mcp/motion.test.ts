@@ -16,6 +16,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { inflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-motion-"));
 process.env.LIME_MCP_REPLY_S = "1";
@@ -26,13 +28,6 @@ const { clockMeshes } = await import("../src/escapement-parts.ts");
 const { escapeWheel, graham, restPose } = await import("../src/graham.ts");
 const { box } = await import("../src/box-mesh.ts");
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 const call = async (name: string, input: Reply = {}) => (await s.call(name, input)) as Reply;
 const ok = async (name: string, input: Reply) => { const r = await call(name, input); if (r.ok !== true) throw new Error(`${name}: ${JSON.stringify(r)}`); return r; };
@@ -170,7 +165,5 @@ check("findStart is a field", validateTool("motion_run", { object: wheel, escape
   const outside = await call("motion_run", { object: wheel, drive: { member: lone, torque: 1 } });
   check(`a part outside the assembly: "${outside.reason}"`, outside.ok === false && outside.code === "bad-argument", outside);
 }
-
-if (failed) { console.error(`motion: ${failed} failed`); process.exit(1); }
-console.log("motion: all passed");
+done("motion: all passed");
 process.exit(0);

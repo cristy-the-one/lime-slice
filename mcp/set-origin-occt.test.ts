@@ -17,11 +17,11 @@ import { fileURLToPath } from "node:url";
 import { SET_ORIGIN_MEMBER } from "../src/model-set-origin.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("set-origin-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -35,16 +35,6 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-set-origin-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-type Box = { min: number[]; max: number[] };
 type Fingerprint = { volumeMm3?: number; faces?: number; edges?: number };
 const EPS = 0.01;
 const nearBox = (a: Box | undefined, b: Box, eps = EPS) => !!a && [0, 1, 2].every((i) => Math.abs(a.min[i]! - b.min[i]!) <= eps && Math.abs(a.max[i]! - b.max[i]!) <= eps);
@@ -151,10 +141,5 @@ for (const [plane, [u, v, w]] of Object.entries(axes)) {
   const b = await second.call("model_describe", { object: again!.id, limit: 0 });
   check("and rebuild the same solid", a.volumeMm3 === b.volumeMm3 && JSON.stringify(a.bounds) === JSON.stringify(b.bounds) && JSON.stringify(a.fingerprint) === JSON.stringify(b.fingerprint), { a: [a.volumeMm3, a.bounds], b: [b.volumeMm3, b.bounds] });
 }
-
-if (failed) {
-  console.error(`set-origin-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("set-origin-occt: ok");
+done("set-origin-occt: ok");
 process.exit(0);

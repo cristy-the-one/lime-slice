@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { face } from "./kit";
 
 /**
  * A STEP file of several solids, as Split to print's One STEP export writes it: the pieces' cut faces touch, so its
@@ -9,10 +10,6 @@ import { autoSliceOff } from "./auto-slice";
  */
 
 const shots = process.env.STEP_SOLIDS_SHOTS ?? "";
-
-function face(a: number[], b: number[], c: number[], d: number[]): number[] {
-  return [...a, ...b, ...c, ...a, ...c, ...d];
-}
 
 function box(x0: number, x1: number, z0: number, z1: number): number[] {
   const p = (x: number, y: number, z: number) => [x, y, z];
@@ -78,8 +75,7 @@ async function mockEngine(page: Page) {
 async function open(page: Page, name: string, bytes: Buffer) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name, mimeType: "model/step", buffer: bytes });
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
 }

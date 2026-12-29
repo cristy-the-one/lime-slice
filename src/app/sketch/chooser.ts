@@ -3,32 +3,29 @@ import { S } from "./state";
 import { paragraph, planeButton, textButton } from "./cards";
 import { FACE_FOR_HOLES } from "./helpers";
 import { publish } from "./view";
+import { make } from "../../ui/dom.ts";
 
 export function chooserRow(): Node[] {
   return [
     ...(S.faceForHoles ? [paragraph(FACE_FOR_HOLES)] : []),
     paragraph("Sketch on"),
-    planeButton("XY", "XY plane"),
-    planeButton("XZ", "XZ plane"),
-    planeButton("YZ", "YZ plane"),
-    planeButton("workplane", "Workplane"),
+    planes(),
     offsetField(),
     textButton("Cancel", { sketchCancel: "" }),
   ];
 }
 
+/** The planes are drawn in the view too, where a click on one, or on a flat face, does the same. */
+function planes(): HTMLElement {
+  return make("div", { className: "sketch-planes" }, planeButton("XY", "XY"), planeButton("XZ", "XZ"), planeButton("YZ", "YZ"), planeButton("workplane", "Workplane"));
+}
+
 function offsetField(): HTMLElement {
-  const label = document.createElement("label");
-  label.className = "sketch-offset";
-  label.append("Offset ");
-  const input = document.createElement("input");
-  input.type = "text";
-  input.inputMode = "decimal";
-  input.size = 5;
-  input.value = String(S.chooseOffset);
-  input.dataset.sketchOffset = "";
-  input.setAttribute("aria-label", "Offset of the origin plane, mm");
-  input.title = "Move XY, XZ or YZ along its normal before sketching on it.";
+  const label = make("label", { className: "sketch-offset" }, "Offset ");
+  const input = make("input", {
+    type: "text", inputMode: "decimal", size: 5, value: String(S.chooseOffset), "data-sketch-offset": "", "aria-label": "Offset of the origin plane, mm",
+    title: "Move XY, XZ or YZ along its normal before sketching on it.",
+  });
   input.addEventListener("input", () => {
     const value = Number(input.value.trim().replace(",", "."));
     input.setAttribute("aria-invalid", Number.isFinite(value) ? "false" : "true");

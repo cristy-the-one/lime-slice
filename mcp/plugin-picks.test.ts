@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, fakeEngine, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -31,20 +33,9 @@ process.env.LIME_PLUGINS_DIR = library;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 const real = !!bridge && existsSync(bridge) && !!addon;
 console.log(`plugin-picks: ${real ? "real Open CASCADE" : "stand-in engine"}`);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { Session } = await import("./session.ts");
 const session = new Session(real ? loadEngineWorker(root) : fakeEngine());
@@ -194,9 +185,5 @@ session.flushAutosave();
 await session.autosaveSettled();
 rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 rmSync(library, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-picks: all passed");
+done("plugin-picks: all passed");
 process.exit(0);

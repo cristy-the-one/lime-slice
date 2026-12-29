@@ -9,19 +9,10 @@ import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-slice-wait-"));
 process.env.LIME_MCP_BRIDGE = "0";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 400)}` : ""}`);
-}
 
 const POLL_MS = 600;
 const inner = fakeEngine();
@@ -68,8 +59,4 @@ check("the wait still returns at its limit", waiting.status === "running", waiti
 const thrown = await (async () => call("slice_wait", { job: again.job, timeoutS: 5 }))().then((value) => value, (err: unknown) => ({ threw: err instanceof Error ? err.message : String(err) }));
 check("the failed poll surfaces on the next wait", "threw" in thrown && String(thrown.threw).includes("went away"), thrown);
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("slice wait: all checks passed");
+done("slice wait: all checks passed");

@@ -16,6 +16,7 @@ import { toPlane, toWorld, SKETCH_ANIM_MS } from "../../sketch/frame";
 import { hitSketch } from "../../sketch/hit";
 import { activeSketch, sketchOff, pinSketch, enterSketchData, withTool, type SketchTool } from "../../sketch/session";
 import { armOffset } from "../../sketch/tools";
+import { make } from "../../ui/dom.ts";
 
 // --- P2. Show me. ---
 
@@ -191,44 +192,23 @@ function clearFeatureView() {
 export function demoStrip(): HTMLElement {
   const open = S.demo!;
   const spec = DEMOS[open.kind];
-  const strip = document.createElement("section");
-  strip.className = "sketch-section sketch-feature sketch-demo";
-  strip.dataset.sketchSection = "demo";
-  strip.dataset.sketchDemoOpen = open.kind;
-  const name = document.createElement("p");
-  name.className = "sketch-feature-name";
-  name.textContent = `Show me: ${spec.label}`;
-  const note = document.createElement("p");
-  note.className = "sketch-demo-note model-note";
-  note.setAttribute("role", "status");
-  note.textContent = open.made ? `${spec.made} ${DEMO_DONE}` : spec.tryIt;
+  const strip = make("section", { className: "sketch-section sketch-feature sketch-demo", "data-sketch-section": "demo", "data-sketch-demo-open": open.kind });
+  const name = make("p", { className: "sketch-feature-name", textContent: `Show me: ${spec.label}` });
+  const note = make("p", { className: "sketch-demo-note model-note", role: "status", textContent: open.made ? `${spec.made} ${DEMO_DONE}` : spec.tryIt });
   strip.append(name, note);
   return strip;
 }
 
 /** P2 on the Make row: a ? after the tools, whose How lists a Show me for each one. */
 export function makeHow(): Node[] {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn sketch-make-how";
-  button.textContent = "?";
-  button.dataset.sketchMakeHow = "";
-  button.setAttribute("aria-label", "Make tool demos");
-  button.setAttribute("aria-expanded", S.makeHowOpen ? "true" : "false");
-  button.setAttribute("aria-controls", "sketchMakeHow");
-  button.dataset.tip = "Show me how each one works";
-  button.title = button.dataset.tip;
-  const pop = document.createElement("div");
-  pop.id = "sketchMakeHow";
-  pop.className = "sketch-how-pop sketch-make-how-pop";
-  pop.setAttribute("role", "group");
-  pop.setAttribute("aria-label", "Show me");
-  pop.hidden = !S.makeHowOpen;
-  const lead = document.createElement("p");
-  lead.className = "sketch-how-lead";
-  lead.textContent = DEMO_LEAD;
-  const row = document.createElement("div");
-  row.className = "sketch-how-demos";
+  const button = make("button", {
+    type: "button", className: "btn sketch-make-how", textContent: "?", "data-sketch-make-how": "", "aria-label": "Make tool demos",
+    "aria-expanded": S.makeHowOpen ? "true" : "false", "aria-controls": "sketchMakeHow", "data-tip": "Show me how each one works",
+  });
+  button.title = button.dataset.tip!;
+  const pop = make("div", { id: "sketchMakeHow", className: "sketch-how-pop sketch-make-how-pop", role: "group", "aria-label": "Show me", hidden: !S.makeHowOpen });
+  const lead = make("p", { className: "sketch-how-lead", textContent: DEMO_LEAD });
+  const row = make("div", { className: "sketch-how-demos" });
   for (const kind of DEMO_KINDS) row.append(showMeButton(kind, DEMOS[kind].label));
   pop.append(lead, row);
   return [button, pop];

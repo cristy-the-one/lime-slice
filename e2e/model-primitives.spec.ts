@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
 import { plateClick } from "./plate-rows";
 import { unpackLime } from "./lime-file";
-
-type V = [number, number, number];
+import { objects, readout, rows, STEP, type V } from "./kit";
 
 /** What the engine builds from a primitive: its mesh where `origin` puts it, and its volume by formula. */
 function primitiveSolid(spec: PrimitiveSpec): MockSolid | { error: string } {
@@ -29,14 +28,9 @@ function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
 }
 
 /** An edit takes 100 mm³ off whatever it is applied to. */
-function built(request: Body, parent: MockSolid): Built {
+function built(_request: Body, parent: MockSolid): Built {
   return { ...parent, volumeMm3: parent.volumeMm3 - 100 };
 }
-
-const STEP = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const objects = (page: Page) => page.locator("#objectList .obj");
 
 /** The engine is mocked once for the page, so it outlives a reload as `serve` does. A STEP opens as a 20 × 20 × 10 box. */
 async function start(page: Page, file = false): Promise<TreeMock> {
@@ -48,8 +42,7 @@ async function start(page: Page, file = false): Promise<TreeMock> {
     open: (request) => (request.primitive ? primitiveSolid(request.primitive as PrimitiveSpec) : boxSolid([20, 20, 10])),
     apply: built,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   if (file) {
     await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: STEP });
     await expect(objects(page)).toHaveCount(1);
@@ -191,11 +184,9 @@ test("Prepare undo of a new solid on an empty plate empties the plate again", as
 
 test("with an STL selected, the view says it is a mesh and Shift+N starts a new solid beside it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const tree = await mockModelTree(page, { open: (request) => primitiveSolid(request.primitive as PrimitiveSpec), apply: built });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.locator('[data-sample="calibration_cube_20mm.stl"]').click();

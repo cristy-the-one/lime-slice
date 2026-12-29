@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { CHIP_INSET, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_SPECS, type ChipKind, type QfnSpec, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe } from "./test-kit.ts";
 
 if (process.env.LIME_KICAD_SWEEP !== "1") {
   console.log("kicad-parts-sweep: skipped (set LIME_KICAD_SWEEP=1; the nightly Platforms run does)");
@@ -26,15 +28,6 @@ if (process.env.LIME_KICAD_SWEEP !== "1") {
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
 const src = KICAD_SOURCES[0]!;
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
 const near = (got: number, want: number) => Math.abs(got - want) < 1e-9;
 
 const lust = findLust();
@@ -45,7 +38,6 @@ if (!lust) {
 
 const dir = mkdtempSync(join(tmpdir(), "lime-kicad-sweep-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(dir, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr?.slice(-2000));
@@ -332,10 +324,4 @@ const sideA = await host.run(qfpBuilt.exe, { params: uneven, context: { units: "
 const sideB = await host.run(qfpExe, { params: uneven, context: { units: "mm" } }, qfpStub());
 check("uneven LQFP sides are refused", !sideA.ok && !sideB.ok && sideA.reason === sideB.reason && String(sideA.reason).includes("same number of leads on every side"), { lust: sideA.reason, rustc: sideB.reason });
 
-
-
-if (failed > 0) {
-  console.error(`kicad-parts-sweep: ${failed} failed`);
-  process.exit(1);
-}
-console.log(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts, ${SOIC_SPECS.length} gull-wing outlines and ${SOT_SPECS.length} SOT-23 outlines and ${QFP_SPECS.length} LQFP outlines passed`);
+done(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts, ${SOIC_SPECS.length} gull-wing outlines and ${SOT_SPECS.length} SOT-23 outlines and ${QFP_SPECS.length} LQFP outlines passed`);

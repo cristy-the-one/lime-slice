@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { serveSliceJob } from "./serve-job";
 import { previewStill, settled } from "./settle";
+import { boxFaces, type V } from "./kit";
 
 /**
  * Every 3D view turns around the spot the drag began on (src/turn-point.ts), so a part away from the middle of the view
@@ -12,7 +13,6 @@ import { previewStill, settled } from "./settle";
  * button turns the view where the left one has another job.
  */
 
-type V = [number, number, number];
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
 const shots = path.resolve("test-results/turn-point");
@@ -24,8 +24,7 @@ async function openPreview(page: Page, belt: boolean) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await serveSliceJob(page, belt ? beltCube : cube);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   if (belt) {
     await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
     await page.locator("#machinePrinter").selectOption("ideaformer-ir3-v2");
@@ -122,22 +121,7 @@ for (const belt of [false, true]) {
 
 function boxSolid([sx, sy, sz]: V) {
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -149,8 +133,7 @@ test("in Model the middle button turns the view around a face the left button wo
   page.on("request", (request) => asked.push(new URL(request.url()).pathname));
   await mockModelTree(page, { open: () => solid });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "box.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
   await page.locator("#tabModel").click();
@@ -178,8 +161,7 @@ test("in Model the middle button turns the view around a face the left button wo
 test("in Prepare a drag on the part turns the view around that spot", async ({ page }) => {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   const canvas = page.locator("#prepare");

@@ -1,18 +1,6 @@
 import { branchLimbs, capsulesOf, growFor, indexSkeleton, limbsWithIds, pickGap, pickLimb, placedGap, regrowFor, selectLimbs, sitesOf, treeLimbs, type Visible } from "./support-pick.ts";
 import type { BeltCopies, CoverageGap, SupportSkeleton } from "./support-edits.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 // Tree 1: limb 4 merges into 3, 3 into 2, 2 into 1. Limb 3 is trimmed, limb 5 prints no knots.
 // Tree 6: a trunk and a single-knot limb 7 merged into it.
@@ -113,7 +101,7 @@ eq("belt: capsules are clipped to the layers", round(capsulesOf(beltIndex, [0], 
 eq("belt: capsules inside the layers are whole", [...capsulesOf(beltIndex, [0], layers(1, 12))], [10, 10, 20, 1, 20, 10, 5, 1]);
 eq("belt: capsules outside the layers are dropped", capsulesOf(beltIndex, [0], layers(11, 12)).length, 0);
 
-// A belt gap: its slice-frame fields are what a regrow sends (nozzle plane height 19.4–19.8),
+// A belt gap: its slice-frame fields are what a regrow sends (nozzle plane height 19.4ï¿½19.8),
 // `tilted` is where the preview draws it. The plane through the outline is z + y = 30, and its
 // layers print at belt positions 4 and 6.5.
 const beltGap: CoverageGap = {
@@ -169,8 +157,4 @@ eq("copies: a gap's copy is shown by its own top layer", [pickGap([beltGap], dow
 eq("copies: the slider over the first copy leaves the second gap", [pickGap([beltGap], downTo(2, 3), layers(20, 30), 0.5, copies), pickGap([beltGap], downTo(2, -17), layers(20, 30), 0.5, copies)?.gap], [null, 0]);
 eq("copies: the gap is not there without them", pickGap([beltGap], downTo(2, -17), layers(1, 40), 0.5), null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("support-pick: picking and selection ok");
+done("support-pick: picking and selection ok");

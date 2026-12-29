@@ -1,19 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api, SLICE_MS, sliced } from "./kit";
 
 /**
  * Two different meshes on one plate, sliced by a real engine:
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test plate-distinct-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
 
-const SLICE_MS = 120_000;
 const shots = "/opt/cursor/artifacts/plate-distinct";
 
 type Obj = { id?: string; filename?: string; dataB64?: string; meshRef?: string };
@@ -27,11 +26,6 @@ async function shot(page: Page, name: string) {
   } catch {
     // Review shots. The assertions below do not depend on the directory.
   }
-}
-
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
 }
 
 async function proxy(page: Page) {
@@ -68,8 +62,7 @@ async function gcodeOf(page: Page, reply: Reply) {
 test("a cube and a ledge slice as two meshes, and a forgotten ref sends the bytes again", async ({ page }) => {
   const seen = await proxy(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles("samples/calibration_cube_20mm.stl");
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
@@ -109,6 +102,7 @@ test("a cube and a ledge slice as two meshes, and a forgotten ref sends the byte
 
   seen.lose = true;
   const before = seen.bodies.length;
+  await page.locator("#tabPrepare").click();
   await page.locator("[data-plate-select='part']").click();
   const field = page.locator("#placeX");
   await field.fill(String(Number(await field.inputValue()) + 15));

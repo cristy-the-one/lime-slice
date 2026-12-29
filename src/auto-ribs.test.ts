@@ -60,14 +60,7 @@ import {
 import { COMMANDS } from "./ui/commands.ts";
 import { caseOutcomes, type RibPlanResult, type V3 } from "./auto-ribs-plan.ts";
 import type { RibWallReport } from "./modeling/rib-wall.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
-const eq = (name: string, a: unknown, b: unknown) => check(name, JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
+import { check, done, eq } from "./test-kit.ts";
 
 // --- The menu item and the command.
 const markup = readFileSync(new URL("./app/model/markup.ts", import.meta.url), "utf8");
@@ -412,8 +405,4 @@ eq("a wall that already holds has no as-traced note", bucklingNotes(4, 4, 3, 0, 
 eq("an edit of a buckling plan does not say stiffness", editedNote({ ...runDone(startedRun(), { ok: true, plan: bucklePlan }), removed: [0] }).includes("the buckling load is the plan's before the edit"), true);
 eq("a reached note is not repeated as the goal line", goalLine({ kind: "buckling", factor: 3 }, { ...bucklePlan, goalMet: false, notes: [...(bucklePlan.notes ?? []), "Reached 1.7× of the 3× asked: no further rib pays enough."] }, 1.24), "");
 
-if (failed) {
-  console.error(`auto-ribs: ${failed} failed`);
-  process.exit(1);
-}
-console.log("auto-ribs: ok");
+done("auto-ribs: ok");

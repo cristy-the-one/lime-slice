@@ -56,13 +56,7 @@ import {
 import { resolveSpring, springStopLength, type SpringParams } from "./model-spring.ts";
 import { solveSprings, springLaterSteps } from "./pose-springs.ts";
 import { newTree, type ModelOp } from "./model-tree.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function boxMesh(dx: number, dy: number, dz: number): Float32Array {
   const x0 = -dx / 2, x1 = dx / 2, y0 = -dy / 2, y1 = dy / 2, z0 = 0, z1 = dz;
@@ -619,8 +613,4 @@ function parseGlb(bytes: Uint8Array) {
   check("a pose sheet with no spring has no spring keys", buildPoseSheet(ordered, { kind: "now" }).springNotes === undefined && buildPoseSheet(ordered, { kind: "now" }).springs === undefined);
 }
 
-if (failed > 0) {
-  console.error(`pose-export: ${failed} failed`);
-  process.exit(1);
-}
-console.log("pose-export: ok");
+done("pose-export: ok");

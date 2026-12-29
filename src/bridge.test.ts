@@ -1,16 +1,7 @@
 import { BRIDGE_RESEND, bridgeFitChanges, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistories, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { parkClear } from "./plate.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const triangle = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]);
 const mesh = (name: string) => ({
@@ -476,8 +467,4 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("a run's undo step has the run's name", bridgeSwapLabel(third, ["Tree 4 star"]) === "Assistant: recipe run");
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("bridge: mirror waits for a gesture and applies the plate");
+done("bridge: mirror waits for a gesture and applies the plate");

@@ -15,6 +15,7 @@ import { builtinLibrary, enginePrinter } from "../src/ui/machine-library.ts";
 import { fakeEngine } from "./engine.ts";
 import { TOOLS } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
@@ -25,16 +26,6 @@ function realInside(root: string, file: string): boolean {
   const realFile = realpathSync(file);
   const rel = pathRelative(realRoot, realFile);
   return rel !== "" && !rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel);
-}
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
 }
 
 const engine = fakeEngine();
@@ -329,8 +320,4 @@ const longSave = await longCall("project_save", { name: "long-kept.lime" });
 const longKept = longSave.ok === true ? readFileSync(join(workspace, "long-kept.lime"), "utf8") : "";
 check("the saved project keeps the full name", longKept.includes(longName), String(longSave.reason ?? longSave.ok));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("scenarios: ok");
+done("scenarios: ok");

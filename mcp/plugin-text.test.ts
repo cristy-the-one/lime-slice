@@ -12,10 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
 const lust = findLust();
 const root = fileURLToPath(new URL("..", import.meta.url));
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 if (!lust || !bridge || !existsSync(bridge) || !addon) {
   if (process.env.LIME_RECIPE_REQUIRED === "1") {
@@ -32,15 +33,6 @@ const library = mkdtempSync(join(tmpdir(), "lime-plugin-text-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "40";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 const near = (a: number, b: number, tol = 1e-3) => Math.abs(a - b) <= tol;
 
 const { Session } = await import("./session.ts");
@@ -191,9 +183,5 @@ check("a 1.0 recipe still runs", first.ok === true && (first.metrics as { w?: nu
 
 rmSync(workspace, { recursive: true, force: true });
 rmSync(library, { recursive: true, force: true });
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-text: all passed");
+done("plugin-text: all passed");
 process.exit(0);

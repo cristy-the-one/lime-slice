@@ -6,7 +6,6 @@
 import { drives, jointAt, type Joint } from "./assembly.ts";
 import type { ContactAnswer } from "./contact.ts";
 
-export const FROM_CONTACT_POSE = "From contact is in Pose.";
 export const FROM_CONTACT_JOINT = "From contact is a hinge or a slide.";
 export const FROM_CONTACT_NO_LIMIT = "This slide has no limit that way.";
 

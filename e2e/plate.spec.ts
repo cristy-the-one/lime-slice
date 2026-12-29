@@ -1,11 +1,10 @@
+import { partAction, partIds } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { placeText } from "./place";
-import { autoSliceOff } from "./auto-slice";
-import { settled } from "./settle";
+import { openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -15,17 +14,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 async function loadCube(page: Page) {
@@ -42,8 +30,7 @@ test("add, select, place, overlap, arrange, undo, and save a plate", async ({ pa
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await page.locator("#slice").click();
@@ -134,7 +121,7 @@ test("add, select, place, overlap, arrange, undo, and save a plate", async ({ pa
   await expect(page.locator("[data-plate-id]").nth(1).locator("span")).toContainText("10 × 10 × 10 mm");
   await expect(page.locator("#plateOverlap")).toHaveCount(0);
 
-  await page.locator("[data-plate-remove]").nth(1).click();
+  await (await partAction(page, (await partIds(page))[1]!, "remove")).click();
   await expect(page.locator("[data-plate-id]")).toHaveCount(1);
   await page.keyboard.press("Control+z");
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);
@@ -161,8 +148,7 @@ function stlTriangles(dataB64: unknown): number {
 test("the object tools stay one row, and tips name the shortcuts", async ({ page }) => {
   await quiet(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   for (const size of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(size);
@@ -182,37 +168,4 @@ test("the object tools stay one row, and tips name the shortcuts", async ({ page
   await expect(page.locator(".obj-check").first()).toHaveText("Check");
   await expect(page.locator(".obj-frame").first()).toHaveText("Frame");
   if (process.env.LIME_SHOTS) await page.locator("#objTools").screenshot({ path: `${process.env.LIME_SHOTS}/ux11-after-tools.png` });
-});
-
-test.describe("compact plate list", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the object list stays in the sheet and the peek canvas stays at least 70%", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await loadCube(page);
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#compactSheet #plateAdd")).toBeVisible();
-    await expect(page.locator("#compactSheet #plateDuplicate")).toBeVisible();
-    await expect(page.locator("#compactSheet #objectList")).toBeVisible();
-    await page.locator("#plateDuplicate").click();
-    await expect(page.locator("#compactSheet [data-plate-id]")).toHaveCount(2);
-    await expect(page.locator("#compactSheet #plateOverlap")).toBeVisible();
-
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

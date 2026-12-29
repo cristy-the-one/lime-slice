@@ -15,21 +15,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { takePreviousAutosave } from "./autosave.ts";
 import { nextProgress } from "./protocol.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = process.env.LIME_MCP_SERVER || fileURLToPath(new URL("./server.ts", import.meta.url));
 const serverArgs = server.endsWith(".mjs") ? [server] : ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", server];
 const workspace = mkdtempSync(join(tmpdir(), "lime-long-call-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 check("progress that does not move forward still grows", nextProgress(0.5, 0.4) === 0.51 && nextProgress(0.5, null) === 0.51);
 check("progress the work reports is sent as it is", nextProgress(0.2, 0.6) === 0.6);
@@ -254,10 +245,5 @@ check("a long until answers with a running job", untilJob.ok === true && untilJo
 const untilDone = await settle(quick, untilJob);
 check("its wait returns the same result as the direct call", untilDone.status === "done" && strip(untilDone) === strip(untilDirect), JSON.stringify({ job: untilDone, direct: untilDirect }).slice(0, 1500));
 await quick.client.close();
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("long-call: ok");
+done("long-call: ok");
 process.exit(0);

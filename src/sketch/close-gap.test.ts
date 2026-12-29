@@ -7,20 +7,7 @@ import { closeGap, SNAP_GAP_MM } from "./close-gap.ts";
 import { addArc, addCircle, addLine, emptySketch, type Pt, type SketchData } from "./model.ts";
 import { openEnds } from "./reasons.ts";
 import { sketchRegions } from "./regions.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 function polyline(points: Pt[], sketch = emptySketch()): SketchData {
   // Each line starts on the last one's end point, as the Line tool draws a chain.
@@ -87,8 +74,4 @@ eq("an empty sketch has no gap", closeGap(emptySketch()), null);
 const helper = addLine(polyline([[0, 0], [10, 0], [10, 10]]), [0, 0], [10, 10], true).sketch;
 check("a helper line is not counted as closing", closeGap(helper) != null && closeGap(helper)!.sketch.entities.filter((entity) => !entity.construction).length === 3);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("close-gap ok");
+done("close-gap ok");

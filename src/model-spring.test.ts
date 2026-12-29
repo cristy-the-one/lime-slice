@@ -16,16 +16,7 @@ import {
   springSizingAt,
   springSolidHeight,
 } from "./model-spring.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` (${detail})` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(a: number, b: number, tol: number): boolean {
   return Math.abs(a - b) <= tol;
@@ -419,8 +410,4 @@ for (const [label, input, needle] of refuseCases) {
   }
 }
 
-if (failed > 0) {
-  console.error(`${failed} spring unit test(s) failed`);
-  process.exit(1);
-}
-console.log("all spring unit tests passed");
+done("all spring unit tests passed");

@@ -12,21 +12,7 @@ import {
   sliceIroningFields,
   type IroningChoice,
 } from "./ironing.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
-
-function check(name: string, cond: boolean): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const off: IroningChoice = { on: false, flow: IRONING_FLOW, speed: IRONING_SPEED, spacing: IRONING_SPACING };
 const defaults: IroningChoice = { on: true, flow: IRONING_FLOW, speed: IRONING_SPEED, spacing: IRONING_SPACING };
@@ -61,8 +47,4 @@ eq("spacing max for a 0.45 mm line", ironingSpacingMax(0.45), 0.44);
 eq("spacing max never passes 1 mm", ironingSpacingMax(1.2), 1);
 check("the flow field shows 10", ironingFlowPercent(IRONING_FLOW) === 10);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("ironing: seam omit and ironing fields ok");
+done("ironing: seam omit and ironing fields ok");

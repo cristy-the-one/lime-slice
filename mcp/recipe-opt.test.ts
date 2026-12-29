@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { distrustRunning, dropUntrusted, lustOptCacheRoot, OPT_BY_DEFAULT, optMode, zigFor } from "./recipe-opt.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -33,16 +34,6 @@ if (!lust || !zig) {
   process.exit(0);
 }
 process.env.LIME_LUST_OPT_CACHE ??= mkdtempSync(join(tmpdir(), "lime-opt-cache-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
 
 // One host (one lust daemon) per mode, as a server has: the daemon keeps the environment it started with, zig's
 // folder on PATH included, so a daemon started with LIME_LUST_OPT=0 has no zig for a later --opt.
@@ -133,8 +124,4 @@ function readdirNames(dir: string): string[] {
   try { return readdirSync(dir); } catch { return []; }
 }
 
-if (failed) {
-  console.error(`recipe-opt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-opt: all passed");
+done("recipe-opt: all passed");

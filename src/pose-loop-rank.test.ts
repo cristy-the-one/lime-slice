@@ -8,13 +8,8 @@ import { jointAt, memberFields, solveAssembly, type Assembly, type Closure, type
 import { IDENTITY_POSE, applyPose, relativePose, type Affine } from "./model-space.ts";
 import { turnInAssembly } from "./pose.ts";
 import { closureGapMm, loopRankBuilds, solveLoops } from "./pose-loops.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
-}
 const poseOf = () => IDENTITY_POSE;
 const RAD = Math.PI / 180;
 
@@ -145,8 +140,4 @@ const shin = angle(serialSolved.assembly, "Shin");
 check("a closure change builds the rank again", loopRankBuilds() === serialBuilds + 1, `builds ${loopRankBuilds()}`);
 check("the new rank moves the shin onto the pin", serialSolved.closed && Math.abs(shin - 25) < 0.05 && Math.abs(angle(serialSolved.assembly, "Thigh") + 20) < 0.05, `shin ${shin} thigh ${angle(serialSolved.assembly, "Thigh")} gap ${serialSolved.gap}`);
 
-if (failed) {
-  console.error(`${failed} pose-loop rank checks failed`);
-  process.exit(1);
-}
-console.log("pose loop rank: cached across joint values, dropped when the structure or the driven set changes");
+done("pose loop rank: cached across joint values, dropped when the structure or the driven set changes");

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { bodyHash, listShipped, parsePlugin, writePlugin, type PluginHeader } from "./plugins.ts";
 import { findLust } from "./recipe.ts";
 import { splitPluginData } from "../src/recipe/plugin-data.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -25,16 +26,6 @@ if (!lust) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-plugin-ws-"));
 const library = mkdtempSync(join(tmpdir(), "lime-plugin-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
@@ -415,8 +406,4 @@ check("the part built with it stays", (await volume(String(byId.object))) > 0);
   check("and the plate is still as it was", (await plate()) === before);
 }
 
-if (failed > 0) {
-  console.error(`plugin: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin: all passed");
+done("plugin: all passed");

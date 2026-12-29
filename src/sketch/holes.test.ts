@@ -27,20 +27,8 @@ import {
   sketchOnFace,
   type HoleSizes,
 } from "./holes.ts";
+import { check, done, eq } from "../test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 function near(a: number, b: number, tol = 1e-6) {
   return Math.abs(a - b) <= tol;
 }
@@ -200,8 +188,4 @@ const holeContext = {
 const knobs = handlesFor("hole", holeContext).map((handle) => handle.id);
 eq("one hole per point drags radius and depth, not the origin", knobs, ["hole-radius", "hole-depth"]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sketch holes ok");
+done("sketch holes ok");

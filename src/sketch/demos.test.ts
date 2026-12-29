@@ -18,20 +18,7 @@ import { activeSketch, commitSizes, enterSketchData, sketchOff, sketchPointer, w
 import { armOffset } from "./tools.ts";
 import { EDIT_BUTTONS } from "./reasons.ts";
 import { IDENTITY_POSE } from "../model-space.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 // --- Every Make tool has a demo, and every demo's words follow R1. ---
 for (const tool of MAKE_BUTTONS) check(`the Make tool ${tool} has a demo`, (DEMO_KINDS as readonly string[]).includes(tool));
@@ -206,8 +193,4 @@ check("the Edit row's lead is a sentence", EDIT_DEMO_LEAD.endsWith("."));
   eq("copy edge: a click inside the face copies its outline and its hole", copied.entities.map((entity) => entity.kind).sort(), ["circle", "line", "line", "line", "line"]);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("demo tests passed");
+done("demo tests passed");

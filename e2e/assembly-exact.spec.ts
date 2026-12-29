@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, type V } from "./kit";
 
 /**
  * Assemblies M7 (docs/plan-assemblies.md, section 6, D5 and D11). Two solids assembled on one spot share volume by the mesh;
@@ -14,26 +15,9 @@ import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "assembly");
 
-type V = [number, number, number];
-
 function boxSolid(volumeMm3: number): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 10, y * 10, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 100 })), edges: [] };
 }
 
@@ -60,8 +44,7 @@ test("Measure gives a crossing pair its common volume, and a sliver reads as a t
       return op?.kind === "join" && op.op === "common" ? boxSolid(common) : null;
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "body.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);

@@ -1,14 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_PRESET } from "../src/presets.ts";
+import { loadCube } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 async function quiet(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-}
-
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
+  await idleEngine(page);
 }
 
 test("a collapsed group stays collapsed across a reload and its header still shows the value", async ({ page }) => {
@@ -42,7 +38,7 @@ test("the printer chip switches the printer, and Edit printer opens the Printer 
   await expect(page.locator("#bedx")).toHaveValue("300");
   await page.locator("#levelPick").selectOption("simple");
   await expect(page.locator('#left .group[data-group="printer"]')).toBeHidden();
-  await page.locator("#editPrinter").click();
+  await page.locator("#machineOpen").click();
   await expect(page.locator("#levelPick")).toHaveValue("advanced");
   await expect(page.locator('#left .group[data-group="printer"]')).toHaveAttribute("open");
   await expect(page.locator("#bedx")).toBeVisible();

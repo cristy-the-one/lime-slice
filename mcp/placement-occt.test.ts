@@ -17,11 +17,11 @@ import { primitiveFrom } from "../src/modeling/compose.ts";
 import { primitiveBounds, type PrimitiveSpec } from "../src/model-primitive.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, KINDS } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("placement-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -35,16 +35,6 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-placement-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
-type Box = { min: number[]; max: number[] };
 const within = (a: Box | undefined, b: Box | undefined, eps: number) => !!a && !!b && [0, 1, 2].every((i) => Math.abs(a.min[i]! - b.min[i]!) <= eps && Math.abs(a.max[i]! - b.max[i]!) <= eps);
 const gap = (a: Box | undefined, b: Box | undefined) => (a && b ? Math.max(...[0, 1, 2].flatMap((i) => [Math.abs(a.min[i]! - b.min[i]!), Math.abs(a.max[i]! - b.max[i]!)])) : Infinity);
 
@@ -61,19 +51,6 @@ const internal = session as unknown as { treeCall(body: Record<string, unknown>,
 const part = String((await call("solid_new", { primitive: "box", dx: 200, dy: 200, dz: 200, centre: [0, 0, 0] })).object);
 check("a block to cut into", part !== "undefined");
 
-const KINDS: Record<string, unknown>[] = [
-  { primitive: "box", dx: 12, dy: 8, dz: 6 },
-  { primitive: "wedge", dx: 12, dy: 8, dz: 6, topX: 4 },
-  { primitive: "cylinder", radius: 3, height: 10 },
-  { primitive: "cone", radius: 4, topRadius: 1.5, height: 9 },
-  { primitive: "tube", radius: 5, innerRadius: 3, height: 7 },
-  { primitive: "polygon", sides: 6, across: 10, flats: true, height: 4 },
-  { primitive: "sphere", radius: 4 },
-  { primitive: "ellipsoid", dx: 10, dy: 6, dz: 4 },
-  { primitive: "torus", radius: 8, tubeRadius: 2 },
-  { primitive: "gear", teeth: 18, module: 1.5, thickness: 6 },
-  { primitive: "part", partKind: "nut", nominal: "M6" },
-];
 // The tolerance a kernel box is read to: Open CASCADE's bounding boxes carry the shape's tolerance (1e-7) and an
 // optimal box of a curved face; 0.01 mm is the plan's figure for "equals".
 const EPS = 0.01;
@@ -149,10 +126,5 @@ console.log(rows.join("\n"));
   check("and the same solid", describedA.volumeMm3 === describedB.volumeMm3 && JSON.stringify(describedA.bounds) === JSON.stringify(describedB.bounds), { a: [describedA.volumeMm3, describedA.bounds], b: [describedB.volumeMm3, describedB.bounds] });
   console.log(`project volume ${String(describedA.volumeMm3)} / ${String(describedB.volumeMm3)}`);
 }
-
-if (failed) {
-  console.error(`placement-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("placement-occt: ok");
+done("placement-occt: ok");
 process.exit(0);

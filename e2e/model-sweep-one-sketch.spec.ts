@@ -1,14 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import type { LoftSection } from "../src/model-tree.ts";
+import { type V } from "./kit";
 
 /**
  * --- S1 and S2 (docs/plan-sketch-for-people.md). A shape and a route drawn in one sketch sweep with W then Enter, and
  * a route alone sweeps as a pipe. ---
  */
-
-type V = [number, number, number];
 
 function slab(): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 4];
@@ -38,8 +37,7 @@ async function start(page: Page): Promise<TreeMock> {
     apply: (_request: Body, parent: MockSolid) => parent,
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptySketch").click();
   await expect(page.locator("#model")).toHaveAttribute("data-sketch", "editing");

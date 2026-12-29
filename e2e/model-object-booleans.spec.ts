@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
 import { plateClick } from "./plate-rows";
 import { settled } from "./settle";
-
-type V = [number, number, number];
+import { canvas, objects, readout, rows, STEP, type V } from "./kit";
 
 /** What the engine builds from a primitive: its mesh where `origin` puts it, and a box's volume. */
 function primitiveSolid(spec: PrimitiveSpec): MockSolid {
@@ -39,12 +38,7 @@ function boxStl(): Buffer {
   return out;
 }
 
-const STEP = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const objects = (page: Page) => page.locator("#objectList .obj");
 const choices = (page: Page) => page.locator("#modelObjects [data-object]");
-const canvas = (page: Page) => page.locator("#model");
 
 /** `plate.step`, a 20 × 20 × 10 box at its file's origin, opened in Model; `skin.step` opens as surfaces only. */
 async function start(page: Page): Promise<TreeMock> {
@@ -59,8 +53,7 @@ async function start(page: Page): Promise<TreeMock> {
     },
     apply: built,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: STEP });
   await expect(objects(page)).toHaveCount(1);
   await page.locator("#tabModel").click();

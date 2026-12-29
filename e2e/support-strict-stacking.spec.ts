@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { setSupports } from "./supports";
+import { choosePrinter } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
@@ -11,8 +12,7 @@ type SliceBody = { belt?: unknown; supportStyle?: string; supportStrictStacking?
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: SliceBody[] = [];
   await page.route("**/api/slice", (route) => {
     const body = route.request().postDataJSON() as SliceBody;
@@ -20,12 +20,6 @@ async function quiet(page: Page) {
     return route.fulfill({ json: body.belt ? beltCube : cube });
   });
   return bodies;
-}
-
-async function choosePrinter(page: Page, id: string) {
-  await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
-  await page.locator("#machinePrinter").selectOption(id);
-  await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
 }
 
 async function sliceMatching(page: Page, bodies: SliceBody[], match: (body: SliceBody) => boolean) {
@@ -38,8 +32,7 @@ async function sliceMatching(page: Page, bodies: SliceBody[], match: (body: Slic
 
 test("tip under every row shows for belt trees only, is off by default, and is sent only when on", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

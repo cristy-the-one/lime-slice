@@ -6,6 +6,7 @@ import { type SketchData } from "../../sketch/model";
 import { toWorld } from "../../sketch/frame";
 import { activeSketch, inferenceMarks, selectConstraint, acknowledgeDimensionFocus, editDimension, commitDimensionText, blurDimensionText } from "../../sketch/session";
 import { type ConstraintGlyph, dimensionLabels, placedStatus, constraintGlyphs } from "../../sketch/constrain";
+import { make } from "../../ui/dom.ts";
 
 export function installDimensionLayers(): void {
   S.labels = document.createElement("div");
@@ -49,14 +50,7 @@ export function paintInference() {
   if (key !== S.infer.dataset.key) {
     S.infer.dataset.key = key;
     S.infer.replaceChildren(
-      ...marks.map((mark) => {
-        const node = document.createElement("span");
-        node.className = "sketch-dim sketch-infer-mark";
-        node.dataset.infer = mark.kind;
-        node.textContent = mark.text;
-        node.title = mark.title;
-        return node;
-      }),
+      ...marks.map((mark) => make("span", { className: "sketch-dim sketch-infer-mark", "data-infer": mark.kind, textContent: mark.text, title: mark.title })),
     );
   }
   marks.forEach((_, index) => {
@@ -136,13 +130,7 @@ export function paintGlyphs() {
     S.glyphsKey = key;
     S.glyphs.replaceChildren(
       ...marks.map((mark) => {
-        const node = document.createElement("button");
-        node.type = "button";
-        node.className = "sketch-dim sketch-glyph";
-        node.dataset.glyphId = String(mark.id);
-        node.textContent = mark.text;
-        node.title = mark.title;
-        node.setAttribute("aria-label", mark.title);
+        const node = make("button", { type: "button", className: "sketch-dim sketch-glyph", "data-glyph-id": String(mark.id), textContent: mark.text, title: mark.title, "aria-label": mark.title });
         const selected = S.editor.constrain.selected === mark.id;
         node.setAttribute("aria-pressed", selected ? "true" : "false");
         node.dataset.conflict = status?.conflicting.includes(mark.id) ? "1" : "0";
@@ -183,18 +171,12 @@ export function focusDimensionLabel() {
 function paintDimensionButton(node: HTMLButtonElement, text: string, expr?: string) {
   node.replaceChildren(document.createTextNode(text));
   if (!expr) return;
-  const mark = document.createElement("span");
-  mark.className = "expr-mark";
-  mark.textContent = "ƒ";
-  mark.setAttribute("aria-hidden", "true");
+  const mark = make("span", { className: "expr-mark", textContent: "ƒ", "aria-hidden": "true" });
   node.append(mark);
 }
 
 function dimensionButton(id: number, text: string, title: string, expr?: string): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "sketch-dim";
-  node.dataset.dimId = String(id);
+  const node = make("button", { type: "button", className: "sketch-dim", "data-dim-id": String(id) });
   paintDimensionButton(node, text, expr);
   node.title = title;
   node.addEventListener("click", (ev) => {
@@ -207,13 +189,7 @@ function dimensionButton(id: number, text: string, title: string, expr?: string)
 }
 
 function dimensionInput(id: number, text: string): HTMLInputElement {
-  const node = document.createElement("input");
-  node.type = "text";
-  node.className = "sketch-dim-input";
-  node.dataset.dimId = String(id);
-  node.dataset.sketchDimInput = "";
-  node.value = text;
-  node.setAttribute("aria-label", "Driving dimension");
+  const node = make("input", { type: "text", className: "sketch-dim-input", "data-dim-id": String(id), "data-sketch-dim-input": "", value: text, "aria-label": "Driving dimension" });
   node.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
     if (ev.key === "Escape") node.dataset.cancelled = "1";
