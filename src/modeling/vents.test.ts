@@ -9,16 +9,7 @@ import { buildDirection } from "../belt.ts";
 import { IDENTITY_POSE } from "../model-space.ts";
 import { ribWall, type RibWallSolid } from "./rib-wall.ts";
 import { FOLDED_NOTE, GIVEN_AXIS, NO_RESIN_PRINTER, notchRibs, PART_CUPS, plateToWall, RESIN_VENT_MM, TOO_SHORT, ventBodyOf, ventLoopsOf, ventPockets, ventSizeMm, type EndKind, type V3, type VentBorder, type VentRib } from "./vents.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type ExpectPocket = { rib: number; at: number[]; sizeMm: number };
 type ExpectOpen = { at: number[]; message: string };
@@ -244,8 +235,4 @@ for (const thickness of [1, 2, 3, 4]) {
   check("half the crossing rib's width plus 0.5 mm is the piece minimum", fits.pockets.length === 1 && (sameAt(fits.pockets[0]!.at, [6, 0, 0]) || sameAt(fits.pockets[0]!.at, [6, 12, 0])) && short.pockets.length === 0 && short.unvented.length === 1 && short.unvented[0]!.message === TOO_SHORT, JSON.stringify({ fits: fits.pockets, short: short.unvented }));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("vents: ok");
+done("vents: ok");

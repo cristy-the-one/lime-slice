@@ -19,20 +19,7 @@ import {
   readFeatureSpec,
   type FeatureChoices,
 } from "./model-features.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 /** A 20 × 20 × 10 box. Face 1 is the top. */
 function boxSolid() {
@@ -118,7 +105,6 @@ const round = featurePanel({ kind: "text", text: "Hi", height: 8, depth: 1, face
 eq("an omitted stroke opens at height × 0.15", round.fields.modelTextStroke, 1.2);
 eq("text reopens on its face", round.feature.face, 2);
 
-
 const group = expanded.group ?? groupFromPieces("Pocket", spec, []);
 check("the group keeps the spec that was typed", (group.source as { kind?: string }).kind === "pocket" && group.steps.length === 3);
 
@@ -149,8 +135,4 @@ eq("an edit keeps a texture's region", keptFeatureFields({ kind: "texture", regi
 eq("another tool's region is not carried", keptFeatureFields({ kind: "texture", region: { u: [-5, 5], v: [0, 8] } }, "ribs"), {});
 eq("a malformed region is not carried", keptFeatureFields({ kind: "ribs", region: { u: [1], v: [0, 8] } }, "ribs"), {});
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model-features: pocket matches, panel reopens ok");
+done("model-features: pocket matches, panel reopens ok");

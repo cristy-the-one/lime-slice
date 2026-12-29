@@ -4,13 +4,7 @@ import { SHIPPED_PLUGINS } from "../src/plugins/library.ts";
 import { answerSheet, askSheet } from "./ask-sheet";
 import { pluginProject } from "./plugin-fixture";
 import { scriptedLibrary, scriptedRunner } from "./plugins-scripted";
-
-/**
- * stud-row, corner-notch and bolt-flange: the current plugins `scriptedLibrary` gives this spec. A `.vN` file is an
- * older version, not another plugin. The built-ins are whatever ships (`SHIPPED_PLUGINS`), so a new family is counted
- * without editing this spec.
- */
-const PLUGIN_COUNT = 3 + SHIPPED_PLUGINS.length;
+import { card, openPanel, readout } from "./kit";
 
 /**
  * --- Nuggets in the window (docs/plan-recipe-ingredients.md I9–I16). The Plugins panel lists every kind the library
@@ -19,8 +13,13 @@ const PLUGIN_COUNT = 3 + SHIPPED_PLUGINS.length;
  * its values as a preset and removes one; and the Model tool's card shows the lessons about its kind of step.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
+/**
+ * stud-row, corner-notch and bolt-flange: the current plugins `scriptedLibrary` gives this spec. A `.vN` file is an
+ * older version, not another plugin. The built-ins are whatever ships (`SHIPPED_PLUGINS`), so a new family is counted
+ * without editing this spec.
+ */
+const PLUGIN_COUNT = 3 + SHIPPED_PLUGINS.length;
+
 const shots = "test-results/nuggets-panel";
 
 type Store = { presets: Record<string, string>; lessons: string | null; ingredients: Record<string, string> };
@@ -29,13 +28,6 @@ const store = (page: Page) => page.evaluate(() => (window as unknown as { __libr
 async function both(page: Page) {
   await scriptedLibrary(page, true);
   await scriptedRunner(page);
-}
-
-async function openPanel(page: Page) {
-  await page.locator("#modelFeatureMore").click();
-  await page.locator("#modelMenuPlugins").click();
-  await expect(page.locator("#modelPanelTitle")).toHaveText("Plugins");
-  await expect(card(page)).toBeVisible();
 }
 
 test("the panel lists every kind of nugget, filters by kind, searches them all, and opens an ingredient", async ({ page }) => {

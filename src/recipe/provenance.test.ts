@@ -5,18 +5,7 @@
  */
 import { readParameterProvenance } from "../project-envelope.ts";
 import { anyProvenance, estimatedSentence, paramRows, provenanceOf, provenanceTip, readProvenance, SOURCED_AND_ESTIMATED } from "./provenance.ts";
-
-let failed = 0;
-function eq(name: string, actual: unknown, expected: unknown) {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  if (a === e) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}\n  actual   ${a}\n  expected ${e}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 // Typed fields.
 eq("a source and a tolerance are read", readProvenance("baseH", { source: "catalogue p2", tolerance: [-0.6, 0] }), { source: "catalogue p2", tolerance: [-0.6, 0] });
@@ -54,8 +43,4 @@ eq("an estimated value says so", provenanceTip({ estimated: true }), "Estimated:
 // The project file.
 eq("the file keeps a readable table and drops bad names", readParameterProvenance({ baseH: { source: "p2", tolerance: [-0.1, 0.1] }, "bad name": { estimated: true }, standoff: { estimated: true }, empty: {} }), { baseH: { source: "p2", tolerance: [-0.1, 0.1] }, standoff: { estimated: true } });
 eq("a row with a source and estimated keeps the source", readParameterProvenance({ w: { source: "p2", estimated: true } }), { w: { source: "p2" } });
-if (failed) {
-  console.error(`provenance: ${failed} failed`);
-  process.exit(1);
-}
-console.log("provenance: all passed");
+done("provenance: all passed");

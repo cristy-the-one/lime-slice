@@ -35,18 +35,7 @@ import {
 } from "./study.ts";
 import { MODEL_TOOLS } from "../model-drag.ts";
 import { COMMANDS } from "../ui/commands.ts";
-
-let failed = 0;
-function eq<T>(name: string, actual: T, expected: T) {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got ${JSON.stringify(actual)}\n  want ${JSON.stringify(expected)}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 const petg = provisionalCards()[1]!;
 const box = boxOf(new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 10]))!;
@@ -271,8 +260,4 @@ eq("one size says nothing", checkSentence(null), "");
   eq("the data module does not import the study module at run time", /^import (?!type).*\.\/study\.ts/m.test(readFileSync(join("src", "sim", "study-data.ts"), "utf8")), false);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("study: canned beam, probe, clip, undo snap ok");
+done("study: canned beam, probe, clip, undo snap ok");

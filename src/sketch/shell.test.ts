@@ -28,20 +28,7 @@ import {
   type SketchEditor,
   type SketchEnv,
 } from "./session.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 const env: SketchEnv = { mmPerPx: 0.25, project: (at) => ({ x: at[0], y: at[1] }) };
 const click = (editor: SketchEditor, uv: [number, number], extra: Partial<Parameters<typeof sketchPointer>[1]> = {}, scale = env) => {
@@ -196,8 +183,4 @@ const referenced = withRefs(enterSketch(sketchOff(), planeOf(xy)), refs);
 const snapped = sketchPointer(referenced, { phase: "move", uv: [0.1, 0], sx: 0, sy: 0, shift: false, ctrl: false, alt: false }, { mmPerPx: 0.05, project: env.project });
 check("a reference vertex snaps", snapped.snap?.kind === "vertex" || snapped.snap?.kind === "endpoint" || snapped.snap?.kind === "edge-midpoint");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sketch shell ok");
+done("sketch shell ok");

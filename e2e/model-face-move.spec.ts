@@ -1,46 +1,25 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { boxEdges, boxFaces, canvas, readout, type V } from "./kit";
 
 /**
  * DE3 (docs/plan-direct-edit.md): with Turn or Move chosen beside Face, a dragged face turns about the side across from
  * it, and a hole, a pocket or a boss goes over the part. On a mocked engine; with LIME_EDIT_API the last tests run
  * against the real modeler.
  */
-type V = [number, number, number];
+
 type Op = { kind?: string; face?: number; point?: V; axis?: V; deg?: number; offset?: V; settle?: boolean };
 
 /** A 40 × 30 × 20 box, face 1 its top and face 5 the side at x = 40. */
 function boxSolid(volume = 24_000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 40, y * 30, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
+  const { quads, positions, triangles } = boxFaces(c);
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const [p, q] = [corners[a!]!, corners[b!]!];
-    return { id, lengthMm: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), points: [...p, ...q] };
-  });
+  const edges = boxEdges(c);
   return { volumeMm3: volume, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! })), edges };
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const readout = (page: Page) => page.locator("#modelReadout");
 const box = (page: Page) => page.locator(".interact-hud:not([hidden])");
 const NO_FEATURE = "This face is not part of a hole, a pocket or a boss that stands clear of the part's sides.";
 
@@ -63,8 +42,7 @@ async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }
     if (asked.call !== "faceFeature") await route.fallback();
     else await route.fulfill({ json: asked.face === 1 ? { what: "boss", faces: [1], along: [[1, 0, 0], [0, 1, 0]] } : { error: NO_FEATURE } });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -238,8 +216,7 @@ test.describe("on the real modeler", () => {
     await page.route("http://127.0.0.1:43118/**", async (route) => {
       await route.fulfill({ response: await route.fetch({ url: route.request().url().replace("http://127.0.0.1:43118", api!), timeout: 120_000 }) });
     });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.locator("#tabModel").click();
     await page.locator("#modelToolNew").click();
     await page.locator('#modelPrim [data-kind="box"]').click();

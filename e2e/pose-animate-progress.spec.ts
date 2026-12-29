@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
 type TestWindow = { __limePluginLibrary: unknown; __limeRecipeRunner: unknown; __seconds: number; __starts: number };
@@ -41,8 +41,7 @@ async function longAnimation(page: Page, seconds: number) {
       listen: async (event: string, handler: (event: { payload: unknown }) => void) => { const set = handlers.get(event) ?? new Set(); set.add(handler); handlers.set(event, set); return () => set.delete(handler); },
     };
   }, seconds);
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.goto("/"); await autoSliceOff(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();

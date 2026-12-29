@@ -1,12 +1,6 @@
 import { beltSliceField } from "./belt.ts";
 import { humanEngineError } from "./engine-wording.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 check("a cartesian slice sends no belt, so the width check cannot run", !("belt" in beltSliceField(null, false)));
 
@@ -31,8 +25,4 @@ check(
 );
 check("a message that is not a belt field stays", humanEngineError("walls 0 is outside 1 to 12") === "walls 0 is outside 1 to 12");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("engine-wording: belt errors read as sentences ok");
+done("engine-wording: belt errors read as sentences ok");

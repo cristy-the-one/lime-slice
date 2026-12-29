@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { type V } from "./kit";
 
 /**
  * Organic final round: one reply carries both meshes. The stand-in engine answers a step with the plate mesh (a box
  * 12 tall) and, when the view asks (`meshQuality: "display"`), a finer display mesh beside it (a box 14 tall, twice the
  * triangles). The view draws the display mesh; the plate takes the plate mesh, at once and with no second engine call.
  */
-type V = [number, number, number];
 
 function box(sz: number, copies = 1): { positions: number[]; triangles: number[] } {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * sz];
@@ -54,8 +54,7 @@ async function openPart(page: Page) {
     apply: (request: Body) => solid(12, request.meshQuality === "display"),
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

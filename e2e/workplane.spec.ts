@@ -1,28 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { apply, boxFaces, canvas, ghost, note, type V } from "./kit";
 
 /** A 20 × 20 × 10 mm box from the origin as the modeler reports it, `volumeMm3` of it left. */
 function boxSolid(volumeMm3 = 4000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -34,8 +18,7 @@ async function openModel(page: Page): Promise<TreeMock> {
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, { open: () => root, apply: (_request: Body, parent: MockSolid) => boxSolid(parent.volumeMm3 - 100), probe: () => ({ ok: true }) });
   await page.addInitScript(() => localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]'));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -43,9 +26,6 @@ async function openModel(page: Page): Promise<TreeMock> {
   return tree;
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const note = (page: Page) => page.locator("#modelNote");
-const apply = (page: Page) => page.locator("#modelApply");
 const label = (page: Page, id: string) => page.locator(`label:has(#${id}) .scrub-label`);
 /** The plate pose's turn, as Prepare's fields show it: Model never changes it unless asked. */
 const plateTurn = async (page: Page) => Promise.all(["#placeRx", "#placeRy", "#placeRz"].map((id) => page.locator(id).inputValue()));
@@ -69,12 +49,6 @@ async function drag(page: Page, id: string, dx: number, dy: number) {
   await page.mouse.down();
   for (let i = 1; i <= 8; i += 1) await page.mouse.move(from.x + (dx * i) / 8, from.y + (dy * i) / 8);
   await page.mouse.up();
-}
-
-/** The ghost's model-space box: its centre and its size. */
-async function ghost(page: Page): Promise<{ at: number[]; size: number[] }> {
-  const numbers = ((await canvas(page).getAttribute("data-ghost")) ?? "").split(" ").map(Number);
-  return { at: numbers.slice(0, 3), size: numbers.slice(3, 6) };
 }
 
 /** A click on the box's +X side, as the Model camera first frames it. */

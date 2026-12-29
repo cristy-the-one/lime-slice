@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /**
  * From contact in Pose (docs/plan-assist.md A5): the same arm and stop as Until contact. Clearing the hinge's minimum
@@ -19,11 +19,9 @@ test("From contact fills both limits and Ctrl+Z restores both, without moving th
   const ids = JSON.parse(printed.trim().split("\n").at(-1)!) as Ids;
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#projectFile").setInputFiles(file);
   await expect(page.locator("[data-plate-select]")).toHaveCount(3, { timeout: 30_000 });
   const panel = page.locator("#posePanel");

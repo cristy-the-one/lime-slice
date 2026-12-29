@@ -1,14 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 type Rig = { camera: THREE.PerspectiveCamera; controls: OrbitControls & { _rotateLeft(angle: number): void } };
 
@@ -57,8 +50,4 @@ glide(60_000);
 const turned = Math.abs(idle.controls.getAzimuthalAngle() - before);
 check("the first frame after idle turns one damping step", Math.abs(turned - 0.5 * 0.08) < 1e-6, turned.toFixed(6));
 
-if (failed > 0) {
-  console.error(`${failed} orbit-glide check(s) failed`);
-  process.exit(1);
-}
-console.log("orbit-glide ok");
+done("orbit-glide ok");

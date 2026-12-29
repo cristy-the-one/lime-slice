@@ -10,15 +10,10 @@ import { box, LOCKED_RING, LOOSE_RING, stl } from "../src/take-apart-shapes.ts";
 import { fakeEngine } from "./engine.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 const workspace = (process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-together-")));
-let failed = 0;
-const check = (name: string, ok: boolean, detail: unknown = "") => {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-};
-type Reply = Record<string, unknown>;
 /** The first of an assembly or of a group is put down: it has no way. */
 interface Step { says: string; parts: string[]; direction?: [number, number, number]; travelMm?: number }
 
@@ -90,10 +85,5 @@ async function made(shapes: Record<string, Float32Array>) {
   check("glue is no way over a closed ring", got.together === false && String(got.says).startsWith("2 of 3 parts are locked."), got.says);
   check("and glued parts in each other are said", String(got.says).endsWith("are glued but overlap by 2 mm: let one cut a seat in the other.") && JSON.stringify((got.gluedOverlaps as { mm: number }[]).map((row) => row.mm)) === "[2]" && got.tight === undefined && got.fits === undefined, got);
 }
-
-if (failed) {
-  console.error(`${failed} assembly-together checks failed`);
-  process.exit(1);
-}
-console.log("assembly together: ok");
+done("assembly together: ok");
 process.exit(0);

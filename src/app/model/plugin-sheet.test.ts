@@ -5,6 +5,7 @@
  * The window's own modules need a Worker and localStorage; both are stubbed, nothing is sent.
  */
 import { register } from "node:module";
+import { check, done } from "../../test-kit.ts";
 
 register(new URL("../../model-view/resolve-ts.mjs", import.meta.url).href, import.meta.url);
 (globalThis as { Worker?: unknown }).Worker = class {
@@ -24,13 +25,6 @@ const { markSheet, meshSheet } = await import("./sheet-gate.ts");
 const { addedSolid } = await import("../../plate.ts");
 const { decodeSolid, encodeSolid } = await import("../../model-reply.ts");
 const { sheetPartNote } = await import("../../model-sheet.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 /** A plugin's made part as the kernel answers it: an open sheet (no closed solid, three open borders), or a closed one. */
 function reply(sheet: boolean): Record<string, unknown> {
@@ -68,8 +62,4 @@ check("a plugin part whose kernel reply is an open sheet is marked on the plate"
 check("a plugin part whose reply is a closed solid is not", box !== undefined && box.sheet === undefined, JSON.stringify(box?.sheet));
 check("and Slice and Export stop on the marked one", sheetPartNote(state.plate.objects) === "made-lid is an open sheet, not a solid. Thicken or Cap & Sew it in Model before slicing or exporting.", String(sheetPartNote(state.plate.objects)));
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-made sheet: marked on the plate");
+done("plugin-made sheet: marked on the plate");

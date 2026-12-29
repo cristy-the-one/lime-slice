@@ -1,13 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
 }
 
 test("a repaired mesh shows a dismissible warning in the estimate", async ({ page }) => {
@@ -26,8 +25,7 @@ test("a repaired mesh shows a dismissible warning in the estimate", async ({ pag
     }
     return route.fulfill({ json: body });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
 

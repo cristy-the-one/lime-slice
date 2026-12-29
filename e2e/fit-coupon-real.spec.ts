@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api } from "./kit";
 
 /**
  * Split to print's fit coupon against the real modeler (docs/plan-split-connectors.md, milestone 6):
  *   lime-slice serve --port 43218   (with LIME_OCCT_BRIDGE set)
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test fit-coupon-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -33,8 +33,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `test-results
 test("Print a fit coupon… adds a real plate and pin to the plate, with the card still open on its cut", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await proxy(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();

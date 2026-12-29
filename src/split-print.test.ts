@@ -52,14 +52,8 @@ import {
   type CardCut,
   type CardFrame,
 } from "./split-print.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-const eq = (name: string, actual: unknown, expected: unknown) => check(name, JSON.stringify(actual) === JSON.stringify(expected), `${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
 const near = (a: readonly number[] | undefined, b: readonly number[], tol = 1e-9) => !!a && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) < tol);
 
 /** A 500 × 20 × 20 bar from the origin, as a box's corners in a triangle soup. */
@@ -391,8 +385,4 @@ check("an untouched reopened cut placed by hand offers no Update", sameCard(reop
 eq("Refit puts the cut back on Fit", withJointsRefit(dragged, 0).cuts[0]!.joints.spec, { type: "dowel" });
 check("a drag is a change, so an edit offers Update", !sameCard(withJointsOn(plain, 0, true), dragged));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("split print card: ok");
+done("split print card: ok");

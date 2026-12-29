@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { plainDocument } from "../src/project-codec.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -28,16 +28,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function near(value: unknown, expected: number, tol = 0.2): boolean {
   return typeof value === "number" && Math.abs(value - expected) < tol;
@@ -725,10 +715,5 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
   check("a typed shift is a phase: 12.5 mm on a 10 mm pitch starts the period 2.5 mm in", typed.ok === true && near(typedU0, -15.45 + 2.5, 1e-6), JSON.stringify(typed).slice(0, 400));
   console.log(`occt: profile shift on the thin-walled box, Auto ${volumes(autoProbe).map((v) => v.toFixed(3)).join(", ")} mm³`);
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("occt: ok");
+done("occt: ok");
 process.exit(0);

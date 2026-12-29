@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOnState, ORIGIN } from "../playwright.config";
 import fs from "node:fs";
 import path from "node:path";
+import { idleEngine } from "./auto-slice";
 
 /** These specs are about auto-slice, so they start from the app's own default: on. */
 test.use({ storageState: autoSliceOnState(ORIGIN) });
@@ -19,8 +20,7 @@ interface Reply {
 async function mockEngine(page: Page, replies: Reply[]) {
   const slices: unknown[] = [];
   let gate: Promise<void> | null = null;
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     const reply = replies[Math.min(slices.length, replies.length - 1)];
     slices.push(route.request().postDataJSON());

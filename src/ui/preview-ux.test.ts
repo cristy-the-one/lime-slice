@@ -1,18 +1,6 @@
 import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, SCALE_NUDGE_PERCENT, clampPartPercent, wheelNotch } from "../gizmo-math.ts";
 import { freshPreviewMode, gizmoNudge, topLayerIndex, viewportPending } from "./preview-ux.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 eq("fresh preview is perspective 3D", freshPreviewMode(null), "solid");
 eq("a chosen 2D view stays", freshPreviewMode("flat"), "flat");
@@ -43,8 +31,4 @@ eq("scroll up steps the other way", wheelNotch(-48, 0, 0), { notches: 1, accum: 
 eq("a wheel line is one step", wheelNotch(1, 1, 30), { notches: -1, accum: 0 });
 eq("zero delta keeps the accumulator", wheelNotch(0, 0, 12), { notches: 0, accum: 12 });
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("preview ux ok");
+done("preview ux ok");

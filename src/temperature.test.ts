@@ -25,14 +25,7 @@ import {
   type MachineFile,
   type MachineLibrary,
 } from "./ui/machine-library.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 function importedFile(name: string, material: string, nozzle: number, bed: number, density: number): MachineFile {
   const base = fileFromSelection(builtinLibrary());
@@ -195,8 +188,4 @@ for (const word of ["temperature", "nozzle", "hotend"]) {
 eq("search bed", settingMatches("bed", bed!.label.toLowerCase(), keywordsOf("bedc")), true);
 eq("search temperature on the bed", settingMatches("temperature", bed!.label.toLowerCase(), keywordsOf("bedc")), true);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("temperature: filaments, printers, fields, and G-code agree");
+done("temperature: filaments, printers, fields, and G-code agree");

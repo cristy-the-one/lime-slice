@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { BODY, FILE, pluginProject } from "./plugin-fixture";
-import { FILE_V4, scriptedLibrary, scriptedRunner } from "./plugins-scripted";
+import { both, FILE_V4 } from "./plugins-scripted";
+import { card, readout } from "./kit";
 
 /**
  * --- Sharing plugins (docs/plan-recipe-plugins.md D10, D11.6, milestone 8). Export writes one file with the plugin's
@@ -12,8 +13,6 @@ import { FILE_V4, scriptedLibrary, scriptedRunner } from "./plugins-scripted";
  * a refused file says why; a project's plugin the library lacks is offered, never added by itself.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
 const sheet = (page: Page) => page.locator("#pluginTrust");
 const shots = "test-results/plugins-share";
 const sha = (body: string) => createHash("sha256").update(body, "utf8").digest("hex");
@@ -36,11 +35,6 @@ const pairFile = (id = "stud-pair", title = "Stud pair", version = 1, body = PAI
   "//! ---",
   body,
 ].join("\n");
-
-async function both(page: Page) {
-  await scriptedLibrary(page);
-  await scriptedRunner(page);
-}
 
 async function openPanel(page: Page) {
   if (await card(page).isVisible()) return;

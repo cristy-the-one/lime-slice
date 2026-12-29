@@ -1,28 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
-
-type V = [number, number, number];
+import { apply, boxFaces, canvas, ghost, note, readout, rows, type V } from "./kit";
 
 /** A 20 × 20 × 10 box from the origin, as the modeler reports a solid, `volumeMm3` of it left. */
 function boxSolid(volumeMm3 = 4000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 400 })), edges: [] };
 }
 
@@ -52,8 +36,7 @@ async function openModel(page: Page): Promise<TreeMock> {
     apply: (request: Body, parent: MockSolid) => boxSolid(holeVolume(parent, request.op as HoleBody)),
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -61,11 +44,6 @@ async function openModel(page: Page): Promise<TreeMock> {
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const note = (page: Page) => page.locator("#modelNote");
-const apply = (page: Page) => page.locator("#modelApply");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const canvas = (page: Page) => page.locator("#model");
 const positionRow = (page: Page) => page.locator("#modelPositionOpen");
 const positionText = (page: Page) => page.locator("#modelPositionText");
 const reset = (page: Page) => page.locator("#modelPositionReset");
@@ -86,12 +64,6 @@ async function grips(page: Page): Promise<Record<string, { x: number; y: number 
     map[id!] = { x: box.x + x!, y: box.y + y! };
   }
   return map;
-}
-
-/** The ghost's world box: its centre and its size in millimetres. */
-async function ghost(page: Page): Promise<{ at: number[]; size: number[] }> {
-  const numbers = ((await canvas(page).getAttribute("data-ghost")) ?? "").split(" ").map(Number);
-  return { at: numbers.slice(0, 3), size: numbers.slice(3, 6) };
 }
 
 /** The last op an `edit` call sent. */

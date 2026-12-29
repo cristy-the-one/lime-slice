@@ -2,13 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { encodeStl } from "../src/mesh-place.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { face } from "./kit";
 
 const shots = "/opt/cursor/artifacts/split-shells";
-
-function face(a: number[], b: number[], c: number[], d: number[]): number[] {
-  return [...a, ...b, ...c, ...a, ...c, ...d];
-}
 
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
   const p = (x: number, y: number, z: number) => [x, y, z];
@@ -50,8 +47,7 @@ async function quiet(page: Page) {
 
 async function openPrepare(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 test("one solid keeps Separate disabled, with the reason on the row", async ({ page }) => {

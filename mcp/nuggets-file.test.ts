@@ -5,20 +5,11 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-nuggets-lib-"));
 const { addLesson, harvestFunctions, isAbout, LESSON_MAX, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, seenInPractice, SHIPPED_LESSONS, topItems, writePreset } = await import("./nuggets.ts");
 const { queryScore } = await import("./plugins.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
 
 const source = [
   "use lime_recipe::{ops, Json, Session};",
@@ -130,8 +121,4 @@ for (const lesson of SHIPPED_LESSONS.filter((row) => row.created === "2026-12-01
   check(`search words sit outside the sentence (${lesson.about}/${lesson.n})`, repeated.length === 0, repeated.join(" "));
 }
 
-if (failed) {
-  console.error(`\n${failed} check(s) failed`);
-  process.exit(1);
-}
-console.log("\nnuggets-file: all checks passed");
+done("\nnuggets-file: all checks passed");

@@ -1,14 +1,7 @@
 import { resolveLayout, type LayoutInput } from "./platform.ts";
 import { chromeCanvasShare, canvasShare } from "./ui/compact/viewport-share.ts";
 import { HALF_SHEET_RATIO, PEEK_PX, TAB_PX, TOP_PX, sheetHeight } from "./ui/compact/sheet.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const desk: LayoutInput = { query: null, stored: null, width: 1280, height: 800, coarse: false, mobileUa: false };
 const phone: LayoutInput = { query: null, stored: null, width: 390, height: 844, coarse: true, mobileUa: true };
@@ -38,8 +31,4 @@ check("half sheet ratio is the documented 0.42", HALF_SHEET_RATIO === 0.42);
 check("peek sheet is 56px", sheetHeight("peek", 844) === PEEK_PX);
 check("canvas share is width times height over the screen", Math.abs(canvasShare({ width: 390, height: 600 }, view) - (390 * 600) / (390 * 844)) < 1e-9);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("platform: layout priority and viewport share ok");
+done("platform: layout priority and viewport share ok");

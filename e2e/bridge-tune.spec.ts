@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -14,8 +14,7 @@ type SliceBody = {
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: SliceBody[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON());
@@ -42,8 +41,7 @@ function omitted(body: SliceBody) {
 
 test("bridge flow, speed, and fan stay off a default slice and are sent when set", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -71,8 +69,7 @@ test("bridge flow, speed, and fan stay off a default slice and are sent when set
 
 test("the bridge fields show Auto, and a flow outside 0.2–2 is not used and says so", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

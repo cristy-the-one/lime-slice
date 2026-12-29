@@ -1,17 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { DEFAULT_PRESET } from "../src/presets.ts";
 import { expectSupports, setSupports } from "./supports";
 import { settled } from "./settle";
+import { sliceOnce } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
@@ -29,21 +29,12 @@ async function loadSample(page: Page, name = "calibration_cube_20mm.stl") {
   await expect(page.locator("#slice")).toBeEnabled();
 }
 
-async function sliceOnce(page: Page, bodies: unknown[]) {
-  const sent = bodies.length;
-  await page.locator("#slice").click();
-  await expect.poll(() => bodies.length).toBe(sent + 1);
-  await expect(page.locator("#slice")).toBeEnabled();
-  return bodies[sent] as Record<string, unknown>;
-}
-
 const group = (page: Page) => page.locator('#left .group[data-group="supports"]');
 
 test("Supports is one control with Off, Automatic and Painted only, and Painted only sends supportSource", async ({ page }) => {
   const bodies = await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await loadSample(page);
 
@@ -122,8 +113,7 @@ test("in Painted only the Paint button sits right under the control and opens th
 test("an Enforce stroke while Supports is Off switches to Painted only, and one undo restores both", async ({ page }) => {
   const bodies = await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadSample(page, "lime_hull.stl");
   // The view frames the new part before the clicks aim at its middle.
   await expect(page.locator("#prepare")).toHaveAttribute("data-framed", /\d/);
@@ -195,15 +185,13 @@ test("a settings profile from before the source reads Automatic", async ({ page 
 test("with Painted only the in-air banner names the unpainted overhangs and offers the brush", async ({ page }) => {
   const bodies: Record<string, unknown>[] = [];
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({ json: { ...cube, inAir: { islands: 0, overhangs: 2 } } });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadSample(page);
   await setSupports(page, "paint");
   await sliceOnce(page, bodies);
@@ -216,8 +204,7 @@ test("with Painted only the in-air banner names the unpainted overhangs and offe
 test("Preview erase is local, undoable and never sent as a paint kind", async ({ page }) => {
   const bodies = await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadSample(page);
   await page.keyboard.press("b");
   await expect(page.locator("#tabPreview")).toHaveAttribute("aria-selected", "true");

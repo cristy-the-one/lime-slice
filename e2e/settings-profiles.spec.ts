@@ -1,24 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_PRESET } from "../src/presets.ts";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { askSheet } from "./ask-sheet";
+import { share } from "./kit";
 
 async function quiet(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 async function openMore(page: Page) {

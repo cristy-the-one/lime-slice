@@ -21,20 +21,7 @@ import { frameOf } from "./frame.ts";
 import { keepSketch, probeRequest, withoutSketch } from "../model-request.ts";
 import { loadedTree, readSavedTree, savedTree } from "../model-tree-file.ts";
 import { newTree, withChild, type ExtrudeOp, type ModelOp, type Vec3 } from "../model-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 function rect(x: number, y: number, w: number, h: number, sketch = emptySketch()): SketchData {
   let next = addLine(sketch, [x, y], [x + w, y]).sketch;
@@ -228,8 +215,4 @@ for (const holes of [31, 32]) {
   else eq("a plate with 32 holes says what to do", "error" in made ? made.error : "", "This region has 32 holes, and one profile takes 31. Apply it with 31 or fewer holes, then cut the rest from a second sketch.");
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("extrude tests passed");
+done("extrude tests passed");

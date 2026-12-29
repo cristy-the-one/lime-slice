@@ -11,21 +11,12 @@ import { launchApp, type AppOpener } from "./app-open.ts";
 import { bridgeOpen, type BridgeOpen } from "./bridge-client.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-app-open-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 delete process.env.LIME_MCP_BRIDGE;
 delete process.env.LIME_MCP_BRIDGE_TOKEN;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const cube = new URL("../samples/calibration_cube_20mm.stl", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 
@@ -202,8 +193,4 @@ const projectPath = join(workspace, "calibration_cube_20mm.lime");
   check("a missing program is a failed launch", rejected);
 }
 
-if (failed > 0) {
-  console.error(`${failed} app_open check(s) failed`);
-  process.exit(1);
-}
-console.log("app_open checks passed");
+done("app_open checks passed");

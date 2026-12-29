@@ -7,21 +7,12 @@ import { register } from "node:module";
 
 import type { ViewCtx } from "./ctx.ts";
 import type { ModelSolid } from "./types.ts";
+import { check, done } from "../test-kit.ts";
 
 register(new URL("./resolve-ts.mjs", import.meta.url).href, import.meta.url);
 
 const THREE = await import("three");
 const { installMesh } = await import("./mesh.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 // A strip of 3 faces x 400 triangles each.
 const FACES = 3;
@@ -100,8 +91,4 @@ console.log(`curvature hover: version ${v0} -> ${attribute.version}, worst diffe
 check("each hover with curvature shading uploads only the two faces it changed", partial);
 check("the buffer after each hover equals a full repaint", worst === 0, `worst=${worst}`);
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("curvature hover repaint: ok");
+done("curvature hover repaint: ok");

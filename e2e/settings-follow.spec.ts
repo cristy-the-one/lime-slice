@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
-import { expectSupports, setSupports } from "./supports";
+import { idleEngine, openApp } from "./auto-slice";
+import { expectSupports } from "./supports";
 import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -10,8 +10,7 @@ const beltLedge = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-be
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
@@ -30,8 +29,7 @@ test("Export slices first when the slice is missing or stale, then saves; Ctrl+E
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#export")).toBeDisabled();
   await loadCube(page);
   await expect(page.locator("#export")).toBeEnabled();
@@ -71,8 +69,7 @@ test("Send slices first too, and still needs a host", async ({ page }) => {
     bodies.push(route.request().postDataJSON());
     return route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await expect(page.locator("#sendPrinter")).toBeDisabled();
   await expect(page.locator("#sendPrinter")).toHaveAttribute("data-tip", /Prusa Link host/);
@@ -95,8 +92,7 @@ test("Turn on supports in the in-air banner turns on Automatic supports and slic
     bodies.push(body);
     return route.fulfill({ json: body.supports ? cube : { ...cube, inAir: { islands: 2, overhangs: 1 } } });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#slice").click();
   await expect(page.locator("#banner")).toContainText("would print in the air");
@@ -153,8 +149,7 @@ test("the Edit supports tool turns on tree supports, slices, and opens when the 
     return route.fulfill({ json: beltLedge });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#machineKind").selectOption("belt");
   await loadCube(page, "overhang_ledge.stl");
   await expectSupports(page, "off");
@@ -220,8 +215,7 @@ test("one at a time: Arrange keeps the toolhead clearance, and the request print
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#plateDuplicate").click();
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);
@@ -252,8 +246,7 @@ test("a height range typed backwards is swapped, and a preset needs a name to sa
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#heightAdd").click();
   const from = page.locator("[data-range] input[data-field=zFrom]");

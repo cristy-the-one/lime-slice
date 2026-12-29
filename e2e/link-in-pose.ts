@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { stl } from "../src/take-apart-shapes.ts";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /** The stage tab that is pressed, so a visit to Pose can return there. */
 async function pressedTab(page: Page): Promise<string | null> {
@@ -35,11 +35,9 @@ export async function linkInPose(page: Page, child: string, parent: string): Pro
  */
 export async function openLinked(page: Page, parts: Record<string, Float32Array>, links: Record<string, string>): Promise<Record<string, string>> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const ids: Record<string, string> = {};
   for (const [name, positions] of Object.entries(parts)) {
     await page.locator("#plateAddFile").setInputFiles({ name: `${name}.stl`, mimeType: "model/stl", buffer: Buffer.from(stl(positions)) });

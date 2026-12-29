@@ -9,16 +9,7 @@ import { emptyOverrides, addRange, addVolume, defaultVolume } from "../overrides
 import { builtinLibrary, cardsOf, ensureBuiltins, parseLibrary, saveMaterialCard, serializeLibrary } from "../ui/machine-library.ts";
 import { provisionalCards, readBeadSection, withBeads } from "./cards.ts";
 import { recipeRefusal, REGIONS_REFUSAL, simRecipe } from "./recipe.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const speed = simRecipe({ toughness: 0.8, layerHeightMm: 0.2, lineWidthMm: 0.45, blendKind: "single", strategy: "speed" });
 check("a speed strategy is lightning at two walls", speed.pattern === "lightning" && speed.walls === 2 && speed.infill === 0.12 && speed.patternMeasured === false && speed.patternFactor === 1 && speed.skinLayers === 3);
@@ -101,8 +92,4 @@ const broken = parseLibrary(JSON.stringify({ ...JSON.parse(serializeLibrary(buil
 check("a card with a bridgeFactor past 1 is not read", broken.materialCards?.length === 0);
 check("a bead section with a missing modulus is not read", readBeadSection({ ...measured, EAcrossBeadMPa: undefined }) === null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe: ok");
+done("recipe: ok");

@@ -20,22 +20,14 @@ import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
 import { findLust } from "./recipe.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type R } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-fixes-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-fixes-lib-"));
 process.env.LIME_MCP_FAKE = "1";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-type R = Record<string, unknown>;
 const session = new Session(fakeEngine());
 const call = async (tool: string, args: R): Promise<R> => {
   try {
@@ -133,10 +125,5 @@ fn main() {
   console.log(`  nugget get params: ${JSON.stringify(params)}`);
   check("nugget get lists the provenance of a kept plugin's params", params.find((p) => p.name === "baseH")?.source === "catalogue p2" && JSON.stringify(params.find((p) => p.name === "baseH")?.tolerance) === "[-0.1,0.1]" && params.find((p) => p.name === "standoff")?.estimated === true, { kept, got });
 }
-
-if (failed) {
-  console.error(`kicad-fixes: ${failed} failed`);
-  process.exit(1);
-}
-console.log("kicad-fixes: all passed");
+done("kicad-fixes: all passed");
 process.exit(0);

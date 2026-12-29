@@ -21,11 +21,10 @@ import { bridgeHistories, bridgeHistoryRelation, bridgeSavedRoot, type BridgeHis
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { mirror } from "./bridge-client.ts";
+import { bridge, ci, sent } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("tandem-history-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -39,7 +38,6 @@ process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-history
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 // A stand-in window: it takes each snapshot and answers `applied`, as the desktop does.
-const sent: BridgeMessage[] = [];
 let features = "open tandem-context tandem-receipts";
 const server = createServer((request, response) => {
   response.setHeader("x-lime-bridge-instance", "test-window");

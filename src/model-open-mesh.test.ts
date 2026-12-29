@@ -1,14 +1,6 @@
 import { readFileSync } from "node:fs";
 import { OPEN_MESH_MAX_TRIANGLES, openMeshSizeReason, sewPositions, sewnNote, type SewnMesh } from "./model-open-mesh.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const sewn = (over: Partial<SewnMesh>): SewnMesh => ({
   solid: true,
@@ -56,8 +48,4 @@ const source = new Float32Array([1, 2, 3]);
 sewPositions(source, 5);
 eq("the source is left alone", Array.from(source), [1, 2, 3]);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model-open-mesh: ok");
+done("model-open-mesh: ok");

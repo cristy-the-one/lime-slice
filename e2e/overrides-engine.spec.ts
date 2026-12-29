@@ -1,18 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { engineReplies } from "./engine-replies";
+import { api, SLICE_MS } from "./kit";
 
 /**
  * A height range added in the UI reaches a real engine and changes the slice.
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test overrides-engine
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
 
 type Layer = { z: number; note: string; speedWalls: number; toughnessWalls: number };
 type Reply = { gcode?: string; gcodeToken?: string; layers?: Layer[] };
@@ -59,8 +57,7 @@ function fastestByLayer(gcode: string): Map<number, number> {
 test("a height range slices with its walls and speed cap", async ({ page }) => {
   const { bodies, replies } = await proxy(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });
   await page.locator("#heightAdd").click();

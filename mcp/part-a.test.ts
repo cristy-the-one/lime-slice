@@ -15,19 +15,10 @@ import { serializeSettingsProfile } from "../src/ui/settings-profiles.ts";
 import { fakeEngine, ProtocolError } from "./engine.ts";
 import { Session } from "./session.ts";
 import { plainDocument } from "../src/project-codec.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-part-a-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function near(value: unknown, expected: number, tol = 0.05): boolean {
   return typeof value === "number" && Math.abs(value - expected) < tol;
@@ -300,8 +291,4 @@ const layersB = await switched.call("layer_summary", {});
 const latest = await switched.resource("lime://slice/latest") as { stale?: boolean };
 check("opening another project makes the old slice stale", firstProject.ok === true && openedB.ok === true && exportB.reason === STALE && summaryB.reason === STALE && layersB.reason === STALE && latest.stale === true, JSON.stringify({ exportB, summaryB, layersB, latest }));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("part-a: ok");
+done("part-a: ok");

@@ -6,16 +6,7 @@
  */
 import { CARRIED_DATA_MAX_BYTES, DATA_FENCE, carriedData, carriedDataProblem, carriedEnv, dataMissingInApp, elideData, splitPluginData, withPluginData, type CarriedData } from "./plugin-data.ts";
 import { builtText } from "./ingredients.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const code = 'use lime_recipe::Session;\nfn main() {\n    let mut s = Session::start();\n    let d = s.data("shapes/outline").unwrap();\n}\n';
 const outline: CarriedData = { sha256: "a".repeat(64), bytes: 41, value: { points: [[0, 0], [10, 0], [10, 5.5], [0, 5.5]], note: "line\nbreak \"quoted\"" } };
@@ -71,8 +62,4 @@ const kept = carriedEnv({ ...env, data: { x: { value: "step" } } }, 2, { x: tabl
 check("a kept plugin carries its data beside the step's own", kept.carried?.y === outline && kept.data?.x?.value === "step");
 check("the window's refusal names the data and how to carry it", /reads recipe data skull\/outline, which was not kept with it/.test(dataMissingInApp("skull/outline")) && /nugget \{action:"save", kind:"plugin", id, data:\["skull\/outline"\]\}/.test(dataMissingInApp("skull/outline")) && /run it once with keep/.test(dataMissingInApp("skull/outline")));
 
-if (failed) {
-  console.error(`plugin-data: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-data: ok");
+done("plugin-data: ok");

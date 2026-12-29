@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { pluginProject, type Doc } from "./plugin-fixture";
+import { readout } from "./kit";
 
 /**
  * --- Plugin steps: a part the plugin made rebuilds in the app too. The run is the part's whole history from its first
@@ -10,7 +11,6 @@ import { pluginProject, type Doc } from "./plugin-fixture";
  * is built again on it, and one Undo goes back to the old history and its values.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const shots = "test-results/plugin-made";
 
 /** The Tauri runner, played in the page: the recipe makes its part, then cuts `studs` boxes in it. */

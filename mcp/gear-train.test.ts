@@ -13,12 +13,11 @@ import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
+import { type Reply, show } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-gear-train-"));
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 const call = async (name: string, input: Record<string, unknown> = {}) => (await s.call(name, input)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 
 // mate_phase(0, 12, 0, 24) = 180 - 0.5 * 360 / 24 = 172.5: the wheel's tooth 0 meets the pinion's gap along +X.
 const WHEEL_PHASE = 172.5;

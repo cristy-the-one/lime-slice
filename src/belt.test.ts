@@ -1,14 +1,7 @@
 import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltAdvanceMm, beltArrowRun, beltPlaneHeight, beltRunTooLong, beltSliceField, beltStripLength, buildDirection, coerceBelt, defaultBelt, tiltPose } from "./belt.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { recipeKey } from "./slice-action.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(name: string, value: number, want: number, tol = 1e-6): void {
   check(name, Math.abs(value - want) < tol, `${value} vs ${want}`);
@@ -107,8 +100,4 @@ for (const [rx, ry, rz] of [[0, 0, 0], [90, 0, 0], [0, 0, 90], [30, -45, 120], [
 }
 check("the build direction is the engine's layer height in the part's frame, for every turn and belt angle", lockedRows === 15, String(lockedRows));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("belt: advance, strip, and slice field ok");
+done("belt: advance, strip, and slice field ok");

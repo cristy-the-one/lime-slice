@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { blur, commit, openPose } from "./kit";
 
 /**
  * A part's colour (docs/plan-kicad-parts.md, milestone 1): the Colour swatch in Pose's part panel (`pose-colour`) draws
@@ -13,22 +14,15 @@ import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "pose-colour");
 
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
-
 /** The cube ("part") at (90, 100) and the ledge at (150, 100), the ledge selected. Returns the ledge's id. */
 async function cubeAndLedge(page: Page): Promise<string> {
   await page.addInitScript(() => {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 90);
@@ -40,17 +34,6 @@ async function cubeAndLedge(page: Page): Promise<string> {
   const id = await page.locator("#prepare").getAttribute("data-plate-selected");
   expect(id).toBeTruthy();
   return id!;
-}
-
-async function openPose(page: Page) {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("2");
-  await expect(page.locator("#tabPose")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#pose")).toHaveAttribute("data-opaque", /true|false/);
-}
-
-async function blur(page: Page) {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
 test("the Colour swatch draws a part in its colour in Pose, one Undo step, cleared, and saved with the project", async ({ page }) => {

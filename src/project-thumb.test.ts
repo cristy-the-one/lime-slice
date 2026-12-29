@@ -8,13 +8,7 @@ import { meshRecord, parseProject, serializeProject, PROJECT_VERSION, type LimeP
 import { geometryHash, geometryPreimage, pngInfo, projectSummary } from "./project-thumb.ts";
 import { defaultProfile } from "./profiles.ts";
 import { DEFAULT_PRESET } from "./presets.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function tinyPng(width: number, height: number, colorType = 6): Uint8Array {
   const channels = colorType === 6 ? 4 : 3;
@@ -150,8 +144,4 @@ check("the plate preimage names both objects", plateLines.startsWith("a\n") && p
 const info = pngInfo(png);
 check("the sample PNG is RGBA", info?.width === 2 && info.height === 2 && info.colorType === 6);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("project-thumb: round trip, stale drop, and bad pictures ok");
+done("project-thumb: round trip, stale drop, and bad pictures ok");

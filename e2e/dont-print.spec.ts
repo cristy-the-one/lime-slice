@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /** "Don't print" (docs/plan-dont-print.md, P1): the switch in each part's row in Prepare, and everything about the bed that follows it. */
 
@@ -20,15 +20,13 @@ async function open(page: Page, more = 1): Promise<{ ids: string[]; sent: Sent[]
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
   const sent: Sent[] = [];
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   const ids = ["part"];

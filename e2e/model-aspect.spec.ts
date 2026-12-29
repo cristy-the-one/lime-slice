@@ -2,7 +2,7 @@
  * The aspect a handle lights: rims, holes, a plane, the keyboard, and a count with no edge.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 
 function boxSolid() {
@@ -34,8 +34,7 @@ async function openModel(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: solid.positions } }));
   await mockModelTree(page, { open: () => solid, probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

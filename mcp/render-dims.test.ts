@@ -9,16 +9,7 @@ import { inflateSync } from "node:zlib";
 import { renderMesh } from "./render.ts";
 import { DIM_INK, drawable, mmText, niceLength } from "./render-dims.ts";
 import { colourOfMostVolume } from "../src/step-text.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 /** A box's twelve triangles, min corner at the origin. */
 function box(dx: number, dy: number, dz: number): Float32Array {
@@ -86,8 +77,4 @@ check("a scale bar is 1, 2 or 5 times a power of ten", [niceLength(7), niceLengt
 check("the colour on the most volume wins", colourOfMostVolume([{ volumeMm3: 10, colour: "#111111" }, { volumeMm3: 4, colour: "#EEEEEE" }, { volumeMm3: 8, colour: "#eeeeee" }]) === "#eeeeee");
 check("no colour: none", colourOfMostVolume([{ volumeMm3: 10 }, { volumeMm3: 3, colour: "red" }]) === undefined);
 
-if (failed) {
-  console.error(`render-dims: ${failed} failed`);
-  process.exit(1);
-}
-console.log("render-dims: all passed");
+done("render-dims: all passed");

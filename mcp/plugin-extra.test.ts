@@ -9,6 +9,7 @@ import { delimiter, join } from "node:path";
 
 import { bodyHash, pluginText, type PluginHeader } from "./plugins.ts";
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-extra-ws-"));
 const own = mkdtempSync(join(tmpdir(), "lime-extra-own-"));
@@ -16,16 +17,6 @@ const shared = mkdtempSync(join(tmpdir(), "lime-extra-shared-"));
 const empty = mkdtempSync(join(tmpdir(), "lime-extra-empty-"));
 process.env.LIME_PLUGINS_DIR = own;
 process.env.LIME_PLUGINS_EXTRA = [shared, join(empty, "missing")].join(delimiter);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
 
 const body = (size: number) => [
   "use lime_recipe::{ops, Json, Session};",
@@ -94,8 +85,4 @@ if (findLust()) {
   console.log("plugin-extra: the run part is skipped (set LIME_LUST to a lust build)");
 }
 
-if (failed > 0) {
-  console.error(`plugin-extra: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-extra: ok");
+done("plugin-extra: ok");

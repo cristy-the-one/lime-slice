@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { solveAssembly, type Closure, type Member } from "../src/assembly.ts";
-import type { Affine } from "../src/model-space.ts";
 import { moveSlide, turnHinge } from "../src/pose.ts";
 import { closureGapMm } from "../src/pose-loops.ts";
+import { numbers, type TestObject } from "./kit";
 
-interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[]; closures?: Closure[] }[]; [key: string]: unknown }
 
 const RAD = Math.PI / 180;
@@ -41,11 +40,6 @@ function boxOf(raw: string | null, id: string): number[] {
   return row.slice(id.length + 1).split(",").map(Number);
 }
 
-function numbers(raw: string | null): [number, number] {
-  const row = (raw ?? "").split(",").map(Number);
-  return [row[0]!, row[1]!];
-}
-
 async function loadCrank(page: Page, theta = 140, handle = false): Promise<void> {
   const built = crankSlider(theta);
   if (handle) built.members.push({ object: "handle", parent: "crank", offset: [70, 0, 0], turn: [0, 0, 0] });
@@ -68,11 +62,9 @@ async function loadCrank(page: Page, theta = 140, handle = false): Promise<void>
 
 test("dragging the crank's ring moves the ram, and Ctrl+Z restores both", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await loadCrank(page, 140);
@@ -176,11 +168,9 @@ async function letGo(page: Page): Promise<number> {
 
 async function openDark(page: Page): Promise<void> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
 }
@@ -264,13 +254,11 @@ test("closing a loop between two cylinders is one undo step", async ({ page }) =
     edges: [],
   };
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions, seatMm: 0 } }));
   await mockModelTree(page, { open: () => solid });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   const step = { name: "bore.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;") };

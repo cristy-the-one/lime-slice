@@ -1,18 +1,5 @@
 import { curvatureColorRgb, facePaint, fillCurvatureColors, idleLook, offsetAfterDrag, sectionPlane, stepHex, withShading } from "./model-look.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const centre: [number, number, number] = [10, 20, 30];
 eq("section off", sectionPlane(idleLook(), centre), null);
@@ -87,5 +74,4 @@ const buf = new Float32Array(6);
 fillCurvatureColors(buf, [0.5, 1e9], "radius", 2.0);
 check("fillCurvatureColors writes per-vertex RGB triples", buf[0]! > 0.85 && Math.abs(buf[3]! - buf[4]!) < 0.05);
 
-if (failed) throw new Error(`${failed} model look checks failed`);
-console.log("model-look: ok");
+done("model-look: ok");

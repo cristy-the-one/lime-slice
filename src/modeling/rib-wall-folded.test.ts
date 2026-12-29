@@ -10,16 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { ribWall, type RibWall, type RibWallSolid } from "./rib-wall.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -281,8 +272,4 @@ function flipFace(solid: RibWallSolid, face: number): RibWallSolid {
   check("flipped face: every shared edge is used both ways", both > 0 && [...used.values()].every((n) => n <= 2));
 }
 
-if (failed) {
-  console.error(`rib-wall-folded: ${failed} failed`);
-  process.exit(1);
-}
-console.log("rib-wall-folded: ok");
+done("rib-wall-folded: ok");

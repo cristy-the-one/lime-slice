@@ -16,30 +16,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { engineCandidates, loadNativeEngine } from "./engine.ts";
 import { appVersion } from "./version.ts";
+import { check, done } from "../src/test-kit.ts";
+import { toolText } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = fileURLToPath(new URL("./server.ts", import.meta.url));
 const release = appVersion();
-
-let failed = 0;
-function toolText(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  for (const row of content) {
-    if (!row || typeof row !== "object") continue;
-    const item = row as { type?: unknown; text?: unknown };
-    if (item.type === "text" && typeof item.text === "string") return item.text;
-  }
-  return "";
-}
-
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const buildRs = readFileSync(new URL("../crates/lime-mcp-engine/build.rs", import.meta.url), "utf8");
 const libRs = readFileSync(new URL("../crates/lime-mcp-engine/src/lib.rs", import.meta.url), "utf8");
@@ -101,8 +83,4 @@ if (!built) {
   );
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("native load ok");
+done("native load ok");

@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { printerGcode } from "../src/print-file";
+import { api } from "./kit";
 
 /**
  * A long part's slice reply comes in parts and its G-code is written by the engine, not held by the page.
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test big-slice-stream-real
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -49,8 +49,7 @@ async function proxy(page: Page) {
 test("a slice reads its layers in parts and Export writes the engine's file", async ({ page }) => {
   const urls = await proxy(page);
   await page.addInitScript(() => { Object.defineProperty(window, "showSaveFilePicker", { value: undefined }); });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   // A mesh of its own each run: a second UI slice of a mesh the engine already holds is a separate question.
   await page.locator("#file").setInputFiles({ name: "steps.stl", mimeType: "model/stl", buffer: Buffer.from(stepsStl(8 + (Date.now() % 1000) / 1000)) });
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });

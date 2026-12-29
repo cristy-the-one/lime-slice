@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import { GUIDES } from "./guides.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -26,19 +28,8 @@ if (!lust) {
   process.exit(0);
 }
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
 const dir = mkdtempSync(join(tmpdir(), "lime-recipe-geom2d-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 
 // The crate as rustc builds it for a recipe: one rlib, no dev-dependencies.
 const rlib = join(dir, "liblime_recipe.rlib");
@@ -195,8 +186,4 @@ fn main() {
   check("face_outline sends its face and inset", JSON.stringify(viaWrappers[1]?.args) === '{"object":"obj_1","face":{"normal":[0,0,1],"nearPoint":[0,0,5]},"insetMm":3}', viaWrappers[1]?.args);
 }
 
-if (failed > 0) {
-  console.error(`recipe-geom2d: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-geom2d: ok");
+done("recipe-geom2d: ok");

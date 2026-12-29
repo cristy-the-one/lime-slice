@@ -1,15 +1,6 @@
 import { meshRepairOf, meshWarningKey, meshWarningText } from "./mesh-warning.ts";
 import type { SliceResponse } from "./state.ts";
-
-let failed = 0;
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${left}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 function reply(extra: { warnings?: SliceResponse["warnings"]; mesh?: Partial<SliceResponse["mesh"]> }): SliceResponse {
   return {
@@ -43,8 +34,4 @@ eq("the sentence does not name a repair command", meshWarningText(warned!).inclu
 eq("the same counts keep one key", meshWarningKey(warned!), meshWarningKey({ repairedLayers: 14, bridgedMm: 12.34, droppedChains: 6 }));
 eq("a different count is a new key", meshWarningKey(warned!) === meshWarningKey({ repairedLayers: 15, bridgedMm: 12.34, droppedChains: 6 }), false);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("mesh-warning: pill copy follows the repair counts");
+done("mesh-warning: pill copy follows the repair counts");

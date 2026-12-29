@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { autoSliceOnState, ORIGIN } from "../playwright.config";
+import { api, commitX, SLICE_MS, sliced } from "./kit";
 
 /**
  * Move a sliced part against a real engine, which replies in the part frame.
@@ -8,18 +9,10 @@ import { autoSliceOnState, ORIGIN } from "../playwright.config";
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test part-frame
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.use({ storageState: autoSliceOnState(ORIGIN) });
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
-
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
-}
 
 type Reply = { gcode?: string; gcodeToken?: string; fromCache?: boolean; previewToken?: string; previewPatch?: { changed: unknown[] } };
 
@@ -151,12 +144,6 @@ test("after a disk-cache load the next requested slice puts G-code at the new X/
   expect(after[1] - before[1]).toBeCloseTo(dx, 1);
 });
 
-async function commitX(page: Page, value: string) {
-  const field = page.locator("#placeX");
-  await field.fill(value);
-  await field.press("Tab");
-}
-
 test("a moved part keeps its split plane and G-code line on the bed", async ({ page }) => {
   await page.route("http://127.0.0.1:43118/**", async (route) => {
     const url = route.request().url().replace("http://127.0.0.1:43118", api!);
@@ -164,8 +151,7 @@ test("a moved part keeps its split plane and G-code line on the bed", async ({ p
     await route.fulfill({ response });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "Bridge" }).click();

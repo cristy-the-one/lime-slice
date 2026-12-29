@@ -11,20 +11,8 @@ import { sketchHandlesKey } from "./session.ts";
 import { addCircle, emptySketch } from "./model.ts";
 import { loopSignedArea, sketchRegions, toLoops } from "./regions.ts";
 import { buildSketchLoft, loftAreaVolume, loftEditOf, readFaceLoops, readLoftDrawing, sectionArea, sectionFromRegion, sectionsCoplanar, COPLANAR_REFUSAL, SECTIONS_REFUSAL } from "./loft.ts";
+import { check, done, eq } from "../test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-6) {
   return Math.abs(a - b) < tol;
 }
@@ -145,8 +133,4 @@ eq("Shift+L still chamfers when no sketch is open", resolveKey(key("l", true), m
 eq("the sketch does not claim W", sketchHandlesKey("w", { ctrl: false, meta: false, shift: false }), false);
 eq("the sketch still claims L, Shift included, for the Line tool", sketchHandlesKey("L", { ctrl: false, meta: false, shift: true }), true);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("loft tests passed");
+done("loft tests passed");

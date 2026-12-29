@@ -7,16 +7,7 @@ import type { GroupOp, LetteringOp } from "../model-tree.ts";
 import { loadedTree, readSavedTree, savedTree } from "../model-tree-file.ts";
 import { newTree, opLabel, withChild } from "../model-tree.ts";
 import { GLOBAL_WORKPLANE } from "../workplane.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === undefined ? "" : `\n  ${JSON.stringify(detail)}`}`);
-}
-function eq(name: string, got: unknown, want: unknown) {
-  check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
-}
+import { check, done, eq } from "../test-kit.ts";
 
 /** A 20 × 20 × 10 box from the origin. Face 1 is the top, facing +Z. */
 function boxSolid() {
@@ -99,8 +90,4 @@ const panel = featurePanel({ kind: "text", text: "Hi", height: 8, depth: 1, face
 eq("a saved step reopens in its font at its weight", [panel.feature.font, panel.fields.modelTextWeight], [VARIABLE, 650]);
 eq("with no weight saved the axis default is shown", featurePanel({ kind: "text", text: "Hi", height: 8, depth: 1, faceIndex: 2, font: VARIABLE }).fields.modelTextWeight, 400);
 
-if (failed > 0) {
-  console.error(`${failed} lettering (own fonts) checks failed`);
-  process.exit(1);
-}
-console.log("lettering: a font of the person's is one step with its weight, in the file and the card ok");
+done("lettering: a font of the person's is one step with its weight, in the file and the card ok");

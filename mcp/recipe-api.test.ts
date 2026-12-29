@@ -13,19 +13,9 @@ import { LESSON_MAX, SHIPPED_LESSONS } from "./nuggets.ts";
 import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
 import { annotationsFor, listedTools } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-recipe-api-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text.slice(0, 500)}` : ""}`);
-}
 
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
 const codeOnly = (source: string) => source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|b?r(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\.|[^\\'\n])'/g, blank);
@@ -104,8 +94,4 @@ console.log(`first contact ~${firstContact} tokens`);
 check("first contact stays within 1500 tokens", firstContact <= 1500, String(firstContact));
 check("the api section is not in the instructions or the tool list", !DISCOVERY_INSTRUCTIONS.includes("lime_recipe::geom2d") && !firstList.includes("fn Json::obj"));
 
-if (failed > 0) {
-  console.error(`${failed} check(s) failed`);
-  process.exit(1);
-}
-console.log("recipe api: all checks passed");
+done("recipe api: all checks passed");

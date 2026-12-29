@@ -3,16 +3,7 @@
  * two solids share a box.
  */
 import { matchShellSolids, type SolidBounds } from "./shell-solids.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 function face(a: number[], b: number[], c: number[], d: number[]): number[] {
   return [...a, ...b, ...c, ...a, ...c, ...d];
@@ -69,8 +60,4 @@ check("two solids in one box are told apart by volume", byVolume[0]?.id === "big
 const stray = matchShellSolids([box(0, 0, 0, 10, 10, 10), box(100, 0, 0, 110, 10, 10)], 0, [left]);
 check("a shell with no solid is left unmatched", stray[0] === null && stray[1] === null, JSON.stringify(stray.map((row) => row?.id)));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("shell-solids: ok");
+done("shell-solids: ok");

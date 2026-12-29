@@ -1,39 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { loftAreaVolume, sectionArea } from "../src/sketch/loft.ts";
 import type { LoftSection } from "../src/model-tree.ts";
-
-type V = [number, number, number];
+import { boxEdges, boxFaces, type V } from "./kit";
 
 /** A box the modeler can pick. Face 0 is −Z, face 1 is +Z. */
 function boxSolid(min: V = [0, 0, 0], size: V = [20, 20, 20]): MockSolid {
   const [ox, oy, oz] = min;
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [ox + x * sx, oy + y * sy, oz + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   const faces = quads.map((_, id) => ({ id, areaMm2: (id < 2 ? sx * sy : id < 4 ? sx * sz : sy * sz) }));
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges };
 }
@@ -60,8 +38,7 @@ async function start(page: Page): Promise<TreeMock> {
     apply: (_request: Body, parent: MockSolid) => parent,
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelEmptySketch")).toBeVisible();
   return tree;

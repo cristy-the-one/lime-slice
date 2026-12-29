@@ -13,13 +13,7 @@
 import { chordOffsets, curvedTriangles, firstContact, kernelContact, KERNEL_CALLS, meshGap, type ContactAnswer, type ContactPart, type KernelVerdict } from "./contact.ts";
 import { type Assembly, type Member } from "./assembly.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
   const c = (x: number, y: number, z: number) => [x ? x1 : x0, y ? y1 : y0, z ? z1 : z0];
@@ -173,8 +167,4 @@ const TOL = 0.01;
   check("a kernel that never agrees: the budget ends it, and says so", !("reason" in never) && !never.reached && never.calls === 4 && never.value === found.value, never);
 }
 
-if (failed) {
-  console.error(`contact-curved: ${failed} failed`);
-  process.exit(1);
-}
-console.log("contact-curved: ok");
+done("contact-curved: ok");

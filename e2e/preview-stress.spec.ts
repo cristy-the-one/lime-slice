@@ -2,41 +2,19 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { rampColor, SAFETY_RAMP, STRESS_RAMP } from "../src/colors.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { facePoints } from "./stress-mock";
 import { settled } from "./settle";
-
-type V = [number, number, number];
+import { boxFaces, f32b64, type V } from "./kit";
 
 /** The 20 mm cube's canned slice: one object, its layers in its part frame, 0 to 20. */
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 function boxSolid(): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: 8000, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 400 })), edges: [] };
-}
-
-function f32b64(values: number[]): string {
-  const buf = Buffer.alloc(values.length * 4);
-  values.forEach((value, index) => buf.writeFloatLE(value, index * 4));
-  return buf.toString("base64");
 }
 
 /**
@@ -95,8 +73,7 @@ async function open(page: Page) {
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
   await mockModelTree(page, { open: () => boxSolid(), apply: () => boxSolid(), probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "cube.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }

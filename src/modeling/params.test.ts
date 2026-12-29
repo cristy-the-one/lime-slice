@@ -10,13 +10,7 @@ import { withoutSketch } from "../model-request.ts";
 import { evaluateTable, expressionMentions, patchOpNumbers, stepOutOfDate, usedByCount, withExprs } from "./params.ts";
 import { prefsOver } from "../prefs.ts";
 import { panelParamMessage, parametersFoldCount, parametersFoldId, parametersHiddenWhileSketching, readParametersFold, writeParametersFold } from "../ui/parameters.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 function box(dz: number, expr?: string): ModelOp {
   return {
@@ -134,8 +128,4 @@ check("sixty projects keep at most 50 fold keys", parametersFoldCount(folds) <= 
 check("the oldest fold is dropped", readParametersFold(folds, "/jobs/p0.lime") === null);
 check("a recent fold is kept", readParametersFold(folds, "/jobs/p59.lime") === false);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("params: ok");
+done("params: ok");

@@ -10,19 +10,10 @@ import { fileURLToPath } from "node:url";
 import { eulerOrient } from "../src/mesh-place.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-batch2-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const engine = fakeEngine();
 const session = new Session(engine);
@@ -141,8 +132,4 @@ check("a step can be renamed", renamed.ok === true && JSON.stringify(history).in
 const turned = await model("object_place", { object, rotZ: 90 });
 check("an absolute turn matches the app's rings", turned.ok === true && JSON.stringify(turned.orient) === JSON.stringify(eulerOrient(0, 0, 90)), JSON.stringify(turned.orient));
 
-if (failed) {
-  console.error(`batch2: ${failed} failed`);
-  process.exit(1);
-}
-console.log("batch2: ok");
+done("batch2: ok");

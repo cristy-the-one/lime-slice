@@ -7,16 +7,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { check, done } from "../test-kit.ts";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
 const ALLOW = "tools/html-sinks-allow.txt";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `\n${detail}` : ""}`);
-}
 
 /** Where a sink's right side is not a literal: the line it starts on. */
 export function sinkLines(source: string): number[] {
@@ -95,5 +89,4 @@ check(
 const stale = [...allowed].filter((key) => !found.has(key));
 check(`every line of ${ALLOW} is still a sink`, stale.length === 0, `Remove these lines:\n${stale.join("\n")}`);
 
-if (failed) throw new Error(`${failed} markup sink checks failed`);
-console.log(`html sinks: ${found.size} reviewed exceptions, every other sink escapes`);
+done(`html sinks: ${found.size} reviewed exceptions, every other sink escapes`);

@@ -12,12 +12,11 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 import { clickAngle } from "../src/gear-train.ts";
+import { type Reply, show } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-couplings-"));
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 const call = async (name: string, input: Record<string, unknown> = {}) => (await s.call(name, input)) as Reply;
-const show = (value: unknown) => JSON.stringify(value);
 const ok = async (name: string, input: Record<string, unknown>) => {
   const reply = await call(name, input);
   assert.equal(reply.ok, true, `${name} ${show(input)}: ${show(reply)}`);

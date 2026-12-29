@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -24,16 +25,10 @@ async function captureSlices(page: Page) {
   return bodies;
 }
 
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
-}
-
 test("fuzzy skin is omitted until it is on, then sent, and undone", async ({ page }) => {
   await quiet(page);
   const bodies = await captureSlices(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await expect(page.locator("#fuzzy")).not.toBeChecked();

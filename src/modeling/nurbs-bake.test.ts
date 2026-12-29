@@ -7,13 +7,7 @@ import { IDENTITY_POSE } from "../model-space.ts";
 import { GLOBAL_WORKPLANE } from "../workplane.ts";
 import { bakeOp } from "./bake.ts";
 import { applyRefinements, bicubicGrid, evalNurbsSurface3D, type NurbsSurface3D } from "./nurbs-eval.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const ctx = { pose: IDENTITY_POSE, solid: null, plane: GLOBAL_WORKPLANE, expand: () => ({ faces: [], faceBy: () => ({ reason: "none" }) }) as never, nodeOf: () => null, hasNode: () => false };
 const poles = bicubicGrid().map((row, iu) => row.map((p, iv) => [p[0], p[1], 3 * Math.sin(iu * 0.7) * Math.cos(iv * 0.5)] as [number, number, number]));
@@ -67,5 +61,4 @@ const big = readSavedTree({ rootFeature: { kind: "nurbsSurface", poles: bicubicG
 check("a 64 × 64 NURBS grid reads back from a file", (big?.rootFeature as { poles?: unknown[] } | undefined)?.poles?.length === 64);
 check("a 65-row grid does not", readSavedTree({ rootFeature: { kind: "nurbsSurface", poles: bicubicGrid(65, 4) }, nodes: [{ id: 0, parent: null, op: null, fingerprint: null }], current: 0, committed: 0, nextId: 1 }) === null);
 
-if (failed) throw new Error(`${failed} nurbs bake checks failed`);
-console.log("nurbs-bake: ok");
+done("nurbs-bake: ok");

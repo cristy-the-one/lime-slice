@@ -17,19 +17,7 @@ import {
   shellFromLayerKinds,
   visibleSpans,
 } from "./preview-draw.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `\n got ${JSON.stringify(actual)}\n want ${JSON.stringify(expected)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 /** One path: `points - 1` segments of `slot`, then a terminator. The x of each point is a global counter, so order is visible. */
 let seq = 0;
@@ -239,8 +227,4 @@ const px = beadWidthPx(100, 0.45, 1000, 40, 1);
 const expectPx = 0.45 * 1000 / (2 * 100 * Math.tan((40 * Math.PI) / 360));
 check("projected width follows distance, fov, and nominal width", Math.abs(px - expectPx) < 1e-6, `${px} vs ${expectPx}`);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("preview-draw: kind spans, resting infill, and bead lod hysteresis");
+done("preview-draw: kind spans, resting infill, and bead lod hysteresis");

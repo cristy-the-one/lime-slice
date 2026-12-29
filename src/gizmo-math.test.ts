@@ -1,20 +1,5 @@
 import { ARROW_UNIT_PX, DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, arrowUnitPx, dockOutline, dockSeat, readoutText, ringCapPx, segmentBoxDistance, segmentDistance, shiftClear, snapTurn, typedAngleChar, typedAngleMinus, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
-
-let failed = 0;
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${left}`);
-}
-
-function check(name: string, ok: boolean): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 check("a size knob sits past the arrow tip, with its pick clear of the tip", DOCK_KNOB_REACH - HANDLE_KNOB_PICK > HANDLE_ARROW_TIP);
 check("a size knob sits outside the ring, with its pick clear of the rim", DOCK_KNOB_REACH - HANDLE_KNOB_PICK > HANDLE_RING_RADIUS);
@@ -86,8 +71,4 @@ eq("a box already clear stays put", shiftClear({ left: 0, top: 0, right: 10, bot
 const moved = shiftClear({ left: 0, top: 0, right: 10, bottom: 10 }, [{ a: [5, -20], b: [5, 30], r: 3 }]);
 check("a box over an arrow steps off it, by the least shift", !!moved && Math.abs(moved.dx) <= 16 && segmentBoxDistance([5, -20], [5, 30], { left: moved.dx, top: moved.dy, right: 10 + moved.dx, bottom: 10 + moved.dy }) >= 3 + 4);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("gizmo-math: dock layout and handle sizes ok");
+done("gizmo-math: dock layout and handle sizes ok");

@@ -2,14 +2,7 @@ import { boundsOf, ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { affineRows, bedParts, contextParts } from "./model-context.ts";
 import { boxUnder, type Affine } from "./model-space.ts";
 import { setMeshSeat, type PlateObject } from "./plate.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function sameBox(name: string, actual: { min: number[]; max: number[] }, min: number[], max: number[]): void {
   const close = (a: number[], b: number[]) => a.every((value, i) => Math.abs(value - b[i]!) < 1e-3);
@@ -96,8 +89,4 @@ sameBox("a quarter turn and a placement scale of 2 swap and double the slab's fo
 
 check("affineRows lays a matrix out row by row with the shift last", affineRows({ m: [1, 2, 3, 4, 5, 6, 7, 8, 9], t: [10, 11, 12] }).join() === "1,2,3,10,4,5,6,11,7,8,9,12");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model context: other objects in model space, plate pose on the bed ok");
+done("model context: other objects in model space, plate pose on the bed ok");

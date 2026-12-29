@@ -1,18 +1,5 @@
 import { matchingParallels, faceBoundarySegments, faceOutlines, lastEdge, modelApplyReady, nextModelPicks, selectionChipLabel, selectionCountLabel, shellFacesLabel } from "./model-select.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const face = (index: number) => ({ kind: "face" as const, index });
 const edge = (index: number) => ({ kind: "edge" as const, index });
@@ -53,7 +40,6 @@ eq("a closed shell says so", shellFacesLabel(2, true), "Closed inside.");
 eq("no open face", shellFacesLabel(0, false), "No face open.");
 eq("one open face", shellFacesLabel(1, false), "1 face open");
 eq("two open faces", shellFacesLabel(2, false), "2 faces open");
-
 
 // A square face, two triangles. The shared diagonal is not part of the outline.
 const positions = [
@@ -104,8 +90,4 @@ eq("the diagonal is dropped", (outline.get(7)?.length ?? 0) / 6, 4);
   eq("curved seed", matchingParallels(edges, [], [edge(3)]), null);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model-select: click, shift, colors, outline ok");
+done("model-select: click, shift, colors, outline ok");

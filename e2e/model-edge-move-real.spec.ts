@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api, canvas, readout } from "./kit";
 
 /**
  * DE2b against the real modeler, as model-push-real.spec.ts runs it: an edge dragged past where the part holds settles,
  * and on a part with a round every edge moves but the round's own. The volumes are worked out from the numbers
  * the drag names.
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -20,17 +20,13 @@ test.beforeAll(async ({ request }) => {
   await request.post(`${api}/api/model/tree`, { data: { call: "close", key: "edge-move-probe" } });
 });
 
-const canvas = (page: Page) => page.locator("#model");
-const readout = (page: Page) => page.locator("#modelReadout");
-
 async function newBox(page: Page, [dx, dy, dz] = [40, 30, 20]) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("http://127.0.0.1:43118/**", async (route) => {
     const url = route.request().url().replace("http://127.0.0.1:43118", api!);
     await route.fulfill({ response: await route.fetch({ url, timeout: 120_000 }) });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();

@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { stlBytes } from "./request.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("step-solids: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,16 +29,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-step-solids-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(loadEngineWorker(root));
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -109,10 +99,5 @@ const stl = await call("mesh_import", { path: pair, pieces: true });
 check("an STL ignores pieces and opens as one object", stl.ok === true && typeof stl.object === "string" && stl.solids === undefined, JSON.stringify(stl));
 const shells = await call("object_split_shells", { object: String(stl.object) });
 check("an STL still splits by shells", shells.ok === true && shells.shells === 2 && shells.label === "Separate shells", JSON.stringify(shells));
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("step-solids: ok");
+done("step-solids: ok");
 process.exit(0);

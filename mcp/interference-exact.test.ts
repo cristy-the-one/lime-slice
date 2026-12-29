@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("interference-exact: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -27,16 +27,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-interference-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type Pair = { a: string; b: string; verdict: string; gapMm?: number; exact?: boolean; volumeMm3?: number; overlapMm?: { min: number[]; max: number[] }; nested?: boolean; note?: string };
 type Reply = { [key: string]: unknown; pairs?: Pair[] };
@@ -147,10 +137,5 @@ await call("model_place", { object: mesh, to: body, x: 15, y: 15, z: 8 });
 const touching = await call("model_check", { object: body, interference: true, exact: true });
 const meshPair = (touching.pairs as Pair[]).find((row) => [row.a, row.b].includes(mesh));
 check("a box sunk 2 mm into the body is measured at 32 mm³", meshPair?.verdict === "crossing" && Math.abs((meshPair.volumeMm3 ?? 0) - 32) < 0.1, JSON.stringify(meshPair));
-
-if (failed > 0) {
-  console.error(`interference-exact: ${failed} failed`);
-  process.exit(1);
-}
-console.log("interference-exact: ok");
+done("interference-exact: ok");
 process.exit(0);

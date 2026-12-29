@@ -5,18 +5,7 @@
 import { better, defaultTurns, scoreTurn, type OrientPrinter, type OrientScore } from "./orient-score.ts";
 import { orientReasonFor, orientRows } from "./orient-list.ts";
 import { COMMANDS } from "./ui/commands.ts";
-
-let failed = 0;
-
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function box(min: number[], max: number[]): Float32Array {
   const [x0, y0, z0] = min;
@@ -100,8 +89,4 @@ check("Orient is in Prepare", orientReasonFor({ stage: "model", selected: true }
 check("nothing selected asks for a part", orientReasonFor({ stage: "prepare", selected: false }) === "Select a part to orient.");
 check("a selected part in Prepare can orient", orientReasonFor({ stage: "prepare", selected: true }) === null);
 
-if (failed) {
-  console.error(`orient-list: ${failed} failed`);
-  process.exit(1);
-}
-console.log("orient-list: ok");
+done("orient-list: ok");

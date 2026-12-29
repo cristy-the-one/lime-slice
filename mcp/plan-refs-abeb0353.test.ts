@@ -37,11 +37,10 @@ import { fileURLToPath } from "node:url";
 import { GIVEN_AXIS, NO_RESIN_PRINTER } from "../src/modeling/vents.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, type Reply } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("plan-refs: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -54,7 +53,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-plan-refs-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
 
-type Reply = Record<string, unknown>;
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
 

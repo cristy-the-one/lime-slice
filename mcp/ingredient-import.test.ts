@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -26,16 +27,6 @@ process.env.LIME_MCP_WORKSPACE = ws;
 const release = mkdtempSync(join(tmpdir(), "lime-ingimport-release-"));
 const beta = mkdtempSync(join(tmpdir(), "lime-ingimport-beta-"));
 process.env.LIME_PLUGINS_DIR = release;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
@@ -93,10 +84,5 @@ const broken = await call("nugget", { action: "save", kind: "ingredient", from: 
 check("an ingredient that does not build alone is not kept", broken.ok === false && broken.code === "ingredient-invalid" && !existsSync(join(beta, "ingredients", "broken.rs")), broken);
 const missing = await call("nugget", { action: "save", kind: "ingredient", from: "from-release/nothing.rs" });
 check("a file that is not there is refused", missing.ok === false && /There is no/.test(String(missing.reason)), missing);
-
-if (failed) {
-  console.error(`ingredient-import: ${failed} failed`);
-  process.exit(1);
-}
-console.log("ingredient-import: an ingredient file moves between libraries over MCP");
+done("ingredient-import: an ingredient file moves between libraries over MCP");
 process.exit(0);

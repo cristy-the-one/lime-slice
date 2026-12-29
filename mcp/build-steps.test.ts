@@ -18,10 +18,10 @@ import { fakeEngine } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { type Reply } from "./test-kit.ts";
 
 const workspace = (process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-build-")));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-build-lib-"));
-type Reply = Record<string, unknown>;
 const session = new Session(fakeEngine());
 const call = async (name: string, args: Reply) => {
   assert.equal(validateTool(name, args), null, `${name} ${JSON.stringify(args)}`);

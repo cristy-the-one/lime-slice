@@ -3,10 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { placeText } from "./place";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -16,17 +16,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 async function loadCube(page: Page) {
@@ -43,8 +32,7 @@ test("add, select, place, overlap, arrange, undo, and save a plate", async ({ pa
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await page.locator("#slice").click();
@@ -162,8 +150,7 @@ function stlTriangles(dataB64: unknown): number {
 test("the object tools stay one row, and tips name the shortcuts", async ({ page }) => {
   await quiet(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   for (const size of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(size);

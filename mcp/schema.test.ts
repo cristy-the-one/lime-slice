@@ -5,16 +5,7 @@ import { FIRST_TOOLS, groupOf, TOOL_GROUPS } from "./groups.ts";
 import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
 import { onePartFields } from "./part-ref.ts";
 import { advertisedTools, annotationsFor, guideShapes, listedTools, OP_KINDS, OP_SUMMARY, TOOLS, UNLISTED_TOOLS, validateTool, type ToolSpec } from "./schema.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const names = new Set(TOOLS.map((tool) => tool.name));
 const placeDescription = TOOLS.find((tool) => tool.name === "model_place")!.description;
@@ -254,10 +245,5 @@ check("a wrong tool field gets no op hint", !String(validateTool("nugget", { act
 
 check("model_place takes glass as a boolean", validateTool("model_place", { object: "obj_1", glass: true }) === null && validateTool("model_place", { object: "obj_1", glass: false }) === null);
 check("model_place refuses a glass that is not a boolean", validateTool("model_place", { object: "obj_1", glass: "yes" }) !== null);
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
 check("guide needle example validates", validateTool("solid_new", {primitive:"part", partKind:"bearing", rolling:"needle", nominal:"HK0810"}) === null);
-console.log("schema: ok");
+done("schema: ok");

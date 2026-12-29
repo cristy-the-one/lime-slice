@@ -8,15 +8,7 @@ import { newTree, opLabel, withChild, type ModelOp, type ProfileLoop, type Vec2,
 import { readLoopsField } from "./modeling/bake.ts";
 import { LOOPS_MAX, LOOP_SEGMENTS_MAX } from "./sketch/geom.ts";
 import { validateTool } from "../mcp/schema.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const plane = { origin: [20, 20, 10] as Vec3, turn: [0, 0, 0] as Vec3 };
 const washer: ProfileLoop[] = [
@@ -100,8 +92,4 @@ const square = {
 eq("the schema accepts a loops extrude", validateTool("model_apply", { object: "obj_1", op: square }), null);
 eq("a bad segment kind is refused", validateTool("model_apply", { object: "obj_1", op: { ...square, loops: [{ start: [0, 0], segments: [{ kind: "curve", to: [1, 0] }] }] } }) !== null, true);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model-loops: ok");
+done("model-loops: ok");

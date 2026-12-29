@@ -1,18 +1,6 @@
 import { CHUNK_LAYERS, KIND_SHIFT, MAX_KINDS, ODD_LAYER_BIT, STYLE_WORDS, WEIGHT_STEPS, buildWirePreview, meshCenter, roundBead, type PreviewChunk, type PreviewGeometry, type WireLayer } from "./preview-geom.ts";
 import { encodePaths, type PreviewPath } from "./preview-wire.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `\n got ${JSON.stringify(actual)}\n want ${JSON.stringify(expected)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 function sameNums(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   if (a.length !== b.length) return false;
@@ -246,8 +234,4 @@ assertMatch("a missing object column is object 0", {
   check("its round end reaches most of a half width past the segment, and no farther", reach > 3.8 && reach <= 4, reach.toFixed(3));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("preview-geom: single-pass chunks match the per-object scan");
+done("preview-geom: single-pass chunks match the per-object scan");

@@ -19,13 +19,7 @@ import { G_MM_S2 } from "./mass.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { defaultPush, motionJob, prepareMotion, runMotion, swingWindow, type MotionReport, type MotionSpec, type Prepared, type RunResult, type TurningPoint } from "./motion.ts";
 import { box } from "./box-mesh.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${JSON.stringify(detail).slice(0, 1500)}`}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const g = graham(escapeWheel(30, 22.5, 17.5, 12), 7.5);
 const PLA = 1.24;
@@ -367,7 +361,5 @@ function preparedWeightClock(o: Parameters<typeof weightClock>[0], spec: Partial
     check(`the free way it runs (${(s.q[0]! * 180 / Math.PI).toFixed(2)}°) and the click drops ${element.clicks} times, one a pitch (${Math.floor(s.q[0]! * 180 / Math.PI / 18)})`, s.q[0]! > 0 && element.clicks === Math.floor((s.q[0]! * 180) / Math.PI / 18));
   }
 }
-
-if (failed) { console.error(`escapement: ${failed} failed`); process.exit(1); }
-console.log("escapement: all passed");
+done("escapement: all passed");
 process.exit(0);

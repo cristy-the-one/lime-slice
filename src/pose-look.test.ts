@@ -4,14 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { lookOf } from "./pose-look.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 // --- Looks ---
 const scene = { selectedId: "a", chain: new Set(["b", "a"]) };
@@ -90,8 +83,4 @@ for (const scheme of ["dark", "light"] as const) {
   check(`the pose colour is its own, not the error red (${scheme})`, pose !== danger && deltaE(pose, danger) >= 10, `${pose} vs ${danger}: ΔE ${deltaE(pose, danger).toFixed(1)}`);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("pose look tests passed");
+done("pose look tests passed");

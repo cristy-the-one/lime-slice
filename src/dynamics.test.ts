@@ -18,13 +18,8 @@ import { bodyOf, G_MM_S2, meshIntegrals, swing, type Integrals } from "./mass.ts
 import { IDENTITY_POSE } from "./model-space.ts";
 import { turnHinge } from "./pose.ts";
 import { box } from "./box-mesh.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${JSON.stringify(detail)}`}`);
-}
 const rel = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
 
 const PLA = 1.24;
@@ -380,7 +375,5 @@ function runPendulum(deg: number, swings: number, h = 1e-4): { meter: SwingMeter
   const frRna = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, new Map([["b1", rna4900]]), (id) => id);
   check("RNA4900 needle uses μb=0.0025 and arm Fw=14 within 1e-9", Math.abs(frRna.torque - 0.0025 * loadG * G_MM_S2 * 7) < 1e-9 && frRna.seats[0]?.armMm === 14, frRna);
 }
-
-if (failed) { console.error(`dynamics: ${failed} failed`); process.exit(1); }
-console.log("dynamics: all passed");
+done("dynamics: all passed");
 process.exit(0);

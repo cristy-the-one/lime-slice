@@ -15,21 +15,7 @@ import {
   volumeSizeStored,
   type OverrideDocument,
 } from "./overrides.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const empty = emptyOverrides();
 eq("an empty document adds no slice fields", sliceOverrideFields(empty), {});
@@ -105,8 +91,4 @@ check("the band has height", band.height > 0.1 && band.height < 0.4, JSON.string
 const stored = projectOverrides(doc) as OverrideDocument;
 check("stored version is 1", stored.version === 1 && stored.volumes[0].kind === "cylinder");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("overrides: store, request fields, and bands ok");
+done("overrides: store, request fields, and bands ok");

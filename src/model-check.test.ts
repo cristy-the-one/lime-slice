@@ -5,20 +5,7 @@
 import { printCheck } from "./modeling/inspect.ts";
 import { assembleCheck, ceilingBox, checkSummary, defaultThinMm, fitScaleFactor, locatedBoxes, partBox, thinWarning } from "./model-check.ts";
 import type { ThinRegion } from "./modeling/thin.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 eq("twice a 0.4 mm nozzle", defaultThinMm(0.4), 0.8);
 eq("twice a 0.6 mm nozzle", defaultThinMm(0.6), 1.2);
@@ -95,8 +82,4 @@ eq("a reply with neither has no box", locatedBoxes({}), []);
 eq("a malformed void is skipped", locatedBoxes({ voids: [{ min: [1, 2], max: "no" }, hole] }), [hole]);
 eq("a void that is not a list is skipped", locatedBoxes({ voids: hole }), []);
 
-if (failed) {
-  console.error(`model-check: ${failed} failed`);
-  throw new Error(`model-check: ${failed} failed`);
-}
-console.log("model-check: rows, threshold, and located boxes ok");
+done("model-check: rows, threshold, and located boxes ok");

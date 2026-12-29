@@ -1,14 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: beltCube }));
 }
 
@@ -19,8 +18,7 @@ async function chooseIr3(page: Page) {
 
 test("the IR3 V2 scene says the belt carries the part toward +Y, in Prepare and in Preview", async ({ page }) => {
   await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -40,8 +38,7 @@ test("the IR3 V2 scene says the belt carries the part toward +Y, in Prepare and 
 
 test("a reversed firmware axis does not turn the belt around in the scene", async ({ page }) => {
   await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3(page);
   await page.locator("#beltDirection").selectOption("-1");
   await page.locator("#tabPrepare").click();
@@ -51,8 +48,7 @@ test("a reversed firmware axis does not turn the belt around in the scene", asyn
 
 test("a cartesian printer draws no belt direction", async ({ page }) => {
   await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "0");
   await expect(page.locator("#prepare")).toHaveAttribute("data-belt-out", "");
@@ -60,8 +56,7 @@ test("a cartesian printer draws no belt direction", async ({ page }) => {
 
 test("the belt direction tips say which end prints first and leaves first", async ({ page }) => {
   await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3(page);
   const sentence = "The end of the part nearest the arrow head in Prepare prints first and leaves the printer first.";
   await expect(page.locator("label.setting", { has: page.locator("#beltDirection") })).toHaveAttribute("data-tip", new RegExp(sentence.replace(/[()]/g, "\\$&")));

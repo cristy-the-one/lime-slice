@@ -1,13 +1,6 @@
 import * as THREE from "three";
 import { sharpEdges } from "./mesh-edges.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function threeEdges(soup: Float32Array, deg: number): Float32Array {
   const geometry = new THREE.BufferGeometry();
@@ -84,5 +77,4 @@ same("a bumpy sphere at 25°", bumpySphere(100, 100));
 same("a bumpy sphere at 1°", bumpySphere(40, 60), 1);
 check("a cube has 12 edges", sharpEdges(cube(20), 25).length === 12 * 6);
 
-if (failed) throw new Error(`${failed} mesh-edges checks failed`);
-console.log("mesh-edges: ok");
+done("mesh-edges: ok");

@@ -43,13 +43,8 @@ import {
   wedgeSoup,
   type TransitionPose,
 } from "./model-transition.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const close = (a: readonly number[], b: readonly number[], tol = 1e-6) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= tol);
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -214,8 +209,4 @@ check("a click on an edge of the chain picked takes it alone", chainClick([6, 7,
 check("a click off the chain, or once the pick changed, asks again", chainClick([6, 7, 8], [6, 7, 8], 9) === "chain" && chainClick([6, 7], [6, 7, 8], 7) === "chain" && chainClick([7], [7], 7) === "chain");
 check("the edge line names a chain and how to take one alone", edgesLine(3, true) === "A chain of 3 edges that run on with no corner. Click one of them again to take it alone; Shift-click adds or removes one." && edgesLine(1, true) === "1 edge. Shift-click adds edges." && edgesLine(3, false) === "3 edges. Shift-click adds or removes one." && edgesLine(0, true) === PICK_EDGE);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model-transition: stale pose, card round trip, rows, wedge ok");
+done("model-transition: stale pose, card round trip, rows, wedge ok");

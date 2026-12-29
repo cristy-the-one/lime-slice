@@ -1,18 +1,6 @@
 import { readFileSync } from "node:fs";
 import { COMMANDS, STAGE_UNDO, sheetGroups, contextOf, filterHelp, fires, fuzzyScore, groupsForStage, helpGroups, MOUSE_HINTS, paletteCommands, rankCommands, resolveKey, screensOf, shortcutOf, tipWithShortcut, undoCommandLabel, type KeyContext, type KeyEventLike } from "./commands.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "../test-kit.ts";
 
 eq("empty query keeps registry order", rankCommands(COMMANDS, "").map((command) => command.id), COMMANDS.map((command) => command.id));
 eq("blank query keeps registry order", rankCommands(COMMANDS, "  ").map((command) => command.id), COMMANDS.map((command) => command.id));
@@ -912,8 +900,4 @@ check("I6 Calibrate is on the Prepare rail in the markup check", controls.some((
 check("Edit printer is in the printer chip", controls.some((control) => control.id === "machineOpen" && control.where === "printer chip"));
 check("the printer has one menu, and it is not in File", appMarkup.split('id="machineOpen"').length === 2 && appMarkup.indexOf('id="fileMenu"') < appMarkup.indexOf('id="printerChip"') && appMarkup.indexOf('id="printerChip"') < appMarkup.indexOf('id="machineOpen"'));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("commands: registry, key map, fuzzy, R3 and R4 ok");
+done("commands: registry, key map, fuzzy, R3 and R4 ok");

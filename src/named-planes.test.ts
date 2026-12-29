@@ -11,13 +11,8 @@ import { setOriginBox, setOriginPose } from "./model-set-origin.ts";
 import { planeAxes, planeAxesEcho } from "./modeling/model-calls.ts";
 import { originFrame } from "./sketch/frame.ts";
 import { axesOf, namedPlaneTurn, planeNameOf, PLANE_NAMES, readNamedPlane, type PlaneName, type Vec3 } from "./workplane.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
 const near = (a: readonly number[], b: readonly number[], eps = 1e-12) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= eps);
 const cross = (a: readonly number[], b: readonly number[]): Vec3 => [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
 const neg = (a: readonly number[]): Vec3 => [-a[0]!, -a[1]!, -a[2]!];
@@ -89,8 +84,4 @@ check("[90, 0, 90] takes X to Y, Y to Z, Z to X, as the kernel does", near(apply
 const box = setOriginBox({ min: [0, 0, 0], max: [20, 10, 6] }, [10, 5, 0], [0, 0, 90]);
 check("a box through a step: moved to its base centre and turned", near(box.min, [-5, -10, 0], 1e-9) && near(box.max, [5, 10, 6], 1e-9), box);
 
-if (failed) {
-  console.error(`named planes: ${failed} failed`);
-  process.exit(1);
-}
-console.log("named planes: the table, flip, the echo, refusals and set origin's pose ok");
+done("named planes: the table, flip, the echo, refusals and set origin's pose ok");

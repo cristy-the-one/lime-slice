@@ -1,10 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { ribSoup } from "../src/auto-ribs";
 import { mockReply } from "./stress-mock";
+import { FILE, readout, type V } from "./kit";
 
 /**
  * Auto ribs (docs/plan-auto-ribs.md 7.1), the specs' shared part: the card on a synthetic shelled box built here, never a company file. The
@@ -12,7 +13,6 @@ import { mockReply } from "./stress-mock";
  * deterministic stand-in (`__limeRibPlanFake`, src/auto-ribs-plan.ts). The wall is read for real, in the app's worker.
  */
 
-export type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "auto-ribs");
 
 const X = 120;
@@ -93,8 +93,6 @@ export function openPlate(): MockSolid {
   triangles.push(0, 0);
   return { volumeMm3: X * Y * T, positions, triangles, faces: [{ id: 0, areaMm2: X * Y, normal: [0, 0, 1] }], edges: [] };
 }
-
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 export interface Options {
   tickMs?: number;
@@ -177,8 +175,7 @@ export async function openPart(page: Page, options: Options = {}): Promise<TreeM
       await route.fulfill({ status: res.status(), headers: res.headers(), body: await res.body() });
     });
   }
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "cover.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   if (options.obstacle) {
@@ -191,9 +188,7 @@ export async function openPart(page: Page, options: Options = {}): Promise<TreeM
   return tree;
 }
 
-export const readout = (page: Page) => page.locator("#modelReadout");
 export const cardBox = (page: Page) => page.locator("#modelAutoRibs");
-export const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
 export const primary = (page: Page) => page.locator("#modelApply");
 
 /** Where a face can be clicked. "Face 7" is the box floor; "Face 1" is the plate. */

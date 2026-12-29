@@ -6,20 +6,7 @@ import { classify, drivenTurn, gearAt, gearPairRows, gearsInTree, nearestVerdict
 import { IDENTITY_POSE } from "./model-space.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
 import { newTree, withChild, type ModelTree } from "./model-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const PAIRS: [number, number, number][] = [
   [12, 24, 2],
@@ -209,8 +196,4 @@ if (self && far && near) {
   }
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("gear-pair: ok");
+done("gear-pair: ok");

@@ -7,16 +7,8 @@ import { typedDir, typedPoint, typedView } from "./typed-view.ts";
 import { frameWhere } from "./placing.ts";
 import { IDENTITY_POSE, type Affine } from "../model-space.ts";
 import type { EdgeRow, FaceRow } from "./solid-geometry.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
 type V = [number, number, number];
 const near = (a: readonly number[] | undefined, b: readonly number[], tol = 1e-5) => !!a && b.every((v, i) => Math.abs(a[i]! - v) <= tol);
 
@@ -59,8 +51,4 @@ const own = frameWhere({ m: turned.m, t: [200, 0, 0] }, "part");
 check("the part frame names the move and the turn", own.includes("part's own frame") && own.includes("moved by (200, 0, 0) and turned (90°, 0°, 0°)") && !own.includes("sits at ("), own);
 check("a turn alone says only the turn", frameWhere({ m: turned.m, t: [0, 0, 0] }, "model").includes("has the part turned (90°, 0°, 0°) there"), frameWhere({ m: turned.m, t: [0, 0, 0] }, "model"));
 
-if (failed) {
-  console.error(`typed-view: ${failed} failed`);
-  process.exit(1);
-}
-console.log("src/modeling/typed-view: ok");
+done("src/modeling/typed-view: ok");

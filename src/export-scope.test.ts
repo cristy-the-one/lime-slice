@@ -14,13 +14,7 @@ import {
   resetFormatMemory,
   type ExportScope,
 } from "./export-scope.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const pose: Affine = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [12, -4, 7] };
 
@@ -74,8 +68,4 @@ check("Export part… asks for a part", exportCommandReason("export-part", { obj
 check("Export assembly… asks for an assembly", exportCommandReason("export-assembly", { objects: 2, selectedId: "cube", assemblies: 0 }) === "There is no assembly to export.");
 check("Export… runs when the plate has a part", exportCommandReason("export-model", { objects: 1, selectedId: "cube", assemblies: 0 }) === null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("export-scope: ok");
+done("export-scope: ok");

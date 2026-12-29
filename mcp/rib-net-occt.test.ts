@@ -19,11 +19,11 @@ import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 import { shellCount } from "../src/mesh-shells.ts";
 import { ribShape, type RibProfile, type RibShape } from "../src/modeling/rib-net.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, type V3 } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("rib-net-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -37,19 +37,8 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-rib-net-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "120";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
-type V3 = [number, number, number];
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
 interface Held {
@@ -484,9 +473,5 @@ if (beltSelected) {
 console.log(`  timing: ${lattice}`);
 for (const line of timings) console.log(`  timing: ${line}`);
 rmSync(workspace, { recursive: true, force: true });
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("rib-net-occt: ok");
+done("rib-net-occt: ok");
 process.exit(0);

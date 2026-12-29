@@ -10,13 +10,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { expect, test, type Page } from "@playwright/test";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
 import { solveAssembly, type Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
 import { bearingKinematics, resolveBearing } from "../src/model-bearing.ts";
+import { dragRing, attributeSettled } from "./kit";
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
 interface TestDocument {
@@ -42,38 +43,10 @@ if ("reason" in pNu204) throw new Error(pNu204.reason);
 const kinNu204 = bearingKinematics(pNu204);
 const shots = path.resolve("test-results/pose-bearing");
 
-/** Drag the selected part's hinge ring a quarter turn in the top view, as a person does. */
-async function dragRing(page: Page): Promise<void> {
-  await page.locator("[data-pose-tool='turn']").click();
-  await page.locator("[data-pose-view='top']").click();
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const canvas = page.locator("#pose");
-  await expect(canvas).toHaveAttribute("data-turn-handles", /0:/);
-  const xy = (raw: string | null) => (raw ?? "").split(",").map(Number) as [number, number];
-  const handle = xy((await canvas.getAttribute("data-turn-handles"))!.split(":")[1] ?? "");
-  const centre = xy(await canvas.getAttribute("data-turn-center"));
-  await page.mouse.move(...handle);
-  await page.mouse.down();
-  await page.mouse.move(centre[0] - (handle[1] - centre[1]), centre[1] + (handle[0] - centre[0]), { steps: 12 });
-  await page.mouse.up();
-  await page.locator("[data-pose-tool='select']").click();
-}
-
 function primitiveSolid(spec: PrimitiveSpec): MockSolid {
   const mesh = primitiveMesh(spec);
   const positions = [...mesh].map((value, i) => value + spec.origin[i % 3]!);
   return { volumeMm3: 1000, positions, triangles: positions.filter((_, i) => i % 9 === 0).map(() => 0), faces: [{ id: 0, areaMm2: 1 }], edges: [] };
-}
-
-async function settled(canvas: Locator, name: string): Promise<string> {
-  let last = "";
-  await expect.poll(async () => {
-    const now = (await canvas.getAttribute(name)) ?? "";
-    const same = now.length > 0 && now === last;
-    last = now;
-    return same;
-  }, { message: `${name} settles` }).toBe(true);
-  return last;
 }
 
 async function modelBearingRigParts(page: Page): Promise<TestDocument> {
@@ -126,16 +99,14 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   fs.mkdirSync(shots, { recursive: true });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request) => request.primitive
       ? primitiveSolid(request.primitive as PrimitiveSpec)
       : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] }),
     apply: (_req, parent) => parent,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   const doc = await modelBearingRigParts(page);
   const [housingObj, shaftObj, b1Obj, b2Obj, gearObj, nu204Obj] = doc.objects as [TestObject, TestObject, TestObject, TestObject, TestObject, TestObject];
@@ -315,7 +286,7 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
     el.dataset.lookFrom = spec.from;
   }, { point: `${b1Obj.id}:0,11,3.5`, from: "0,1,0" });
   await expect(canvas).toHaveAttribute("data-camera-from", "0,1,0");
-  const projected = await settled(canvas, "data-projected");
+  const projected = await attributeSettled(canvas, "data-projected");
   const pt = projected.split(" ").find((row) => row.startsWith(`${b1Obj.id}:`))!.slice(b1Obj.id.length + 1).split(",").map(Number);
   // Hover first (exercises hover outline), then click to pick
   await page.mouse.move(pt[0]!, pt[1]!);
@@ -361,14 +332,12 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   }).toBe(true);
 });
 
-
 test("HK0810 seats on a hinged shaft and a Turn drag drives its needle cage", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/api/health", route => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", route => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: req => primitiveSolid(req.primitive as PrimitiveSpec), apply: (_req, parent) => parent });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();

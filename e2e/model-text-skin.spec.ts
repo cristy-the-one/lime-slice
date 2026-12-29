@@ -1,12 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { click, typeText, type V } from "./kit";
 
 // Text on a sphere, a torus and a freeform face (docs/plan-text-on-curves-and-fonts.md, milestone 3): the Text card on those faces
 // (U or V, Wrap or Project, Flip, the point the text sits on, the live preview, the refusals) against the mocked engine. The kernel's
 // side is crates/lime-model-occt/tests/lettering_skin.rs, the mapping's is crates/lime-model-occt/src/text/skin/tests.rs.
-
-type V = [number, number, number];
 
 /** A ball R 20 about the origin, 24 columns by 12 rows. Face 0 is the whole sphere. */
 function ballSolid(volumeMm3 = 33510): MockSolid {
@@ -123,20 +122,12 @@ async function openModel(page: Page, kind: "sphere" | "freeform"): Promise<TreeM
     },
     textCurved: (request) => layoutOn(request, kind),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "part.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText(`Volume ${root.volumeMm3} mm³`);
   return tree;
-}
-
-/** A click on the solid, `fx` and `fy` of the way across its box on screen. */
-async function click(page: Page, fx = 0.5, fy = 0.5) {
-  const [x, y, w, h] = ((await page.locator("#model").getAttribute("data-solid-screen")) ?? "").split(",").map(Number);
-  const box = (await page.locator("#model").boundingBox())!;
-  await page.mouse.click(box.x + x! + w! * fx, box.y + y! + h! * fy);
 }
 
 async function openText(page: Page) {
@@ -145,11 +136,6 @@ async function openText(page: Page) {
   await expect(page.locator("#modelToolFeatures")).toHaveAttribute("data-tool", "text");
   await click(page);
   await expect(page.locator("#modelApply")).toBeEnabled();
-}
-
-async function typeText(page: Page, text: string) {
-  await page.locator("#modelFeatText").fill(text);
-  await page.locator("#modelFeatText").dispatchEvent("input");
 }
 
 test("a sphere gives the card U or V, Wrap or Project and Flip, takes away Around and Along and the flat U and V, and applies one step", async ({ page }) => {

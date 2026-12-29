@@ -15,18 +15,10 @@ import { CHAIN_NEEDED, CROSSES_ITSELF } from "../src/modeling/sketch-profile.ts"
 import { SUPPORT_NOTE } from "../src/modeling/partition-export.ts";
 import { exportOnlyRefusal, FORMLABS_FORM_4 } from "../src/ui/machine-library.ts";
 import { exportedCommit, exportedNote } from "./partition.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-partition-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: unknown, b: number, tol = 1e-6) => typeof a === "number" && Math.abs(a - b) <= tol;
 
 const engine = fakeEngine();
@@ -329,8 +321,4 @@ check("a pin under the radius floor is refused with the floor", thin.ok === fals
 check("none of them reached the engine", engine.calls.length === asked, engine.calls.slice(asked).join(","));
 check("the ops guide tells the coupon call", ((await session.resource("lime://guide/ops")) as string | object).toString().length > 0 && JSON.stringify(await session.resource("lime://guide/ops")).includes("solid_new {coupon:{}}"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("partition: ok");
+done("partition: ok");

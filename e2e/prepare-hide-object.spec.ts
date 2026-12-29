@@ -1,29 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
+import { commit } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const SHOTS = "test-results/hide-prepare";
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
 
 /** The 20 mm cube at (60, 100), and the ledge at (160, 100), added last, so selected. Returns the ledge's id and the slice bodies sent. */
 async function twoObjects(page: Page) {
   const bodies: Record<string, unknown>[] = [];
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 60);

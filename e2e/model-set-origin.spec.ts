@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, canvas, type V } from "./kit";
 
 /**
  * Set origin and named planes in the window (docs/plan-kicad-parts.md D7 and D9, milestones 3 and 5).
@@ -18,28 +19,11 @@ import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "model-set-origin");
 
-type V = [number, number, number];
-
 /** A box the modeler reports as a solid, `size` from `at`. */
 function boxSolid(size: V, at: V = [0, 0, 0], volumeMm3 = size[0] * size[1] * size[2]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -58,7 +42,6 @@ async function commit(page: Page, id: string, value: number) {
   await page.locator(id).press("Tab");
 }
 
-const canvas = (page: Page) => page.locator("#model");
 const solidBox = async (page: Page) => (await canvas(page).getAttribute("data-solid")) ?? "";
 const label = (page: Page, id: string) => page.locator(`label:has(#${id}) .scrub-label`);
 
@@ -69,13 +52,11 @@ async function start(page: Page, files: string[]): Promise<TreeMock> {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   const tree = await mockModelTree(page, { open: (request) => solids[String(request.filename)]!, apply: applied, probe: () => ({ ok: true }) });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   for (const [i, name] of files.entries()) {
     await (i === 0 ? page.locator("#file") : page.locator("#plateAddFile")).setInputFiles({ name, mimeType: "model/step", buffer: step });

@@ -1,31 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { boxFaces, type V } from "./kit";
 
 /**
  * Organic fix round S5: a sketch root edit rebuilds every node under its own id. The commit that follows must put the
  * NEW solid's mesh on the plate, not the mesh the node stored before the edit.
  */
-type V = [number, number, number];
 
 function box(sx: number, sy: number, sz: number): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -53,11 +38,9 @@ async function drawAndExtrude(page: Page, depth: string) {
 
 test("after a sketch root edit the plate takes the rebuilt solid, not the mesh stored before the edit", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const tree = await mockModelTree(page, { open: built, probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptySketch").click();
   await expect(page.locator("#model")).toHaveAttribute("data-sketch", "editing");

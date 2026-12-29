@@ -7,16 +7,7 @@ import { escapeHtml, html, raw } from "./html.ts";
 import { inspectRowsHtml, profileOptionsHtml } from "./name-lists.ts";
 import { alignHtml } from "../app/align-ui.ts";
 import { builtinLibrary, heatNoteHtml, machinePickHtml } from "./machine-library.ts";
-
-let failed = 0;
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  if (a === e) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${a}, expected ${e}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const HOSTILE = [`<img src=x onerror=alert(1)>`, `"><script>alert(1)</script>`, `' onmouseover='alert(1)`, `Tom & Jerry's "best" <b>`];
 
@@ -75,5 +66,4 @@ sameShape("Heat note", (name) => String(heatNoteHtml({ nozzleC: 250, bedC: 60, n
 // The Align to… lists (object names).
 sameShape("Place Align to", (name) => String(alignHtml([{ id: "o1", name }])));
 
-if (failed) throw new Error(`${failed} html checks failed`);
-console.log("html: hostile names stay text in every converted list");
+done("html: hostile names stay text in every converted list");

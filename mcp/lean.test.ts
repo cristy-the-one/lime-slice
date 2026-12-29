@@ -9,22 +9,14 @@ import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { leanReply } from "./lean.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { same } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-lean-"));
 process.env.LIME_MCP_BRIDGE = "0";
 delete process.env.LIME_MCP_LEAN;
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 500)}` : ""}`);
-}
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const session = new Session(fakeEngine());
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -149,8 +141,4 @@ check("the plan's reply carries the lean rows", plan.steps[0].result.faces.every
   check("detail: true names them all", same(leanReply("model_check", { assembly: true, detail: true }, whole), whole));
 }
 
-if (failed > 0) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("lean replies: all checks passed");
+done("lean replies: all checks passed");

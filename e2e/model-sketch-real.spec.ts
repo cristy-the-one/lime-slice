@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api } from "./kit";
 
 /**
  * Sketch features against the real OCCT modeler, not the mocked tree:
@@ -7,7 +8,6 @@ import { autoSliceOff } from "./auto-slice";
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test model-sketch-real
  * The volumes and boxes are the kernel's, so they check where each feature lands as well as that it is built.
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -29,8 +29,7 @@ async function start(page: Page) {
     const url = route.request().url().replace("http://127.0.0.1:43118", api!);
     await route.fulfill({ response: await route.fetch({ url, timeout: 120_000 }) });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelEmptySketch")).toBeVisible();
 }

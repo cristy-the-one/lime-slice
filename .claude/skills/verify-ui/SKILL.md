@@ -24,17 +24,17 @@ Which specs to run:
 | Change | Specs |
 |---|---|
 | Model dock, panes, Stress panel | every `e2e/model-*.spec.ts` (not the `*-real` ones), `e2e/compact-*.spec.ts`, `e2e/preview-stress.spec.ts` |
-| Prepare or Preview | the matching specs in `test:smoke` in `package.json`, plus `compact-*` for any layout CSS |
+| Prepare or Preview | the matching specs in `e2e/`, plus `compact-*` for any layout CSS |
 | One spec you wrote or fixed | that spec with `--repeat-each=3`; CI's software GL is slower, so a single pass is weak evidence |
 | Anything wider | `npm run test:smoke` (all of the CI smoke list) |
 
 Specs that need a real engine are `test:engine`. They run with `--workers=1` against `target/release/lime-slice serve`. Leave them to CI unless the change is in the engine path.
 
-New spec files go into `test:smoke` in `package.json`, or CI never runs them.
+A new spec file runs in the smoke shards by itself. One that needs a real engine goes into `ENGINE` in `tools/ci/specs.mjs`.
 
 ## Unit tests
 
-`node tools/run-unit.mjs` runs `tools/unit-tests.txt`, several files at once. `LIME_UNIT_JOBS` sets how many (otherwise the smaller of the machine's cores and 8); `LIME_UNIT_JOBS=1` runs one at a time. A line marked `# serial` runs alone after the others. Every file runs, and a failure is listed at the end with its exit code. A new test file has to be added to `tools/unit-tests.txt`.
+`node tools/run-unit.mjs` runs `tools/unit-tests.txt`, several files at once. `LIME_UNIT_JOBS` sets how many (otherwise the smaller of the machine's cores and 8); `LIME_UNIT_JOBS=1` runs one at a time. A line marked `# serial` runs alone after the others. Every file runs, and a failure is listed at the end with its exit code. A new test file has to be added to `tools/unit-tests.txt`, and takes `check`, `eq` and `done` from `src/test-kit.ts`. Helpers that several specs share are in `e2e/kit.ts` and `mcp/test-kit.ts`.
 
 ## MCP and engine tests
 

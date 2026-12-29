@@ -1,24 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { LOOSE_RING, stl, tube } from "../src/take-apart-shapes.ts";
+import { shots } from "./kit";
 
 /**
  * Meant to be tight (docs/plan-build-wins.md, W4). A ring pressed on a post crosses it. Said once on the row that
  * complains, the pair is left out: by the collisions, by Can it go together?, after Undo and Redo, and in a project
  * that is saved and opened again. It is taken back in the same list, or on the part.
  */
-const shots = process.env.LIME_SHOTS;
 
 async function pressedRing(page: Page): Promise<Record<string, string>> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const ids: Record<string, string> = {};
   for (const [name, positions] of Object.entries({ ...LOOSE_RING, Ring: tube(2.8, 9, 37, 43) })) {
     await page.locator("#plateAddFile").setInputFiles({ name: `${name}.stl`, mimeType: "model/stl", buffer: Buffer.from(stl(positions)) });

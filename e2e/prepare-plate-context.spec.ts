@@ -1,12 +1,8 @@
 import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { placeText } from "./place";
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
+import { commit } from "./kit";
 
 /**
  * The 20 mm cube centred at (60, 100) and the 48 x 24 x 16 ledge centred at (160, 100). The ledge, added last, is selected.
@@ -14,11 +10,9 @@ async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
  */
 async function twoObjects(page: Page): Promise<string> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 60);

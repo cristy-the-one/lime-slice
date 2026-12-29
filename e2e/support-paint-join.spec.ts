@@ -1,16 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
 import { expectSupports, setSupports } from "./supports";
+import { sliceOnce } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: Record<string, unknown>[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
@@ -20,19 +20,10 @@ async function quiet(page: Page) {
   return bodies;
 }
 
-async function sliceOnce(page: Page, bodies: unknown[]) {
-  const sent = bodies.length;
-  await page.locator("#slice").click();
-  await expect.poll(() => bodies.length).toBe(sent + 1);
-  await expect(page.locator("#slice")).toBeEnabled();
-  return bodies[sent] as Record<string, unknown>;
-}
-
 test("fill between paint dabs shows with supports, is on by default, and is sent only for painted parts", async ({ page }) => {
   const bodies = await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

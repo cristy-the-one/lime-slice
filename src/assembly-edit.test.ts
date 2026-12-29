@@ -9,19 +9,7 @@ import { assembledBox } from "./modeling/placing.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
 import { newTree, type Vec3 } from "./model-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got), right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail).slice(0, 1500)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const at = (x: number, y = 0, z = 0): Affine => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [x, y, z] });
 const gearSpec = (teeth: number, phaseDeg = 0, module = 1): PrimitiveSpec => ({ primitive: "gear", origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 4, turn: [0, 0, 0], teeth, module, phaseDeg });
@@ -284,8 +272,4 @@ const reason = (reply: Record<string, unknown>) => (reply.ok === false ? `${Stri
   eq("many join at their poses", [many.objects, p.pose("n").t, p.frame("n"), p.assemblies[0]!.members.length], [["n", "m"], [5, 5, 0], "part", 5]);
 }
 
-if (failed > 0) {
-  console.error(`assembly-edit: ${failed} failed`);
-  process.exit(1);
-}
-console.log("assembly-edit: ok");
+done("assembly-edit: ok");

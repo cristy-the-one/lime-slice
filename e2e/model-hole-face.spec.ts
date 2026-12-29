@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { boxFaces, canvas, note, readout, type V } from "./kit";
 
 /**
  * Hole starts on the picked face, whether the face was picked before the tool opened or with its panel open, on a mocked
  * engine. With LIME_EDIT_API the last test drills with the real modeler.
  */
-type V = [number, number, number];
+
 type Hole = { kind: string; origin: V; axis: V };
 
 const TOP = 1;
@@ -16,29 +17,11 @@ const RIGHT = 5;
 /** 40 × 30 × 20, centred over the origin, on the bed. */
 function boxSolid(volume = 24_000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 40 - 20, y * 30 - 15, z * 20];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
+  const { quads, positions, triangles } = boxFaces(c);
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
   return { volumeMm3: volume, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! })), edges: [{ id: 0, lengthMm: 40, points: [-20, -15, 0, 20, -15, 0] }] };
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const readout = (page: Page) => page.locator("#modelReadout");
-const note = (page: Page) => page.locator("#modelNote");
 const holeButton = (page: Page) => page.locator("#modelToolHole");
 
 async function openBox(page: Page): Promise<TreeMock> {
@@ -47,8 +30,7 @@ async function openBox(page: Page): Promise<TreeMock> {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: boxSolid().positions } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, { open: () => boxSolid(), apply: () => boxSolid(23_400), probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
@@ -235,8 +217,7 @@ test("on the real modeler a hole goes into the side picked before Hole opened, o
     }
     await route.fulfill({ response });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   // 29.8 deep, its front is at −14.9, which the mesh holds as −14.8999996: a hole from there would stay closed behind a skin.
   for (const [deep, side, front] of [[30, 2, "-15"], [30, 1, "0"], [29.8, 2, "-14.9"]] as const) {

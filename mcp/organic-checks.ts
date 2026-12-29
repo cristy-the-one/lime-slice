@@ -331,8 +331,6 @@ export function organicProblem(value: unknown, path: string): string | null {
   return null;
 }
 
-/** The kernel lists at most this many shared edges in `continuity.edges` (kernel.cpp, surface inspect). */
-export const KERNEL_EDGE_ROWS = 256;
 /** Sharp vertices model_check lists; the kernel sends every one it finds. */
 export const MAX_SHARP_VERTICES = 64;
 

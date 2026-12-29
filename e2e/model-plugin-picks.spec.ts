@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { boxFaces, readout, rows, topMiddle, type V } from "./kit";
 
 /**
  * --- Recipe API 1.2: a plugin's `face` value, picked in the viewport. In the Plugins panel, Pick face waits for a click
@@ -11,10 +12,6 @@ import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
  * resolve its face (`pick`) and cuts a box whose length says which way the face looks.
  */
 
-type V = [number, number, number];
-
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
 const shots = "test-results/plugin-picks";
 const NORMALS: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
 /** The cut's length for each way a face looks: +Z 6, −Z 1, −Y 2, +Y 3, −X 4, +X 5 (so the volume tells the face). */
@@ -23,22 +20,7 @@ const LENGTH: Record<string, number> = { "0,0,1": 6, "0,0,-1": 1, "0,-1,0": 2, "
 /** A 20 × 20 × 10 box from the origin, each face with its normal and area; `volumeMm3` of it left. */
 function boxSolid(volumeMm3 = 4000): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: id < 2 ? 400 : 200, normal: NORMALS[id]! })), edges: [] };
 }
 
@@ -140,33 +122,11 @@ async function openModel(page: Page) {
     probe: () => ({ ok: true }),
   });
   await scripted(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(readout(page)).toContainText("Volume 4000 mm³");
-}
-
-async function grips(page: Page): Promise<Record<string, { x: number; y: number }>> {
-  const text = (await page.locator("#model").getAttribute("data-handles")) ?? "";
-  const box = (await page.locator("#model").boundingBox())!;
-  const map: Record<string, { x: number; y: number }> = {};
-  for (const item of text.split(" ").filter(Boolean)) {
-    const [id, at] = item.split(":");
-    const [x, y] = at!.split(",").map(Number);
-    map[id!] = { x: box.x + x!, y: box.y + y! };
-  }
-  return map;
-}
-
-/** Where the middle of the solid's top face is on screen: the Hole tool's origin dot starts there. */
-async function topMiddle(page: Page) {
-  await page.locator("#modelToolHole").click();
-  await expect.poll(async () => (await grips(page))["hole-origin"]).toBeTruthy();
-  const at = (await grips(page))["hole-origin"]!;
-  await page.locator("#modelCancel").click();
-  return at;
 }
 
 test("a face picked in the Plugins panel runs the plugin on it, and History's card rebuilds it on another face", async ({ page }) => {

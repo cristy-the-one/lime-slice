@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, canvas, commit, restingCamera, type V } from "./kit";
 
 /**
  * Model and the camera. The grey object a Ctrl-click would select is outlined under the pointer; Ctrl-click selects it
@@ -11,29 +12,12 @@ import { settled } from "./settle";
  * least camera move, and none when it already is.
  */
 
-type V = [number, number, number];
-
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "ux-glass-hover");
 
 function boxSolid(size: V, at: V = [0, 0, 0]) {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -43,13 +27,6 @@ const SOLIDS: Record<string, ReturnType<typeof boxSolid>> = {
   "third.step": boxSolid([30, 30, 30]),
 };
 
-const canvas = (page: Page) => page.locator("#model");
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
-
 /** Two objects on the plate: big at (100, 100), small at (160, 100). Model opens on `small`; big is grey. Returns big's id. */
 async function modelWithGrey(page: Page): Promise<string> {
   const named = (route: { request(): { postDataJSON(): { filename?: string } } }) => SOLIDS[route.request().postDataJSON().filename ?? ""]!;
@@ -58,8 +35,7 @@ async function modelWithGrey(page: Page): Promise<string> {
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   await mockModelTree(page, { open: (request) => SOLIDS[String(request.filename)]! });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "big.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
@@ -79,13 +55,6 @@ async function modelWithGrey(page: Page): Promise<string> {
   await page.keyboard.press("Shift+Home");
   await restingCamera(page);
   return big!;
-}
-
-/** The camera once it has stopped gliding. */
-async function restingCamera(page: Page): Promise<string> {
-  // About 0.6 s of unchanged camera, as four still 150 ms samples were; bounded as the 60 samples were.
-  await settled(page, { frames: 36, timeout: 9_000 });
-  return (await canvas(page).getAttribute("data-camera")) ?? "";
 }
 
 /** Where the grey objects, as one box, sit on the canvas: `[x, y, w, h]`. */

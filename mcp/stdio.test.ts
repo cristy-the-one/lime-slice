@@ -14,32 +14,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { engineCandidates } from "./engine.ts";
 import { appVersion } from "./version.ts";
+import { check, done } from "../src/test-kit.ts";
+import { rpc, toolText } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // LIME_MCP_SERVER runs the same checks against another server file, such as the installer's bundle.
 const server = process.env.LIME_MCP_SERVER || fileURLToPath(new URL("./server.ts", import.meta.url));
 const serverArgs = server.endsWith(".mjs") ? [server] : ["--experimental-strip-types", server];
 const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
-function toolText(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  for (const row of content) {
-    if (!row || typeof row !== "object") continue;
-    const item = row as { type?: unknown; text?: unknown };
-    if (item.type === "text" && typeof item.text === "string") return item.text;
-  }
-  return "";
-}
 
 function childEnv(extra: Record<string, string>, fake = true): Record<string, string> {
   const env: Record<string, string> = {};
@@ -115,12 +97,6 @@ function answeredDuringPreview(elapsedMs: number, delayMs: number): boolean {
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function rpc(id: number, method: string, params?: Record<string, unknown>): string {
-  const message: Record<string, unknown> = { jsonrpc: "2.0", id, method };
-  if (params) message.params = params;
-  return `${JSON.stringify(message)}\n`;
 }
 
 async function waitForId(io: RawClient, id: number, timeoutMs: number, seen?: Set<number>): Promise<boolean> {
@@ -490,8 +466,4 @@ try {
   blocked.child.kill();
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("stdio: ok");
+done("stdio: ok");

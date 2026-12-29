@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
 
@@ -38,8 +38,7 @@ const engineGcode = [
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
@@ -58,8 +57,7 @@ test("the IR3 V2 with ABS asks for a 90 C bed, says so, and exports a file that 
     bodies.push(route.request().postDataJSON());
     await route.fulfill({ json: { ...beltCube, gcode: engineGcode } });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3Abs(page);
 
   await expect(page.locator("#printerHeatNote")).toHaveText("Bed set to 90 °C: ABS asks for 100 °C, but this printer's limit is 90 °C. Change the limit in Edit printer.");
@@ -112,8 +110,7 @@ test("the IR3 V2 with ABS asks for a 90 C bed, says so, and exports a file that 
 test("an export carries the header, estimates, and progress a printer's file browser reads", async ({ page }) => {
   await quiet(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: { ...beltCube, gcode: engineGcode } }));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await chooseIr3Abs(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -145,8 +142,7 @@ test("an export carries the header, estimates, and progress a printer's file bro
 
 test("a printer inside its limits shows no warning, and a raised limit lifts the cap", async ({ page }) => {
   await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#machineHeatNote")).toBeHidden();
   await expect(page.locator("#machineTemps")).toHaveText("Nozzle 200 °C · bed 60 °C");
   await chooseIr3Abs(page);

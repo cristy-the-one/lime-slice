@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -24,19 +26,8 @@ if (!lust) {
   process.exit(0);
 }
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
 const dir = mkdtempSync(join(tmpdir(), "lime-recipe-kicad-l1-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 const source = readFileSync(join(root, "mcp", "fixtures", "kicad-l1-parity.rs"), "utf8");
 
 const rlib = join(dir, "liblime_recipe.rlib");
@@ -71,8 +62,4 @@ if (lib.status === 0) {
   }
 }
 
-if (failed > 0) {
-  console.error(`recipe-kicad-l1: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-kicad-l1: all passed");
+done("recipe-kicad-l1: all passed");

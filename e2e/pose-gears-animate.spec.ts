@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 
 /**
  * An animation on a coupled gear train (docs/plan-gear-coupling.md): a free compound train, ten to one, coupled in the
@@ -73,8 +73,7 @@ test("An animation that turns the driver plays on a coupled compound train", asy
   const doc = JSON.parse(readFileSync(file, "utf8"));
   const body = "fn main() {}\n", hash = createHash("sha256").update(body).digest("hex");
   doc.plugins = { [hash]: `//! ---\n//! plugin: ten-to-one\n//! title: Ten to one\n//! kind: animation\n//! api: 1.8\n//! source-sha256: ${hash}\n//! params: [{"name":"fps","kind":"count","default":4,"min":1,"max":30}]\n//! ---\n${body}` };
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/"); await autoSliceOff(page);
   await page.locator("#projectFile").setInputFiles({ name: "compound.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
-import { boxSolid } from "./plugin-fixture";
 import { scriptedLibrary } from "./plugins-scripted";
 import { solveAssembly, type Assembly } from "../src/assembly.ts";
 import { applyPose, inversePose, type Affine } from "../src/model-space.ts";
+import { boxSolid, card, objects, readout } from "./kit";
 
 /**
  * --- A recipe assembles its parts in the app (docs/plan-plugin-recipes.md, section 6). "Gear train" (the plugin of
@@ -22,9 +22,6 @@ interface Doc {
   assemblies?: { id: string; name: string; couplings?: { driver: string; driven: string; ratio: number }[]; members: { object: string; parent: string | null; joint?: { kind: string; angle?: number } }[] }[];
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
-const objects = (page: Page) => page.locator("#objectList .obj");
 const shots = "test-results/app-assembly";
 const TEETH = [50, 9, 54];
 
@@ -188,8 +185,7 @@ async function open(page: Page) {
   fs.mkdirSync(shots, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request: Body) => {
       const spec = (request.primitive ?? {}) as { primitive?: string; size?: number[]; teeth?: number; module?: number; height?: number };
@@ -203,8 +199,7 @@ async function open(page: Page) {
   });
   await scriptedLibrary(page, false, { "gear-on-arbor.rs": GEAR_FILE, "gear-train.rs": TRAIN_FILE });
   await trainRunner(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 async function rebuildAt(page: Page, module: string) {

@@ -16,14 +16,7 @@ import {
   type EditSnap,
 } from "./edit-history.ts";
 import type { PlateSnapObject } from "../plate.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 function snap(scale: number, layer = 0.2, level: "simple" | "advanced" | "expert" = "expert"): EditSnap {
   return {
@@ -196,8 +189,4 @@ function plated(row: PlateSnapObject, placement = snap(1).placement): EditSnap {
   check("a settings change is not named", namePlateChange(still, { ...still, settings: { layerHeight: 0.3 } }) === null);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("edit-history: gesture, undo, and redo ok");
+done("edit-history: gesture, undo, and redo ok");

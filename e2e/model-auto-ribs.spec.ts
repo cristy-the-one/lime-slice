@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { FLOOR, cardBox, findFloor, labels, openCard, openPart, panelRun, planRibs, primary, readout, shot } from "./auto-ribs-box";
+import { FLOOR, cardBox, findFloor, openCard, openPart, panelRun, planRibs, primary, shot } from "./auto-ribs-box";
 import type { Body } from "./model-tree-mock";
+import { labels, readout } from "./kit";
 
 /**
  * Auto ribs (docs/plan-auto-ribs.md 7.1): the card on a synthetic shelled box (e2e/auto-ribs-box.ts), the modeler mocked

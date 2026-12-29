@@ -14,18 +14,10 @@ import { Session } from "./session.ts";
 import { cappedPathSweep, pipeCapOptions, sweepSections } from "../src/modeling/sweep.ts";
 import { primitiveBounds, primitiveMesh, rootSpec, turnCentre, type PrimitiveSpec } from "../src/model-primitive.ts";
 import type { LoftSection } from "../src/model-tree.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-organic-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 
 // Caps. They are the kernel's, on the pipe's own ends: the sweep hands over its path's sections and nothing past them
@@ -103,8 +95,4 @@ check("a build on an ellipsoid with a capped sweep applies", built.ok === true &
 const coloured = await call("render_view", { object: built.object, colours: { bill: "#f08a1c" }, longEdge: 64, inline: false });
 check("colours render on a solid, by face", coloured.ok === true && (coloured.colours as unknown[]).length === 1, JSON.stringify(coloured));
 
-if (failed > 0) {
-  console.error(`organic: ${failed} failed`);
-  process.exit(1);
-}
-console.log("organic: ok");
+done("organic: ok");

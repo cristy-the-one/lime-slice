@@ -15,6 +15,8 @@ import { join } from "node:path";
 
 import { bodyHash, writePlugin, type PluginHeader } from "./plugins.ts";
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -31,19 +33,8 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 const library = mkdtempSync(join(tmpdir(), "lime-plugin-recipes-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
-
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
-type Reply = Record<string, unknown>;
 let session = new Session(fakeEngine());
 session.clientName = "plugin-recipes-test";
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
@@ -506,10 +497,5 @@ check("and a rerun there rebuilds it at module 2, still coupled", again.ok === t
   check("in the app, attaching to a part the run did not make is refused with MCP's sentence", reachNotes.filter((note) => note.includes("model_place in a recipe places only the objects this run made (solid_new)")).length === 2, reached.ok ? reachNotes : reached);
   check("and until (contact) is refused with a sentence", reachNotes.some((note) => note.includes("until asks the kernel where parts touch")), reachNotes);
 }
-
-if (failed > 0) {
-  console.error(`plugin-recipes: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-recipes: all passed");
+done("plugin-recipes: all passed");
 process.exit(0);

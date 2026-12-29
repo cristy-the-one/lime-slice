@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import type { Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
 import { previewStill, settled } from "./settle";
 import { serveSliceJob } from "./serve-job";
+import { rgbAt } from "./kit";
 
 /**
  * The one rotation gizmo (docs/plan-rotation-gizmo.md, section 10): for each use, its letters, its ring colours by pixel,
@@ -29,11 +30,9 @@ async function downloadProject(page: Page): Promise<TestDocument> {
 /** A cube and a ledge linked in one assembly, the ledge 70 mm along X, selected in Pose. Returns the ledge's id. */
 async function posed(page: Page): Promise<string> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
@@ -117,17 +116,6 @@ function toSegment(p: [number, number], a: [number, number], b: [number, number]
   const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
 }
-/** One pixel of the page, as red, green and blue. */
-async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
-  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
-  return page.evaluate(async (bytes) => {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
-    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
-    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
-    const d = g.getImageData(0, 0, 1, 1).data;
-    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
-  }, [...png]);
-}
 const hueOfRgb = ([r, g, b]: [number, number, number]) => hueOf(`#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
 const cssVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
@@ -185,8 +173,7 @@ test.describe("Turn when it cannot run", () => {
   test("Prepare Turn is disabled with its reason until a part is on the plate", async ({ page }) => {
     await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     const turn = page.locator('#toolRail [data-tool="rotate"]');
     await expect(turn).toHaveAttribute("aria-disabled", "true");
     await expect(turn).toHaveAttribute("data-tip", "Turn.\nSelect a part.");
@@ -543,11 +530,9 @@ test.describe("Prepare Ctrl+right-drag", () => {
   /** The calibration cube on the bed, dark theme, auto-slice off. Returns the part's middle on the page. */
   async function placed(page: Page) {
     await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("[data-plate-id='part']")).toBeVisible();
     // Pulled back, so the rings (96 px at least, rule 5) stand clear of the part and their colour can be read.
@@ -644,11 +629,9 @@ test.describe("Prepare Turn", () => {
       localStorage.setItem("lime-slice-theme", "dark");
       localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]');
     });
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("[data-plate-id='part']")).toBeVisible();
     if (view === "top") await page.locator("#viewPresets button", { hasText: "Top" }).click();
@@ -1006,12 +989,10 @@ test.describe("Prepare arrows and rings on any part size", () => {
   /** The calibration cube in Prepare, dark theme. */
   async function cube(page: Page) {
     await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.route("**/api/slice", (route) => route.fulfill({ status: 404, json: { error: "off" } }));
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("#partScale")).toHaveValue("100");
     await page.locator("#tabPrepare").click();
@@ -1107,16 +1088,14 @@ test.describe("Model rings", () => {
     const probes: Record<string, unknown>[] = [];
     await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await idleEngine(page);
     await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: modelBox().positions } }));
     await mockModelTree(page, {
       open: () => modelBox(),
       apply: (request) => { applied.push(request.op as Record<string, unknown>); return modelBox(); },
       probe: (request) => { probes.push(request.op as Record<string, unknown>); return { ok: true }; },
     });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
     await expect(page.locator("#objectList .obj").first()).toBeVisible();
     await page.locator("#tabModel").click();
@@ -1401,8 +1380,7 @@ test.describe("Preview Section", () => {
     await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
     await serveSliceJob(page, sliced);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto("/");
-    await autoSliceOff(page);
+    await openApp(page);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("#objectList .obj").first()).toBeVisible();
     await page.locator("#slice").click();

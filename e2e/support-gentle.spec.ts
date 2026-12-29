@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { setSupports } from "./supports";
+import { fillNumber } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
@@ -19,8 +20,7 @@ type SliceBody = {
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: SliceBody[] = [];
   await page.route("**/api/slice", (route) => {
     const body = route.request().postDataJSON() as SliceBody;
@@ -38,24 +38,13 @@ async function sliceMatching(page: Page, bodies: SliceBody[], match: (body: Slic
   await expect(slice).toBeEnabled({ timeout: 0 });
 }
 
-/** A slice reply rebuilds the panel; retry until the box shows what was typed. */
-async function fillNumber(page: Page, id: string, value: string) {
-  const input = page.locator(`#${id}`);
-  await expect(async () => {
-    await expect(page.locator("#slice")).toBeEnabled();
-    await input.fill(value);
-    await expect(input).toHaveValue(value, { timeout: 250 });
-  }).toPass();
-}
-
 /** The panel row that holds the control `id`, with its label. */
 function rowOf(page: Page, id: string) {
   return page.locator(".setting, label").filter({ has: page.locator(`#${id}`) }).first();
 }
 
 async function openCube(page: Page, level: "advanced" | "expert") {
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption(level);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

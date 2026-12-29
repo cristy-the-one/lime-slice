@@ -20,13 +20,8 @@ import {
   type FoundRow,
   type SlicedPose,
 } from "./model-transition.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const close = (a: readonly number[], b: readonly number[], tol = 1e-6) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= tol);
 
 /** A post Y 0..10, Z 0..30, with a lip Y 10..20 at Z 20..30, 20 mm along X. */
@@ -123,8 +118,4 @@ const FINDING: Finding = { rows: [row(1), row(2, "corner")], curvedSkipped: 0, c
   check("no patch at all", sliceCheckSummary({ ...checked, slice: { patches: 0, only: [], faces: 0 } }) === "The last slice has no part bead standing on nothing on this part.");
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model-transition-slice: patches, poses, marks, slice-only rows ok");
+done("model-transition-slice: patches, poses, marks, slice-only rows ok");

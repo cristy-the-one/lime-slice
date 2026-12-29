@@ -7,13 +7,7 @@ import { buildSketchExtrude } from "./sketch/extrude.ts";
 import { addLine, addPoint, emptySketch, type SketchData } from "./sketch/model.ts";
 import { sketchRegions } from "./sketch/regions.ts";
 import type { ExtrudeOp } from "./model-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  if (JSON.stringify(got) === JSON.stringify(want)) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 function rectangle(sketch: SketchData, x: number, w: number, h: number): { sketch: SketchData; bottom: number } {
   let next = sketch;
@@ -50,8 +44,4 @@ const widths = steps.map((step) => {
 }).sort((a, b) => a - b);
 eq("the driven rectangle is 14 wide and the other is still 10", widths, [10, 14]);
 
-if (failed) {
-  console.error(`param-rebuild: ${failed} failed`);
-  process.exit(1);
-}
-console.log("param-rebuild: ok");
+done("param-rebuild: ok");

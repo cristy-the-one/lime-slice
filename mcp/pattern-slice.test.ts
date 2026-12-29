@@ -9,48 +9,12 @@ import { encodeStl } from "../src/mesh-place.ts";
 import { patternBlend, PATTERN_TOUGHNESS, type PatternName } from "../src/sim/pattern-patch.ts";
 
 import { loadNativeEngine } from "./engine.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
+import { boxPositions } from "./test-kit.ts";
 
 function syncText(value: string | Promise<string>): string {
   if (typeof value !== "string") throw new Error("the engine answered asynchronously");
   return value;
-}
-
-/** A closed box, outward, sitting on Z = 0. */
-function boxPositions(min: number[], max: number[]): Float32Array {
-  const [x0, y0, z0] = min;
-  const [x1, y1, z1] = max;
-  const c = [
-    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
-    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
-  ];
-  const quads = [
-    [4, 5, 6, 7],
-    [0, 3, 2, 1],
-    [1, 2, 6, 5],
-    [0, 4, 7, 3],
-    [3, 7, 6, 2],
-    [0, 1, 5, 4],
-  ];
-  const positions = new Float32Array(quads.length * 18);
-  quads.forEach((quad, face) => {
-    const corner = (index: number) => c[quad[index]!]!;
-    const write = (tri: number, a: number[], b: number[], d: number[]) => {
-      positions.set([...a, ...b, ...d], (face * 2 + tri) * 9);
-    };
-    write(0, corner(0), corner(1), corner(2));
-    write(1, corner(0), corner(2), corner(3));
-  });
-  return positions;
 }
 
 function patternToken(note: string): string | null {
@@ -121,8 +85,4 @@ for (const pattern of names) {
   );
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("pattern slice: ok");
+done("pattern slice: ok");

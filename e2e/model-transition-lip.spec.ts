@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { FILE, labels, quad, readout, type V, WIDTH } from "./kit";
 
 /**
  * --- Print transitions, step 4 (docs/plan-belt-transitions.md, sections 2 and 5): Lip and Cut on the card, on a
@@ -12,12 +13,10 @@ import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model
  * back to the wall, or a ramp cut from the root up to the shelf's front, refused under the 0.8 mm wall floor.
  */
 
-type V = [number, number, number];
 const out = process.env.LIME_SHOTS_DIR ?? path.join("test-results", "transition-lip");
 
 /** The side view in Y and Z, extruded 20 mm along X. */
 const PROFILE: [number, number][] = [[0, 0], [5, 0], [5, 20], [15, 20], [15, 32], [5, 32], [5, 40], [0, 40]];
-const WIDTH = 20;
 const DEPTH = 10;
 const THICK = 12;
 /** Edges along X at each profile corner, in this order: the lip's first edge, the root, then the rest. */
@@ -26,18 +25,6 @@ const ROOT = 1;
 const UNDER = 2;
 const FRONT = 3;
 const WALL = 1;
-
-function quad(positions: number[], triangles: number[], face: number, corners: V[], normal: V) {
-  const [a, b, c] = corners;
-  const u = [b![0] - a![0], b![1] - a![1], b![2] - a![2]];
-  const v = [c![0] - a![0], c![1] - a![1], c![2] - a![2]];
-  const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-  const ordered = n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2] >= 0 ? corners : [...corners].reverse();
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    for (const i of tri) positions.push(...ordered[i]!);
-    triangles.push(face);
-  }
-}
 
 /** The wall and shelf as the modeler reports them. */
 function shelfPart(volumeMm3 = (5 * 40 + DEPTH * THICK) * WIDTH): MockSolid {
@@ -62,7 +49,6 @@ function shelfPart(volumeMm3 = (5 * 40 + DEPTH * THICK) * WIDTH): MockSolid {
 }
 
 const PART = shelfPart();
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 const CORNER_ON_LIP = "This edge is convex. A corner wedge goes in a concave corner, on the inner side of a bend; a convex edge at the bottom of a ledge is a lip, which the Lip case fixes.";
 
 /** A triangle (Y, Z) pushed 20 mm along X, as the kernel's triangles. */
@@ -133,16 +119,13 @@ async function openPart(page: Page): Promise<TreeMock> {
     },
     probe: (request) => ((request.op as Body).kind === "transition" ? answer(request.op as Body) : { ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "shelf.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
 const card = (page: Page) => page.locator("#modelTransition");
-const labels = (page: Page) => page.locator("#modelHistoryTree .mh-label");
 const model = (page: Page) => page.locator("#model");
 
 /** Where on the view each of `wanted` edges can be clicked: a scan in Edge mode, read from the readout ("Edge 1" is index 0). */

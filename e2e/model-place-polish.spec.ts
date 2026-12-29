@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, canvas, openMove, type V } from "./kit";
 
 /**
  * Model's Place tool after 4.2: Settle on the bed with Prepare's rest pose and switch, angles that read back as typed,
@@ -12,27 +13,10 @@ import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "model-place-polish");
 
-type V = [number, number, number];
-
 function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -47,7 +31,6 @@ async function commit(page: Page, id: string, value: number) {
   await page.locator(id).press("Tab");
 }
 
-const canvas = (page: Page) => page.locator("#model");
 const turns = async (page: Page) => Promise.all(["#poseMoveRx", "#poseMoveRy", "#poseMoveRz"].map(async (id) => page.locator(id).inputValue()));
 const solidBox = async (page: Page) => ((await canvas(page).getAttribute("data-solid")) ?? "").split(",").map(Number);
 
@@ -57,27 +40,19 @@ async function openSlab(page: Page, settle: boolean) {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-settle", on ? "1" : "0");
   }, settle);
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: SLAB.positions } }));
   await mockModelTree(page, { open: () => SLAB, probe: () => ({ ok: true }) });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "slab.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume 24000");
 }
 
-async function openMove(page: Page) {
-  await page.locator("#tabPose").click();
-  await page.keyboard.press("M");
-  await expect(page.locator("#poseMoveX")).toBeVisible();
-}
-
 /** The camera at rest: the same reading twice in a row. */
-async function still(page: Page, read: () => Promise<string | null>) {
+async function still(read: () => Promise<string | null>) {
   let last: string | null = "";
   await expect.poll(async () => {
     const now = await read();
@@ -209,7 +184,7 @@ const angle = (u: P, v: P) => (Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] +
 test("a touchpad orbits with two fingers and zooms with a pinch, in Model and in Prepare", async ({ page }) => {
   await openSlab(page, false);
   const read = async () => {
-    const [eye, aim] = (await still(page, () => canvas(page).getAttribute("data-camera"))).split(";").map((part) => part.split(",").map(Number) as P);
+    const [eye, aim] = (await still(() => canvas(page).getAttribute("data-camera"))).split(";").map((part) => part.split(",").map(Number) as P);
     return { eye: eye!, aim: aim! };
   };
   const start = await read();
@@ -243,7 +218,7 @@ test("a touchpad orbits with two fingers and zooms with a pinch, in Model and in
 
   // Prepare: Y is up there. A sideways scroll goes round at the same height; a pinch moves the camera in.
   await page.locator("#tabPrepare").click();
-  const cam = async () => (await still(page, () => page.locator("#prepare").getAttribute("data-cam"))).split(" ").map(Number) as P;
+  const cam = async () => (await still(() => page.locator("#prepare").getAttribute("data-cam"))).split(" ").map(Number) as P;
   const before = await cam();
   await wheel(page, "#prepare", { deltaX: -12 }, 12);
   const round = await cam();

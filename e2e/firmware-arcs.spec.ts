@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 // The IR3 V2's Klipper has no [gcode_arcs]: each G2/G3 was skipped and the next G1
 // took its plastic, which stopped a print with "Move exceeds maximum extrusion".
@@ -12,8 +12,7 @@ type Body = { arcFit: boolean; printer: { firmware?: string; firmwareArcs?: bool
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: Body[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON());
@@ -23,8 +22,7 @@ async function quiet(page: Page) {
 }
 
 async function open(page: Page, printerId?: string) {
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   if (printerId) {
     await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
     await page.locator("#machinePrinter").selectOption(printerId);

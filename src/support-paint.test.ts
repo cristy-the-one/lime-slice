@@ -2,19 +2,7 @@ import { addDisk, eraseDisks, diskFromHit, MAX_PAINT_DISKS, paintRequestFields, 
 import { placeMesh, type Mat3 } from "./mesh-place.ts";
 import { oneObjectPlate, revivePlate, snapPlate, withSelectedPose } from "./plate.ts";
 import { beginGesture, commitGesture, emptyHistory, undoSnap, type EditSnap } from "./ui/edit-history.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const near = (v: number[], places = 9) => v.map((x) => Math.round(x * 10 ** places) / 10 ** places + 0);
 
@@ -133,8 +121,4 @@ const frame = { centre: [10, 5, 2] as [number, number, number], scale: 2 };
   check("an erase miss preserves identity", eraseDisks(list, { ...a, p: [20, 0, 0] }) === list);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("support paint checks passed");
+done("support paint checks passed");

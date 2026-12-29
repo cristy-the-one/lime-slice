@@ -16,11 +16,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, PADS, within } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("fa128-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -43,16 +43,6 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
-
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
 const mcpCalls: string[] = [];
@@ -61,15 +51,6 @@ const call = async (name: string, args: unknown = {}) => {
   return (await session.call(name, args)) as Record<string, unknown>;
 };
 type Row = Record<string, unknown> & { passed?: unknown; verdict?: unknown; reason?: unknown };
-type Box = { min: number[]; max: number[] };
-
-/** Typed pads, footprint numbers. Pin 1 bottom-left, then counter-clockwise, as FA-128_E_Ver2.1 page 6. */
-const PADS = [
-  { number: "1", x: -0.725, y: 0.575, w: 0.95, h: 0.85 },
-  { number: "2", x: 0.725, y: 0.575, w: 0.95, h: 0.85 },
-  { number: "3", x: 0.725, y: -0.575, w: 0.95, h: 0.85 },
-  { number: "4", x: -0.725, y: -0.575, w: 0.95, h: 0.85 },
-];
 
 const source = readFileSync(join(root, "mcp", "fixtures", "fa-128.rs"), "utf8");
 const recipeLines = source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
@@ -77,9 +58,6 @@ const recipeLines = source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
 function extent(box: Box | undefined): number[] | null {
   if (!box?.min || !box?.max || box.min.length < 3 || box.max.length < 3) return null;
   return [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
-}
-function within(got: number[] | null, want: number[], tol = 0.1) {
-  return !!got && got.length === want.length && got.every((v, i) => Math.abs(v - want[i]!) <= tol);
 }
 function centre(box: Box | undefined): number[] | null {
   if (!box?.min || !box?.max || box.min.length < 3) return null;
@@ -123,10 +101,5 @@ check("file_inspect reads the STEP, one colour a solid", inspected.ok === true &
 const made = mcpCalls.filter((name) => name !== "project_create");
 console.log(`FA-128 MCP calls ${made.length} (under 10): ${made.join(", ")}; recipe lines ${recipeLines}`);
 check("a new part takes under 10 MCP calls", made.length < 10 && made.length === 3 && made.join(",") === "recipe_run,export,file_inspect", mcpCalls);
-
-if (failed) {
-  console.error(`fa128-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("fa128-occt: all checks passed");
+done("fa128-occt: all checks passed");
 process.exit(0);

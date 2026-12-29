@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { watchGl } from "./gl-frame";
 import { serveSliceJob } from "./serve-job";
 import { previewStill } from "./settle";
@@ -29,8 +29,7 @@ async function openCube(page: Page) {
   await serveSliceJob(page, cube);
   // A small view: CI draws without a graphics card, where one shaded frame of a large one takes seconds.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await slicedCube(page);
 }
 

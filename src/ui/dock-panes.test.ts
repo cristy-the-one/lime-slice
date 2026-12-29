@@ -2,16 +2,7 @@
  * A line between two dock panes moves height from one to the other, within each one's least height and its content.
  */
 import { moveLine, type PaneHeight } from "./dock-panes.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const panes: PaneHeight[] = [
   { id: "history", height: 120, min: 90, max: 300 },
@@ -56,8 +47,4 @@ check("past the free height, the pane below gives the rest", same(got, { tool: 2
 got = moveLine(panes, "params", "tool", 30);
 check("a pane that is not open leaves every height as it is", same(got, { history: 120, params: 100, stress: 500 }), JSON.stringify(got));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("dock-panes: ok");
+done("dock-panes: ok");

@@ -7,20 +7,11 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-followups-ws-"));
 const library = mkdtempSync(join(tmpdir(), "lime-followups-lib-"));
 process.env.LIME_PLUGINS_DIR = library;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { applyUnifiedDiff, fixedReply, FIXED_DIFF_BYTES, FIXED_DIFF_LINES, unifiedDiff } = await import("./line-diff.ts");
@@ -162,8 +153,4 @@ fn main() {
   check("model_describe on a mesh is still refused outside a recipe", described.ok === false && described.code === "model-unavailable", described);
 }
 
-if (failed > 0) {
-  console.error(`recipe-followups: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-followups: all passed");
+done("recipe-followups: all passed");

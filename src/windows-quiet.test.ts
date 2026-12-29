@@ -1,11 +1,5 @@
 import { readFileSync } from "node:fs";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const main = readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
 const quiet = readFileSync(new URL("../src-tauri/src/quiet_process.rs", import.meta.url), "utf8");
@@ -34,8 +28,4 @@ check(
     !hooks.includes("nsExec"),
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("windows-quiet: no console, no sidecar window, OCCT log ok");
+done("windows-quiet: no console, no sidecar window, OCCT log ok");

@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, near, same } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("assembly: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,19 +30,6 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-assembly-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-const near = (value: unknown, expected: number, tol = 1e-3) => typeof value === "number" && Math.abs(value - expected) < tol;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-type Box = { min: number[]; max: number[] };
 type Row = { object: string; bboxMm: Box; assembledMm?: Box; frame?: string; assembly?: string };
 type Reply = { [key: string]: unknown; assembledMm?: Box; moved?: { object: string }[]; offset?: number[]; turn?: number[] };
 const session = new Session(loadEngineWorker(root));
@@ -192,10 +179,5 @@ const file = JSON.parse(readFileSync(join(workspace, "led.lime"), "utf8")) as { 
 check("the file has both assemblies", same(file.assemblies?.map((row) => row.name), ["LED cover", "Lid"]), JSON.stringify(file.assemblies));
 check("hook B keeps its text", same(file.assemblies?.[0]?.members.find((row) => row.object === hookB)?.exprs, { offset: ["-(rimL - 5)", null, "bodyH"] }));
 check("members are saved in the part frame", file.objects.find((row) => row.id === hookB)?.frame === "part" && file.objects.find((row) => row.id === body)?.frame === undefined);
-
-if (failed > 0) {
-  console.error(`assembly: ${failed} failed`);
-  process.exit(1);
-}
-console.log("assembly: ok");
+done("assembly: ok");
 process.exit(0);

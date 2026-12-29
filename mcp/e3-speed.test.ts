@@ -12,20 +12,10 @@ import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
 import { budgetOf, timeoutSOf } from "./session/recipe.ts";
 import { axesOf } from "../src/workplane.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-e3-"));
 process.env.LIME_MCP_BRIDGE = "0";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
-  console.error(`FAIL ${name}${text ? ` ${text.slice(0, 500)}` : ""}`);
-}
 
 const near = (value: unknown, want: readonly number[]) =>
   Array.isArray(value) && value.length === 3 && want.every((n, i) => Math.abs(Number(value[i]) - n) < 1e-6);
@@ -133,8 +123,4 @@ const near = (value: unknown, want: readonly number[]) =>
   check("saving a lesson past 200 characters is refused, not sliced", saved.ok === false && /at most 200 characters, got 300/.test(String(saved.reason)), saved);
 }
 
-if (failed) {
-  console.error(`e3-speed: ${failed} failed`);
-  process.exit(1);
-}
-console.log("e3-speed: ok");
+done("e3-speed: ok");

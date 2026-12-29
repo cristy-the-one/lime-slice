@@ -7,16 +7,7 @@ import { newTouchingEdges } from "./step-guard.ts";
 import { queuedGuard } from "../recipe/queue.ts";
 import { IDENTITY_POSE } from "../model-space.ts";
 import type { ModelOp } from "../model-tree.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check } from "../test-kit.ts";
 
 type V = [number, number, number];
 
@@ -131,9 +122,4 @@ const damaged = (): number[] => {
   const { seat: _seat, allowance: _allowance, ...plain } = seat as unknown as Record<string, unknown>;
   const whole = stepGuard(plain as unknown as ModelOp, solid([], plate), solid([], plate - removed), IDENTITY_POSE);
   check("a bearing cut with no seat is still held to its box", whole !== null, JSON.stringify(whole));
-}
-
-if (failed > 0) {
-  console.error(`${failed} step guard check(s) failed`);
-  process.exit(1);
 }

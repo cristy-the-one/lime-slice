@@ -27,20 +27,7 @@ import {
   type ModelTree,
   type PrepareKeep,
 } from "./model-tree.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  check(name, a === b, `${a} vs ${b}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const cut: ModelOp = { kind: "boolean", op: "cut", primitive: "box", origin: [0, 0, 5], size: [10, 10, 10], radius: 0, height: 0, turn: [0, 0, 0] };
 const hole: ModelOp = { kind: "hole", origin: [5, 5, 10], axis: [0, 0, -1], radius: 2, depth: 5 };
@@ -199,8 +186,4 @@ const sketched = newTree("ex#1", { kind: "feature", op: sketch }, opLabel(sketch
 const editedRoot = withFeatureRoot(sketched, taller);
 eq("editing a feature root keeps node 0 and renames it", [editedRoot.nodes.get(0)?.id, editedRoot.root, editedRoot.nodes.get(0)?.label], [0, { kind: "feature", op: taller }, opLabel(taller)]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model tree: path, branch, redo, drop, visit step, joins ok");
+done("model tree: path, branch, redo, drop, visit step, joins ok");

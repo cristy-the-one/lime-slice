@@ -7,16 +7,8 @@ import { applyPose } from "./model-space.ts";
 import { jumped, newTree, reserveId, ROOT, withChild, type ModelOp, type ModelTree, type NodeId } from "./model-tree.ts";
 import { originPoseBetween, setOriginPose, workplaneThroughOrigin } from "./model-set-origin.ts";
 import { framePose, GLOBAL_WORKPLANE, type Workplane } from "./workplane.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
 const near = (a: readonly number[], b: readonly number[], eps = 1e-9) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= eps);
 
 function grow(tree: ModelTree, parent: NodeId, op: ModelOp, label: string): [ModelTree, NodeId] {
@@ -52,8 +44,4 @@ const between = originPoseBetween(branched, origin, other);
 const p: [number, number, number] = [1, 2, 3];
 check("between two branches the pose undoes one step and does the other", !!between && near(applyPose(between, applyPose(pose, p)), applyPose(setOriginPose([10, 5, 0], [0, 0, 0]), p), 1e-9), between);
 
-if (failed) {
-  console.error(`model-set-origin: ${failed} failed`);
-  process.exit(1);
-}
-console.log("model-set-origin: all passed");
+done("model-set-origin: all passed");

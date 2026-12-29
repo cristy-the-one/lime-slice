@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("text-curves: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -28,15 +28,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-text-curves-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (value: unknown, expected: number, tol = 0.02) => typeof value === "number" && Math.abs(value - expected) < tol;
 
 const engine = loadEngineWorker(root);
@@ -122,10 +113,5 @@ const cone = () => round("cone", { radius: 25, topRadius: 15, height: 40 }, "con
   check("guide {kind:\"text\"} explains a cylinder and a cone", /faces_find/.test(guide) && /around/.test(guide) && /axis/.test(guide) && /flip/.test(guide) && /seam/.test(guide), guide.slice(0, 300));
   check("and the new refusals", /way round this cylinder/.test(guide) && /fold over/.test(guide), guide.slice(0, 300));
 }
-
-if (failed > 0) {
-  console.error(`${failed} text-curves checks failed`);
-  process.exit(1);
-}
-console.log("text-curves: ok");
+done("text-curves: ok");
 process.exit(0);

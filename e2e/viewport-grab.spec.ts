@@ -1,22 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { placeText } from "./place";
 import { bodyPoint } from "./body-point";
 import { settled } from "./settle";
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
+import { commit, dragWith } from "./kit";
 
 /** The 20 mm cube at (90, 100) and the 48 x 24 x 16 ledge at (150, 100). The ledge, added last, is selected. Returns its id. */
 async function twoObjects(page: Page): Promise<string> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 90);
@@ -78,15 +72,6 @@ async function size(page: Page): Promise<string> {
 
 async function blurFocus(page: Page) {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-}
-
-async function dragWith(page: Page, from: { x: number; y: number }, by: { dx: number; dy: number }, button: "left" | "right" = "left", steps = 8) {
-  await page.keyboard.down("Control");
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down({ button });
-  await page.mouse.move(from.x + by.dx, from.y + by.dy, { steps });
-  await page.mouse.up({ button });
-  await page.keyboard.up("Control");
 }
 
 test("Ctrl-click selects a grey object; a plain click does not", async ({ page }) => {

@@ -1,11 +1,5 @@
 import { circlesOf, faceCentre, featuresOf, fitCircle, nearestFeature } from "./measure-snap.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A 20 x 10 x 5 box as a triangle soup; the first two triangles are its floor. */
 function box(): Float32Array {
@@ -76,8 +70,4 @@ check("without edges there is no circle to offer", nearestFeature(featuresOf(mes
 const farFrom = nearestFeature(withHole, rimSpot, 1, null, { px: 10, from: (at) => Math.hypot(at[0] - rimSpot[0], at[1] - rimSpot[1], at[2] - rimSpot[2]) * 4 });
 check("the pixel limit is the rim's, not the middle's", farFrom?.kind === "circle", JSON.stringify(farFrom));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("measure-snap: corners, midpoints, face centres and the box ok");
+done("measure-snap: corners, midpoints, face centres and the box ok");

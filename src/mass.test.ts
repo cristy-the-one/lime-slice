@@ -8,13 +8,8 @@ import type { Assembly } from "./assembly.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { aboutAxis, bodyOf, compoundPeriod, G_MM_S2, meshIntegrals, movingBody, partIntegrals, pendulumLength, pendulumPeriod, posedIntegrals, principal, swing, withMass, type Integrals } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(name: string, cond: boolean, detail: unknown = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${JSON.stringify(detail)}`}`);
-}
 const near = (a: number, b: number, rel = 1e-9, abs = 1e-9) => Math.abs(a - b) <= Math.max(abs, rel * Math.max(Math.abs(a), Math.abs(b)));
 function ints(value: Integrals | { reason: string }): Integrals {
   if ("reason" in value) throw new Error(value.reason);
@@ -201,8 +196,4 @@ const PLA = 1.24;
   check("a part outside the assembly has no body here", movingBody(clock, "other") === null);
 }
 
-if (failed > 0) {
-  console.error(`mass: ${failed} failed`);
-  process.exit(1);
-}
-console.log("mass: box, cylinder, rod, point pendulum, composition, parallel axes, poses, refusals and bodies all agree");
+done("mass: box, cylinder, rod, point pendulum, composition, parallel axes, poses, refusals and bodies all agree");

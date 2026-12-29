@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { scrubTravel } from "../src/ui/scrub.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const shots = path.resolve("/opt/cursor/artifacts/plate-scrub");
@@ -55,8 +55,7 @@ test("dragging X moves the centre by tenths, once, and a typed tenth is one undo
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.screenshot({ path: path.join(shots, "before-xy.png") });
 

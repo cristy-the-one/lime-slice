@@ -12,13 +12,8 @@ import { declareCoupling } from "./gear-train.ts";
 import { closureGapMm } from "./pose-loops.ts";
 import { solvePose } from "./pose.ts";
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
-}
 const poseOf = () => IDENTITY_POSE;
 const names = (id: string) => id;
 const L = 40, S = 40, H = 15;
@@ -340,8 +335,4 @@ check("the fixture builds closed", closureGapMm(leg, poseOf) <= 1e-9, closureGap
   check("the reply names the shaft's angle", placed.ok && placed.reply.reached === true && JSON.stringify(placed.reply.angles).includes('"shaft"'), placed.ok ? JSON.stringify(placed.reply.angles) : placed.reason);
 }
 
-if (failed) {
-  console.error(`${failed} pose-loop-path checks failed`);
-  process.exit(1);
-}
-console.log("pose loop paths: keyed thigh, reach, couplings and the free shin ok");
+done("pose loop paths: keyed thigh, reach, couplings and the free shin ok");

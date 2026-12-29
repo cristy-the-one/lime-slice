@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { setSupports } from "./supports";
 import { settled } from "./settle";
+import { skeleton } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 /**
  * Grow branches on a picked tree, against a scripted engine: pick a tree, ask for three branches, see the two that
@@ -12,22 +14,6 @@ const out = path.resolve("test-results/support-grow");
 fs.mkdirSync(out, { recursive: true });
 
 const hull = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/hull-speed.json"), "utf8"));
-
-/** A trunk through the hull center and one branch, so a click in the middle of the 3D view hits the tree. */
-const skeleton = {
-  id: [1, 2],
-  tree: [1, 1],
-  into: [0, 1],
-  live: [1, 1],
-  siteX: [0, 6],
-  siteY: [0, 2],
-  siteZ: [20, 12],
-  start: [0, 2, 4],
-  xs: [0, 0, 6, 3],
-  ys: [0, 0, 2, 1],
-  zs: [20, 0, 12, 4],
-  rs: [2.4, 3, 1.2, 1.6],
-};
 
 /** The same tree with two branches grown into its trunk. */
 const grownSkeleton = {
@@ -73,8 +59,7 @@ test("pick a tree, grow branches, see them, and undo", async ({ page }) => {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-auto-slice", "0");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     const edits = (route.request().postDataJSON()?.supportEdits ?? []) as Edit[];
     requests.push(edits);

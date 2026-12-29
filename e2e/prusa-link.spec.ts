@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -13,17 +13,6 @@ async function quiet(page: Page) {
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
   });
-}
-
-async function share(page: Page, selector: string) {
-  const box = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-  }, selector);
-  expect(box, selector).not.toBeNull();
-  return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
 test("a printer answers, an unreachable host can be retried, and upload can start the print", async ({ page }) => {
@@ -44,7 +33,7 @@ test("a printer answers, an unreachable host can be retried, and upload can star
   await page.route("http://printer.local/**", async (route) => {
     const request = route.request();
     if (request.method() === "PUT" && request.url().includes("/api/v1/files/local/")) {
-      uploads.push({ header: await request.headerValue("print-after-upload"), body: request.postData() ?? "" });
+      uploads.push({ header: (await request.headerValue("print-after-upload")) ?? undefined, body: request.postData() ?? "" });
       return route.fulfill({ status: 201, body: "" });
     }
     if (request.url().endsWith("/api/v1/status")) {
@@ -57,8 +46,7 @@ test("a printer answers, an unreachable host can be retried, and upload can star
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", (route) => route.fulfill({ json: cube }));
 
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#sendPrinter")).toBeHidden();
   await page.locator("#machineMore").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machineHost").fill("http://127.0.0.1:9");
@@ -134,8 +122,7 @@ test("Moonraker printer.cfg import updates Klipper limits and offers to update b
     return route.fulfill({ status: 404, body: "" });
   });
 
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("expert");
   await page.locator("#machineMore").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machineHostType").selectOption("moonraker");

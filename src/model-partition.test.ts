@@ -11,14 +11,7 @@ import { dropped, jumped, makesParts, newTree, opLabel, partsOf, reachableTrees,
 import { slicePlateFields, type PlateObject } from "./plate.ts";
 import { notBuiltYet, NUMBER_STROKE_FRACTION, partitionNumbers, PROFILE_KIND } from "./modeling/partition.ts";
 import { textStrokes, type StrokeBox } from "./modeling/text.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-const eq = (name: string, actual: unknown, expected: unknown) => check(name, JSON.stringify(actual) === JSON.stringify(expected), `${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+import { check, done, eq } from "./test-kit.ts";
 
 const fp = (volumeMm3: number) => ({ volumeMm3, faces: 6, edges: 12 });
 const cut = (x: number) => ({ origin: [x, 10, 10] as [number, number, number], normal: [1, 0, 0] as [number, number, number], u: [0, 1, 0] as [number, number, number], profile: { kind: "straight" as const }, connectors: { on: false } });
@@ -198,8 +191,4 @@ const expected = JSON.stringify({
 eq("the slice request of a plate of pieces is the exact JSON of its objects", sent, expected);
 eq("and the same as the plate's objects without their trees", sent, JSON.stringify(slicePlateFields(plainPlate, pose, { supports: false, supportStyle: "normal" })));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model partition: ok");
+done("model partition: ok");

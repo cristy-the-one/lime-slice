@@ -24,20 +24,8 @@ import {
 import { extentAlong, planeFor, splitBase, tiltedNormal } from "./model-plane.ts";
 import { PRIMITIVES } from "./model-primitive.ts";
 import { GLOBAL_WORKPLANE, axesOf, workplaneOnFace } from "./workplane.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-6) {
   return Math.abs(a - b) < tol;
 }
@@ -354,8 +342,4 @@ const sideSlides = handlesFor("hole", context("box", { frame: sideFace })).filte
 eq("a turned frame slides a hole along U and V, one field each", sideSlides.map((handle) => [handle.fields, handle.dir]), [[["modelX"], sideAxes[0]], [["modelY"], sideAxes[1]]]);
 eq("a split on a workplane names its arrow by U, V, W", handlesFor("split", context("box", { frame: sideFace })).find((handle) => handle.id === "plane")!.label, "Plane W");
 
-if (failed) {
-  console.error(`model-drag: ${failed} failed`);
-  throw new Error(`model-drag: ${failed} failed`);
-}
-console.log("model-drag: every tool drags every number, with fine and snap ok");
+done("model-drag: every tool drags every number, with fine and snap ok");

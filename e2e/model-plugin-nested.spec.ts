@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type Body } from "./model-tree-mock";
-import { boxSolid } from "./plugin-fixture";
 import { scriptedLibrary } from "./plugins-scripted";
+import { boxSolid, card, objects, readout } from "./kit";
 
 /**
  * --- Recipes that use plugins (recipe API 1.16, docs/plan-plugin-recipes.md) in the window. "Box pair" runs the kept
@@ -14,9 +14,6 @@ import { scriptedLibrary } from "./plugins-scripted";
  * hidden inside another: the run says so and nothing is kept.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const card = (page: Page) => page.locator("#modelPlugins");
-const objects = (page: Page) => page.locator("#objectList .obj");
 const shots = "test-results/plugin-nested";
 
 const sha = (body: string) => createHash("sha256").update(body, "utf8").digest("hex");
@@ -133,8 +130,7 @@ async function open(page: Page, imported: boolean) {
   mkdirSync(shots, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request: Body) => boxSolid(((request.primitive as { size?: number[] } | undefined)?.size ?? [10, 10, 4]) as [number, number, number]),
     apply: (_request: Body, parent) => parent,
@@ -146,8 +142,7 @@ async function open(page: Page, imported: boolean) {
     }, JSON.stringify({ "one-box": { sha256: sha(ONE_BODY), from: "file", at: "2026-11-15" } }));
   }
   await nestedRunner(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(objects(page)).toHaveCount(0);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptyPlugins").click();

@@ -14,23 +14,14 @@ import { LABEL } from "../src/sim/label.ts";
 
 import { loadNativeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // layer_image writes its PNG into the workspace, as it does for a client.
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-sim-loop-ws-"));
 const engine = loadNativeEngine(root);
 
-type Reply = Record<string, unknown>;
 type Row = { ok?: boolean; met?: boolean; maxDisplacementMm?: number; slicerGrams?: number; reason?: string };
 
 /** The guide is where a client starts; the loop below is the one it describes. */
@@ -153,8 +144,4 @@ async function slicedLoop(name: string, session: Session, object: string) {
   else check("STEP: imports", false, reason);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("sim-loop: ok");
+done("sim-loop: ok");

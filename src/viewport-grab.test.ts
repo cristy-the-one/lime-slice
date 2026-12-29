@@ -1,13 +1,5 @@
 import { GRAB_DEG_PER_PX, grabAxisForKey, grabDegrees, grabIntent, nearerHit } from "./viewport-grab.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const press = (button: number, mods: { ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean } = {}, pointerType = "mouse") => ({
   button,
@@ -43,8 +35,4 @@ eq("only the selected part under the ray", nearerHit(12, null), "selected");
 eq("only a grey object under the ray", nearerHit(null, 12), "other");
 eq("empty space grabs nothing", nearerHit(null, null), null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("viewport-grab: intents, axis keys, degrees, and picks ok");
+done("viewport-grab: intents, axis keys, degrees, and picks ok");

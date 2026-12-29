@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { setSupports } from "./supports";
+import { fillNumber } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -17,8 +18,7 @@ type SliceBody = {
 
 async function quiet(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   const bodies: SliceBody[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON());
@@ -39,25 +39,9 @@ async function sliceMatching(page: Page, bodies: SliceBody[], match: (body: Slic
   await expect(slice).toBeEnabled({ timeout: 0 });
 }
 
-/**
- * A number fill focuses, then types on a later turn. The slice reply, and a
- * quiet refresh, rebuild the settings panel; a rebuild between those turns
- * drops the text and Slice sends the previous value. Retry until the field
- * shows what was stored.
- */
-async function fillNumber(page: Page, id: string, value: string) {
-  const input = page.locator(`#${id}`);
-  await expect(async () => {
-    await expect(page.locator("#slice")).toBeEnabled();
-    await input.fill(value);
-    await expect(input).toHaveValue(value, { timeout: 250 });
-  }).toPass();
-}
-
 test("support gaps and a support brim stay off a default slice and are sent when set", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
@@ -106,8 +90,7 @@ test("support gaps and a support brim stay off a default slice and are sent when
 
 test("the support gaps show Auto, a typed 0 is sent as 0, and clearing the box is Auto again", async ({ page }) => {
   const bodies = await quiet(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();

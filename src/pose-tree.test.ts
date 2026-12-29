@@ -3,14 +3,7 @@
  * Run: node --experimental-strip-types --no-warnings src/pose-tree.test.ts
  */
 import { nextFound, partRows, partsAbove, wordsIn, type TreeMember } from "./pose-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown): void {
-  const left = JSON.stringify(got), right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const names: Record<string, string> = { f: "Frame", s: "Shaft", c1: "Cam 1", c2: "Cam 2", k: "Crank", h: "Handle", w: "Wing left", x: "Feather 12 left" };
 const nameOf = (id: string) => names[id];
@@ -43,8 +36,4 @@ eq("a loop of parents ends", partRows([{ object: "f", parent: null }, { object: 
 eq("what is above a part, the nearest first", [partsAbove(crane, "h"), partsAbove(crane, "f"), partsAbove(crane, "none")], [["k", "s", "f"], [], []]);
 eq("the next found part goes round", [nextFound(["a", "b", "c"], null, 1), nextFound(["a", "b", "c"], "c", 1), nextFound(["a", "b", "c"], "a", -1), nextFound(["a", "b", "c"], "z", -1), nextFound([], "a", 1)], ["a", "a", "c", "c", null]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("pose-tree: folding, finding and what is above ok");
+done("pose-tree: folding, finding and what is above ok");

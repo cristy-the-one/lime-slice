@@ -1,13 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DEFAULT_PRESET } from "./presets.ts";
 import { blankDocument, LAUNCH_CALIBRATION, replaceChoice } from "./project-blank.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 check("a clean project does not ask", replaceChoice(false, null) === "discard");
 check("a clean project ignores a stray cancel", replaceChoice(false, "cancel") === "discard");
@@ -35,8 +29,4 @@ check("File menu has New beside Open and Save", markup.includes('data-file-actio
 check("the compact menu has New project", compact.includes("New project"));
 check("Ctrl+N is the New project command", commands.includes('id: "new-project"') && commands.includes('keys: ["Ctrl+N"]'));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("project-blank: new document choice and blank state ok");
+done("project-blank: new document choice and blank state ok");

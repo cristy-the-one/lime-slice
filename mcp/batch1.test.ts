@@ -10,19 +10,10 @@ import { fakeEngine } from "./engine.ts";
 import { GUIDES } from "./guides.ts";
 import { handleRpc } from "./protocol.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-batch1-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function near(value: unknown, expected: number): boolean {
   return typeof value === "number" && Math.abs(value - expected) < 0.05;
@@ -202,8 +193,4 @@ check("the hole prompt follows the model guide", promptOrder && model.tools.incl
 const listed = await handleRpc(session, { jsonrpc: "2.0", id: 2, method: "resources/list" });
 check("guide resources are listed", JSON.stringify(listed).includes("lime://guide/slice") && JSON.stringify(listed).includes("lime://guide/calibrate"));
 
-if (failed > 0) {
-  console.error(`batch1: ${failed} failed`);
-  process.exit(1);
-}
-console.log("batch1: ok");
+done("batch1: ok");

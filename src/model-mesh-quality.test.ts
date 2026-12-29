@@ -10,16 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { asksDisplay, DISPLAY_MESH_FIELD, MESH_CALLS, viewRequest } from "./model-mesh-quality.ts";
 import { applyRequest, editRequest, gotoRequest, newSolidRequest, openRequest, probeRequest } from "./model-request.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 check("the wire field is the kernel's: meshQuality = \"display\"", DISPLAY_MESH_FIELD[0] === "meshQuality" && DISPLAY_MESH_FIELD[1] === "display");
 const box = { kind: "boolean", op: "cut", primitive: "box", origin: [0, 0, 0], size: [1, 1, 1], radius: 0, height: 0, turn: [0, 0, 0] } as never;
@@ -71,8 +62,4 @@ check("no plate or export request asks for the display mesh", NO_FLAG.every((sit
 const view = readFileSync(join(root, "view.ts"), "utf8");
 check("surfaceInspect asks with the same field, so its curvature matches the mesh drawn", /viewRequest\(\{\s*call: "surfaceInspect"/.test(view));
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("mesh quality: ok");
+done("mesh quality: ok");

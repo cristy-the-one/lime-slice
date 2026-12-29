@@ -1,14 +1,7 @@
 import { DEFAULT_PRESET, readPresetSettings } from "./presets.ts";
 import { recipeKey } from "./slice-action.ts";
 import { supportModeOf, supportModeState, supportSourceSliceField } from "./support-source.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 check("supports off reads Off", supportModeOf({ supports: false, supportSource: "auto" }) === "off");
 check("supports on reads Automatic", supportModeOf({ supports: true, supportSource: "auto" }) === "auto");
@@ -34,8 +27,4 @@ check("a profile from before the key reads Automatic", readPresetSettings(old)?.
 check("a profile that stores Painted only keeps it", readPresetSettings({ ...old, supportSource: "paint" })?.supportSource === "paint");
 check("a source that is not a string is refused", readPresetSettings({ ...old, supportSource: 3 }) === null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("support source ok");
+done("support source ok");

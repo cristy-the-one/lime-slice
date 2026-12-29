@@ -9,16 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { bundledVersion, engineCandidates, engineNotFound, installedMcpDir, installedVersionRefusal, loadEngineWorker } from "./engine.ts";
 import { appVersion } from "./version.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 check(
   "the Windows install folder is under LOCALAPPDATA",
@@ -78,10 +69,5 @@ if (real) {
 } else {
   console.log("skip: no built engine for the recovery check");
 }
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("engine-load: ok");
+done("engine-load: ok");
 process.exit(0);

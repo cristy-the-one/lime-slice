@@ -4,6 +4,7 @@ import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxEdges, boxFaces, grips, setField, type V } from "./kit";
 
 /** CIE76, enough to tell an axis green from a washed-out edge. */
 function deltaE(rgb: number[], target: number[]) {
@@ -27,36 +28,13 @@ function deltaE(rgb: number[], target: number[]) {
 const out = path.resolve("artifacts/model-drag");
 fs.mkdirSync(out, { recursive: true });
 
-type V = [number, number, number];
-
 /** A 20 x 20 x 10 mm box as the modeler reports it: one face id per triangle and twelve straight edges. */
 function boxSolid(min: V = [0, 0, 0], size: V = [20, 20, 10]) {
   const [ox, oy, oz] = min;
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [ox + x * sx, oy + y * sy, oz + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const edges = pairs.map(([a, b], id) => {
-    const pa = corners[a!]!;
-    const pb = corners[b!]!;
-    return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
-  });
+  const { quads, positions, triangles } = boxFaces(c);
+  const edges = boxEdges(c);
   const faces = quads.map((_, id) => ({ id, areaMm2: 0 }));
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges };
 }
@@ -93,18 +71,6 @@ async function openSolid(page: Page, probes: Record<string, unknown>[], solid = 
   }
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume");
-}
-
-async function grips(page: Page): Promise<Record<string, { x: number; y: number }>> {
-  const text = (await page.locator("#model").getAttribute("data-handles")) ?? "";
-  const box = (await page.locator("#model").boundingBox())!;
-  const map: Record<string, { x: number; y: number }> = {};
-  for (const item of text.split(" ").filter(Boolean)) {
-    const [id, at] = item.split(":");
-    const [x, y] = at!.split(",").map(Number);
-    map[id!] = { x: box.x + x!, y: box.y + y! };
-  }
-  return map;
 }
 
 /** Each handle's seat, in page pixels. */
@@ -156,11 +122,6 @@ async function minGripGap(page: Page): Promise<number> {
     for (let j = i + 1; j < all.length; j += 1) least = Math.min(least, Math.hypot(all[i]![1].x - all[j]![1].x, all[i]![1].y - all[j]![1].y));
   }
   return least;
-}
-
-async function setField(page: Page, id: string, text: string) {
-  await page.locator(`#${id}`).fill(text);
-  await page.locator(`#${id}`).dispatchEvent("input");
 }
 
 async function grip(page: Page, id: string) {

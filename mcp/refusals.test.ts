@@ -11,18 +11,9 @@ import { fileURLToPath } from "node:url";
 import { fakeEngine } from "./engine.ts";
 import { callersReason, REFUSAL_CODES, NEXT, refuse, withCode } from "./refusals.ts";
 import { Session } from "./session.ts";
+import { check } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-refusals-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -31,7 +22,7 @@ function sources(dir: string, out: string[] = []): string[] {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== "fixtures" && entry.name !== "node_modules") sources(path, out);
-    } else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) out.push(path);
+    } else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts") && entry.name !== "test-kit.ts") out.push(path);
   }
   return out;
 }
@@ -144,9 +135,4 @@ const call = (name: string, args: unknown = {}) => session.call(name, args);
   const prisms = [...kernel.matchAll(/"(Alt adds a prism[^"]*)"/g)].map((row) => row[1]!);
   check("nor is one told to drag without Alt", prisms.length === 2 && prisms.every((sentence) => !/Alt|[Dd]rag/.test(callersReason(sentence)) && /moveFaces \{faces/.test(callersReason(sentence))), prisms.map(callersReason));
   check("any other reason is unchanged", callersReason("Nothing to undo.") === "Nothing to undo.");
-}
-
-if (failed > 0) {
-  console.error(`${failed} refusal check(s) failed`);
-  process.exit(1);
 }

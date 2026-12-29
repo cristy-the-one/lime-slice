@@ -7,31 +7,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mirrorPlate, type BridgeMessage, type MirrorObject } from "../src/bridge.ts";
-import { expand, primitiveFrom, withBoxAnchor, type ExpandContext, type Piece } from "../src/modeling/compose.ts";
+import { expand, withBoxAnchor, type ExpandContext, type Piece } from "../src/modeling/compose.ts";
 import { fakeEngine } from "./engine.ts";
 import { edgesMatching } from "./selectors.ts";
 import type { EdgeRow, FaceRow } from "./solid-geometry.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
 import { GLOBAL_WORKPLANE, workplaneOnFace } from "../src/workplane.ts";
+import { check, done } from "../src/test-kit.ts";
+import { toPart } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-gaps-quick-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
-const toPart = (op: Record<string, unknown>): Piece | { reason: string } => {
-  const spec = primitiveFrom(op);
-  return "reason" in spec ? spec : { op: op.op === "fuse" ? "fuse" : "cut", spec };
-};
 
 // Item 7. A wall 200 mm wide (X from -100 to 100) whose frame origin is its centre of area. A feature already on the
 // face moves that centre, so the same wall is read twice: with the frame at x = 0, and with it at x = 6.3.
@@ -214,8 +203,4 @@ check("a root op may carry a label", validateTool("model_apply", { op: { kind: "
   check("plate_undo takes the rename back", undone.ok === true && undone.label === "Rename" && (await listed()).includes("cylinder"), JSON.stringify({ undone, now: await listed() }));
 }
 
-if (failed > 0) {
-  console.error(`gaps-quick: ${failed} failed`);
-  process.exit(1);
-}
-console.log("gaps-quick: ok");
+done("gaps-quick: ok");

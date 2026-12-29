@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const shots = path.resolve("/opt/cursor/artifacts/plate-marks");
@@ -12,11 +13,6 @@ async function quiet(page: Page) {
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) }));
 }
 
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
-}
-
 test("a row states seam and walls, and a plain row stays one size line", async ({ page }) => {
   const bodies: Record<string, unknown>[] = [];
   await quiet(page);
@@ -25,8 +21,7 @@ test("a row states seam and walls, and a plain row stays one size line", async (
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await expect(page.locator(".obj-marks")).toHaveCount(0);

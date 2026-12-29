@@ -1,14 +1,7 @@
 import { resolved } from "./strategy.ts";
 import type { PrinterSpeeds } from "./profiles.ts";
 import { IR3_V2_SPEEDS } from "./ui/machine-library.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
@@ -35,8 +28,4 @@ check("effective feeds keep the flow cap", near(capped.inner, 160) && capped.eff
 // The IR3 V2 sets accelerations only, so its panel shows the blend's own feeds.
 check("the IR3 V2's card shows the blend's own feeds", JSON.stringify(resolved(0.5, 0.2, 0.45, 12, IR3_V2_SPEEDS)) === JSON.stringify(resolved(0.5)));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("strategy speeds: the panel's card follows the printer's own speeds");
+done("strategy speeds: the panel's card follows the printer's own speeds");

@@ -14,11 +14,10 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, type Row } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("recipe-reads: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -44,7 +43,6 @@ function check(name: string, ok: boolean, detail: unknown = "") {
 const near = (value: unknown, expected: number, tol: number) => typeof value === "number" && Math.abs(value - expected) <= tol;
 const session = new Session(loadEngineWorker(root));
 const call = (name: string, args: unknown = {}) => session.call(name, args);
-type Row = Record<string, unknown>;
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => ({
   start: [x0, y0],

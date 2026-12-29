@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { exportAssemblyFromPose, linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, commit, type V } from "./kit";
 
 /**
  * Assemblies M9 (docs/plan-assemblies.md). Lay out on an assembly's header lays out only its parts for print, around
@@ -13,11 +14,6 @@ import { settled } from "./settle";
  */
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "assembly");
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
 
 async function assembledBoxes(page: Page): Promise<string> {
   const onPose = (await page.locator("#tabPose").getAttribute("aria-pressed")) === "true";
@@ -33,16 +29,14 @@ async function start(page: Page) {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
 }
 
 test("Lay out lays out one assembly's parts for print, around the others, and keeps their assembled poses", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });
   await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 100);
@@ -89,26 +83,9 @@ test("Lay out lays out one assembly's parts for print, around the others, and ke
   await expect(page.locator("#toasts")).toContainText("a STEP assembly holds solids only");
 });
 
-type V = [number, number, number];
-
 function boxSolid(): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 10, y * 10, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: 1000, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 100 })), edges: [] };
 }
 
@@ -117,8 +94,7 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
   await start(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: boxSolid().positions } }));
   const tree = await mockModelTree(page, { open: () => boxSolid(), probe: () => ({ ok: true }) });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "body.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
@@ -168,8 +144,7 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
 // assembly holds them, and set the first parts flush with the bed's side, where their supports have no bed.
 test("Lay out lays a flat part on its wide face and keeps the parts off the bed's sides", async ({ page }) => {
   await start(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   // A disc, 24 x 24 x 6, turned to stand on its edge as a gear stands in a mechanism.

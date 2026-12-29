@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import type { Member } from "../src/assembly.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "../src/model-space.ts";
+import { type TestObject } from "./kit";
 
-interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[] }[]; [key: string]: unknown }
 interface PlantMark { member: string; at: [number, number, number]; world: [number, number, number] }
 
@@ -33,11 +33,9 @@ function hinge(object: string, parent: string, x: number, angle = 0): Member {
 /** A three-hinge leg. `knee` is the knee hinge angle, so a folded leg has slack and a straight one does not. */
 async function openLeg(page: Page, knee: number): Promise<void> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");

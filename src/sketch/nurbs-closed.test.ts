@@ -10,16 +10,7 @@ import { nurbsSegmentCurve } from "./nurbs-seg.ts";
 import { reversePeriodicNurbs, sketchRegions, toLoops } from "./regions.ts";
 import { activeSketch, enterSketch, sketchOff, sketchPointer, withTool, type SketchEditor, type SketchEnv } from "./session.ts";
 import { planeOf, originFrame } from "./frame.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
 
@@ -222,8 +213,4 @@ for (const size of [20, 200]) {
   );
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("closed CV splines, sampling and degenerate curves: ok");
+done("closed CV splines, sampling and degenerate curves: ok");

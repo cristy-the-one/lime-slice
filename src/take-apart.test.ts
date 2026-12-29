@@ -6,13 +6,7 @@ import { takeApart, type ApartPart, type Dir } from "./take-apart.ts";
 import { apartRows, apartSentence, overlapSentence, tightSentence } from "./take-apart-words.ts";
 import { box, joined, LOCKED_RING, LOOSE_RING, rod, tube, turned, type P } from "./take-apart-shapes.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
-
-let failed = 0;
-const check = (name: string, ok: boolean, detail: unknown = "") => {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-};
+import { check, done } from "./test-kit.ts";
 
 /** Turned `deg` about X, then moved. */
 const tilted = (deg: number, t: P = [0, 0, 0]): Affine => {
@@ -196,8 +190,4 @@ for (const apart of [0.3, 0.8, 3]) {
   check("none says nothing", overlapSentence(flush, nameOf) === null);
 }
 
-if (failed) {
-  console.error(`${failed} take-apart checks failed`);
-  process.exit(1);
-}
-console.log("take-apart: ok");
+done("take-apart: ok");

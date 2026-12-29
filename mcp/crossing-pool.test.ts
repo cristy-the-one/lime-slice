@@ -20,13 +20,7 @@ import { type AnimationResult, sampleAnimation, sampleAnimationSteps } from "../
 import { madeStage } from "./bench/made-stage.ts";
 import { CrossingPool } from "./crossing-pool.ts";
 import { workersFor } from "./frame-pool.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) { console.log(`ok   ${name}`); return; }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const stage = madeStage({ size: 0.3, seconds: 3, fps: 8 });
 const crowd = { ...stage.assembly, members: stage.assembly.members.map((row) => (row.parent === null ? row : { ...row, offset: row.offset.map((mm) => mm * 0.45) as typeof row.offset })) };
@@ -106,8 +100,4 @@ for (const deaths of [1, 3]) {
   check("its threads give the same warnings", value === same && said.length === 0, said);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("crossing-pool: ok");
+done("crossing-pool: ok");

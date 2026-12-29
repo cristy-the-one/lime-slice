@@ -9,19 +9,10 @@ import { fileURLToPath } from "node:url";
 
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-model-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function near(value: unknown, expected: number): boolean {
   return typeof value === "number" && Math.abs(value - expected) < 1e-6;
@@ -229,8 +220,4 @@ check("reopening keeps the committed mesh", reopened.ok === true && keptMesh, JS
   }
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model: ok");
+done("model: ok");

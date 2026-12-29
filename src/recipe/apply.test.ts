@@ -10,16 +10,7 @@ import type { AppPluginSources } from "./app-nested.ts";
 import { runPluginFresh } from "./apply.ts";
 import type { RecipeCall, RunOutcome } from "./host.ts";
 import type { RecipeRunner } from "./rebuild.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2500)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const REMOVED = "//! strict: false was removed after 7.5.1: this run is strict. Read or handle each queued step's result.";
 const REFUSED = "A queued step was refused and the recipe never read it";
@@ -236,8 +227,4 @@ for (const [family, size, expected] of [
   check(expected, result.ok && result.assemblies[0]?.name === expected && result.made?.name === "Body", result.ok ? result.assemblies : result.reason);
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("apply strict: all passed");
+done("apply strict: all passed");

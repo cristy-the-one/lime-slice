@@ -6,16 +6,7 @@ import { encodeStl } from "./mesh-place.ts";
 import { isOpenSheet, sheetAt, sheetPartNote, sheetVerdict } from "./model-sheet.ts";
 import { ROOT, newTree, withNode, withoutBuilds } from "./model-tree.ts";
 import { addedCopy, addedSolid, replaceWithShells, withMendedMesh, withSheet, withoutObject } from "./plate.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const surfaces = { editable: false, faces: [{}, {}], nakedEdges: [0, 3] };
 const solid = { editable: true, faces: [{}, {}], nakedEdges: [] };
@@ -31,7 +22,6 @@ check("a sheet feature as a new object's root is a sheet", isOpenSheet(surfaces,
 check("a closed solid is never a sheet", !isOpenSheet(solid, feature, 3));
 check("a non-solid with no open border is not a sheet (the viewport reads naked edges the same way)", !isOpenSheet(closedShell, feature, 3));
 check("nothing on screen is not a sheet", !isOpenSheet(null, feature, ROOT));
-
 
 // The plate rule: the mark lives on the plate object, set from the kernel's verdict, and cannot be lost.
 {
@@ -78,8 +68,4 @@ check("a node's kept verdict at a STEP root gives no badge; elsewhere it does", 
   check("withoutBuilds drops a node's stored plate mesh and fingerprint", root.mesh === undefined && root.fingerprint === null && built.nodes.get(ROOT)!.mesh === mesh);
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("open sheet rule: ok");
+done("open sheet rule: ok");

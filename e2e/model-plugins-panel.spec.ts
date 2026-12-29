@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { answerSheet, askSheet } from "./ask-sheet";
 import { mockModelTree } from "./model-tree-mock";
-import { BODY, boxSolid, pluginProject, SHA, type Doc } from "./plugin-fixture";
-import { FILE_NOTCH, FILE_OUTLINE, FILE_OUTLINE_BARE, scriptedLibrary, scriptedRunner, SHA_V4 } from "./plugins-scripted";
+import { BODY, pluginProject, SHA, type Doc } from "./plugin-fixture";
+import { both, FILE_NOTCH, FILE_OUTLINE, FILE_OUTLINE_BARE, scriptedLibrary, scriptedRunner, SHA_V4 } from "./plugins-scripted";
+import { boxSolid, card, openPanel, readout, rows } from "./kit";
 
 /**
  * --- The Plugins panel (docs/plan-recipe-plugins.md D13, milestone 7). The library (a stand-in for the desktop
@@ -15,25 +16,10 @@ import { FILE_NOTCH, FILE_OUTLINE, FILE_OUTLINE_BARE, scriptedLibrary, scriptedR
  * the step built with v3, and Save as plugin… for a draft. The scripted recipe cuts `studs` boxes, each 2 × studs mm.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
-const card = (page: Page) => page.locator("#modelPlugins");
 const shots = "test-results/plugins-panel";
 /** A draft: a recipe run nobody kept, whose code is not in the library. */
 const DRAFT = `${BODY}// kept by nobody yet\n`;
 const DRAFT_SHA = createHash("sha256").update(DRAFT, "utf8").digest("hex");
-
-async function both(page: Page) {
-  await scriptedLibrary(page);
-  await scriptedRunner(page);
-}
-
-async function openPanel(page: Page) {
-  await page.locator("#modelFeatureMore").click();
-  await page.locator("#modelMenuPlugins").click();
-  await expect(page.locator("#modelPanelTitle")).toHaveText("Plugins");
-  await expect(card(page)).toBeVisible();
-}
 
 test("the Plugins panel lists and searches the library, checks the form, previews without keeping, and applies one History row", async ({ page }) => {
   mkdirSync(shots, { recursive: true });
@@ -329,7 +315,6 @@ test("a plugin header with markup in its title, description, author and labels s
   expect(alerts).toEqual([]);
 });
 
-
 test("animation plugins are identified and directed to Pose", async ({ page }) => {
   const body = "fn main() {}\n";
   const hash = createHash("sha256").update(body).digest("hex");
@@ -442,16 +427,14 @@ test("a refused queued step the plugin never reads fails the run, and the window
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-plugins-live", "0");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: () => boxSolid([60, 20, 10]),
     apply: (_request, parent) => parent,
   });
   await scriptedLibrary(page, false, { "missed-cut.rs": MISSED_FILE });
   await missedRunner(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#objectList .obj")).toHaveCount(0);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptyPlugins").click();

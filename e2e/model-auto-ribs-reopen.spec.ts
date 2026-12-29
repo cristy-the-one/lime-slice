@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { cardBox, labels, openBox, shot, withRibs } from "./auto-ribs-box";
-import { autoSliceOff } from "./auto-slice";
+import { cardBox, openBox, shot, withRibs } from "./auto-ribs-box";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body } from "./model-tree-mock";
 import { REOPEN_FREQUENCY, plannedProject } from "./ribs-plan-reopen";
+import { labels } from "./kit";
 
 /**
  * A History row made by ribs_plan (two load cases, a frequency goal), applied through the MCP stand-in, reopens
@@ -29,8 +30,7 @@ test("a ribs_plan row reopens with both load cases and the frequency goal", asyn
     },
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "ribs-reopen.lime", mimeType: "application/json", buffer: file });
   await expect(page.locator("#objectList .obj").first()).toBeAttached({ timeout: 20_000 });
   await page.locator("#tabModel").click();

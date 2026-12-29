@@ -1,13 +1,6 @@
 import { isFirstRun, levelFromStored, startStage } from "./first-run.ts";
 import { loadRecent, pushRecent, RECENT_KEY, withRecents } from "./palette-recent.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 // First run ---------------------------------------------------------------------------------------------------
 
@@ -57,5 +50,4 @@ eq("recents lead, the palette row and unknown ids never do", shown.top.map((item
 eq("the rest keep registry order", shown.rest.map((item) => item.id), ["palette", "export"]);
 eq("none recent leaves everything in order", withRecents(items, []).rest.map((item) => item.id), ["palette", "slice", "export", "undo"]);
 
-if (failed) throw new Error(`${failed} failed`);
-console.log("first-run: level, stage and recent commands ok");
+done("first-run: level, stage and recent commands ok");

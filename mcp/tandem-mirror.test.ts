@@ -19,6 +19,7 @@ import { Session } from "./session.ts";
 import { ensureMeshes } from "./session/mesh-end.ts";
 import { bridgeFeatures, mirror } from "./bridge-client.ts";
 import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } from "../src/bridge.ts";
+import { receipts, sent } from "./test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-mirror-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-tandem-mirror-plugins-"));
@@ -26,8 +27,6 @@ delete process.env.LIME_MCP_BRIDGE_FILE;
 
 /** The window's feature words: a current app names `tandem-live`. */
 let features = "open tandem-context tandem-receipts tandem-live";
-const receipts: Record<string, unknown>[] = [];
-const sent: BridgeMessage[] = [];
 /** The stand-in window's plate, as `mirrorPlate` (the window's own merge) leaves it. */
 let desktop: MirrorObject<null>[] = [];
 let seen: BridgeSeen = { session: "", seq: 0 };

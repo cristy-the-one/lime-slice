@@ -10,20 +10,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { GUIDES } from "./guides.ts";
+import { check, done } from "../src/test-kit.ts";
+import { rpc } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const server = fileURLToPath(new URL("./server.ts", import.meta.url));
 const TASKS = "io.modelcontextprotocol/tasks";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function childEnv(extra: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
@@ -115,12 +107,6 @@ interface Row {
   method?: string;
   result?: TaskBody;
   error?: RpcError;
-}
-
-function rpc(id: number, method: string, params?: Record<string, unknown>): string {
-  const message: Record<string, unknown> = { jsonrpc: "2.0", id, method };
-  if (params) message.params = params;
-  return `${JSON.stringify(message)}\n`;
 }
 
 function meta(tasks: boolean, version = "2026-07-28"): Record<string, unknown> {
@@ -524,8 +510,4 @@ try {
   dropped.child.kill();
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("protocol tasks: ok");
+done("protocol tasks: ok");

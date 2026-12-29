@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
@@ -9,16 +10,6 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
 const { validateTool } = await import("./schema.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -66,8 +57,4 @@ check("a part cannot align to itself", self.ok === false);
 check("the schema takes an align", validateTool("object_place", { object: a, align: { to: "bed", how: "centre" } }) === null);
 check("the schema names a bad relation", validateTool("object_place", { object: a, align: { to: "bed", how: "middle" } }) !== null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("object_place align ok");
+done("object_place align ok");

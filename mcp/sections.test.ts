@@ -6,16 +6,8 @@
 import { axesOf } from "../src/workplane.ts";
 import { cellExtent, latticeLoops, MAX_LOOPS } from "./cells.ts";
 import { cutPlanes, frameNumbers, meshSection, pointsIn } from "./sections.ts";
+import { check, done } from "../src/test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${JSON.stringify(detail)}`);
-}
 const near = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 
 // --- Planes.
@@ -84,8 +76,4 @@ const near = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
   check("no draft sends none", cellExtent("cut", 3, 0).draftDeg === undefined);
 }
 
-if (failed) {
-  console.error(`sections: ${failed} failed`);
-  process.exit(1);
-}
-console.log("sections: ok");
+done("sections: ok");

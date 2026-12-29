@@ -1,13 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { engineReplies } from "./engine-replies";
 import { lipBoxStl, tipContacts } from "./belt-lipbox";
 import { serveSliceJob } from "./serve-job";
 import { setSupports } from "./supports";
 import type { Vec3 } from "../src/preview-geom";
 import { previewStill } from "./settle";
+import { api } from "./kit";
 
 /**
  * On a 45° belt the layers lean, so the preview hangs each bead along the tilted layer normal.
@@ -28,8 +29,7 @@ const SHOTS = "test-results/belt-tips";
 async function openBelt(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machinePrinter").selectOption("ideaformer-ir3-v2");
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
@@ -87,8 +87,6 @@ test("a flat bed keeps beads hanging straight down", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#view3d")).toHaveAttribute("data-layer-up", "0.0000,1.0000,0.0000");
 });
-
-const api = process.env.LIME_EDIT_API;
 
 test.describe("against a real engine", () => {
   test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");

@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { settled } from "./settle";
+import { boxFaces, canvas, field, openMove, type V } from "./kit";
 
 /**
  * Assemblies M10 (docs/plan-assemblies.md, D12). A part-frame member that stands turned in its assembly opens in Model in
@@ -14,28 +15,11 @@ import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "assembly-part-frame");
 
-type V = [number, number, number];
-
 /** A box the modeler reports as a solid, in its own CAD frame, from `at`. */
 function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [at[0] + x * sx, at[1] + y * sy, at[2] + z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
@@ -50,8 +34,6 @@ async function commit(page: Page, id: string, value: number) {
   await page.locator(id).press("Tab");
 }
 
-const canvas = (page: Page) => page.locator("#model");
-const field = async (page: Page, id: string) => Number(await page.locator(id).inputValue());
 const placed = async (page: Page) => Promise.all(["#poseMoveX", "#poseMoveY", "#poseMoveZ", "#poseMoveRz"].map((id) => field(page, id)));
 const solidBox = async (page: Page) => (await canvas(page).getAttribute("data-solid")) ?? "";
 const contextBox = async (page: Page) => (((await canvas(page).getAttribute("data-context")) ?? "").split(" ")[0] ?? "").split(":")[1] ?? "";
@@ -63,8 +45,7 @@ async function assembled(page: Page): Promise<{ tree: TreeMock; hook: string }> 
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: named(route).positions } }));
   const tree = await mockModelTree(page, {
     open: (request) => SOLIDS[String(request.filename)]!,
@@ -72,8 +53,7 @@ async function assembled(page: Page): Promise<{ tree: TreeMock; hook: string }> 
     probe: () => ({ ok: true }),
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const step = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
   await page.locator("#file").setInputFiles({ name: "body.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
@@ -94,12 +74,6 @@ async function assembled(page: Page): Promise<{ tree: TreeMock; hook: string }> 
   await expect(page.locator("#modelReadout")).toContainText("Volume 4000");
   await expect(canvas(page)).toHaveAttribute("data-context-count", "1");
   return { tree, hook };
-}
-
-async function openMove(page: Page) {
-  await page.locator("#tabPose").click();
-  await page.keyboard.press("M");
-  await expect(page.locator("#poseMoveX")).toBeVisible();
 }
 
 test("a turned member opens in its own frame: typed numbers, Place and Ctrl-drag", async ({ page }) => {

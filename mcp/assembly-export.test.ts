@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { stlBytes } from "./request.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("assembly-export: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -30,24 +30,12 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-assembly-export-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
-type Box = { min: number[]; max: number[] };
 type Row = { object: string; name: string; bboxMm: Box; assembledMm?: Box; assembly?: string };
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
 const plate = async () => ((await call("plate_list", { limit: 100 })).objects as Row[]);
 const sameBox = (a: Box | undefined, b: Box | undefined, tol = 0.02) =>
   !!a && !!b && [...a.min, ...a.max].every((value, i) => Math.abs(value - [...b.min, ...b.max][i]!) <= tol);
-const show = (value: unknown) => JSON.stringify(value);
 
 await call("project_create", {});
 const body = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 10 })).object);
@@ -110,10 +98,5 @@ const cap = String((await call("mesh_import", { path: stlPath })).object);
 const capped = await call("model_place", { object: cap, to: body, x: 0, y: 0, z: 10 });
 const meshy = await call("model_export_step", { object: body, name: "meshy", assembly: true });
 check("a mesh member is refused by name: a STEP assembly holds solids only", capped.ok === true && meshy.ok === false && String(meshy.reason).includes("solids only") && String(meshy.reason).startsWith("cap"), show({ capped, meshy }));
-
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("assembly-export: ok");
+done("assembly-export: ok");
 process.exit(0);

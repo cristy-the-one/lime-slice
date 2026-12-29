@@ -11,13 +11,8 @@ import type { Vec3 } from "./model-tree.ts";
 import { closureGapMm } from "./pose-loops.ts";
 import { moveSlide, solvePose, turnHinge } from "./pose.ts";
 import { plantedFreeJoints, solvePlanted, type Plant, type PlantedReach } from "./pose-plant.ts";
+import { check, done } from "./test-kit.ts";
 
-let failed = 0;
-function check(label: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
-}
 function near(a: readonly number[], b: readonly number[], tol = 1e-6): boolean {
   return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) <= tol);
 }
@@ -329,5 +324,4 @@ function ik2(px: number, py: number, sign: 1 | -1): { hip: number; knee: number 
   check("12 free joints and 4 plants solve in under 1 ms", median < 1, String(median));
 }
 
-if (failed) throw new Error(`${failed} planted-solve checks failed`);
-console.log("pose plant: arm, figure, loop, no-plant, coupling and timing ok");
+done("pose plant: arm, figure, loop, no-plant, coupling and timing ok");

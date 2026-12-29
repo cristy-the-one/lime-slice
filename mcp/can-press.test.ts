@@ -19,8 +19,9 @@ import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
 import { CHORD, posedPositions, type PlateObject } from "./session/shared.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
 const lust = findLust();
@@ -44,16 +45,6 @@ const ZP = 280;
 function ramZ(theta: number): number {
   const t = theta * Math.PI / 180;
   return ZP + R * Math.sin(t) - Math.sqrt(LINK * LINK - (R * Math.cos(t)) ** 2);
-}
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
 }
 
 const session = new Session(loadEngineWorker(root));
@@ -278,11 +269,6 @@ const rerunPoses = new Map<string, Affine>();
 for (const object of session.objects) rerunPoses.set(object.id, object.modelPose);
 for (const closure of session.assemblies[0]?.closures ?? []) rerunPin = Math.max(rerunPin, pinError(rerunPoses, closure));
 check("the pins stay closed after the rerun and a lever turn", rerunPin <= 0.01, rerunPin);
-
-if (failed) {
-  console.error(`can-press: ${failed} failed`);
-  process.exit(1);
-}
-console.log("can-press: ram slide, 2 loops, stroke, and lever drag ok");
+done("can-press: ram slide, 2 loops, stroke, and lever drag ok");
 // The engine worker keeps the event loop alive. Without this the CI step sits until its 40 minute timeout.
 process.exit(0);

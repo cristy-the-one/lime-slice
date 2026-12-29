@@ -15,18 +15,10 @@ import { eulerOrient } from "../src/mesh-place.ts";
 import { toSolidOp } from "../src/model-solid-op.ts";
 import { readSavedTree, savedTree } from "../src/model-tree-file.ts";
 import type { LoftSection } from "../src/model-tree.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-resume-"));
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 
 // Where a refused step's trouble is.
@@ -148,8 +140,4 @@ check("corners need smooth", badCorner.ok === false && String(badCorner.reason).
 const info = await call("session_info");
 check("session_info lists loft and sweep", JSON.stringify(info).includes("\"sweep\""));
 
-if (failed > 0) {
-  console.error(`build-resume: ${failed} failed`);
-  process.exit(1);
-}
-console.log("build-resume: ok");
+done("build-resume: ok");

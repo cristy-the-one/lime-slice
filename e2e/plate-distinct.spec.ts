@@ -3,7 +3,7 @@ import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
 import { meshKeyHex } from "../src/slice-action.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { unpackLime } from "./lime-file";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -55,8 +55,7 @@ test("add a different STL, then undo, save, and export both parts", async ({ pag
     return route.fulfill({ json: cube });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await shot(page, "prepare-before.png");
 
@@ -121,8 +120,7 @@ test("add a different STL, then undo, save, and export both parts", async ({ pag
 test("duplicate copies the selected object", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);
@@ -139,8 +137,7 @@ test("duplicate copies the selected object", async ({ page }) => {
 test("cancelling the picker or a bad file leaves the plate alone", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.evaluate(() => {
     document.querySelector("#plateAddFile")!.dispatchEvent(new Event("change", { bubbles: true }));
@@ -166,8 +163,7 @@ test("add reads a STEP at the chord on screen", async ({ page }) => {
     await route.fulfill({ json: { positions: [0, 0, 0, 30, 0, 0, 0, 12, 8] } });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#plateAddFile").setInputFiles({
     name: "bracket.step",
@@ -223,8 +219,7 @@ async function artifact(page: Page, name: string) {
 test("Shift+drop adds a second mesh and one undo removes it", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   const placeX = await page.locator("#placeX").inputValue();
   const placeY = await page.locator("#placeY").inputValue();
@@ -255,8 +250,7 @@ test("Shift+drop adds a second mesh and one undo removes it", async ({ page }) =
 test("two Shift+dropped meshes undo one at a time", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await dropFiles(page, [stl("overhang_ledge.stl"), stl("bridge_span.stl")], true);
   await expect(page.locator("[data-plate-id]")).toHaveCount(3);
@@ -279,8 +273,7 @@ test("two Shift+dropped meshes undo one at a time", async ({ page }) => {
 test("a plain drop still replaces the plate", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);
@@ -297,8 +290,7 @@ test("a plain drop still replaces the plate", async ({ page }) => {
 test("an empty scene ignores Shift and opens the file", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await expect(page.locator("#previewBody .empty-drop")).toBeVisible();
   await dropFiles(page, [stl("calibration_cube_20mm.stl"), stl("overhang_ledge.stl")], true);
   await expect(page.locator("[data-plate-id]")).toHaveCount(1);
@@ -312,8 +304,7 @@ test("an empty scene ignores Shift and opens the file", async ({ page }) => {
 test("a dropped project is not an object, and a failed read adds nothing", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await dropFiles(page, [{ name: "job.lime", buffer: Buffer.from("{\"version\":2}") }], true);
   await expect(page.locator(".toast")).toContainText("Open a project from the File menu.");
@@ -342,8 +333,7 @@ test("Shift+drop reads STEP at the chord on screen, and a late preview after rep
     await route.fulfill({ json: { positions: [0, 0, 0, 30, 0, 0, 0, 12, 8] } });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await dropFiles(page, [{ name: "bracket.step", buffer: Buffer.from("ISO-10303-21;") }], true);
@@ -378,8 +368,7 @@ test("Shift+drop reads STEP at the chord on screen, and a late preview after rep
 test("File > Open still replaces the plate", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);

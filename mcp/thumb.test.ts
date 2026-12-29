@@ -12,17 +12,11 @@ import { Session } from "./session.ts";
 import { autosavePath } from "./autosave.ts";
 import { geometryHash } from "../src/project-thumb.ts";
 import { decodeProject } from "../src/project-codec.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-thumb-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const imported = await session.call("mesh_import", { path: cube });
@@ -52,8 +46,4 @@ const movedDoc = JSON.parse(movedText) as { thumbnail?: { meshHash?: string } };
 const movedParsed = await decodeProject(movedText);
 check("the next save draws a new picture", again.ok === true && movedParsed.ok && movedDoc.thumbnail?.meshHash === geometryHash(movedParsed.project) && movedDoc.thumbnail.meshHash !== doc.thumbnail?.meshHash);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("mcp thumb: save draws, autosave does not");
+done("mcp thumb: save draws, autosave does not");

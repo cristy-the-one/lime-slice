@@ -7,13 +7,7 @@ import { readAssemblies, rerooted, solveAssembly, couplingSeat, type Assembly, t
 import { carryCouplings, couplingLine, trainTurn } from "./gear-train.ts";
 import { IDENTITY_POSE, relativePose, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const Z: Vec3 = [0, 0, 1], X: Vec3 = [1, 0, 0];
 const part = (object: string, parent: string | null, at: Vec3, joint?: Member["joint"], turnZ = 0): Member => ({ object, parent, offset: at, turn: [0, 0, turnZ], ...(joint ? { joint } : {}) });
@@ -115,8 +109,4 @@ for (const to of ["a", "b", "tip", "shelf", "c", "w", "k", "p"]) {
   check("a part seated on the frame stays for it", near.dropped.length === 0 && near.assembly.couplings![0]!.driven === "shelf", JSON.stringify(near.assembly.couplings));
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("re-root couplings: same motion from eight roots, file, round trip, words and what is dropped ok");
+done("re-root couplings: same motion from eight roots, file, round trip, words and what is dropped ok");

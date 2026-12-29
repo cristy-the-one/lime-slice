@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("lens-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -26,16 +26,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 }
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-lens-occt-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(loadEngineWorker(root));
 async function call(tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -68,10 +58,5 @@ check("both caps stay in the solid", typeof volume === "number" && volume > Math
 
 const committed = await call("model_commit", { object });
 check("the lens commits closed", committed.ok === true, JSON.stringify(committed.reason ?? committed));
-
-if (failed > 0) {
-  console.error(`lens-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("lens-occt: ok");
+done("lens-occt: ok");
 process.exit(0);

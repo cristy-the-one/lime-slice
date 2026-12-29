@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadNativeEngine } from "./engine.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const required = process.env.LIME_RECIPE_REQUIRED === "1";
@@ -31,16 +32,6 @@ if (!lust || built.length === 0) {
 }
 if (!process.env.LIME_MCP_ENGINE) process.env.LIME_MCP_ENGINE = built[0];
 const engine = loadNativeEngine(root);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
 
 // A web of rings and spokes, unioned and cut from a disc, then each piece cut from the part: the plugin's cut loops
 // are the native booleans' answers, so a number the engine reads wrongly shows in the calls.
@@ -114,8 +105,4 @@ if (build.ok) {
   console.log(`     engine ${engine.path}: ${answered.length} native answers, off ${offRun.ms} ms, on ${onRun.ms} ms`);
 }
 
-if (failed > 0) {
-  console.error(`recipe-native-bytes: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-native-bytes: ok");
+done("recipe-native-bytes: ok");

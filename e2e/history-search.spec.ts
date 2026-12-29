@@ -1,9 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { canvasShare } from "../src/ui/compact/viewport-share";
-
-async function quietEngine(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-}
+import { quietEngine } from "./kit";
 
 async function openCube(page: Page) {
   await quietEngine(page);

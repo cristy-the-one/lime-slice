@@ -5,16 +5,7 @@
  */
 import { GLOBAL_WORKPLANE } from "../workplane.ts";
 import { expandContextFromSolid, pickSentence, type FrameFace } from "./frames.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const positions: number[] = [];
 const triangles: number[] = [];
@@ -59,8 +50,4 @@ check("without nearPoint the largest face is picked, and no distance", (() => {
 })());
 check("a pick on the face reads as one plain sentence", pickSentence({ index: 0, normal: [0, 0, 1], centre: [0, 0, 10], areaMm2: 1500, distanceMm: 0 }) === "The face selector picked face 0 (normal [0, 0, 1], centre [0, 0, 10], 1500 mm²).");
 
-if (failed > 0) {
-  console.error(`face-pick: ${failed} failed`);
-  process.exit(1);
-}
-console.log("face-pick: all passed");
+done("face-pick: all passed");

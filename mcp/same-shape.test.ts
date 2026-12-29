@@ -13,9 +13,9 @@ import { mirrorPlate, type BridgeMessage, type MirrorObject } from "../src/bridg
 import { box, stl } from "../src/take-apart-shapes.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { type Reply } from "./test-kit.ts";
 
 const workspace = (process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-same-shape-")));
-type Reply = Record<string, unknown>;
 const session = new Session(fakeEngine());
 const call = async (name: string, args: Reply = {}) => (await session.call(name, args)) as Reply;
 

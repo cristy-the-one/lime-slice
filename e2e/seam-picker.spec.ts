@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -23,11 +24,6 @@ async function captureSlices(page: Page) {
     return route.fulfill({ json: cube });
   });
   return bodies;
-}
-
-async function loadCube(page: Page) {
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
 
 /** The slice request is recorded before the reply rebuilds the settings panel. */
@@ -51,8 +47,7 @@ async function sliceClick(page: Page, bodies: Record<string, unknown>[]) {
 test("the seam position is left out at Blend, sent otherwise, and kept in a preset", async ({ page }) => {
   await quiet(page);
   const bodies = await captureSlices(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   const seam = page.locator("#seam");
@@ -105,8 +100,7 @@ test("a settings profile keeps the seam position", async ({ page }) => {
 test("ironing is sent only while on, without a toast, and undone", async ({ page }) => {
   await quiet(page);
   const bodies = await captureSlices(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await loadCube(page);
 
   await expect(page.locator("#ironing")).not.toBeChecked();

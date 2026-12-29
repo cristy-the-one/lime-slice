@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
 // docs/plan-animation-plugins.md A5: a kept animation plays on an assembly it was not written for, its member
@@ -55,8 +55,7 @@ test("a kept animation plays on another assembly by its members, and Keep in lib
     };
     localStorage.setItem("lime-slice-theme", "dark");
   }, { file: libraryFile, describe: wheel });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/"); await autoSliceOff(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());

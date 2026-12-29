@@ -4,57 +4,20 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { expect, test } from "@playwright/test";
+import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { boxFaces, facePoint, type V } from "./kit";
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "model-draft");
-
-type V = [number, number, number];
 
 function boxSolid() {
   const size: V = [40, 30, 20];
   const c = (x: number, y: number, z: number): V => [x * size[0], y * size[1], z * size[2]];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
   const faces = quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! }));
   return { volumeMm3: 40 * 30 * 20, positions, triangles, faces, edges: [] as { id: number; lengthMm: number; points: number[] }[] };
-}
-
-async function facePoint(page: Page, want: (normal: number[]) => boolean): Promise<{ x: number; y: number }> {
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  let found: { x: number; y: number } | null = null;
-  await expect.poll(async () => {
-    const text = (await page.locator("#model").getAttribute("data-faces")) ?? "";
-    const box = await page.locator("#model").boundingBox();
-    if (!box || text === "") return "";
-    for (const item of text.split(" ").filter(Boolean)) {
-      const [, xy, normalText] = item.split(":");
-      const normal = normalText!.split(",").map(Number);
-      if (!want(normal)) continue;
-      const [x, y] = xy!.split(",").map(Number);
-      found = { x: box.x + x!, y: box.y + y! };
-      return text;
-    }
-    return "";
-  }).not.toBe("");
-  if (!found) throw new Error("no face");
-  return found;
 }
 
 test.use({ viewport: { width: 1440, height: 1000 } });
@@ -73,8 +36,7 @@ test("a side wall drafts from the face menu and undo removes the row", async ({ 
     },
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

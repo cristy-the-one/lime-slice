@@ -27,6 +27,7 @@ import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedI
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { DIODE_BODY, DIODE_SMD, DIODE_SPECS } from "../src/plugins/kicad-diode.ts";
 import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, qfpSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type QfpSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
+import { exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -189,7 +190,6 @@ function qfpFoot(row: QfpSpec): number {
   check("the LQFP drawings are named", ["Renesas Q48.7x7A", "Renesas PLQP0048KF-A", "Renesas Q64.10x10A", "ADI ST-64-2", "ADI ST-100-1", "NXP SOT407-1", "Microchip C04-21007"].every((token) => QFP_SPECS.some((row) => row.note.includes(token))));
 }
 
-
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const src = KICAD_SOURCES[0]!;
 if (!record) {
@@ -228,7 +228,6 @@ if (!record) {
   check("the LQFP gauge, the bend radii, the lead exit and the pin-1 dot are quoted as estimated", qfp.body.includes("// qfp gauge 0.25") && qfp.body.includes("// qfp R 0.08 estimated") && qfp.body.includes("// qfp R1 0.08 estimated") && qfp.body.includes("// qfp z_exit estimated") && qfp.body.includes("// qfp mark_dia 0 estimated") && qfp.body.includes("// qfp mark_inset 0 estimated"));
 }
 
-
 // A shipped plugin wins its id.
 {
   const dir = mkdtempSync(join(tmpdir(), "lime-kicad-id-"));
@@ -260,7 +259,6 @@ if (!lust) {
 
 const dir = mkdtempSync(join(tmpdir(), "lime-kicad-parts-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(dir, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr);

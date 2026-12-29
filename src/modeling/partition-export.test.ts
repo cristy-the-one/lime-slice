@@ -5,13 +5,8 @@ import { encode3mf } from "../mesh-place.ts";
 import { crc32 } from "../png-rgba.ts";
 import { exportStem, partStem, pieceNames, pinsName, SUPPORT_NOTE } from "./partition-export.ts";
 import { pieceFiles } from "../ui/split-export.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const show = (value: unknown) => JSON.stringify(value);
 
 check("pieces are named in assembly order, part 1 first", show(pieceNames("cover", 3)) === show(["cover-1", "cover-2", "cover-3"]), show(pieceNames("cover", 3)));
@@ -48,8 +43,4 @@ check("every entry carries its CRC-32 and reads as zip 2.0", entries === 3 && cr
 const central = view.getUint32(file.byteLength - 22 + 16, true);
 check("the central directory agrees", view.getUint32(central, true) === 0x02014b50 && view.getUint32(central + 16, true) === crc32(file.subarray(30 + view.getUint16(26, true), 30 + view.getUint16(26, true) + view.getUint32(18, true))));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("partition export: ok");
+done("partition export: ok");

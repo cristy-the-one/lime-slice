@@ -8,16 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { findLust, lustCandidates, RecipeHost } from "./recipe.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-}
+import { check, done } from "../src/test-kit.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "lime-recipe-find-"));
 const serverUrl = pathToFileURL(join(dir, "server.mjs")).href;
@@ -61,8 +52,4 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-if (failed > 0) {
-  console.error(`recipe-find: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-find: all passed");
+done("recipe-find: all passed");

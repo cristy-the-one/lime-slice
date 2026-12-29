@@ -28,16 +28,7 @@ import {
   withMark,
   withoutShareLines,
 } from "./share.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const API: [number, number] = [1, 1];
@@ -121,8 +112,4 @@ const marks = withMark(readMarks(null), "fixture-block", { sha256: "a".repeat(64
 check("marks: written and read back", JSON.stringify(readMarks(marksText(marks))) === JSON.stringify(marks) && Object.keys(withMark(marks, "fixture-block", null)).length === 0);
 check("marks: a damaged file is no marks, a bad id is skipped", Object.keys(readMarks("{nope")).length === 0 && Object.keys(readMarks('{"../x":{"sha256":"a"}}')).length === 0);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("share: ok");
+done("share: ok");

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { answerSheet } from "./ask-sheet";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
@@ -16,8 +16,7 @@ async function quiet(page: Page, reply: unknown = cube) {
 }
 
 async function openCube(page: Page) {
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
@@ -211,8 +210,7 @@ test("dimension labels sit off the solid and clear of each other", async ({ page
 test("the belt printer measures the part it prints and numbers its bed in 50 mm steps", async ({ page }) => {
   await quiet(page, beltCube);
   await page.addInitScript(() => localStorage.setItem("lime-slice-closed-groups", "[]"));
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#machinePrinter").selectOption("ideaformer-ir3-v2");
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = false; });

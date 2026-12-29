@@ -8,20 +8,11 @@ import { standRegion } from "./plane-region.ts";
 import { boxOf as boxOfMesh, toolMesh } from "./inspect.ts";
 import { ribNetPlan, ribNetReport, ribShape, type RibNetPlan, type RibProfile, type RibShape } from "./rib-net.ts";
 import type { LoftSection } from "../model-tree.ts";
+import { check, done } from "../test-kit.ts";
 
 /** A step's loft sections; a box step has none. */
 const lofted = (step: RibNetPlan["steps"][number]): LoftSection[] => (step.kind === "loft" ? step.sections : []);
 const near = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v - b[i]!) < 1e-3);
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type V3 = [number, number, number];
 
@@ -464,10 +455,5 @@ const fillet = (r: number, phi: number) => r * r * (1 / Math.tan(phi / 2) - (Mat
   const b = JSON.stringify(plan(JSON.parse(JSON.stringify(op)) as Record<string, unknown>, shellBox()));
   check("a profiled plan is the same every time", a === b && a.includes("sections") && a.includes("extrude"));
 }
-
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("rib-net: ok");
+done("rib-net: ok");
 process.exit(0);

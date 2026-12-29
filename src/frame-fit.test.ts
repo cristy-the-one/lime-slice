@@ -1,12 +1,5 @@
 import { FRAME_FACTOR, frameFactor } from "./frame-fit.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const desktop = frameFactor(20, 40, { width: 1000, height: 700 });
 check("a tall prepare view keeps the existing distance", desktop === FRAME_FACTOR, String(desktop));
@@ -21,8 +14,4 @@ const tooWide = frameFactor(40, 40, { width: 260, height: 720 });
 check("a canvas narrower than the solid backs up", tooWide > FRAME_FACTOR, String(tooWide));
 check("the distance never gets closer than the existing flight", frameFactor(8, 40, { width: 2000, height: 1200 }) === FRAME_FACTOR);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("frame-fit: distance only grows ok");
+done("frame-fit: distance only grows ok");

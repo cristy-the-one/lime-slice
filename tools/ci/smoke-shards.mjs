@@ -1,43 +1,21 @@
 // Split the Playwright smoke specs into shards of equal total time.
 //
-//   node tools/ci/smoke-shards.mjs <shard> [--of 4] [--list] [playwright args...]
-//       Runs shard N of 4 (npm run test:smoke:1 ... test:smoke:4). With --list it prints the shard's specs
-//       and runs nothing.
+//   npm run test:smoke [-- [<shard> [--of 4]] [--list] [playwright args...]]
+//       Every smoke spec, or shard N of 4, as CI runs them. With --list it prints the specs and runs nothing.
 //   node tools/ci/smoke-shards.mjs --update <playwright-json-report>...
 //       Rewrites e2e/durations.json from Playwright JSON reports (the smoke jobs upload one each, as the artifact
 //       smoke-times-<n>). Give it the four reports of several recent main runs: each spec gets its median time.
 //
-// The spec list is the one in package.json's "test:smoke", so a new spec goes there and lands in a shard by
-// itself. e2e/durations.json holds each spec's measured time in ms. A spec it does not list gets the median of
+// The specs are the ones tools/ci/specs.mjs says, so a new one lands in a shard by itself. e2e/durations.json holds each spec's measured time in ms. A spec it does not list gets the median of
 // the others, so a new spec never falls out of every shard. Playwright's own --shard=N/4 splits by file count,
 // which left one shard at 14 min and another at 7.
-import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { playwright, smokeSpecs } from "./specs.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DURATIONS = join(root, "e2e", "durations.json");
-
-/** The specs and the flags in the "test:smoke" script: `playwright test <flags> <specs>`. */
-export function parseSmokeScript(script) {
-  const tokens = script.trim().split(/\s+/);
-  if (tokens[0] !== "playwright" || tokens[1] !== "test") {
-    throw new Error(`test:smoke must start with "playwright test", got: ${tokens.slice(0, 2).join(" ")}`);
-  }
-  const specs = [];
-  const flags = [];
-  for (const token of tokens.slice(2)) {
-    if (/^e2e\/.+\.spec\.ts$/.test(token)) specs.push(token);
-    else flags.push(token);
-  }
-  return { specs, flags };
-}
-
-export function readSmoke() {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  return parseSmokeScript(pkg.scripts["test:smoke"]);
-}
 
 export function readDurations() {
   try {
@@ -109,11 +87,12 @@ function main(argv) {
     console.log(`wrote ${Object.keys(specs).length} specs to e2e/durations.json`);
     return 0;
   }
-  const shardNumber = Number(argv[0]);
-  let count = 4;
+  const whole = !/^\d+$/.test(argv[0] ?? "");
+  const shardNumber = whole ? 1 : Number(argv[0]);
+  let count = whole ? 1 : 4;
   let list = false;
   const rest = [];
-  for (let i = 1; i < argv.length; i += 1) {
+  for (let i = whole ? 0 : 1; i < argv.length; i += 1) {
     if (argv[i] === "--of") count = Number(argv[++i]);
     else if (argv[i] === "--list") list = true;
     else rest.push(argv[i]);
@@ -122,15 +101,13 @@ function main(argv) {
     console.error("usage: node tools/ci/smoke-shards.mjs <shard 1..N> [--of N] [--list] [playwright args...]");
     return 2;
   }
-  const { specs, flags } = readSmoke();
-  const mine = splitShards(specs, readDurations(), count)[shardNumber - 1].specs;
+  const mine = splitShards(smokeSpecs(), readDurations(), count)[shardNumber - 1].specs;
   if (list) {
     console.log(mine.join(" "));
     return 0;
   }
-  const cli = join(root, "node_modules", "@playwright", "test", "cli.js");
-  const run = spawnSync(process.execPath, [cli, "test", ...flags, ...rest, ...mine], { cwd: root, stdio: "inherit" });
-  return run.status ?? 1;
+  // The @perf tests run in perf.yml.
+  return playwright(["--grep-invert", "@perf", ...rest, ...mine]);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));

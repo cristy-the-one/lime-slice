@@ -10,19 +10,10 @@ import { gunzipSync } from "node:zlib";
 import { fakeEngine } from "./engine.ts";
 import { meshRecord } from "../src/project.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-plate-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 type SavedObject = { id: string; mesh: { name: string; bytesBase64: string }; brep?: { name: string; bytesBase64: string }; meshSeatMm?: number; modelTree?: unknown };
 // Unpacked with Node's own zlib, not the app's codec, so this also shows a version 4 record is a plain gzip stream.
@@ -79,8 +70,4 @@ await old.call("project_save", { name: "migrated.lime" });
 const migrated = readDoc("migrated.lime").objects?.[0];
 check("an old Model solid's plate becomes the kernel's mesh, its solid the brep, written again in the binary format", !!migrated && migrated.mesh.name.endsWith(".stl") && isStl(migrated.mesh.bytesBase64) && !!migrated.brep && Buffer.from(migrated.brep.bytesBase64, "base64").toString("latin1").startsWith("LIMEBREP "), JSON.stringify({ mesh: migrated?.mesh.name, brep: migrated?.brep?.name }));
 
-if (failed > 0) {
-  console.error(`plate-mesh: ${failed} failed`);
-  process.exit(1);
-}
-console.log("plate-mesh: ok");
+done("plate-mesh: ok");

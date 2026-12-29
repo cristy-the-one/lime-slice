@@ -1,19 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import { filamentGrams } from "../src/estimate.ts";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api, SLICE_MS, sliced } from "./kit";
 
 /**
  * The mesh is uploaded once per engine session, then named by `meshRef`.
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test mesh-refs
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
-
-const SLICE_MS = 120_000;
 
 type Body = Record<string, unknown> & { dataB64?: string; meshRef?: string };
 type Reply = { meshId?: string; gcodeToken?: string; estimate: { filamentMm: number } };
@@ -43,19 +41,13 @@ async function proxy(page: Page) {
   return seen;
 }
 
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
-}
-
 async function load(page: Page, file: string) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
     Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles(file);
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });
 }

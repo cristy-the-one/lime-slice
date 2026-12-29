@@ -26,13 +26,8 @@ import {
   type NurbsCurve3D,
   type NurbsSurface3D,
 } from "./nurbs-eval.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 function near(a: number, b: number, tol = 1e-9) {
   return Math.abs(a - b) <= tol;
 }
@@ -164,5 +159,4 @@ check("default preview density is 4 samples per span", DEFAULT_PREVIEW_DENSITY =
 const moved = moveCurvePole([[0, 0, 0], [10, 0, 0], [20, 1, 0], [30, 0, 0]], 2, "z", 3, [0, 0, 1]);
 check("the curve triad moves one pole", moved[2]![2] === 3 && moved[1]![0] === 10 && moved[0]![2] === 0);
 
-if (failed) throw new Error(`${failed} nurbs-eval checks failed`);
-console.log("nurbs-eval: ok");
+done("nurbs-eval: ok");

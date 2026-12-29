@@ -17,14 +17,7 @@ import {
   type MachineLibrary,
 } from "./ui/machine-library.ts";
 import { controlById, GROUPS, type Settings } from "./ui/settings-schema.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const fanOfRow = (row: FanSettings): FanSettings => {
   const out: FanSettings = { fanPercent: row.fanPercent, overhangFanPercent: row.overhangFanPercent, fanOffLayers: row.fanOffLayers };
@@ -134,8 +127,4 @@ const ctx = { belt: false, lineWidth: 0.45 };
 eq("the Cooling summary names the overhang fan only while it applies", [cooling.summary(state, ctx), cooling.summary({ ...state, overhangControl: false }, ctx)], ["fan 23% · overhang 100%", "fan 23%"]);
 eq("the overhang fan hides with overhang control, the support fan with supports", [controlById("ovfanpct")!.when!({ ...state, overhangControl: false }), controlById("supfanpct")!.when!({ ...state, supports: false })], [false, false]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("fan: filament defaults, per-print edits, legacy files, projects, undo, and fields ok");
+done("fan: filament defaults, per-print edits, legacy files, projects, undo, and fields ok");

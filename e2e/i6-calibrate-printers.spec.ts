@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { openPalette } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 /**
  * I6 (docs/plan-interaction-model.md D3). Calibrate is a Prepare rail button. Off Prepare the palette
@@ -11,18 +13,10 @@ const shots = path.join("docs/screenshots/i6-calibrate-printers");
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
 });
-
-async function openPalette(page: Page, query: string) {
-  await page.keyboard.press("Control+K");
-  const input = page.locator("#paletteInput");
-  await expect(input).toBeVisible();
-  await input.fill(query);
-}
 
 test("Calibrate is on Prepare's rail, absent from File, and disabled in Model", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });

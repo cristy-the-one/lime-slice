@@ -3,12 +3,13 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openLinked } from "./link-in-pose";
 import { box, LOCKED_RING, LOOSE_RING, rod } from "../src/take-apart-shapes.ts";
+import { shots } from "./kit";
 
 /**
  * Build steps in Pose (docs/plan-build-wins.md, W5): the order found by "Can it go together?" plays one part after another,
  * each step said over the transport, and a step can be played on its own.
  */
-const shots = process.env.LIME_SHOTS;
+
 const moved = (p: Float32Array, x: number) => p.map((v, i) => (i % 3 === 0 ? v + x : v));
 const row = (page: Page) => page.locator("#posePanel").getByRole("group", { name: "Build steps", exact: true });
 const caption = (page: Page) => page.getByRole("group", { name: "Playback" }).getByRole("group", { name: "Build steps" });

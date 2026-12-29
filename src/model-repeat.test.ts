@@ -21,20 +21,8 @@ import {
   repeatTargets,
   type RepeatChoices,
 } from "./model-repeat.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-4) {
   return Math.abs(a - b) < tol;
 }
@@ -202,8 +190,4 @@ const both = "reason" in atOnce ? null : expandRepeat(atOnce, [{ id: 1, op: cyli
 eq("copies that cut and add are refused in a sentence", both?.note, COMBINE_BOTH);
 eq("and nothing is built", both?.group, null);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model-repeat ok");
+done("model-repeat ok");

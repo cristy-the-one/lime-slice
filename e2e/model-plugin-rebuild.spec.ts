@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { pluginProject, SHA, type Doc } from "./plugin-fixture";
+import { readout, rows } from "./kit";
 
 /**
  * --- Plugin steps (docs/plan-recipe-plugins.md milestone 6). A plugin step's values change in History: the card's
@@ -10,8 +11,6 @@ import { pluginProject, SHA, type Doc } from "./plugin-fixture";
  * old values. The scripted recipe cuts `studs` boxes, each 2 × studs mm long, then ends; at 7 studs it panics.
  */
 
-const readout = (page: Page) => page.locator("#modelReadout");
-const rows = (page: Page) => page.locator("#modelHistoryTree [role=treeitem]");
 const shots = "test-results/plugin-rebuild";
 
 /** The Tauri runner's commands and events, played in the page: `__limeRecipeRunner` (src/recipe/runtime.ts). */

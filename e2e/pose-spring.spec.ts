@@ -7,13 +7,14 @@
  */
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { unzipSync } from "fflate";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
-import { solveAssembly, type Member } from "../src/assembly.ts";
+import { solveAssembly, type Assembly, type Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
+import { attributeSettled } from "./kit";
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[] }[]; plugins?: Record<string, string>; [key: string]: unknown }
@@ -79,18 +80,6 @@ async function scriptAnimation(page: Page): Promise<void> {
   });
 }
 
-/** Read an attribute until two reads in a row agree: the view has stopped moving. */
-async function settled(canvas: Locator, name: string): Promise<string> {
-  let last = "";
-  await expect.poll(async () => {
-    const now = (await canvas.getAttribute(name)) ?? "";
-    const same = now.length > 0 && now === last;
-    last = now;
-    return same;
-  }, { message: `${name} settles` }).toBe(true);
-  return last;
-}
-
 /**
  * The valve rig's three solids made in Model, then saved: the Block (40 x 40 x 10), the Retainer (30 x 30 x 4) and the
  * valve spring (1.8 mm wire, 15 mm mean diameter, 5 coils, closed and ground, 24 mm free: solid at 9.00 mm, 9.54 mm
@@ -132,16 +121,14 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await scriptAnimation(page);
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request) => request.primitive
       ? primitiveSolid(request.primitive as PrimitiveSpec)
       : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] }),
     apply: (_req, parent) => parent,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 
   // 1. Three solids made in Model (modelValveParts).
   // 2. The Retainer linked to the Block on a slide down its Z, its underside 21 mm over the Block's top. The spring is
@@ -199,7 +186,7 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
     }, { point: `${id}:${at.join(",")}`, from: from.join(",") });
     await expect(canvas).toHaveAttribute("data-camera-from", from.join(","));
     // The camera eases onto the new view: click once the projected point has stopped moving.
-    const projected = await settled(canvas, "data-projected");
+    const projected = await attributeSettled(canvas, "data-projected");
     const [x, y] = projected.split(" ").find((row) => row.startsWith(`${id}:`))!.slice(id.length + 1).split(",").map(Number);
     await page.mouse.click(x!, y!);
   };
@@ -240,7 +227,7 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await canvas.evaluate((el) => { delete el.dataset.lookLocal; delete el.dataset.projectLocal; delete el.dataset.cameraFrom; el.dataset.lookFrom = "0,-1,0"; });
   await expect(canvas).toHaveAttribute("data-camera-from", "0,-1,0");
   await expect(canvas).toHaveAttribute("data-turn-kind", "slide");
-  const handles = await settled(canvas, "data-turn-handles");
+  const handles = await attributeSettled(canvas, "data-turn-handles");
   const handle = handles.split(" ").find((row) => row.startsWith("0:"))!.slice(2).split(",").map(Number);
   const centre = (await canvas.getAttribute("data-turn-center"))!.split(",").map(Number);
   const dx = handle[0]! - centre[0]!, dy = handle[1]! - centre[1]!;
@@ -335,8 +322,7 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
   test.setTimeout(150_000);
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   let refuseSprings = false;
   const tree = await mockModelTree(page, {
     open: (request) => {
@@ -346,8 +332,7 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
     },
     apply: (_req, parent) => parent,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const doc = await modelValveParts(page);
   const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
   blockObj.name = "Block";
@@ -361,7 +346,7 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
       { object: retainerObj.id, parent: blockObj.id, offset: [0, 0, 10 + gap], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], travel: 0, min: -10, max: 30 } },
       { object: springObj.id, parent: blockObj.id, offset: [0, 0, 10], turn: [0, 0, 0] },
     ];
-    const assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
+    const assembly: Assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
     const solved = solveAssembly(assembly, () => undefined).poses;
     for (const obj of [blockObj, retainerObj, springObj]) obj.modelPose = solved.get(obj.id);
     doc.assemblies = [assembly];
@@ -455,8 +440,7 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
 
 test("a parameter that moves a seat past the spring's stop says so in the window, as model_params does over MCP", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await mockModelTree(page, {
     open: (request) => {
       const primitive = request.primitive as PrimitiveSpec | undefined;
@@ -464,8 +448,7 @@ test("a parameter that moves a seat past the spring's stop says so in the window
     },
     apply: (_req, parent) => parent,
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   const doc = await modelValveParts(page);
   const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
   blockObj.name = "Block";
@@ -477,7 +460,7 @@ test("a parameter that moves a seat past the spring's stop says so in the window
     { object: retainerObj.id, parent: blockObj.id, offset: [0, 0, 31], turn: [0, 0, 0], exprs: { offset: [null, null, "seat"] } } as Member,
     { object: springObj.id, parent: blockObj.id, offset: [0, 0, 10], turn: [0, 0, 0] },
   ];
-  const assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
+  const assembly: Assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
   const solved = solveAssembly(assembly, () => undefined).poses;
   for (const obj of [blockObj, retainerObj, springObj]) obj.modelPose = solved.get(obj.id);
   doc.assemblies = [assembly];

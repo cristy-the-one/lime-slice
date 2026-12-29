@@ -5,16 +5,7 @@
  */
 import { answerPick, curvedValueOf, faceValueOf, isPickValue, outlineRow, pickProblem, pickText, resolveFace, type PickReads } from "./picks.ts";
 import type { FaceRow } from "../modeling/solid-geometry.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
+import { check, done } from "../test-kit.ts";
 
 type V = [number, number, number];
 const NORMALS: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
@@ -169,8 +160,4 @@ await (async () => {
   check("data that is not there is one sentence", !missing.ok && missing.error === "shape: No recipe data named nope.", missing);
 })();
 
-if (failed) {
-  console.error(`picks: ${failed} failed`);
-  process.exit(1);
-}
-console.log("src/recipe/picks: ok");
+done("src/recipe/picks: ok");

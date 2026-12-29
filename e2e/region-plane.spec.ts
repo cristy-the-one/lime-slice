@@ -5,6 +5,7 @@ import { boundsOf, ID_MATRIX, parseStl, transformPositions } from "../src/mesh-p
 import { encodePaths } from "../src/preview-wire";
 import { nextSplitAt, roundSplit, splitMidpoint } from "../src/split-at";
 import { settled } from "./settle";
+import { idleEngine } from "./auto-slice";
 
 const out = path.resolve("artifacts/region-plane");
 fs.mkdirSync(out, { recursive: true });
@@ -30,8 +31,7 @@ test("split defaults to the mesh midpoint", () => {
 });
 
 test("bridge By region starts inside the mesh and the plane and gizmo move it", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: fakeSlice() }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -126,8 +126,7 @@ test("bridge By region starts inside the mesh and the plane and gizmo move it", 
 });
 
 test("two objects share one By region plane across the plate", async ({ page }) => {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.locator("#fileMenu > summary").click();

@@ -15,21 +15,13 @@ import { join } from "node:path";
 import { SET_ORIGIN_FITS, SET_ORIGIN_MEMBER, SET_ORIGIN_NOTHING } from "../src/model-set-origin.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box } from "./test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-set-origin-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_FAKE = "1";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-type Box = { min: number[]; max: number[] };
 const near = (a: readonly number[] | undefined, b: readonly number[], eps = 1e-4) => !!a && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= eps);
 const nearBox = (a: Box | undefined, b: Box, eps = 1e-4) => !!a && near(a.min, b.min, eps) && near(a.max, b.max, eps);
 
@@ -136,10 +128,5 @@ const wpTurn = await call("workplane_set", { object: plate, origin: [0, 0, 0], t
 check("workplane_set by turn answers w too", near(wpTurn.w as number[], [0, -1, 0]), wpTurn);
 const wpBoth = await call("workplane_set", { object: plate, plane: "XY", faceIndex: 0 });
 check("workplane_set refuses plane with a face", wpBoth.ok === false && String(wpBoth.reason).includes("not both"), wpBoth);
-
-if (failed) {
-  console.error(`set-origin: ${failed} failed`);
-  process.exit(1);
-}
-console.log("set-origin: ok");
+done("set-origin: ok");
 process.exit(0);

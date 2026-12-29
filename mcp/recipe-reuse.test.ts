@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 const rootDir = fileURLToPath(new URL("..", import.meta.url));
 if (!process.env.LIME_OCCT_BRIDGE || !existsSync(process.env.LIME_OCCT_BRIDGE) || !engineCandidates(rootDir).some(existsSync) || !findLust()) {
@@ -17,12 +19,6 @@ if (!process.env.LIME_OCCT_BRIDGE || !existsSync(process.env.LIME_OCCT_BRIDGE) |
   process.exit(0);
 }
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-recipe-reuse-"));
-let failed = 0;
-const check = (name: string, ok: boolean, detail = "") => {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${detail}`);
-};
 
 // A plate with a row of holes, the third one `wide`; two like pins; and a cap with a pin fused into it.
 const source = `
@@ -50,7 +46,6 @@ fn main() {
     s.done(&plate);
 }
 `;
-type Reply = Record<string, unknown>;
 const reuse = (reply: Reply) => (reply.reused ?? { steps: 0, of: 0 }) as { steps: number; of: number };
 
 /** Every part of the plate by name: its size, faces, edges and steps. */
@@ -110,10 +105,5 @@ const fresh = await run({ source, name: "reuse", params: { wide: 3 } });
 check("another project starts from nothing", reuse(fresh).steps === 2, JSON.stringify(fresh.reused));
 const { "Pin 1": _drilled, ...rest } = third, { "Pin 1": _plain, ...built } = await parts(session);
 check("a fresh build is the one that was put together from kept steps", same(rest, built), JSON.stringify([rest, built]));
-
-if (failed) {
-  console.error(`${failed} recipe-reuse checks failed`);
-  process.exit(1);
-}
-console.log("recipe reuse: ok");
+done("recipe reuse: ok");
 process.exit(0);

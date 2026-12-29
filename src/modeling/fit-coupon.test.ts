@@ -6,13 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { COUPON_NO_START, COUPON_PINS, COUPON_STEPS_MM, couponFileName, couponInputFor, couponLabel, couponSpec, fitCoupon, fitCouponRequest, readCouponReply, strokeCorners, type FitCoupon, type FitCouponInput, type Stroke } from "./fit-coupon.ts";
 import { fillConnector, partitionDefaults } from "./partition.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const near = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 const show = (value: unknown) => JSON.stringify(value);
@@ -141,8 +135,4 @@ for (const [name, coupon] of fixtures) {
   check(`the Rust fixture ${name}.json is the planner's layout (LIME_WRITE_FIXTURES=1 rewrites it)`, existsSync(file) && show(JSON.parse(readFileSync(file, "utf8"))) === show(couponSpec(coupon)));
 }
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("fit-coupon: ok");
+done("fit-coupon: ok");

@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { findLust } from "./recipe.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Row } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -29,17 +31,6 @@ const sender = mkdtempSync(join(tmpdir(), "lime-share-a-"));
 const receiver = mkdtempSync(join(tmpdir(), "lime-share-b-"));
 process.env.LIME_PLUGINS_DIR = sender;
 process.env.LIME_PLUGIN_AUTHOR = "Sender";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 3000)}`);
-}
-type Row = Record<string, unknown>;
 
 const { fakeEngine } = await import("./engine.ts");
 const { Session } = await import("./session.ts");
@@ -150,8 +141,4 @@ const fromProject = await c.call("nugget", { action: "save", kind: "plugin", fro
 check("project:<id> imports the project's copy, marked from the project", fromProject.ok === true && fromProject.sha256 === keptRow?.sha256 && (JSON.parse(readFileSync(join(third, "imported.json"), "utf8")) as Record<string, { from: string }>)["shared-tray"]?.from === "project", fromProject);
 check("project:<id> of a plugin it does not carry is one sentence", (await c.call("nugget", { action: "save", kind: "plugin", from: "project:nothing" })).ok === false);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("plugin-share: ok");
+done("plugin-share: ok");

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
+import { api } from "./kit";
 
 /**
  * Split to print against the real modeler:
@@ -9,7 +10,6 @@ import { autoSliceOff } from "./auto-slice";
  * Bound a run with Playwright's own timeout, never with a shell `timeout` around `npx playwright`: its SIGTERM kills
  * the browser under the page, and the page reports that as "Target crashed" (docs/okf/build/test-and-ci.md, "Target crashed" in a probe).
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(180_000);
@@ -47,8 +47,7 @@ async function cardOnBox(page: Page): Promise<{ crashes: () => number }> {
   let crashes = 0;
   page.on("crash", () => (crashes += 1));
   await proxy(page);
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();

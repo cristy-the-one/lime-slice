@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets, askSheet } from "./ask-sheet";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 const CUBE = "samples/calibration_cube_20mm.stl";
 const LEDGE = "samples/overhang_ledge.stl";
@@ -16,8 +16,7 @@ async function start(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) }));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
 }
 
 const objects = (page: Page) => page.locator("[data-plate-id]");

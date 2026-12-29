@@ -1,12 +1,5 @@
 import { adhesionSliceFields, warps } from "./adhesion.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const skirt = { adhesion: "skirt" as const, brimWidthMm: 5, brimGapMm: 0.1, skirtLoops: 0 };
 check("a skirt sends nothing", Object.keys(adhesionSliceFields(skirt, false)).length === 0);
@@ -21,8 +14,4 @@ check("mouse ears use the brim width as a radius", ears.adhesion === "mouseEars"
 check("ABS, ASA, and PC warp", warps("ABS") && warps("asa") && warps("PC-HT") && warps("ABS-GF"));
 check("PLA and PETG do not", !warps("PLA") && !warps("PETG") && !warps("ABSORB"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("adhesion: skirt stays off the request, brim and ears opt in");
+done("adhesion: skirt stays off the request, brim and ears opt in");

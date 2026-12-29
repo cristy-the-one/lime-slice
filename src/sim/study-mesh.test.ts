@@ -3,16 +3,7 @@
  */
 import { encodeStl, scaledCanonical } from "../mesh-place.ts";
 import { chooseStudyMesh, STUDY_MESH_REFUSAL, sameTessellation } from "./study-mesh.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 /** An outward box, two triangles a face. Face 0 is +Z. */
 function box(min: number[], max: number[]): { positions: Float32Array; triangles: Uint32Array } {
@@ -112,8 +103,4 @@ check(
   !!beam && !("reason" in beam) && beam.unscaled === small.positions && beam.triangles === null,
 );
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("study-mesh: ok");
+done("study-mesh: ok");

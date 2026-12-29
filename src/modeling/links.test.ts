@@ -7,13 +7,8 @@ import { resolveNumbers, resolveTexts, substituteNames } from "./expr.ts";
 import { exprLeaves, linearText, linkedExprs, withLeaf, type ExprLeaf } from "./links.ts";
 import { expandOpsWithTexts, type PartDef } from "./macro.ts";
 import { patchOpNumbers, stepOutOfDate, usedByCount } from "./params.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const json = (value: unknown) => JSON.stringify(value);
 
 // The text a link is written as.
@@ -97,8 +92,4 @@ const spread = patchOpNumbers({ kind: "group", label: "g", steps: [{ kind: "bool
 check("a link by place on a group is not spread to its steps", spread.steps[0]!.origin[0] === 1, json(spread));
 check("resolveNumbers and the twin agree on a part number", resolveNumbers("2 * 3", {}) === 6);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("modeling links: ok");
+done("modeling links: ok");

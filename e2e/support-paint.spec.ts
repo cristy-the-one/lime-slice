@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
-import { expectSupports, setSupports } from "./supports";
+import { openApp } from "./auto-slice";
+import { setSupports } from "./supports";
+import { api, SLICE_MS, sliced } from "./kit";
 
 /**
  * Paint support blockers in 3D Preview against a real engine, which serves stored
@@ -10,12 +11,10 @@ import { expectSupports, setSupports } from "./supports";
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test support-paint
  */
-const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
 test.setTimeout(300_000);
 
-const SLICE_MS = 120_000;
 const out = path.resolve("artifacts");
 fs.mkdirSync(out, { recursive: true });
 
@@ -36,18 +35,12 @@ async function proxy(page: Page) {
   return replies;
 }
 
-async function sliced(page: Page) {
-  await expect(page.locator("#slice")).toBeEnabled({ timeout: SLICE_MS });
-  await expect(page.locator("#cancel")).toBeHidden();
-}
-
 const limbs = (reply: Reply | undefined) => reply?.skeleton?.id.length ?? -1;
 
 test("block paint on the ledge drops its supports, and undo brings them back", async ({ page }) => {
   const replies = await proxy(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.locator('[data-sample="overhang_ledge.stl"]').click();

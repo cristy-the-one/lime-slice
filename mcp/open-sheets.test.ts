@@ -16,19 +16,10 @@ import { newTree, withChild, type SheetOp } from "../src/model-tree.ts";
 import { assemblePlate } from "../src/plate.ts";
 import { decodeProject, encodeProject } from "../src/project-codec.ts";
 import { sheetPartNote } from "../src/model-sheet.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-s4-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const S4_KINDS = new Set(["sheet", "sew", "thicken", "trimSplit", "replaceFace", "splitFace"]);
 const sentOps: Record<string, unknown>[] = [];
@@ -336,5 +327,4 @@ check(
   check("slice_start on the other half refuses it with open-sheet, not a commit failure", sliced.ok === false && sliced.code === "open-sheet" && sliced.object === half?.object, JSON.stringify(sliced).slice(0, 400));
 }
 
-if (failed > 0) process.exit(1);
-console.log("S4 open-sheets MCP, codec, reply, and history checks passed.");
+done("S4 open-sheets MCP, codec, reply, and history checks passed.");

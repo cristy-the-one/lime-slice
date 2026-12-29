@@ -2,15 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { decodePaths } from "../src/preview-wire";
-import { autoSliceOff } from "./auto-slice";
-import { previewStill, settled } from "./settle";
+import { previewStill } from "./settle";
+import { openCube } from "./kit";
+import { idleEngine } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function mockEngine(page: Page, delayMs: () => number) {
   const slices: unknown[] = [];
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     slices.push(route.request().postDataJSON());
     const delay = delayMs();
@@ -19,15 +19,6 @@ async function mockEngine(page: Page, delayMs: () => number) {
     await route.fulfill({ json: cube }).catch(() => {});
   });
   return slices;
-}
-
-async function openCube(page: Page) {
-  await page.goto("/");
-  await autoSliceOff(page);
-  await page.locator("#fileMenu > summary").click();
-  await page.locator("#samples > summary").click();
-  await page.getByRole("button", { name: "20 mm cube" }).click();
-  await expect(page.locator("#objectList .obj").first()).toBeVisible();
 }
 
 test("a setting changed during a slice leaves the finished result stale", async ({ page }) => {
@@ -46,8 +37,7 @@ test("the parked G-code body is fetched once, when the G-code tab first needs it
   const layer = cube.layers.at(-1);
   const body = [`;LAYER:${layer.index} Z:${layer.z}`, ";TYPE:OUTER", ...decodePaths(layer.paths, layer.z)[0].pts.map((p) => `G1 X${p[0]} Y${p[1]} E0.1 F1800`)].join("\n");
   const fetches: string[] = [];
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", (route) => route.fulfill({ json: { ...cube, gcode: "", gcodeToken: "t1" } }));
   await page.route("**/api/gcode/*", (route) => {
     fetches.push(route.request().url());

@@ -1,15 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose, ungroupInPose } from "./link-in-pose";
+import { shots } from "./kit";
 
 /**
  * X2: Pose's Link makes an assembly of two free parts, joins a third into it, and Ungroup on the header takes it
  * apart. One Undo takes the first link back. Both parts keep their positions.
  */
-
-const shots = process.env.LIME_SHOTS;
 
 interface SavedObject { id: string; modelPose?: { t: number[] }; placement?: unknown }
 interface Saved { objects: SavedObject[]; assemblies?: { name: string; members: { object: string; parent: string | null }[] }[] }
@@ -29,11 +28,9 @@ test("Link two free parts, link into that assembly, and Ungroup from Pose", asyn
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");

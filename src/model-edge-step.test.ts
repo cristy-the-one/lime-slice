@@ -5,15 +5,7 @@
 import { edgeOfText, isEdgeFilter, remapBlendFromNode, storedEdgeStep } from "./model-edge-step.ts";
 import { stepEdges, stepEdgesRequest } from "./model-request.ts";
 import type { ModelOp } from "./model-tree.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 eq("the panel names the row and the filter", edgeOfText("Roof", "convex"), "Edges of: Roof (convex)");
 eq("all is said the same way", edgeOfText("plate.step", "all"), "Edges of: plate.step (all)");
@@ -42,8 +34,4 @@ eq("a group renames a blend inside it and keeps the rest", remapBlendFromNode(gr
 const scale: ModelOp = { kind: "scale", factor: 2 };
 eq("a scale is the same op", remapBlendFromNode(scale, local) === scale, true);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("model edge step: panel line, stored pick, engine id ok");
+done("model edge step: panel line, stored pick, engine id ok");

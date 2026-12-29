@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 /**
  * Run in Pose (docs/plan-hinge-dynamics.md, stage D), with no agent in the loop: a project holding a Graham escapement
@@ -39,11 +39,9 @@ test("Run an escapement in Pose: progress and Cancel, then the answers in senten
   fs.mkdirSync(shots, { recursive: true });
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openOnPose(page, file, 5, ids.bob);
   await page.locator(`#posePanel [data-object='${ids.wheel}']`).click();
 

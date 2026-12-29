@@ -42,13 +42,7 @@ import {
   type LibraryListing,
 } from "./library.ts";
 import { KIND_PURPOSE, PURPOSE, REASON } from "../ui/plugins-panel-text.ts";
-
-let failed = 0;
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "../test-kit.ts";
 
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const body = (n: number) => `use lime_recipe::Session;\nfn main() {\n    let _s = Session::start(); // ${n}\n}\n`;
@@ -191,8 +185,4 @@ const actions = /\b(click|select|type|wait|open|change|press|update|run|save|kee
 for (const [name, text] of [...Object.entries(REASON), ["demo", DEMO_TRY]]) eq(`reason ${name} ends with an action`, actions.test(String(text)), true);
 for (const [name, text] of [...Object.entries(PURPOSE), ...Object.entries(KIND_PURPOSE)]) eq(`purpose ${name} is one sentence or two`, /^[A-Z].*\.$/.test(text) && text.length <= 120, true);
 
-if (failed) {
-  console.error(`plugins library: ${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("plugins library: files, versions, presets, author, list, search, form, save plan, Use vN, copies ok");
+done("plugins library: files, versions, presets, author, list, search, form, save plan, Use vN, copies ok");

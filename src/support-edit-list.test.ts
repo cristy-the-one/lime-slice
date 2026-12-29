@@ -2,19 +2,7 @@ import { alignOutcomes, appendEdit, badgeOf, clearEdits, editRequestFields, edit
 import { regrowFor } from "./support-pick.ts";
 import { recipeKey } from "./slice-action.ts";
 import type { CoverageGap, EditOutcome } from "./support-edits.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  check(name, same, same ? "" : `got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const site = (x: number) => ({ xy: [x, 1] as [number, number], z: 4.123456789 });
 const tree: EditEntry = { id: 1, edit: { kind: "prune", sites: Array.from({ length: 36 }, (_, i) => site(i)) }, scope: "tree" };
@@ -115,8 +103,4 @@ eq("belt twins are told apart by place, at the belt z", unheldLines([beltTwin([4
   "Z 19.23–19.80 · 1.2 mm² · X 8 Y 2",
 ]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("support-edit-list: list, request fields, and copy ok");
+done("support-edit-list: list, request fields, and copy ok");

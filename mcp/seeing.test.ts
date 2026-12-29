@@ -15,19 +15,10 @@ import { handleRpc } from "./protocol.ts";
 import { cameraBasis, readCamera, renderMesh } from "./render.ts";
 import { TOOLS } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-seeing-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 function box(min: number[], max: number[]): Float32Array {
   const [x0, y0, z0] = min;
@@ -269,8 +260,4 @@ check("surface_at and model_check are listed", names.includes("surface_at") && n
 const renderTool = TOOLS.find((tool) => tool.name === "render_view")!;
 check("render_view says one image per view", String(renderTool.description).includes("one image each"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("seeing: ok");
+done("seeing: ok");

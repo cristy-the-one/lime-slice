@@ -1,16 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
+import { commit } from "./kit";
 
 const shots = path.resolve("test-results/measure-points");
 fs.mkdirSync(shots, { recursive: true });
-
-async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
-  await page.locator(id).fill(String(value));
-  await page.locator(id).press("Tab");
-}
 
 /** Two 20 mm cubes, centred at (90, 100) and (150, 100). The second is added last. */
 async function twoCubes(page: Page) {
@@ -18,11 +14,9 @@ async function twoCubes(page: Page) {
     localStorage.setItem("lime-slice-closed-groups", "[]");
     localStorage.setItem("lime-slice-theme", "dark");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("[data-plate-id='part']")).toBeVisible();
   await commit(page, "#placeX", 90);

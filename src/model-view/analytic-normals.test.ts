@@ -6,19 +6,13 @@ import { register } from "node:module";
 
 import type { ViewCtx } from "./ctx.ts";
 import type { ModelSolid } from "./types.ts";
+import { check, done } from "../test-kit.ts";
 
 register(new URL("./resolve-ts.mjs", import.meta.url).href, import.meta.url);
 
 const THREE = await import("three");
 const { buildApi } = await import("./api.ts");
 const { resetSmoothNormalsCalls, smoothNormalsCallCount } = await import("./smooth.ts");
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 
 function view(): { api: ReturnType<typeof buildApi>; canvas: HTMLCanvasElement; ctx: ViewCtx } {
   const canvas = { dataset: {} as DOMStringMap } as HTMLCanvasElement;
@@ -105,8 +99,4 @@ check(
 );
 console.log(`normal-weld: mesh without normals smoothNormalsCalls=${callsAfterWeld} source=${plain.canvas.dataset.normalsSource}`);
 
-if (failed) {
-  console.error(`${failed} analytic-normal checks failed`);
-  process.exit(1);
-}
-console.log("analytic-normals: ok");
+done("analytic-normals: ok");

@@ -1,53 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { box, closed, sheet } from "./kit";
 
 const BUILDING = "Model is still building.";
-
-type V = [number, number, number];
-
-/** One open quad: a sheet the modeler reports as not a solid, with one naked edge. */
-function sheet(): MockSolid {
-  const corners: V[] = [[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0]];
-  const positions = [...corners[0]!, ...corners[1]!, ...corners[2]!, ...corners[0]!, ...corners[2]!, ...corners[3]!];
-  return {
-    volumeMm3: 0,
-    positions,
-    triangles: [0, 0],
-    faces: [{ id: 0, areaMm2: 400 }],
-    edges: [{ id: 0, lengthMm: 20, points: [...corners[0]!, ...corners[1]!] }],
-    solid: false,
-    nakedEdges: [0],
-  };
-}
-
-/** The same quad, closed, after Thicken. */
-function closed(): MockSolid {
-  const open = sheet();
-  return { ...open, volumeMm3: 800, solid: true, nakedEdges: [] };
-}
-
-/** A 20 x 20 x 10 box, as the modeler reports a solid. */
-function box(): MockSolid {
-  const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  return { volumeMm3: 4000, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [{ id: 0, lengthMm: 20, points: [0, 0, 0, 20, 0, 0] }] };
-}
 
 let releaseHold = () => {};
 const held = new Promise<void>((resolve) => {
@@ -75,8 +31,7 @@ async function load(page: Page, root: MockSolid) {
       return held;
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "roof.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

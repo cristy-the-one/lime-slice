@@ -6,13 +6,7 @@ import { firstContact, type ContactAnswer } from "./contact.ts";
 import { jointAt, type Assembly, type Member } from "./assembly.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "./pose-from-contact.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A closed box from (x0, y0, z0) to (x1, y1, z1), the same mesh the arm-and-stop fixture in src/contact.test.ts uses. */
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
@@ -115,8 +109,4 @@ const refused = limitsFromSides(slide, { kind: "answer", answer: capped }, { kin
 check("a refused search leaves the fields", refused.write === false && refused.joint.kind === "slide" && refused.joint.travel === 0 && refused.joint.min === -400 && refused.joint.max === 400, refused.joint);
 check("a refused search shows the solver's sentence", "reason" in capped && refused.text.includes(capped.reason), refused.text);
 
-if (failed) {
-  console.error(`pose-from-contact: ${failed} failed`);
-  process.exit(1);
-}
-console.log("pose-from-contact: ok");
+done("pose-from-contact: ok");

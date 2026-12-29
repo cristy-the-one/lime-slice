@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 import type { Affine } from "../src/model-space.ts";
+import { dragRing, openOnPose } from "./kit";
 
 /**
  * Declared couplings in Pose (docs/plan-coupling-kinds.md), with no script and no agent in the loop. The project holds
@@ -31,37 +32,6 @@ const jointAt = (doc: Doc, id: string) => {
   return joint?.kind === "slide" ? joint.travel ?? 0 : joint?.angle ?? 0;
 };
 
-/** Drag the selected part's hinge ring a quarter turn in the top view, as a person does. */
-async function dragRing(page: Page): Promise<void> {
-  await page.locator("[data-pose-tool='turn']").click();
-  await page.locator("[data-pose-view='top']").click();
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const canvas = page.locator("#pose");
-  await expect(canvas).toHaveAttribute("data-turn-handles", /0:/);
-  const xy = (raw: string | null) => (raw ?? "").split(",").map(Number) as [number, number];
-  const handle = xy((await canvas.getAttribute("data-turn-handles"))!.split(":")[1] ?? "");
-  const centre = xy(await canvas.getAttribute("data-turn-center"));
-  await page.mouse.move(...handle);
-  await page.mouse.down();
-  await page.mouse.move(centre[0] - (handle[1] - centre[1]), centre[1] + (handle[0] - centre[0]), { steps: 12 });
-  await page.mouse.up();
-  await page.locator("[data-pose-tool='select']").click();
-}
-
-/**
- * Open a project and show Pose. Opening a project switches the app to Prepare when its load finishes, so a click on Pose
- * made before then is undone: wait until the plate holds the project's `parts`, then click Pose until the Pose panel
- * lists `last` (a click that a late load undid is made again).
- */
-async function openOnPose(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }, parts: number, last: string): Promise<void> {
-  await page.locator("#projectFile").setInputFiles(file);
-  await expect(page.locator("[data-plate-select]")).toHaveCount(parts, { timeout: 30_000 });
-  await expect(async () => {
-    if ((await page.locator("#tabPose").getAttribute("aria-selected")) !== "true") await page.locator("#tabPose").click();
-    await expect(page.locator(`#posePanel [data-object='${last}']`)).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
-}
-
 test("Couple a ratio, a clutch, a winch and a ratchet with its click in Pose, and turn each by hand", async ({ page }, info) => {
   test.setTimeout(180_000);
   const file = info.outputPath("pose-couplings.lime");
@@ -70,11 +40,9 @@ test("Couple a ratio, a clutch, a winch and a ratchet with its click in Pose, an
   fs.mkdirSync(shots, { recursive: true });
 
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await openOnPose(page, file, 9, ids.click);
   const panel = page.locator("#posePanel");
   const couplings = panel.locator("[data-pose-couplings]");

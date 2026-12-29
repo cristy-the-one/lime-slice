@@ -1,39 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid } from "./model-tree-mock";
 import { settled } from "./settle";
-
-type V = [number, number, number];
+import { boxFaces, canvas, FILE, readout, type V } from "./kit";
 
 function boxSolid(size: V, min: V = [0, 0, 0]): MockSolid {
   const c = (x: number, y: number, z: number): V => [min[0] + x * size[0], min[1] + y * size[1], min[2] + z * size[2]];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: size[0] * size[1] * size[2], positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
 }
 
 /** A 400 mm tall column: the Form 4 builds 210 mm, so it takes three pieces across Z; the Lime 220 takes them across Z too. */
 const COLUMN = boxSolid([20, 20, 400]);
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 type Cut = { origin: V; normal: V };
 
-function piecesOf(parent: MockSolid, cuts: Cut[]): MockSolid[] {
+function piecesOf(_parent: MockSolid, cuts: Cut[]): MockSolid[] {
   const stops = cuts.map((cut) => cut.origin[2]).sort((a, b) => a - b);
   const bounds = [0, ...stops, 400];
   return bounds.slice(1).map((hi, k) => boxSolid([20, 20, hi - bounds[k]!], [0, 0, bounds[k]!]));
@@ -63,8 +46,7 @@ async function openColumn(page: Page) {
       return { ok: true, volumeMm3: parts[0]!.volumeMm3, parts };
     },
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "bar.step", mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj").first()).toBeAttached();
 }
@@ -73,9 +55,6 @@ async function addPart(page: Page, name: string) {
   await page.locator("#plateAddFile").setInputFiles({ name, mimeType: "model/step", buffer: FILE });
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
 }
-
-const readout = (page: Page) => page.locator("#modelReadout");
-const canvas = (page: Page) => page.locator("#model");
 
 async function toModel(page: Page) {
   await page.locator("#tabModel").click();

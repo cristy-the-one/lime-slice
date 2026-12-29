@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { mockModelTree, type Body, type Built, type MockSolid } from "./model-tree-mock";
+import { idleEngine, openApp } from "./auto-slice";
+import { mockModelTree, type Body, type Built } from "./model-tree-mock";
+import { blur, boxSolid } from "./kit";
 
 /**
  * I4 (docs/plan-interaction-model.md R6). Ctrl+Z undoes the last change in the stage you are in.
@@ -11,30 +12,6 @@ import { mockModelTree, type Body, type Built, type MockSolid } from "./model-tr
  */
 
 const shots = path.join("docs/screenshots/i4-stage-undo");
-
-type V = [number, number, number];
-
-function boxSolid(size: V): MockSolid {
-  const [sx, sy, sz] = size;
-  const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
-  return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
-}
 
 const ROOT = boxSolid([20, 20, 10]);
 
@@ -45,19 +22,13 @@ function built(request: Body): Built {
 
 async function boot(page: Page) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: ROOT.positions } }));
   await mockModelTree(page, { open: () => ROOT, apply: built });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
-}
-
-async function blur(page: Page) {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
 /** One print-layout move, after its gesture has landed. */

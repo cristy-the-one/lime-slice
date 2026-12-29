@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci, report, type V3 } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("folded-shell-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,26 +29,14 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-folded-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
-type V3 = [number, number, number];
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
 interface Held {
   solid?: { volumeMm3: number; positions: Float32Array; triangles: Uint32Array };
 }
 const held = (object: string) => (session as unknown as { find(id: string): Held | undefined }).find(object)!.solid!;
-const report: string[] = [];
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -297,9 +285,5 @@ try {
   console.log("  C1 cover, hand mesh, for scale: 3 ribs, ×2.251, 1372 mm³, length 62 % belly, 25 % wall, 13 % rim. The study: folded +6.1 % cover and +2.7 % box, one wall −28 %.");
   rmSync(workspace, { recursive: true, force: true });
 }
-if (failed > 0) {
-  console.error(`folded-shell-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("folded-shell-occt: ok");
+done("folded-shell-occt: ok");
 process.exit(0);

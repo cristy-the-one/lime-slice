@@ -1,13 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { boxFaces, type V } from "./kit";
 
 const shots = path.resolve("test-results/measure-callouts");
 fs.mkdirSync(shots, { recursive: true });
-
-type V = [number, number, number];
 
 /** A ring of `n` points, closed, on the circle of radius `r` about `c` in a plane of constant Z. */
 function ring(c: V, r: number, n = 24): number[] {
@@ -25,22 +24,7 @@ function ring(c: V, r: number, n = 24): number[] {
  */
 function holedBox(): MockSolid {
   const c = (x: number, y: number, z: number): V => [x * 20, y * 20, z * 10];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { positions, triangles } = boxFaces(c);
   // Inward normal (toward the axis at x = 10): the same winding as a hole of radius 2 in the feature tests.
   positions.push(14, 9.8, 0, 14, 10, 10, 14, 10.2, 0);
   triangles.push(6);
@@ -75,8 +59,7 @@ async function openHoledPart(page: Page) {
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await mockModelTree(page, { open: () => solid, apply: () => solid, probe: () => ({ ok: true }) });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();

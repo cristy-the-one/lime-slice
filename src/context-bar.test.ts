@@ -11,20 +11,7 @@ import {
   type ContextBox,
 } from "./context-bar.ts";
 import { COMMANDS } from "./ui/commands.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const face = (index: number) => ({ kind: "face" as const, index });
 const edge = (index: number) => ({ kind: "edge" as const, index });
@@ -132,8 +119,4 @@ eq("every context action names a command that exists", registeredContextActions(
 const draftCommand = COMMANDS.find((command) => command.id === "model-draft");
 eq("Draft is in the palette and clicks the Draft tool", [draftCommand?.group, draftCommand?.target], ["Model", "#modelToolDraft"]);
 
-if (failed > 0) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("context bar: kinds, seating, and the action register ok");
+done("context bar: kinds, seating, and the action register ok");

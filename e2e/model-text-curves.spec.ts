@@ -1,12 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { click, typeText, type V } from "./kit";
 
 // Text on a cylinder and a cone (docs/plan-text-on-curves-and-fonts.md, milestone 2): the Text card on a round face (Direction, Flip,
 // the point the text sits on, the live preview on the surface, the refusals) against the mocked engine. The kernel's side is
 // crates/lime-model-occt/tests/lettering_curved.rs, the mapping's is crates/lime-model-occt/src/text/wrap/tests.rs.
-
-type V = [number, number, number];
 
 /** A cylinder R 20, z 0 to 40, about Z, in 32 columns. Face 0 is its wall, 1 its top, 2 its bottom. */
 function cylinderSolid(volumeMm3 = 50265): MockSolid {
@@ -84,20 +83,12 @@ async function openModel(page: Page, refuse = false): Promise<TreeMock> {
     textCurved: curvedOf,
   });
   void refuse;
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name: "can.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume 50265 mm³");
   return tree;
-}
-
-/** A click on the solid, `fx` and `fy` of the way across its box on screen. */
-async function click(page: Page, fx = 0.5, fy = 0.5) {
-  const [x, y, w, h] = ((await page.locator("#model").getAttribute("data-solid-screen")) ?? "").split(",").map(Number);
-  const box = (await page.locator("#model").boundingBox())!;
-  await page.mouse.click(box.x + x! + w! * fx, box.y + y! + h! * fy);
 }
 
 async function openText(page: Page, pick = true) {
@@ -108,11 +99,6 @@ async function openText(page: Page, pick = true) {
     await click(page);
     await expect(page.locator("#modelApply")).toBeEnabled();
   }
-}
-
-async function typeText(page: Page, text: string) {
-  await page.locator("#modelFeatText").fill(text);
-  await page.locator("#modelFeatText").dispatchEvent("input");
 }
 
 const near = (point: unknown, radius = 20) => {

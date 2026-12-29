@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { CLOCK_SOURCES, SHIPPED_PLUGINS, type ShippedRecord } from "../src/plugins/clock-parts.ts";
+import { exe } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -87,7 +88,6 @@ if (!lust) {
 // --- 2. Built by lust and by rustc, the same calls.
 const dir = mkdtempSync(join(tmpdir(), "lime-clock-parts-"));
 const host = new RecipeHost({ crateDir, root: join(dir, "host"), lust });
-const exe = process.platform === "win32" ? ".exe" : "";
 const rlib = join(dir, "liblime_recipe.rlib");
 const lib = spawnSync("rustc", ["--edition", "2024", "-O", "--crate-type", "rlib", "--crate-name", "lime_recipe", join(crateDir, "src", "lib.rs"), "-o", rlib], { encoding: "utf8" });
 check("rustc builds lime_recipe", lib.status === 0, lib.stderr);

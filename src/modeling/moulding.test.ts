@@ -4,16 +4,8 @@
  */
 import { mouldedDefaultWidth, mouldedPlanRoot, ribRules } from "./auto-ribs.ts";
 import { baseWidth, builtRootRadius, defaultDraftedSection, junctionDiameter, MOULD_HEIGHT_WALLS, MOULD_JUNCTION_RATIO, MOULD_MIN_DRAFT_DEG, MOULD_ROOT_RADIUS_MAX, MOULD_ROOT_RADIUS_MIN, MOULD_ROOT_RATIO, MOULD_SPACING_WALLS, mouldedDefaultRow, mouldedOnly, mouldingLines, mouldingReport, rootWidth, type MouldRib, type MouldSection } from "./moulding.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol;
 
 type V3 = [number, number, number];
@@ -288,8 +280,4 @@ const rib = (points: V3[], section: MouldSection, height: number, wall: number, 
   check("0.624 mm with that crossing flags the junction over 1.2", crowded.flags.some((flag) => flag.rule === "junction" && flag.value > MOULD_JUNCTION_RATIO), JSON.stringify(crowded.flags));
 }
 
-if (failed) {
-  console.error(`moulding: ${failed} failed`);
-  process.exit(1);
-}
-console.log("moulding: ok");
+done("moulding: ok");

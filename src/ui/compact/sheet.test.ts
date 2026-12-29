@@ -1,12 +1,5 @@
 import { moveDetent, sheetHeight, snapDetent } from "./sheet.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../../test-kit.ts";
 
 const height = 844;
 check("exact peek snaps to peek", snapDetent(sheetHeight("peek", height), height) === "peek");
@@ -25,8 +18,4 @@ check("home opens the sheet", moveDetent("peek", "Home") === "full");
 check("end peeks the sheet", moveDetent("full", "End") === "peek");
 check("other keys are ignored", moveDetent("half", "Enter") == null);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("sheet: detent snapping ok");
+done("sheet: detent snapping ok");

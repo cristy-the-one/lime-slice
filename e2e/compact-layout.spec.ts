@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOff, idleEngine } from "./auto-slice";
 import { settled } from "./settle";
 
 const out = path.resolve("artifacts/compact");
@@ -29,8 +29,7 @@ async function boot(page: Page, layout: string | null): Promise<{ answer(): void
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-settings-level", "simple");
   });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
   await page.route("**/api/slice", async (route) => {
     await looked;
     await route.fulfill({ json: hullSlice });

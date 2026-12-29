@@ -22,11 +22,11 @@ import { fileURLToPath } from "node:url";
 import { bytesToBase64 } from "../src/base64.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Box, bridge, ci, show } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("step-frame-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -42,25 +42,13 @@ process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "
 // Never join a window: the bridge file is one that does not exist.
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
 
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
-}
-
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
-type Box = { min: number[]; max: number[] };
 type PartRow = { object: string; name: string; colour?: string; colourFrom?: string; solids?: number; bboxMm: Box | null };
 type TreeNode = { name: string; children?: TreeNode[] };
 const near = (a: number, b: number, tol = 0.01) => Math.abs(a - b) <= tol + 1e-9;
 const sameBox = (a: Box | null | undefined, b: Box | null | undefined, tol = 0.01) => !!a && !!b && [0, 1, 2].every((k) => near(a.min[k]!, b.min[k]!, tol) && near(a.max[k]!, b.max[k]!, tol));
-const show = (value: unknown) => JSON.stringify(value);
 
 await call("project_create", {});
 
@@ -178,10 +166,5 @@ const lifted = await call("export", { scope: "assembly", format: "step", assembl
 const liftedImport = await call("mesh_import", { path: String(lifted.path) });
 const liftedRow = ((await call("plate_list", { limit: 100 })).objects as { object: string; bboxMm: Box; assembledMm?: Box }[]).find((row) => row.object === liftedImport.object);
 check("a file lifted to z = 5 imports on the bed, and its assembledMm is the file's box", lifted.minZMm === 5 && !!liftedRow && near(liftedRow.bboxMm.min[2]!, 0) && sameBox(liftedRow.assembledMm, lifted.bboxMm as Box), { file: lifted.bboxMm, row: liftedRow });
-
-if (failed) {
-  console.error(`step-frame-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("step-frame-occt: ok");
+done("step-frame-occt: ok");
 process.exit(0);

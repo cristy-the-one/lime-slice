@@ -1,11 +1,5 @@
 import { sectionCap } from "./section-cap.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `\n  ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A box from the origin, two triangles a face, wound outward. */
 function box(sx: number, sy: number, sz: number) {
@@ -60,5 +54,4 @@ check("the cap has the section's area", Math.abs(area(cap) - 100) < 0.05, `area 
 const miss = sectionCap(solid.positions, solid.triangles, [0, 0, 40], [0, 0, 1]);
 check("a plane past the part cuts nothing", miss.length === 0);
 
-if (failed) throw new Error(`${failed} section cap checks failed`);
-console.log("section-cap: ok");
+done("section-cap: ok");

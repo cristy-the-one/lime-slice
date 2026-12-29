@@ -991,6 +991,10 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
+      # The browser specs are a project of their own: 50 000 lines that nothing used to type-check.
+      - name: Typecheck the browser specs
+        run: npx tsc -p tsconfig.e2e.json
+
       - name: Unit tests
         run: npm run test:unit
 
@@ -1118,7 +1122,7 @@ jobs:
       - name: Playwright smoke
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/smoke-${{ matrix.shard }}.json
-        run: npm run test:smoke:${{ matrix.shard }} -- --reporter=dot,json
+        run: npm run test:smoke -- ${{ matrix.shard }} --reporter=dot,json
 
       - name: Keep the spec times
         if: always()

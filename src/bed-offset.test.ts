@@ -1,13 +1,5 @@
 import { replyFrameEdit, replyFrameRay, replyOffset, sceneShift, shownBedOffset, type BedMotion, type SlicedBed } from "./bed-offset.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  const same = JSON.stringify(actual) === JSON.stringify(expected);
-  if (same) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const motion = (translation: [number, number], orient = "I", scale = 1, meshEpoch = 1): BedMotion => ({
   translation,
@@ -97,8 +89,4 @@ eq("skeleton sites stay in the reply frame", sites, [10, 20, 0.2]);
 eq("layer paths stay in the reply frame", engineReply.layers[0]!.paths.xy, [0, 0, 10, 0]);
 eq("a patch does not rewrite those buffers", moved.previewPatch, { base: "preview-1", layers: [0], changed: [] });
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("bed-offset tests passed");
+done("bed-offset tests passed");

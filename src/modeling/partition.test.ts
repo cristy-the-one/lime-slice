@@ -38,13 +38,7 @@ import {
   type Vec3,
 } from "./partition.ts";
 import { FORMLABS_FORM_4, printerTarget } from "../ui/machine-library.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 function near(a: number, b: number, tol = 1e-9): boolean {
   return Math.abs(a - b) <= tol;
@@ -388,8 +382,4 @@ check("a tongue stored without its sizes has none", shapedFlats({ kind: "tongue"
 const holed = widestCircle([rect(20, 20, [[[8, 8], [12, 8], [12, 12], [8, 12]]])]);
 check("a 60 × 20 section holds a circle 20 mm across; a 20 mm square with a 4 mm hole in the middle one 9.37 mm across, in a corner", Math.abs(widestCircle([rect(60, 20)]) - 20) < 0.05 && Math.abs(holed - (16 * Math.SQRT2) / (1 + Math.SQRT2)) < 0.05, String(holed));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("partition: ok");
+done("partition: ok");

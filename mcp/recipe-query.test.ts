@@ -9,6 +9,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, statSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { check, done } from "../src/test-kit.ts";
+import { type R } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // A library of its own, with the bench's two ingredients, and a workspace.
@@ -33,18 +35,6 @@ if (!lust || !lustFeatures(lust).query) {
   console.log(`recipe-query: skipped (needs ${missing})`);
   process.exit(0);
 }
-
-let failed = 0;
-function check(name: string, ok: boolean, detail: unknown = "") {
-  if (ok) {
-    console.log(`ok   ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 2000)}`);
-}
-
-type R = Record<string, unknown>;
 
 // Line and column numbers matter below: keep the recipe's lines as they are. Line 13 is indented with a tab, and
 // line 16 has text outside ASCII before the name asked about: a column is a byte column, as in diagnostics.
@@ -145,8 +135,4 @@ const ask = (query: string, extra: R = {}) => session.call("recipe_run", { sourc
   check("a lust without the command says so", refused.ok === false && refused.reason.includes("0.3.0"), refused);
 }
 
-if (failed > 0) {
-  console.error(`recipe-query: ${failed} failed`);
-  process.exit(1);
-}
-console.log("recipe-query: all passed");
+done("recipe-query: all passed");

@@ -3,13 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { settled } from "./settle";
-import { autoSliceOff } from "./auto-slice";
+import { idleEngine, openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
 async function quiet(page: Page) {
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await idleEngine(page);
 }
 
 test("reinforcement brush creates regions, edits depth/fill-through/density, and omits when Normal", async ({ page }) => {
@@ -19,8 +18,7 @@ test("reinforcement brush creates regions, edits depth/fill-through/density, and
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
   await page.locator("#slice").click();
@@ -120,8 +118,7 @@ test("reinforcement box and cylinder volumes can be placed, moved, scaled, and h
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({ json: cube });
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
   await page.locator("#slice").click();

@@ -25,20 +25,7 @@ import {
   tabEditOpen,
   type PullFace,
 } from "./push-pull.ts";
-
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 const top: PullFace = { index: 1, normal: [0, 0, 1], at: [10, 10, 20], areaMm2: 400 };
 const side: PullFace = { index: 5, normal: [1, 0, 0], at: [20, 10, 10], areaMm2: 400 };
@@ -214,8 +201,4 @@ const cube = [0, 0, 0, 20, 0, 0, 20, 20, 0, 0, 0, 20, 20, 20, 20, 0, 20, 20];
 eq("the depth behind the top is the part's height", depthBehind(cube, [10, 10, 20], [0, 0, 1]), 20);
 eq("the depth behind a side is its width", depthBehind(cube, [20, 10, 10], [1, 0, 0]), 20);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("push-pull: op, snap, ghost, diameter ok");
+done("push-pull: op, snap, ghost, diameter ok");

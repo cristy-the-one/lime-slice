@@ -1,13 +1,6 @@
 import { contactAt, downInSource, hullOf, layFlatMatrix, restPose } from "./bed-rest.ts";
 import { eulerOrient, matMul, placeMesh, rotX, rotY, rotZ, settle, type Mat3 } from "./mesh-place.ts";
-
-let failed = 0;
-
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${detail}`);
-}
+import { check } from "./test-kit.ts";
 
 function near(name: string, got: number, want: number, tol: number): void {
   check(name, Math.abs(got - want) <= tol, `got ${got}, want ${want} ± ${tol}`);
@@ -292,5 +285,3 @@ const IDENT: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 }
 
 check("euler round trip stays out of the way", eulerOrient(0, 0, 0).join() === IDENT.join());
-
-if (failed > 0) process.exit(1);

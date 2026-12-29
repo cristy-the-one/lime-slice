@@ -9,16 +9,7 @@ import { meshRecord, parseProject, serializeProject, PLAIN_PROJECT_VERSION, PROJ
 import { projectNeedsLatest, projectWire } from "./project-envelope.ts";
 import { DEFAULT_PRESET } from "./presets.ts";
 import { defaultProfile } from "./profiles.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A small plate with one object whose history is `steps` (stored ops) on a primitive root. Every value is explicit. */
 function plate(steps: unknown[], rootFeature?: unknown, full = false): LimeProject {
@@ -141,8 +132,4 @@ for (const [name, steps, root] of newer) {
   check("7.1.2 still opens the plain version 4 file", mainApplyMigrations(JSON.parse(plainWhole) as Record<string, unknown>).ok);
 }
 
-if (failed) {
-  console.error(`${failed} checks failed`);
-  process.exit(1);
-}
-console.log("project version guard: ok");
+done("project version guard: ok");

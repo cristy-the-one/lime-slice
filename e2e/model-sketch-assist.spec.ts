@@ -1,35 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { sectionArea } from "../src/sketch/loft.ts";
 import type { LoftSection } from "../src/model-tree.ts";
+import { boxFaces, shots, type V } from "./kit";
 
 /**
  * --- Sketch for people, milestone 3 (docs/plan-sketch-for-people.md): E1 Close the gap, and L1 Add a shape above. ---
  */
 
-type V = [number, number, number];
-
 /** A box the modeler can pick. */
 function boxSolid(size: V = [20, 20, 10]): MockSolid {
   const [sx, sy, sz] = size;
   const c = (x: number, y: number, z: number): V => [x * sx, y * sy, z * sz];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   const faces = quads.map((_, id) => ({ id, areaMm2: id < 2 ? sx * sy : id < 4 ? sx * sz : sy * sz }));
   return { volumeMm3: sx * sy * sz, positions, triangles, faces, edges: [] };
 }
@@ -45,8 +29,7 @@ async function start(page: Page): Promise<TreeMock> {
     apply: (_request: Body, parent: MockSolid) => parent,
     probe: () => ({ ok: true }),
   });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#tabModel").click();
   await page.locator("#modelEmptySketch").click();
   await expect(page.locator("#model")).toHaveAttribute("data-sketch", "editing");
@@ -102,8 +85,6 @@ async function drawTypedCircle(page: Page, diameter: string) {
   await hud.locator("input").nth(0).press("Enter");
   await expect(canvas).toHaveAttribute("data-sketch-kinds", /(^|,)circle$/);
 }
-
-const shots = process.env.LIME_SHOTS;
 
 test("Close the gap joins the red ends of a near-closed L in one undo step, and it extrudes", async ({ page }) => {
   const tree = await start(page);

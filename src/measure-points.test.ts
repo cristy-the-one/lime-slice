@@ -1,12 +1,5 @@
 import { between, distanceText, endsText, pickedText, pointLabel, readoutLines } from "./measure-points.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 eq("a corner of a named object", pointLabel({ kind: "vertex", object: "Cube" }), "Vertex · Cube");
 eq("a corner with no name to give", pointLabel({ kind: "vertex" }), "Vertex");
@@ -28,5 +21,4 @@ eq("the readout in lines", readoutLines({ at: [0, 0, 0], kind: "vertex", object:
   "B: Surface · Ledge",
 ]);
 
-if (failed > 0) process.exit(1);
-console.log("measure-points ok");
+done("measure-points ok");

@@ -8,16 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { coverRegion, selectTriangles, type SurfaceDisk } from "./paint-region.ts";
 import { STROKE_STEP_R, type Vec3 } from "./support-paint.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function readStl(path: string): Float32Array {
   const buf = readFileSync(path);
@@ -121,8 +112,4 @@ const face = coverRegion(plane, { faces: [0] }, 3);
 const both = coverRegion(plane, { faces: [0, 1] }, 3);
 check("one face of a split quad paints that triangle", "disks" in face && "disks" in both && face.disks.length < both.disks.length, JSON.stringify({ face, both }));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("paint-region: ok");
+done("paint-region: ok");

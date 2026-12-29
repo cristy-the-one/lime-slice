@@ -18,20 +18,8 @@ import {
 import { emptyHud, formatDimension, hudKey, hudSetValues, hudText, HUD_MAX_FIELDS, placeHud, placeHudNear, shiftedNumberKey } from "./hud.ts";
 import { inPlaceArrow } from "./in-place-arrow.ts";
 import { GRID_MIN_PX, gridSpacing, SNAP_PX, snapHint, snapPoint, type Pt } from "./snap.ts";
+import { check, done, eq } from "../test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
 function near(a: number, b: number, tol = 1e-6) {
   return Math.abs(a - b) < tol;
 }
@@ -414,8 +402,4 @@ eq("Shift+7 types 7 in the box", shiftedNumberKey({ key: "&", code: "Digit7", sh
 eq("Shift+minus and Shift+point type themselves", [shiftedNumberKey({ key: "_", code: "Minus", shiftKey: true }), shiftedNumberKey({ key: ">", code: "Period", shiftKey: true })], ["-", "."]);
 eq("without Shift, or on a letter, the key is the browser's", [shiftedNumberKey({ key: "7", code: "Digit7", shiftKey: false }), shiftedNumberKey({ key: "A", code: "KeyA", shiftKey: true })], [null, null]);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("interact tests passed");
+done("interact tests passed");

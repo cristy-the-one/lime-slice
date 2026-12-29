@@ -15,14 +15,7 @@ import {
   serializeSettingsProfile,
   type ProfileLibrary,
 } from "./settings-profiles.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "../test-kit.ts";
 
 const thick = { ...DEFAULT_PRESET, layerHeight: 0.28 };
 let library: ProfileLibrary = emptyLibrary();
@@ -106,8 +99,4 @@ check("a corrupt library is empty", parseLibrary("nope").profiles.length === 0);
   check("nothing to adopt returns the library", adoptPresets(base, {}, "simple", () => "x") === base);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("settings-profiles: save, rename, duplicate, delete, and file ok");
+done("settings-profiles: save, rename, duplicate, delete, and file ok");

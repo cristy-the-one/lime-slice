@@ -12,15 +12,10 @@ import { LOOSE_RING, rod, stl, tube } from "../src/take-apart-shapes.ts";
 import { fakeEngine } from "./engine.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { type Reply } from "./test-kit.ts";
 
 const workspace = (process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-fits-")));
-let failed = 0;
-const check = (name: string, ok: boolean, detail: unknown = "") => {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
-};
-type Reply = Record<string, unknown>;
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: Reply = {}) => session.call(name, args) as Promise<Reply>;
@@ -111,10 +106,5 @@ for (const fit of refused) {
 for (const bad of [{ kind: "pressed" }, { to: "a", kind: "welded" }, { to: "a", remove: false }, "pressed"]) check(`the schema refuses ${JSON.stringify(bad)}`, validateTool("model_place", { object: "obj_1", fit: bad }) !== null);
 const mixed = await call("model_place", { object: ids.Peg, x: 1, fit: { to: ids.Block, kind: "pressed" } });
 check("a fit is given on its own", mixed.ok === false && mixed.reason === "Give fit on its own.", mixed);
-
-if (failed) {
-  console.error(`${failed} fits checks failed`);
-  process.exit(1);
-}
-console.log("fits: ok");
+done("fits: ok");
 process.exit(0);

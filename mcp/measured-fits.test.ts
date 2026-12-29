@@ -10,18 +10,9 @@ import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { TOOLS } from "./schema.ts";
+import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-fits-"));
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = (name: string, args: unknown = {}) => session.call(name, args);
@@ -81,8 +72,4 @@ check("machine_set's schema names fits", JSON.stringify(setTool.inputSchema).inc
 check("no tool was added for it", !TOOLS.some((tool) => /fit/i.test(tool.name) && tool.name !== "machine_set"));
 check("the ops guide says how to enter results", JSON.stringify(await session.resource("lime://guide/ops")).includes("machine_set {fits:"));
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("measured-fits: ok");
+done("measured-fits: ok");

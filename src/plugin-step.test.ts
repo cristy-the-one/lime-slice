@@ -11,13 +11,7 @@ import { RECIPE_API } from "./plugin-step.ts";
 import { checkedCopies, readPluginFile } from "./plugin-file.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-
-let failed = 0;
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 const fuse = (x: number): ModelOp => ({ kind: "split", origin: [x, 0, 4], normal: [0, 0, 1] });
 const box = { primitive: "box" as const, origin: [0, 0, 0] as [number, number, number], size: [40, 20, 10] as [number, number, number], radius: 0, height: 0, turn: [0, 0, 0] as [number, number, number] };
@@ -90,8 +84,4 @@ const crate = readFileSync(new URL("../crates/lime-recipe/src/lib.rs", import.me
 const api = /pub const API: \(u32, u32\) = \((\d+), (\d+)\);/.exec(crate);
 eq("the app's recipe API level is the crate's", api ? [Number(api[1]), Number(api[2])] : null, [...RECIPE_API]);
 
-if (failed) {
-  console.error(`plugin-step: ${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("plugin-step: marks, stamps, saved trees and copies ok");
+done("plugin-step: marks, stamps, saved trees and copies ok");

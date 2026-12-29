@@ -8,13 +8,7 @@ import { decodeProject, encodeProject, ENCODING_GZIP, gunzip, gzip } from "./pro
 import { base64ToBytes, bytesToBase64, bytesToBase64Async } from "./base64.ts";
 import { jumped, newTree, opLabel, withChild, type ModelOp } from "./model-tree.ts";
 import { savedTree } from "./model-tree-file.ts";
-
-let failed = 0;
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
+import { check, done } from "./test-kit.ts";
 
 /** A mesh-like buffer: 50-byte triangles whose floats repeat on a lattice, as a dense part's do. */
 function lattice(triangles: number): Uint8Array {
@@ -209,8 +203,4 @@ check("and both trees come back with its bytes", sharedBack.ok && reference3.ok 
 }
 check("the plain reader leaves a compressed record unread", !parseProject(text).ok);
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("project-codec: version 4 round trip, version 3 open, and damage ok");
+done("project-codec: version 4 round trip, version 3 open, and damage ok");

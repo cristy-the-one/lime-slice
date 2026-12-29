@@ -2,47 +2,17 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { settled } from "./settle";
-
-type V = [number, number, number];
+import { apply, boxFaces, boxOf, FILE, openCard, readout, type V } from "./kit";
 
 /** A box the modeler reports as a solid, from `min`. */
 function boxSolid(size: V, min: V = [0, 0, 0]): MockSolid {
   const c = (x: number, y: number, z: number): V => [min[0] + x * size[0], min[1] + y * size[1], min[2] + z * size[2]];
-  const quads: V[][] = [
-    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
-    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
-    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
-    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
-    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
-    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
-  ];
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  quads.forEach((q, face) => {
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      for (const i of tri) positions.push(...q[i]!);
-      triangles.push(face);
-    }
-  });
+  const { quads, positions, triangles } = boxFaces(c);
   return { volumeMm3: size[0] * size[1] * size[2], positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges: [] };
-}
-
-/** The box a mock solid spans. */
-function boxOf(solid: MockSolid): { min: V; max: V } {
-  const min: V = [Infinity, Infinity, Infinity];
-  const max: V = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < solid.positions.length; i += 3) {
-    for (let k = 0; k < 3; k += 1) {
-      min[k] = Math.min(min[k]!, solid.positions[i + k]!);
-      max[k] = Math.max(max[k]!, solid.positions[i + k]!);
-    }
-  }
-  return { min, max };
 }
 
 /** A 500 mm bar: the Lime 220's 210 mm usable length takes three pieces. */
 const BAR = boxSolid([500, 20, 20]);
-const FILE = Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n");
 
 type Placed = { id: string; type: string };
 type Cut = { origin: V; normal: V; connectors?: { on?: boolean; placed?: Placed[] } };
@@ -127,18 +97,9 @@ async function openBar(page: Page, compact = false, part: MockSolid = BAR): Prom
   return tree;
 }
 
-const readout = (page: Page) => page.locator("#modelReadout");
-async function openCard(page: Page) {
-  await page.locator("#modelFeatureMore").click();
-  await page.locator("#modelMenuSplitPrint").click();
-  await expect(page.locator("#modelPanel")).toBeVisible();
-  await expect(page.locator("#modelPanelTitle")).toHaveText("Split to print");
-}
-
 // --- Milestone 11: measured fits, entered from the card.
 const jointsOn = (page: Page) => page.locator("#modelPartJointsOn");
 const fitNote = (page: Page) => page.locator("#modelPartJointFitNote");
-const apply = (page: Page) => page.locator("#modelApply");
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/split-fits/${name}.png` });
 
 /** The owner's filament, PETG, on the plate before the part opens in Model. */

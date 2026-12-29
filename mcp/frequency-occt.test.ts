@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker, ProtocolError } from "./engine.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, type Held, report, type V3 } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("frequency-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -41,14 +40,9 @@ function check(name: string, ok: boolean, detail = "") {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
-type V3 = [number, number, number];
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
-interface Held {
-  solid?: { positions: Float32Array; triangles: Uint32Array };
-}
 const held = (object: string) => (session as unknown as { find(id: string): Held | undefined }).find(object)!.solid!;
-const report: string[] = [];
 
 async function waitJob(job: string): Promise<Reply> {
   for (;;) {

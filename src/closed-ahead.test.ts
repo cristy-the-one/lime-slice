@@ -3,13 +3,7 @@
  */
 import { closedReady, keepClosed, takeClosed } from "./closed-ahead.ts";
 import { closeCracks, edgeReport } from "./mesh-check.ts";
-
-let failed = 0;
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
+import { check, done } from "./test-kit.ts";
 
 const same = (a: Float32Array, b: Float32Array) => a.length === b.length && a.every((value, i) => value === b[i]);
 
@@ -58,5 +52,4 @@ for (const n of [8, 400]) {
   takeClosed(positions);
 }
 
-if (failed) process.exit(1);
-console.log("closed-ahead tests passed");
+done("closed-ahead tests passed");

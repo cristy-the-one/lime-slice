@@ -14,6 +14,7 @@ import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
 import { findLust, RecipeHost, recipeCrateDir } from "./recipe.ts";
 import { clickAngle } from "../src/gear-train.ts";
+import { type Reply, show } from "./test-kit.ts";
 
 const lust = findLust();
 if (!lust) {
@@ -26,10 +27,8 @@ if (!lust) {
 }
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-clock-couple-ws-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-clock-couple-lib-"));
-type Reply = Record<string, unknown>;
 const s = new Session(fakeEngine());
 s.recipeHost = new RecipeHost({ crateDir: recipeCrateDir(import.meta.url), root: mkdtempSync(join(tmpdir(), "lime-clock-couple-host-")), lust });
-const show = (value: unknown) => JSON.stringify(value);
 const call = async (name: string, input: Record<string, unknown> = {}) => (await s.call(name, input)) as Reply;
 const ok = async (name: string, input: Record<string, unknown>) => {
   const reply = await call(name, input);

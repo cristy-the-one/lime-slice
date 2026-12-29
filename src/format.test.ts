@@ -1,12 +1,5 @@
 import { durationTile, formatCount, formatDuration, formatLength, formatMass, formatMetres, formatMoney, formatMs, formatPercent } from "./format.ts";
-
-let failed = 0;
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
+import { done, eq } from "./test-kit.ts";
 
 eq("zero seconds", formatDuration(0), "0 s");
 eq("under ten seconds keeps a decimal", formatDuration(1.24), "1.2 s");
@@ -67,5 +60,4 @@ eq("stage over a hundred ms", formatMs(432.1), "432 ms");
 eq("stage over a second", formatMs(2345), "2345 ms · 2.35 s");
 eq("stage not finite", formatMs(Number.POSITIVE_INFINITY), "—");
 
-if (failed) throw new Error(`${failed} format checks failed`);
-console.log("format: ok");
+done("format: ok");

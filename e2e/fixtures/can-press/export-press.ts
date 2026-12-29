@@ -536,7 +536,7 @@ for (const name of ["Link L", "Link R"] as const) {
     poseOf,
   );
   if ("reason" in closed) throw new Error(`${name} did not close: ${closed.reason}`);
-  closing = closed.assembly;
+  closing = { ...closed.assembly, closures: closed.assembly.closures ?? [] };
   const gap = closureGapMm(closing, poseOf);
   const holeRay = vunit(vsub(viewCamera(bounds, seen.look), seen.at))!;
   console.log(`${name} ${loopPickStatus(hole.kind, hole.diameterMm, name)} click ${localHit.map((v) => v.toFixed(3)).join(",")} incidence ${seen.incidence.toFixed(2)} ray ${holeRay.map((v) => v.toFixed(3)).join(",")} foot ${foot.map((v) => v.toFixed(3)).join(",")} gap ${gap}`);

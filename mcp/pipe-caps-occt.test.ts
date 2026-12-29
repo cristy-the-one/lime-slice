@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 import { shellCount } from "../src/mesh-shells.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { bridge, ci, failures, type V3 } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("pipe-caps-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -37,7 +36,6 @@ const fillLog = join(workspace, "hermite-fill.log");
 process.env.LIME_HERMITE_FILL_LOG = fillLog;
 
 let failed = 0;
-const failures: string[] = [];
 function check(name: string, ok: boolean, detail = "") {
   if (ok) {
     console.log(`ok ${name}`);
@@ -48,7 +46,6 @@ function check(name: string, ok: boolean, detail = "") {
   console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
 }
 
-type V3 = [number, number, number];
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
 interface FaceRow { kind: string; centre: V3; normal?: V3 }

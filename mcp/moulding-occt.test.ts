@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check, done } from "../src/test-kit.ts";
+import { bridge, ci } from "./test-kit.ts";
 
-const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
-const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 if (!bridge || !existsSync(bridge) || !addon) {
   if (ci) {
     console.error("moulding-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
@@ -29,16 +29,6 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-moulding-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(`ok ${name}`);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
@@ -93,11 +83,6 @@ const filamentKeys = Object.keys(filament.plan ?? {}).sort();
 const mouldedKeys = Object.keys(moulded.plan ?? {}).filter((key) => key !== "moulding").sort();
 check("aside from moulding, the plan keys match", JSON.stringify(filamentKeys) === JSON.stringify(mouldedKeys), JSON.stringify({ filamentKeys, mouldedKeys }));
 console.log(`moulding-occt: moulded ${mouldedS.toFixed(1)} s, ${ribs.length} ribs, ${flags.length} flags, rules ${JSON.stringify(rules)}; filament ${filamentS.toFixed(1)} s, ${filament.plan?.ribs?.length ?? 0} ribs`);
-
-if (failed) {
-  console.error(`moulding-occt: ${failed} failed`);
-  process.exit(1);
-}
-console.log("moulding-occt: ok");
+done("moulding-occt: ok");
 // The engine worker keeps the process alive. The folded-shell step is 25 minutes, so exit as the other OCCT tests do.
 process.exit(0);

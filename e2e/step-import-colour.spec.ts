@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { openApp } from "./auto-slice";
 
 /**
  * --- docs/plan-kicad-parts.md section 16, item 7 (built in section 19). The window's Add to plate gives a STEP file's
@@ -58,8 +58,7 @@ async function mockEngine(page: Page, solids: { colour: string; volumeMm3: numbe
 async function open(page: Page, name: string, bytes: Buffer) {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
+  await openApp(page);
   await page.locator("#file").setInputFiles({ name, mimeType: "model/step", buffer: bytes });
   await expect(page.locator("[data-plate-id]").first()).toBeVisible();
 }

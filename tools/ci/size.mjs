@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BUDGET = join(root, "tools", "ci", "size-budget.json");
 const CODE = /\.(ts|css|rs|cpp|h|mjs|py|yml)$/;
 const SKIP = /^(third_party|docs|samples)\//;
-const TEST = /(\.test\.|\.spec\.|\/tests?\/|\/fixtures\/|^e2e\/|_test\.|\/bench\/|\/benches\/)/;
+const TEST = /(\.test\.|\/test-kit\.|\.spec\.|\/tests?\/|\/fixtures\/|^e2e\/|_test\.|\/bench\/|\/benches\/)/;
 
 /** The area a file counts in. Tests are counted apart from the code they test. */
 export function areaOf(file) {
@@ -80,7 +80,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const areas = measure();
   const total = Object.values(areas).reduce((a, b) => a + b, 0);
   const start = Object.values(saved.start).reduce((a, b) => a + b, 0);
-  const pct = (now, was) => (was ? `${(((now - was) / was) * 100).toFixed(1)} %` : "new");
+  const pct = (now, was) => (was ? `${now > was ? "+" : ""}${(((now - was) / was) * 100).toFixed(1)} %` : "new");
   console.log("| Area | Start | Budget | Now | Change |\n|---|---:|---:|---:|---:|");
   for (const area of Object.keys(saved.start)) console.log(`| ${area} | ${saved.start[area]} | ${saved.budget[area]} | ${areas[area] ?? 0} | ${pct(areas[area] ?? 0, saved.start[area])} |`);
   console.log(`| **total** | ${start} | ${Object.values(saved.budget).reduce((a, b) => a + b, 0)} | ${total} | ${pct(total, start)} |`);

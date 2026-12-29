@@ -2,14 +2,7 @@ import { eulerOrient, type Mat3 } from "./mesh-place.ts";
 import { lowestZ, settledPose, solidHull } from "./model-settle.ts";
 import { applyPose, placeFields, poseFromPlace, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-
-let failed = 0;
-
-function check(name: string, ok: boolean, detail = ""): void {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name} ${detail}`);
-}
+import { check, done } from "./test-kit.ts";
 
 function near(name: string, got: number, want: number, tol: number): void {
   check(name, Math.abs(got - want) <= tol, `got ${got}, want ${want} ± ${tol}`);
@@ -81,8 +74,4 @@ const big = settledPose(hull, poseFromPlace(doubled, pivot, "ry", 7), pivot, low
 check("a scaled part snaps and keeps its scale", big.snapped && sameTurn(big.pose.m, doubled.m), JSON.stringify(big.pose.m));
 near("its contact is the scaled base", big.areaMm2, 4800, 4);
 
-if (failed > 0) {
-  console.error(`model-settle: ${failed} failed`);
-  process.exit(1);
-}
-console.log("model settle: rest pose in model space ok");
+done("model settle: rest pose in model space ok");

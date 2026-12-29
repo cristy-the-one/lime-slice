@@ -13,19 +13,10 @@ import { withFrame, type PlateFileObject, type PlateObject, type PlateState } fr
 import { decodeProject } from "../src/project-codec.ts";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { check } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
-
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) {
-    console.log(name);
-    return;
-  }
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
-}
 
 const session = new Session(fakeEngine());
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
@@ -83,5 +74,3 @@ const partAgain = await saved("part-again.lime");
 check("and saves the same row as before", JSON.stringify(partAgain.rows.get(hook)) === JSON.stringify(partFile.rows.get(hook)));
 const listed = ((await call("plate_list", {})).objects as { object: string; frame?: string }[]).find((row) => row.object === hook);
 check("plate_list reads the frame the switch shows", listed?.frame === "part", JSON.stringify(listed));
-
-if (failed > 0) process.exit(1);

@@ -43,8 +43,7 @@ import {
   newPrinterFrom,
 } from "./machine-library.ts";
 import { defaultBelt } from "../belt.ts";
-
-let failed = 0;
+import { check, done } from "../test-kit.ts";
 
 function stripLink(printer: Record<string, unknown>): Record<string, unknown> {
   const next = { ...printer };
@@ -52,12 +51,6 @@ function stripLink(printer: Record<string, unknown>): Record<string, unknown> {
   delete next.apiKey;
   delete next.startPrint;
   return next;
-}
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
 }
 
 const library = builtinLibrary();
@@ -313,7 +306,6 @@ for (const printer of oldBelt.printers) Object.assign(printer.belt, { seamOnEdge
 check("an old belt block's seam and floor supports flags are dropped on load", parseLibrary(JSON.stringify(oldBelt)).printers.every((printer) => !("seamOnEdge" in printer.belt) && !("floorSupports" in printer.belt)));
 check("an old machine file that put its seam on the belt edge is noticed", legacySeamOnEdge(JSON.stringify({ printer: { kind: "belt", belt: { seamOnEdge: true } } })) && !legacySeamOnEdge(JSON.stringify({ printer: { kind: "belt", belt: { seamOnEdge: false } } })) && !legacySeamOnEdge(JSON.stringify({ printer: { kind: "cartesian", belt: { seamOnEdge: true } } })) && !legacySeamOnEdge("nope"));
 
-
 // Temperature limits and a start block that owns heating and homing.
 check("the IR3 V2 stops at 90 C on the bed and 300 C at the nozzle", ir3?.maxBedC === 90 && ir3.maxNozzleC === 300, JSON.stringify(ir3));
 check("other built-in printers allow 120 C bed and 300 C nozzle", library.printers.filter((printer) => printer.id !== "ideaformer-ir3-v2").every((printer) => printer.maxBedC === 120 && printer.maxNozzleC === 300));
@@ -502,8 +494,4 @@ check("a corrupt library grows the built-ins back", restored.printers.some((prin
   check("stored speeds keep only positive numbers", JSON.stringify(readPrinterSpeeds({ outerWall: 80, innerWall: -1, travel: "fast", topSurface: Infinity, bogus: 3 })) === JSON.stringify({ outerWall: 80 }) && readPrinterSpeeds({ innerWall: 0 }) === undefined && readPrinterSpeeds(null) === undefined);
 }
 
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("machine-library: catalog, pressure advance, file, and slice fields ok");
+done("machine-library: catalog, pressure advance, file, and slice fields ok");

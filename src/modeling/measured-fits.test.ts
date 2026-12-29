@@ -25,13 +25,8 @@ import { couponGaps, fitCoupon } from "./fit-coupon.ts";
 import { storedPartition } from "../split-print.ts";
 import { IDENTITY_POSE } from "../model-space.ts";
 import { ensureBuiltins, parseLibrary, serializeLibrary, setMeasuredFits, emptyLibrary } from "../ui/machine-library.ts";
+import { check, done } from "../test-kit.ts";
 
-let failed = 0;
-function check(name: string, ok: boolean, detail = "") {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
 const show = (value: unknown) => JSON.stringify(value);
 
 // --- The starting values after the published-guidance review (plan section 28).
@@ -110,8 +105,4 @@ check("an empty entry is refused", fitResultsRefusal({}) !== null);
 check("a plain entry passes", fitResultsRefusal({ snug: 0.15, press: 0.05 }) === null);
 check("the row key follows the filament and process", clearanceKey("fdm", "petg") === "petg" && clearanceKey("resin", "") === "resin");
 
-if (failed) {
-  console.error(`${failed} failed`);
-  process.exit(1);
-}
-console.log("measured-fits: ok");
+done("measured-fits: ok");

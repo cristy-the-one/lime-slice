@@ -8,20 +8,7 @@ import { type Affine } from "./model-space.ts";
 import { fromSolidOp, toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
 import { childrenOf, jumped, newTree, opLabel, pathTo, redoTarget, reserveId, rootLabel, withChild, withNode, type ModelOp, type ModelTree, type Vec3 } from "./model-tree.ts";
-
-let failed = 0;
-
-function check(name: string, cond: boolean, detail = ""): void {
-  if (cond) return;
-  failed += 1;
-  console.error(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
-}
-
-function eq(name: string, actual: unknown, expected: unknown): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
-  check(name, a === b, `got ${a}, want ${b}`);
-}
+import { check, done, eq } from "./test-kit.ts";
 
 function nearVec(a: readonly number[], b: readonly number[], tol = 1e-9): boolean {
   return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]!) < tol);
@@ -366,8 +353,4 @@ const thickened = apply(apply(nurbsTree, { kind: "nurbsSurface", poles: sheetGri
 eq("a later NURBS step can be edited", editRefusal(thickened, 1), null);
 eq("through a join it cannot", toolEditRefusal(thickened, [], 1), "Open the part this NURBS surface belongs to, and edit it there.");
 eq("nor a NURBS root through a join", toolEditRefusal(nurbsTree, [], 0), "Open the part this NURBS surface belongs to, and edit it there.");
-if (failed) {
-  console.error(`${failed} failed`);
-  throw new Error(`${failed} failed`);
-}
-console.log("model edit: replay chain, fork, refusals, panel, edges, save, notes ok");
+done("model edit: replay chain, fork, refusals, panel, edges, save, notes ok");
