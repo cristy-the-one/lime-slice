@@ -85,7 +85,7 @@ test.describe("compact project menu", () => {
     await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
     await page.goto("/?layout=compact");
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.locator("#compactTop summary").click();
+    await page.locator("#compactTop").getByLabel("More", { exact: true }).click();
     await expect(page.getByRole("button", { name: "Save project" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open project" })).toBeVisible();
     await page.screenshot({ path: path.join(out, "compact-menu.png") });

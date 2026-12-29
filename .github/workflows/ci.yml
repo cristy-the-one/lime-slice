@@ -241,7 +241,8 @@ jobs:
           echo "LD_LIBRARY_PATH=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}/lib" >> "$GITHUB_ENV"
 
       - name: Install the C++ toolchain and lld
-        timeout-minutes: 10
+        # 25, not 10: on 2026-12-29 the mirror sent 11 MB in more than five minutes. It was slow, not silent, so apt kept waiting.
+        timeout-minutes: 25
         run: |
           if command -v gcc >/dev/null && command -v g++ >/dev/null && command -v make >/dev/null && command -v pkg-config >/dev/null && command -v cmake >/dev/null && command -v ninja >/dev/null && command -v ld.lld >/dev/null; then
             exit 0
@@ -323,7 +324,7 @@ jobs:
       # CMake and Ninja build OCCT when the cache misses. The runner image already has the toolchain, so apt
       # runs only when one is missing.
       - name: Install the C++ toolchain Clipper2 links against
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           command -v gcc g++ make pkg-config cmake ninja > /dev/null && exit 0
           { echo 'Acquire::http::Timeout "30";'; echo 'Acquire::https::Timeout "30";'; echo 'Acquire::Retries "3";'; } | sudo tee /etc/apt/apt.conf.d/99ci-timeouts > /dev/null
@@ -536,7 +537,7 @@ jobs:
           echo "LD_LIBRARY_PATH=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}/lib" >> "$GITHUB_ENV"
 
       - name: Install the C++ toolchain Clipper2 links against
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           command -v gcc g++ make pkg-config cmake ninja > /dev/null && exit 0
           { echo 'Acquire::http::Timeout "30";'; echo 'Acquire::https::Timeout "30";'; echo 'Acquire::Retries "3";'; } | sudo tee /etc/apt/apt.conf.d/99ci-timeouts > /dev/null
@@ -647,7 +648,7 @@ jobs:
           echo "LD_LIBRARY_PATH=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}/lib" >> "$GITHUB_ENV"
 
       - name: Install the C++ toolchain Clipper2 links against
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           command -v gcc g++ make pkg-config cmake ninja > /dev/null && exit 0
           { echo 'Acquire::http::Timeout "30";'; echo 'Acquire::https::Timeout "30";'; echo 'Acquire::Retries "3";'; } | sudo tee /etc/apt/apt.conf.d/99ci-timeouts > /dev/null
@@ -1731,7 +1732,7 @@ jobs:
       # CMake and Ninja build OCCT when the cache misses. The runner image
       # already has the toolchain, so apt runs only when one is missing.
       - name: Install the C++ toolchain Clipper2 links against
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           command -v gcc g++ make pkg-config cmake ninja > /dev/null && exit 0
           { echo 'Acquire::http::Timeout "30";'; echo 'Acquire::https::Timeout "30";'; echo 'Acquire::Retries "3";'; } | sudo tee /etc/apt/apt.conf.d/99ci-timeouts > /dev/null
