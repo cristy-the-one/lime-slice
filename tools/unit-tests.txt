@@ -467,3 +467,5 @@ tools/ci/slice-suite.test.mjs
 src/sim/study-cases.test.ts
 mcp/study-cases.test.ts
 src/app/preview-frame.test.ts
+src/ui/feature-inventory.test.ts
+tools/ci/size.test.mjs

@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # feature/** collects a large change before main (the beta, docs/plan-beta-interface.md). Its PRs get the same checks.
+    branches: [main, "feature/**"]
   # A manual run is a normal CI run. Open CASCADE 8.0.2 is the kernel every OCCT job builds.
   # With `changed`, it runs what a pull request changing those paths would run (for measuring the split).
   workflow_dispatch:
@@ -1034,6 +1035,10 @@ jobs:
 
       - name: First chunk size budget
         run: node tools/ci/bundle-budget.mjs
+
+      # Lines of code per area against tools/ci/size-budget.json. It only goes down (docs/plan-beta-interface.md section 5).
+      - name: Code size ledger
+        run: node tools/ci/size.mjs --check | tee -a "$GITHUB_STEP_SUMMARY"; exit ${PIPESTATUS[0]}
 
   # The e2e specs split over four runners by time. Every shard builds the frontend
   # itself because `vite preview` serves dist/.
