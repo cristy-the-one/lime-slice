@@ -1,3 +1,4 @@
+import { partAction, partIds } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
@@ -225,8 +226,11 @@ test("Inspect lists the plate with the Prepare list's actions, and the size", as
   await expect(inspect.locator("[data-plate-select]")).toHaveAttribute("aria-pressed", "true");
   await inspect.locator("#modelInspectDuplicate").click();
   await expect(inspect.locator("[data-plate-select]")).toHaveCount(2);
-  await expect(inspect.locator("[data-plate-remove]")).toHaveCount(2);
-  await inspect.locator("[data-plate-remove]").nth(1).click();
+  // One part is worked on at a time: only the open one has its actions.
+  await expect(inspect.locator("[data-plate-remove]")).toHaveCount(1);
+  const [first, second] = await partIds(page, "#modelInspect");
+  const open = await inspect.locator("[data-plate-select][aria-pressed='true']").getAttribute("data-plate-select");
+  await (await partAction(page, open === first ? second! : first!, "remove", "#modelInspect")).click();
   await expect(inspect.locator("[data-plate-select]")).toHaveCount(1);
 });
 

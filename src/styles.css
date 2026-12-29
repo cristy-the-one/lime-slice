@@ -2232,13 +2232,22 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-tree .pose-part .btn { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 6px; display: block; line-height: 22px; background: none; box-shadow: none; border-color: transparent; border-radius: var(--radius-sm, 4px); }
 .pose-panel .pose-tree .pose-part .btn:hover { background: var(--surface-2); }
 .pose-panel .pose-tree .pose-part[data-on-the-way] .btn { color: var(--text-dim); }
+.pose-panel .pose-tree .part-dot { display: inline-block; margin-right: 8px; vertical-align: 0; }
 .pose-panel .pose-tree mark { color: inherit; background: color-mix(in srgb, var(--pose) 38%, transparent); border-radius: 2px; }
-.pose-panel .pose-assembly { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 6px; min-width: 0; }
-.pose-panel .pose-assembly-name { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.pose-panel .pose-assembly { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 28px; }
+.pose-panel .pose-assembly > :first-child { flex: 1 1 0; min-width: 0; margin: 0; }
+.pose-panel .pose-assembly-name { display: flex; gap: 8px; align-items: baseline; }
 .pose-panel .pose-assembly-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pose-panel .pose-assembly-name span { flex: none; white-space: nowrap; opacity: 0.75; }
-.pose-panel .pose-assembly-actions { display: flex; gap: 4px; }
-.pose-panel .pose-assembly-actions .btn { width: auto; margin: 0; }
+.pose-panel .pose-assembly-name span { flex: none; white-space: nowrap; color: var(--text-faint); font: var(--fs-1) var(--font-mono); }
+.pose-panel .pose-assembly-actions { display: flex; }
+.pose-panel .pose-assembly .btn { flex: none; width: auto; height: 24px; margin: 0; padding: 0 6px; font-size: var(--fs-2); border-color: transparent; background: none; box-shadow: none; color: var(--text-dim); }
+.pose-panel .pose-assembly .btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+/* The look of the selected part, on one line: its colour, glass, and how much it glows. */
+.pose-panel .pose-look { display: flex; align-items: end; gap: var(--space-3); margin-top: var(--space-2); }
+.pose-panel .pose-look .pose-field { display: grid; grid-template-columns: auto; gap: 3px; margin: 0; font-size: var(--fs-1); color: var(--text-dim); }
+.pose-panel .pose-look .pose-colour { flex: 1; }
+.pose-panel .pose-look .pose-glass input { margin: 6px auto; }
+.pose-panel .pose-look input[type="number"] { width: 64px; height: 24px; }
 .pose-panel .pose-free { margin: 8px 0 2px; font-size: 12px; opacity: 0.75; }
 .pose-panel .pose-tree .btn { justify-content: flex-start; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pose-panel .pose-tree .pose-part .btn[aria-pressed="true"] {
@@ -2253,7 +2262,6 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 /* A part's colour: the swatch and its Clear, in the field's control column. */
 .pose-panel .pose-colour-controls { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .pose-panel .pose-colour-controls input[type="color"] { flex: 1; height: 24px; padding: 0 2px; cursor: pointer; }
-.pose-panel .pose-colour-controls input[type="color"][data-pose-colour-none] { opacity: 0.55; }
 .pose-panel .pose-colour-controls .btn { width: auto; margin: 0; padding: 2px 6px; }
 .pose-collisions { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
 .pose-collisions span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }

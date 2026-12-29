@@ -8,12 +8,11 @@ import { fx } from "./fx.ts";
 import { applyPlace, place, syncPlateView } from "./files.ts";
 import { isHidden, isolate, setHidden, showAll } from "../model-hidden.ts";
 import { cancelEdit, flushEdit, noteEdit } from "./history.ts";
-import { loadModel, modelApi, withModel } from "./workspaces.ts";
+import { modelApi, withModel } from "./workspaces.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { session, state } from "./state.ts";
 import { assemblyOfObject, attachTo, liveAssemblies, ungroup } from "./assemblies.ts";
 import { markProjectDirty } from "../project-dirty.ts";
-import { pushToast } from "../ui/toasts.ts";
 import { clearSuggestedPartPercent } from "../scale-fill.ts";
 import { prepareCheckOpen, refreshModelCheck } from "../ui/model-check-panel.ts";
 import { currentRules } from "./rules.ts";
@@ -210,15 +209,6 @@ export function layOutAssembly(id: string) {
   flushEdit();
   const union = plateUnionBounds(printedObjects(state.plate.objects).filter((obj) => members.has(obj.id)), state.profile.bedX, state.profile.bedY);
   if (union) frameBounds(union);
-}
-
-/** --- Assemblies M9. Save one STEP file of the assembly at its assembled poses, and say what was saved. */
-export async function exportAssembly(id: string) {
-  const assembly = liveAssemblies().find((row) => row.id === id);
-  if (!assembly) return;
-  modelApi()?.commitModel();
-  const done = await (await loadModel()).exportAssemblyStep(assembly);
-  pushToast(done.message, done.ok ? "info" : "error");
 }
 
 /** Leave the plate with its parts and no selection, so Export opens on the assembled plate. */

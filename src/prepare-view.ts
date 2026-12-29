@@ -18,7 +18,7 @@ import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
 import type { OverrideDocument } from "./overrides";
 import type { PlateBound } from "./plate";
-import { contextMaterial, NOT_PRINTED_OPACITY, NOT_PRINTED_SELECTED_OPACITY } from "./context-look";
+import { contextMaterial, NOT_PRINTED_OPACITY, NOT_PRINTED_SELECTED_OPACITY, PLATE_PART_OPACITY } from "./context-look";
 import { plateShading } from "./plate-shading";
 import { affineRows, type ContextPart } from "./model-context";
 import { shifted, snapMove, type Footprint, type Screen, type SnapAxis, type SnapHit, type SnapTarget } from "./place-snap";
@@ -363,7 +363,23 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   const notPrintedMat = contextMaterial(colors.context, true);
   notPrintedMat.opacity = NOT_PRINTED_OPACITY;
   const notPrinted = (id: unknown) => plateEntries.some((entry) => entry.faded && entry.id === id);
-  const contextLook = (id: unknown) => (id === markedTarget ? targetMat : notPrinted(id) ? notPrintedMat : contextMat);
+  /** The other parts, each in its own colour: they print too, so they are nearly solid. One material a colour. */
+  const partMats = new Map<string, THREE.MeshStandardMaterial>();
+  const partMat = (colour: string) => {
+    let mat = partMats.get(colour);
+    if (!mat) {
+      mat = contextMaterial(colour, true);
+      mat.opacity = PLATE_PART_OPACITY;
+      mat.depthWrite = true;
+      partMats.set(colour, mat);
+    }
+    return mat;
+  };
+  const colourOf = (id: unknown) => plateOthers.find((part) => part.id === id)?.colour;
+  const contextLook = (id: unknown) => {
+    const colour = colourOf(id);
+    return id === markedTarget ? targetMat : notPrinted(id) ? notPrintedMat : colour ? partMat(colour) : contextMat;
+  };
   const contextGroup = new THREE.Group();
   scene.add(contextGroup);
   /** --- Assemblies M5. The assembly view's own meshes, one geometry per source array. */

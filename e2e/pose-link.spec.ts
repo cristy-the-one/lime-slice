@@ -48,8 +48,7 @@ test("Link two free parts, link into that assembly, and Ungroup from Pose", asyn
   await expect(panel.locator("[data-pose-assembly]")).toHaveCount(1);
   await expect(panel.locator("[data-pose-assembly]")).toContainText("2 parts");
   await expect(panel.locator("[data-pose-ungroup]")).toBeInViewport();
-  await expect(panel.locator("[data-pose-action='assembly-export']")).toBeInViewport();
-  await expect(panel).toContainText("Link two parts to pose them together.");
+  await expect(panel.locator("[data-pose-action='pose-export']")).toBeInViewport();
   const linked = await saved(page);
   expect(stood(linked), "both parts keep their positions").toBe(before);
   expect(linked.assemblies?.map((row) => row.members.map((member) => [member.object, member.parent]))).toEqual([[["part", null], [ledge, "part"]]]);

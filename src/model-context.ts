@@ -10,6 +10,8 @@ export interface ContextPart {
   self?: boolean;
   positions: Float32Array;
   matrix: Affine;
+  /** `#rrggbb`, where the view tells the parts apart (Prepare). Omitted, the part is the neutral grey. */
+  colour?: string;
 }
 
 /** Every plate object except the selected one, with the matrix from its source vertices to the bed. Empty for a one-object plate. */

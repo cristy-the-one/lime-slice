@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 
@@ -43,8 +44,7 @@ test("a part is made of steel from its row: the row says so, the slice stays cur
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
   await page.locator("#tabPrepare").click();
 
-  // The part that is not selected has its own button too.
-  await button(page, "part").click();
+  await (await partAction(page, "part", "material")).click();
   await expect(card(page)).toHaveAttribute("aria-label", /^Material of /);
   await expect(button(page, "part")).toHaveAttribute("aria-expanded", "true");
   await expect(card(page).getByRole("menuitemradio")).toHaveText([/^Filament1\.24$/, /^Steel7\.85$/, /^Stainless steel7\.9$/, /^Brass8\.5$/, /^Aluminium2\.7$/, /^Glass2\.5$/, /^Wood0\.7$/, /^Rubber1\.2$/, /^Nothingfor show$/]);
@@ -91,23 +91,23 @@ test("the command opens the selected part's card, a density is typed there, and 
   await expect(row(page, ledge).locator(".obj-made-of")).toHaveText("Density 7.2");
 
   // The arrows walk the card, and Escape closes it as it was.
-  await button(page, ledge).click();
+  await (await partAction(page, ledge, "material")).click();
   await expect(density).toHaveValue("7.2");
   await density.fill("3");
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
   await expect(row(page, ledge).locator(".obj-made-of")).toHaveText("Density 7.2");
-  await button(page, ledge).click();
+  await (await partAction(page, ledge, "material")).click();
   await card(page).locator('[data-material="filament"]').focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(row(page, ledge).locator(".obj-made-of")).toHaveText("Steel");
   // A second press on the button closes the card; a press elsewhere does too.
-  await button(page, ledge).click();
+  await (await partAction(page, ledge, "material")).click();
   await expect(card(page)).toBeVisible();
-  await button(page, ledge).click();
+  await (await partAction(page, ledge, "material")).click();
   await expect(card(page)).toHaveCount(0);
-  await button(page, ledge).click();
+  await (await partAction(page, ledge, "material")).click();
   await page.locator("#prepare").click({ position: { x: 20, y: 300 } });
   await expect(card(page)).toHaveCount(0);
 

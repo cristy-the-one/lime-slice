@@ -140,7 +140,7 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
   const exportDialog = page.locator("[data-export-dialog]");
   await expect(exportDialog).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent("download"), exportDialog.locator("[data-pose-export-action='submit']").click()]);
-  expect(download.suggestedFilename()).toBe("body.step");
+  expect(download.suggestedFilename()).toBe("body-pose.step");
   const asked = tree.of("export").at(-1) as { format?: string; pieces?: { key: string }[]; names?: string[]; poses?: { m: number[]; t: number[] }[]; assembly?: { name?: string; parents?: number[]; partIds?: number[] } };
   expect(asked.format).toBe("step");
   expect(asked.names, "each solid is named after its part, the root first").toEqual(["body", "hook"]);
@@ -148,17 +148,16 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
   expect(asked.poses).toHaveLength(2);
   expect(asked.assembly?.parents).toEqual([-1, 0]);
   expect(asked.poses![1]!.t[2]! - asked.poses![0]!.t[2]!, "each solid goes at its assembled pose").toBeCloseTo(0.5, 3);
-  await expect(page.locator("#toasts")).toContainText("Saved body.step: 2 members (2 parts) as a STEP AP242 assembly.");
+  await expect(page.locator("#toasts")).toContainText("Saved body-pose.step: 2 members (2 parts) as a STEP AP242 assembly.");
   await settled(page);
   await page.screenshot({ path: path.join(shots, "layout-step-saved.png") });
 
-  // A restarted engine holds no tree. Pose's Save pose as STEP opens both parts again and writes the file (v6.0.1 said
+  // A restarted engine holds no tree. Export opens both parts again and writes the file (v6.0.1 said
   // "The modeler no longer has this solid" here, because a missing piece read as the exported tree gone).
   tree.forget();
-  await page.locator("#tabPose").click();
-  const save = page.locator("#posePanel").getByRole("button", { name: "Save pose as STEP" });
-  const [again] = await Promise.all([page.waitForEvent("download"), save.click()]);
-  expect(again.suggestedFilename()).toBe("body.step");
+  await exportAssemblyFromPose(page);
+  const [again] = await Promise.all([page.waitForEvent("download"), exportDialog.locator("[data-pose-export-action='submit']").click()]);
+  expect(again.suggestedFilename()).toBe("body-pose.step");
   const second = tree.of("export").at(-1) as { pieces?: { key: string }[]; poses?: unknown[] };
   expect(second.pieces).toHaveLength(1);
   expect(second.poses).toHaveLength(2);

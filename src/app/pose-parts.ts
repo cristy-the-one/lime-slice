@@ -3,6 +3,8 @@
  * that finds a part by name. The rules are in `src/pose-tree.ts`. The panel around it is drawn again after every edit;
  * this list stays in place through that, so it keeps its scroll, what is typed in the field, and the focus.
  */
+import { Download, Ungroup, createElement } from "lucide";
+import { plateColours } from "../part-colour.ts";
 import { nextFound, partRows, partsAbove, type PartRow } from "../pose-tree.ts";
 import { openDock } from "../ui/dock-reveal.ts";
 import { liveAssemblies } from "./assemblies.ts";
@@ -51,7 +53,6 @@ function build(): Parts {
   add(head, "h3", "Parts");
   const deselect = button(head, "Deselect", "deselect");
   deselect.dataset.poseDeselect = "";
-  add(section, "p", "Link two parts to pose them together.");
   const box = add(add(section, "div", "", "find-row pose-find"), "div", "", "find-box");
   const field = add(box, "input");
   field.id = "poseFind";
@@ -161,13 +162,17 @@ function found(): string[] {
   return groups().flatMap((group) => rowsOf(group.members)).filter((row) => row.hits.length).map((row) => row.id);
 }
 
+const ICON = { width: 15, height: 15, "aria-hidden": "true" };
+
 /** The rows on screen, as they were written. */
 let drawn = "";
+let colours: ReadonlyMap<string, string> = new Map();
 
 function drawTree(): void {
   if (!parts) return;
   const { field, count, tree } = parts;
   const all = groups();
+  colours = plateColours(state.plate.objects, liveAssemblies());
   const picked = state.plate.selectedId;
   const home = picked === null ? undefined : all.find((group) => group.members.some((member) => member.object === picked));
   const above = home && picked !== null ? partsAbove(home.members, picked) : [];
@@ -216,15 +221,17 @@ function heading(list: HTMLElement, id: string, name: string, size: number): voi
   add(title, "strong", name);
   add(title, "span", `${size} parts`);
   const actions = add(head, "div", "", "pose-assembly-actions");
-  const ungroup = button(actions, "Ungroup", "ungroup");
+  const ungroup = button(actions, "", "ungroup");
+  ungroup.append(createElement(Ungroup, ICON));
   ungroup.dataset.poseUngroup = id;
   ungroup.dataset.assembly = id;
   ungroup.setAttribute("aria-label", `Ungroup ${name}`);
   ungroup.dataset.tip = "Ungroup: every part keeps where it is.";
-  const exp = button(actions, "Export…", "assembly-export");
+  const exp = button(actions, "", "pose-export");
+  exp.append(createElement(Download, ICON));
   exp.dataset.assembly = id;
   exp.setAttribute("aria-label", `Export ${name}`);
-  exp.dataset.tip = "Open Export on this assembly, as STEP.";
+  exp.dataset.tip = "Export the posed assembly (or the stopped animation frame) as STEP, glTF, 3MF, STL, OBJ, a pose sheet, or build steps to print.";
 }
 
 function drawRow(list: HTMLElement, row: PartRow, picked: string | null, above: readonly string[]): void {
@@ -244,6 +251,7 @@ function drawRow(list: HTMLElement, row: PartRow, picked: string | null, above: 
   entry.dataset.object = row.id;
   entry.dataset.tip = `${row.name} · Double-click to rename (F2)`;
   entry.setAttribute("aria-pressed", String(row.id === picked));
+  add(entry, "i", "", "part-dot").style.setProperty("--part", colours.get(row.id) ?? "var(--context)");
   let at = 0;
   for (const [from, to] of row.hits) {
     entry.append(row.name.slice(at, from));

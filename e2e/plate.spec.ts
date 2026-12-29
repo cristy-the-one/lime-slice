@@ -1,3 +1,4 @@
+import { partAction, partIds } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { acceptSheets } from "./ask-sheet";
 import fs from "node:fs";
@@ -134,7 +135,7 @@ test("add, select, place, overlap, arrange, undo, and save a plate", async ({ pa
   await expect(page.locator("[data-plate-id]").nth(1).locator("span")).toContainText("10 × 10 × 10 mm");
   await expect(page.locator("#plateOverlap")).toHaveCount(0);
 
-  await page.locator("[data-plate-remove]").nth(1).click();
+  await (await partAction(page, (await partIds(page))[1]!, "remove")).click();
   await expect(page.locator("[data-plate-id]")).toHaveCount(1);
   await page.keyboard.press("Control+z");
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);

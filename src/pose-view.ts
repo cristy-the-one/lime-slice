@@ -46,6 +46,8 @@ export interface PoseScene extends PoseLooks {
    * drawn in it, under a frame's colour; selected or in the chain it keeps its colour, tinted toward that look.
    */
   partColors?: ReadonlyMap<string, string>;
+  /** The colour of each part that has none of its own (`plateColours`), so the list, this view, renders and files agree. */
+  palette?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: PoseGizmo;
@@ -452,7 +454,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     else delete canvas.dataset.animationBackground;
     const colorsInFrame = new Set(next.colors?.values() ?? []);
     const idleSolid = idle(animationMaterials, colorsInFrame), idleGlass = idle(animationGlass, colorsInFrame);
-    const ownInScene = new Set(next.partColors?.values() ?? []);
+    const ownInScene = new Set([...(next.partColors?.values() ?? []), ...(next.palette?.values() ?? [])]);
     for (const [key, entry] of ownMaterials) if (!ownInScene.has(entry.color)) { entry.material.dispose(); ownMaterials.delete(key); }
     const drawnOwn: string[] = [];
     const glassIds: string[] = [];
@@ -494,7 +496,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else if (own) {
         material = ownMaterial(own, look, glass);
         drawnOwn.push(`${part.id}:${own}`);
-      }
+      } else if (next.palette?.has(part.id)) material = ownMaterial(next.palette.get(part.id)!, look, glass);
       const bDraw = bearingById.get(part.id);
       if (bDraw) {
         const partsMesh = cachedBearingParts(bDraw.params);

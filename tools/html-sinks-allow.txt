@@ -16,7 +16,6 @@ src/app/settings.ts :: body.innerHTML = calibrateHtml();
 # The estimate: formatted numbers; the engine's velocity-cap sentence is escaped.
 src/app/settings.ts :: if (est) est.innerHTML = estimateHtml();
 # The banner rail: bannerLine escapes its text and label; the progress bar is numbers.
-src/app/settings.ts :: rail.innerHTML = bits.join("");
 # The blend's parameter table: setting labels and numbers.
 src/app/settings.ts :: if (node) node.innerHTML = paramTable(resolved(state.toughness, state.layerHeight, undefined, undefined, state.profile.speeds));
 src/app/settings.ts :: if (node) node.innerHTML = paramTable(resolved(currentWeight(), state.layerHeight, undefined, undefined, state.profile.speeds));

@@ -1,3 +1,4 @@
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -128,21 +129,25 @@ for (const key of ["Enter", "Tab"] as const) {
 test("a long object name wraps in its row and keeps the tools reachable", async ({ page }) => {
   await plateOfTwo(page);
   const row = page.locator("[data-plate-id]:not([data-plate-id='part'])");
+  // The selected part says its whole name; the other rows stay on one line.
+  const id = (await row.getAttribute("data-plate-id"))!;
+  await partAction(page, id, "frame");
   const name = row.locator(".obj-select b");
   const fits = await name.evaluate((el) => ({ clipped: el.scrollHeight > el.clientHeight + 1, lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), width: el.clientWidth }));
   expect(fits.clipped, "no part of the name is cut off").toBe(false);
   expect(fits.width, "the name has the row's width, not a few letters").toBeGreaterThan(150);
   expect(fits.lines).toBeGreaterThan(1);
   expect(await row.locator(".obj-select").getAttribute("data-tip")).toContain(LONG);
-  const rowBox = (await row.boundingBox())!;
+  const actions = page.locator("#objectList .obj-actions");
+  const rowBox = (await actions.boundingBox())!;
   for (const tool of ["check", "frame", "remove"]) {
-    const button = row.locator(`.obj-${tool}`);
+    const button = actions.locator(`.obj-${tool}`);
     await expect(button).toBeVisible();
     const box = (await button.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
     expect(box.y + box.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
   }
-  await row.locator(".obj-frame").click();
+  await actions.locator(".obj-frame").click();
   await shot(page, "name-after.png");
   const absurd = "x".repeat(200) + ".stl";
   await page.evaluate((text) => {

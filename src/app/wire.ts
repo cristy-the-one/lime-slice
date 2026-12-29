@@ -21,7 +21,7 @@ import { addDroppedFiles, adoptBytes, exportGcode, fail, loadNamed, pickAddedMes
 import { mountProjectFiles, saveCurrentProject } from "./project-files";
 import { newProject } from "./new-project";
 import { pickModelFile } from "../platform";
-import { dismissMeshWarning, noteGroupToggle, noteSubgroupToggle, noteObjectOverride, noteSequential, onSettings, pickStrategy, refreshObjectList, revealPrinterDetails, setCalibrate, settleAutoField, syncFindStuck, touch } from "./settings";
+import { dismissMeshWarning, foldedAssemblies, noteGroupToggle, noteSubgroupToggle, noteObjectOverride, noteSequential, onSettings, pickStrategy, refreshObjectList, revealPrinterDetails, setCalibrate, settleAutoField, syncFindStuck, touch } from "./settings";
 import { noteEdit } from "./history";
 import { bindPlaceScrub } from "./place-scrub";
 import { bindFieldScrub } from "../ui/field-scrub";
@@ -367,6 +367,12 @@ export function wireApp() {
     const plateSelect = t.closest<HTMLElement>("[data-plate-select]")?.dataset.plateSelect;
     if (plateSelect) {
       selectPlateObject(plateSelect);
+      return;
+    }
+    const assemblyFold = t.closest<HTMLElement>("[data-assembly-fold]")?.dataset.assemblyFold;
+    if (assemblyFold) {
+      if (!foldedAssemblies.delete(assemblyFold)) foldedAssemblies.add(assemblyFold);
+      refreshObjectList();
       return;
     }
     const assemblyLayout = t.closest<HTMLElement>("[data-assembly-layout]")?.dataset.assemblyLayout;

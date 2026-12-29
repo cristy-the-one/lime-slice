@@ -18,7 +18,11 @@ export function autoSliceOffState(origin: string) {
  * for a returning user who chose Expert, so they start with that choice saved. A spec about auto-slice keeps the default
  * (on) with this state instead of an empty one.
  */
-const expertLevel = [{ name: "lime-slice-settings-level", value: "expert" }];
+const expertLevel = [
+  { name: "lime-slice-settings-level", value: "expert" },
+  // That user has the setting groups open, so a spec reaches a setting without unfolding its group first.
+  { name: "lime-slice-closed-groups", value: '["printer"]' },
+];
 export function autoSliceOnState(origin: string) {
   return { cookies: [], origins: [{ origin, localStorage: expertLevel }] };
 }

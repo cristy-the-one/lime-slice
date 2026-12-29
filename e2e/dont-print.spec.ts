@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 
@@ -67,7 +68,7 @@ test("a part set to Don't print fades, is not sliced, may move without a new sli
     await page.locator(field).fill(value);
     await page.locator(field).press("Enter");
   }
-  await page.locator(`[data-plate-frame='${ledge}']`).click();
+  await (await partAction(page, ledge!, "frame")).click();
   await toggle(page, ledge!).click();
   await expect(toggle(page, ledge!)).toHaveAttribute("aria-pressed", "true");
   await expect(row(page, ledge!)).toContainText("Not printed");
@@ -114,7 +115,7 @@ test("three parts with one switched off send the request of the plate without it
   await page.locator(`[data-plate-select='${third}']`).click();
   const off = await slice(page, sent);
   expect(off.objects?.map((obj) => obj.id)).toEqual(["part", third]);
-  await page.locator(`[data-plate-remove='${second}']`).click();
+  await (await partAction(page, second!, "remove")).click();
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
   await page.locator(`[data-plate-select='${third}']`).click();
   const before = sent.length;

@@ -1,3 +1,4 @@
+import { partAction } from "./plate-rows";
 import { expect, test } from "@playwright/test";
 
 const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -70,7 +71,7 @@ test("reopening Studio previews the composition without repeating an expensive G
 test("a show-only part stays out of Pose and bed renders even with a material override", async ({ page }) => {
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
-  await page.locator('#objectList [data-part-material="part"]').click();
+  await (await partAction(page, "part", "material")).click();
   await page.locator('#partMaterialMenu [data-material="nothing"]').click();
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
   await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {

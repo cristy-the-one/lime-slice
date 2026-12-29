@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
-import { linkInPose } from "./link-in-pose";
+import { exportAssemblyFromPose, linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { memberPose, type Member } from "../src/assembly.ts";
 import { applyPose, type Affine } from "../src/model-space.ts";
@@ -489,7 +490,7 @@ test("Joint reads a cylindrical hole from a solid and keeps its print placement"
   await expect(panel.getByLabel("Joint kind")).toHaveValue("none");
 });
 
-test("each Pose tool has its own icon and key, and the panel saves the pose as one STEP", async ({ page }) => {
+test("each Pose tool has its own icon and key, and the assembly exports as one STEP", async ({ page }) => {
   await setup(page);
   const rail = page.locator("#toolRail");
   const icon = (tool: string) => rail.locator(`[data-pose-tool='${tool}'] svg`).innerHTML();
@@ -509,10 +510,11 @@ test("each Pose tool has its own icon and key, and the panel saves the pose as o
   await expect(page.locator("#posePanel")).not.toContainText("Choose the parent");
 
   // The parts here are meshes, so the export answers that a STEP assembly holds solids only: the button reached it.
-  const save = page.locator("#posePanel").getByRole("button", { name: "Save pose as STEP" });
-  await expect(save).toBeVisible();
-  await save.click();
-  await expect(page.locator("#toasts")).toContainText("a STEP assembly holds solids only");
+  await exportAssemblyFromPose(page);
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("[data-pose-export='format']").selectOption("step");
+  await dialog.locator("[data-pose-export-action='submit']").click();
+  await expect(page.locator("body")).toContainText("a STEP assembly holds solids only");
   await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-tools-step.png") });
 });
@@ -551,7 +553,7 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   const grams = async () => Number(/([\d.,]+) g, /.exec((await mass.textContent()) ?? "")?.[1]?.replace(",", ""));
   const printed = await grams();
   await page.locator("#tabPrepare").click();
-  await page.locator("#objectList [data-part-material='part']").click();
+  await (await partAction(page, "part", "material")).click();
   await page.locator("#partMaterialMenu [data-material='steel']").click();
   await page.locator("#tabPose").click();
   await expect(mass).toContainText("solid: calibration_cube_20mm.stl of steel (7.85 g/cm³); the rest of the filament (1.24 g/cm³). What is printed with infill weighs less.");

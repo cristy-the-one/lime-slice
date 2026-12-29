@@ -167,6 +167,7 @@ export const GROUPS: GroupSpec[] = [
     title: "Walls & surface",
     tier: "simple",
     accent: "--group-walls",
+    closed: true,
     summary: (s) => {
       const on = [s.ironing && "ironing", s.fuzzySkin && "fuzzy"].filter(Boolean);
       return `${s.seam} seam${on.length === 1 ? ` · ${on[0]}` : on.length > 1 ? ` · +${on.length}` : ""}`;
@@ -177,6 +178,7 @@ export const GROUPS: GroupSpec[] = [
     title: "Infill",
     tier: "advanced",
     accent: "--group-infill",
+    closed: true,
     summary: (s) => {
       const gyroid = s.gyroid3d === "on" ? "3D gyroid" : s.gyroid3d === "off" ? "2D sine" : "";
       return [gyroid, s.infillCombine ? "combined" : ""].filter(Boolean).join(" · ") || "auto";
@@ -187,6 +189,7 @@ export const GROUPS: GroupSpec[] = [
     title: "Speed & travel",
     tier: "simple",
     accent: "--group-speed",
+    closed: true,
     summary: (s) => `${s.featureSpeeds ? "per feature" : "one speed"}${s.zHop !== "blend" && s.zHop !== "off" ? " · z-hop" : ""}`,
   },
   {
@@ -194,6 +197,7 @@ export const GROUPS: GroupSpec[] = [
     title: "Temperature",
     tier: "simple",
     accent: "--group-temperature",
+    closed: true,
     summary: (s) => {
       const nozzle = s.profile?.nozzleTemp;
       const bed = s.profile?.bedTemp;
@@ -206,6 +210,7 @@ export const GROUPS: GroupSpec[] = [
     title: "Cooling",
     tier: "simple",
     accent: "--group-cooling",
+    closed: true,
     summary: (s) => `fan ${s.profile.fanPercent}%${s.overhangControl ? ` · overhang ${s.profile.overhangFanPercent}%` : ""}`,
   },
   {

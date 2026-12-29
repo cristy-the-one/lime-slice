@@ -34,6 +34,8 @@ import { emptyOverrides } from "../overrides";
 import { isLimeProject, isSkpName } from "../file-drop";
 import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withColor, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
+import { plateColours } from "../part-colour";
+import { liveAssemblies } from "./assemblies";
 import { plateShading } from "../plate-shading";
 import { isHidden, pruneHidden, visibleParts } from "../model-hidden";
 import { syncAssemblyView } from "./assemblies.ts";
@@ -298,7 +300,8 @@ export function syncPlateView() {
   forgetGone(objectMeshes);
   pruneHidden(state.plate.objects.map((obj) => obj.id), state.plate.selectedId);
   const entries = boundEntries(state.plate, bedX, bedY).filter((entry) => !isHidden(entry.id));
-  fx.prepare.setPlate(entries, visibleParts(bedParts(state.plate.objects, state.plate.selectedId, bedX, bedY)));
+  const colours = plateColours(state.plate.objects, liveAssemblies());
+  fx.prepare.setPlate(entries, visibleParts(bedParts(state.plate.objects, state.plate.selectedId, bedX, bedY)).map((part) => ({ ...part, colour: colours.get(part.id) })));
   warmShadingLater();
 }
 

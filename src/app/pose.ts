@@ -9,7 +9,7 @@ import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
 import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turnDir, type Affine } from "../model-space.ts";
 import { meshSeat, meshToModel, modelPoseOf, withColor, withGlow, type PlateObject } from "../plate.ts";
-import { GLOW_REFUSAL, isGlow, MAX_GLOW, readPartColour } from "../part-colour.ts";
+import { GLOW_REFUSAL, isGlow, MAX_GLOW, plateColours, readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { densityOf, forShow, materialPhrase } from "../part-material.ts";
@@ -43,7 +43,7 @@ import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
-import { clearPlateSelection, exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
+import { clearPlateSelection, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
 import { setFitReason, setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
@@ -1639,7 +1639,7 @@ export function syncPose(): void {
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
   const background = frame ? animation?.background ?? frame.background : undefined;
-  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1775,9 +1775,10 @@ function fillPanel(panel: HTMLElement): void {
   const list = posePartsList(selectFound);
   if (list.parentElement !== panel) panel.prepend(list);
   const assemblies = liveAssemblies();
-  glassCard(panel);
-  colourCard(panel);
-  glowCard(panel);
+  const look = document.createElement("div"); look.className = "pose-look"; panel.append(look);
+  colourCard(look);
+  glassCard(look);
+  glowCard(look);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
   if (assemblies.some((assembly) => assembly.members.length > 1)) {
@@ -1792,17 +1793,6 @@ function fillPanel(panel: HTMLElement): void {
       page.dataset.tip = "Export the parts list and a picture and a sentence for every step, as one page to print.";
       button(actions, "Save animation…", "animation-save").dataset.tip = "Save the build as a GIF, an animated PNG or PNG frames.";
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep the build as an animation script in your plugin library: a row a step, so the order can be corrected by hand.";
-    }
-  }
-  // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
-  if (assemblies.length) {
-    const exports = document.createElement("div"); exports.className = "pose-buttons"; panel.append(exports);
-    const openExport = button(exports, "Export…", "pose-export");
-    openExport.dataset.tip = "Export the posed assembly (or the stopped animation frame) as STEP, glTF, 3MF, STL, OBJ, a pose sheet, or build steps to print.";
-    for (const assembly of assemblies) {
-      const save = button(exports, assemblies.length === 1 ? "Save pose as STEP" : `Save ${assembly.name} as STEP`, "step");
-      save.dataset.assembly = assembly.id;
-      save.dataset.tip = "One STEP AP242 assembly of the posed parts.";
     }
   }
   addText(panel, "h3", "Animations");
@@ -3215,16 +3205,6 @@ function panelClick(event: Event): void {
     ungroupAssembly(target.dataset.assembly);
     return;
   }
-  if (action === "assembly-export" && target.dataset.assembly) {
-    const assemblyId = target.dataset.assembly;
-    void import("./export-dialog.ts").then(({ showExport }) => {
-      void import("../modeling/partition-export.ts").then(({ exportStem }) => {
-        const name = liveAssemblies().find((row) => row.id === assemblyId)?.name ?? "assembly";
-        showExport({ scope: "assembly", format: "step", explicitFormat: true, assemblyId, fileName: `${exportStem(name)}.step` });
-      });
-    });
-    return;
-  }
   if (action === "deselect") {
     if (state.plate.selectedId !== null) {
       pickSerial++;
@@ -3276,11 +3256,6 @@ function panelClick(event: Event): void {
   }
   if (action === "undo") { undoUserEdit(); syncPose(); return; }
   if (action === "redo") { redoUserEdit(); syncPose(); return; }
-  if (action === "step" && target.dataset.assembly) {
-    target.disabled = true;
-    void exportAssembly(target.dataset.assembly).finally(() => { target.disabled = false; });
-    return;
-  }
   if (action === "couple-gears" || action === "uncouple-gears") {
     const row = selected();
     if (action === "couple-gears") { if (state.plate.selectedId) coupleGears(state.plate.selectedId); }
@@ -3399,7 +3374,7 @@ function colourCard(panel: HTMLElement): void {
   addText(row, "span", "Colour");
   const controls = document.createElement("div"); controls.className = "pose-colour-controls";
   const input = document.createElement("input"); input.type = "color"; input.dataset.poseColour = part?.id ?? "";
-  input.value = part?.color ?? themeColors().context;
+  input.value = plateColours(state.plate.objects, liveAssemblies()).get(part?.id ?? "") ?? themeColors().context;
   input.disabled = !part;
   input.setAttribute("aria-label", part ? `Colour: ${part.name}` : "Colour");
   if (part && !part.color) input.dataset.poseColourNone = "true";
@@ -3407,7 +3382,7 @@ function colourCard(panel: HTMLElement): void {
   clear.dataset.poseColourOf = part?.id ?? "";
   clear.disabled = !part?.color;
   clear.setAttribute("aria-label", part ? `Clear the colour of ${part.name}` : "Clear the colour");
-  clear.dataset.tip = !part ? "Select a part." : part.color ? "Take the colour away: the part takes the palette in renders and files, and Pose's own look here." : "This part has no colour of its own.";
+  clear.dataset.tip = !part ? "Select a part." : part.color ? "Take the colour away: the part goes back to its place in the palette, here and in renders and files." : "This part has no colour of its own.";
   controls.prepend(input);
   row.dataset.tip = !part ? "Select a part." : "The part's colour: drawn here, in renders and animation frames, and written into every STEP, glb, 3MF and OBJ. The print is not changed.";
   row.append(controls); panel.append(row);

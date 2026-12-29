@@ -94,6 +94,17 @@ export function partColourOf(sources: { call?: string | null; animation?: string
   return { colour: paletteColour(sources.index), from: "palette" };
 }
 
+/**
+ * Every part's colour in the window's lists and views: its own, else the palette by its place in its assembly, as the
+ * renders and exports take it, or on the plate when it is in none. One part alone has nothing to be told apart from, so
+ * it only has a colour of its own.
+ */
+export function plateColours(objects: readonly { id: string; color?: string }[], assemblies: readonly { members: readonly { object: string }[] }[]): Map<string, string> {
+  const place = new Map(assemblies.flatMap((assembly) => assembly.members.map((member, index) => [member.object, index] as const)));
+  const shown = objects.length > 1 ? objects : objects.filter((obj) => obj.color);
+  return new Map(shown.map((obj, index) => [obj.id, partColourOf({ part: obj.color, index: place.get(obj.id) ?? index }).colour]));
+}
+
 /** A `partColours` key that names parts by a pattern (`"Lead *"`) rather than one part. */
 export function isPartPattern(key: string): boolean {
   return key.includes("*");

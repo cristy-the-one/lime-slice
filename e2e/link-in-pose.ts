@@ -62,5 +62,5 @@ export async function ungroupInPose(page: Page): Promise<void> {
 /** Pose's assembly header Export…, the same dialog the old STEP button opened. Stays in Pose. */
 export async function exportAssemblyFromPose(page: Page): Promise<void> {
   if ((await page.locator("#tabPose").getAttribute("aria-pressed")) !== "true") await page.locator("#tabPose").click();
-  await page.locator("#posePanel [data-pose-action='assembly-export']").click();
+  await page.locator("#posePanel [data-pose-assembly] [data-pose-action='pose-export']").click();
 }
