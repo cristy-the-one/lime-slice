@@ -1,6 +1,6 @@
 # Plan: the beta, a calmer interface on less code
 
-Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. Section 7 has the decisions that are the owner's.
+Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. S0 to S4, S6 and the first part of S7 are built (section 9). Section 7 has the decisions that are the owner's.
 
 The owner on 2026-12-29: "do a review of how the interface is arranged. see how you can make it more efficient. Think: 'show, don't tell', 'compactable elements, organized hierarchically', 'colour/shades coded elements', 'less intrusive messages', 'coherent interface', 'what can be offered simply by the app should not require finicky messing with controls that are hard to use'... don't forget 'eye candy' ... less is more, so aim to simplify, target is to remove at least 25% of the codebase, without loosing features. this shall be a 'beta' of the main app. don't neglect the CI."
 
@@ -28,7 +28,6 @@ Every stage was opened at 1440 × 1000 in the dark theme, on the release engine,
 | Where | Today | Should be |
 |---|---|---|
 | Model, Fillet or Chamfer with no edge picked | The button is dashed. A click says "Pick an edge to fillet. Switch to Edge, then click the edges." The message covers the Face/Edge switch it names. | The click opens the tool and switches to Edge. The next click on an edge is the pick. |
-| Pose, Turn with no joint picked | Dashed, with a reason | The tool opens, and the joints that turn are lit |
 | Prepare, parts that overlap | A line of text below the last part of the list, off screen, with an Arrange button | The two parts are marked in the view and the list, and the pill offers Arrange |
 | Preview, no supports | "2 islands and 44 overhangs would print in the air", across the whole window, in all five stages | The pill, in every stage. The places are drawn in Preview |
 
@@ -189,3 +188,55 @@ The work goes ahead with the first choice of each. All can be turned round later
 | When it cannot run | no issues: the pill is not there, and the command says so | an empty plate has no tree |
 | Word | "Issues" in the label, the command and the guide | "Parts", as Pose says |
 | Undo | nothing to undo; its fixes undo as they do today | as today |
+
+## 9. Where it stands
+
+### 2026-12-29: S0 to S4, S6, and the first part of S7
+
+| Id | Built | Left |
+|---|---|---|
+| S0 | The size ledger, the feature inventory, CI on `feature/**` | |
+| S1 | One File menu under the project's name, one printer menu, the issues pill, toasts at the foot of the view, a hue per stage. Escape closes a top bar menu, which nothing did before | Draw the overhangs and islands where they are, in Preview |
+| S2 | Rows of 28 px in Prepare and Model's Inspect, actions under the selected part, assemblies that fold, one colour per part in every list and view. Pose's tree keeps its own code, with the same dot | One tree for Prepare and Pose |
+| S3 | A two-row head, the strategy as five tiles, detail groups folded to their summaries, no part list in Preview and G-code | |
+| S4 | Fillet and Chamfer open without an edge and pick edges. The tools menu in groups with pictures. History steps coloured by what they do. The sketch planes in one row | Pose's Undo and Redo buttons, which repeat the keys |
+| S5 | | All of it |
+| S6 | A cool light from behind, a pool of light under each part in its colour, darker corners | Motion between stages |
+| S7 | One test harness for 420 files, shared helpers, the smoke list found by rule, and `e2e/` type-checked for the first time | The audit by coverage |
+| S8 | | All of it |
+
+Pose's Turn stays shut on a part with no joint, as `docs/plan-rotation-gizmo.md` R6 decided; an earlier draft of section 1 said otherwise.
+
+The counts of section 1 again, the same project on the same screen:
+
+| Stage | Controls before | Now | Aim | Height of the left panel |
+|---|---:|---:|---:|---|
+| Prepare | 87 | 74 | 45 | 3036 px, now 1703 px |
+| Preview | 88 | 59 | 45 | 3036 px, now 900 px: it fits |
+| G-code | 76 | 47 | | 3036 px, now 900 px: it fits |
+| Pose | 63 | 68 | 40 | fits |
+| Model | 49 | 46 | 40 | fits |
+
+A row counts as a control. Prepare showed 4 of its 17 parts before and shows 15 now, and Pose shows more of its tree, so those two numbers hold more of the project than they did. The aims stand for S5.
+
+### What the 25 % looks like from here
+
+| Area | 9.10.0 | Now | Change |
+|---|---:|---:|---:|
+| tools and CI | 6538 | 6631 | +1.4 % |
+| engine | 117954 | 117954 | 0.0 % |
+| tests: Rust | 101766 | 101766 | 0.0 % |
+| tests: browser | 55763 | 53234 | -4.5 % |
+| tests: TypeScript | 87081 | 82245 | -5.6 % |
+| MCP server | 31189 | 31185 | -0.0 % |
+| modelling and plate logic | 107675 | 107716 | +0.0 % |
+| interface | 66538 | 66539 | +0.0 % |
+| **total** | 574504 | 567270 | -1.3 % |
+
+Merging what was copied took out about 7 000 lines and touched no assertion. That is most of what merging can give: what repeats in the Rust code is 5.7 %, and it is spread thin. So the table in section 5 can only be reached by one of these, and they are different in kind:
+
+1. **S5**, the tool cards from a table. It is the largest honest cut left in the interface, perhaps 5 000 lines.
+2. **Fewer tests.** The audit of S7 can say which tests repeat each other. Reaching 25 % would mean removing roughly every third test line in the repo. That is possible, and it is a choice about how much is checked, not a clean-up.
+3. **Fewer features.** Section 6 rules it out.
+
+The recommendation is to do S5 and the audit, keep the ledger going down, and let the number be what the audit supports.
