@@ -42,7 +42,7 @@ test("the printer chip switches the printer, and Edit printer opens the Printer 
   await expect(page.locator("#bedx")).toHaveValue("300");
   await page.locator("#levelPick").selectOption("simple");
   await expect(page.locator('#left .group[data-group="printer"]')).toBeHidden();
-  await page.locator("#editPrinter").click();
+  await page.locator("#machineOpen").click();
   await expect(page.locator("#levelPick")).toHaveValue("advanced");
   await expect(page.locator('#left .group[data-group="printer"]')).toHaveAttribute("open");
   await expect(page.locator("#bedx")).toBeVisible();

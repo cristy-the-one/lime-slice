@@ -467,6 +467,7 @@ export function wireApp() {
   });
   document.querySelector("#banner")!.addEventListener("click", (ev) => {
     const action = (ev.target as HTMLElement).closest<HTMLElement>("[data-banner-action]")?.dataset.bannerAction;
+    if (action) document.querySelector<HTMLDetailsElement>("#issues")!.open = false;
     if (action === "supports") turnOnSupports();
     else if (action === "paint") {
       const tool = document.querySelector<HTMLButtonElement>('#toolRail [data-tool="paint"]');
@@ -502,27 +503,10 @@ export function wireApp() {
   document.querySelector("#liveRaytraceBtn")?.addEventListener("click", () => {
     void import("./raytrace-live.ts").then(({ toggleLiveRaytrace }) => toggleLiveRaytrace());
   });
-  // The chip and the Printers menu are one menu: opening either opens both, and a click in either keeps both open.
-  let printerMenuSync = false;
-  const syncPrinterMenu = (open: boolean) => {
-    if (printerMenuSync) return;
-    printerMenuSync = true;
-    const menu = document.querySelector<HTMLDetailsElement>("#printersMenu");
-    const chip = document.querySelector<HTMLDetailsElement>("#printerChip");
-    if (menu && menu.open !== open) menu.open = open;
-    if (chip && chip.open !== open) chip.open = open;
-    printerMenuSync = false;
-  };
-  document.querySelector("#printersMenu")?.addEventListener("toggle", (ev) => {
-    syncPrinterMenu((ev.currentTarget as HTMLDetailsElement).open);
-  });
-  document.querySelector("#printerChip")?.addEventListener("toggle", (ev) => {
-    syncPrinterMenu((ev.currentTarget as HTMLDetailsElement).open);
-  });
-  document.querySelector("#printersMenu")?.addEventListener("click", (ev) => {
-    const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
-    if (!button || (button.id !== "machineOpen" && button.id !== "machineSettings")) return;
-    syncPrinterMenu(false);
+  const printerMenu = document.querySelector<HTMLDetailsElement>("#printerChip")!;
+  printerMenu.addEventListener("click", (ev) => {
+    if (!(ev.target as HTMLElement).closest("#machineOpen")) return;
+    printerMenu.open = false;
     revealPrinterDetails();
   });
   mountProjectFiles();
@@ -557,8 +541,7 @@ export function wireApp() {
       input?.focus();
       return;
     }
-    const chip = document.querySelector<HTMLDetailsElement>("#printerChip");
-    if (chip) chip.open = false;
+    printerMenu.open = false;
     revealPrinterDetails();
   };
   document.addEventListener("click", (ev) => {
@@ -571,17 +554,20 @@ export function wireApp() {
       if (!row.hidden) document.querySelector<HTMLInputElement>("#newPrinterName")?.focus();
       return;
     }
-    if (target.closest("#newPrinterCreate")) {
-      createPrinter();
-      return;
-    }
-    if (!target.closest("#editPrinter")) return;
-    const chip = document.querySelector<HTMLDetailsElement>("#printerChip");
-    if (chip) chip.open = false;
-    revealPrinterDetails();
+    if (target.closest("#newPrinterCreate")) createPrinter();
   });
   document.querySelector("#timing")!.addEventListener("click", () => toggleDock("right"));
-  // A menu stays open until a click lands outside it, as its own summary toggles it.
+  // A menu stays open until a click lands outside it, as its own summary toggles it, or until Escape. Escape then does
+  // nothing else: the tool under the menu keeps its state.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const open = [...document.querySelectorAll<HTMLDetailsElement>(".top details.menu[open]")].pop();
+    if (!open) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    open.open = false;
+    open.querySelector("summary")?.focus();
+  }, true);
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.target as HTMLElement).id === "newPrinterName") {
       ev.preventDefault();
@@ -590,9 +576,7 @@ export function wireApp() {
   });
   document.addEventListener("pointerdown", (ev) => {
     const target = ev.target as Element | null;
-    const inPrinters = !!target?.closest("#printersMenu, #printerChip");
     document.querySelectorAll<HTMLDetailsElement>("details.menu[open]").forEach((menu) => {
-      if (inPrinters && (menu.id === "printersMenu" || menu.id === "printerChip")) return;
       if (!target || !menu.contains(target)) menu.open = false;
     });
   });

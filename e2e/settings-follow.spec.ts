@@ -101,6 +101,7 @@ test("Turn on supports in the in-air banner turns on Automatic supports and slic
   await page.locator("#slice").click();
   await expect(page.locator("#banner")).toContainText("would print in the air");
   expect(bodies[0].supports).toBe(false);
+  await page.locator("#issues > summary").click();
   await page.locator("#banner").getByRole("button", { name: "Turn on supports" }).click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].supports).toBe(true);

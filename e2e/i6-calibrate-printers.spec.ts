@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * I6 (docs/plan-interaction-model.md D3). Calibrate is a Prepare rail button. Off Prepare the palette
- * keeps it, disabled, with the reason. Printers is a top-bar menu beside File, and the printer chip opens it.
+ * keeps it, disabled, with the reason. The printer chip is the one printer menu.
  */
 
 const shots = path.join("docs/screenshots/i6-calibrate-printers");
@@ -37,7 +37,7 @@ test("Calibrate is on Prepare's rail, absent from File, and disabled in Model", 
   await expect(page.locator("#fileMenu #calibrateOpen")).toHaveCount(0);
   await expect(page.locator("#fileMenu")).not.toContainText("Calibrate");
   await expect(page.locator("#fileMenu #machineOpen")).toHaveCount(0);
-  await expect(page.locator("#fileMenu")).not.toContainText("Printers and filaments");
+  await expect(page.locator("#fileMenu")).not.toContainText("printer");
   await page.locator("#fileMenu > summary").click();
 
   await rail.click();
@@ -58,31 +58,21 @@ test("Calibrate is on Prepare's rail, absent from File, and disabled in Model", 
   await page.screenshot({ path: path.join(shots, "calibrate-disabled-model.png") });
 });
 
-test("Printers opens from the menu and from the chip", async ({ page }) => {
+test("the printer chip holds the printer, filament and nozzle, and Edit printer opens its details", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });
-  const menu = page.locator("#printersMenu");
-  await expect(menu).toBeVisible();
-  await menu.locator("> summary").click();
-  await expect(menu).toHaveAttribute("open", "");
-  await expect(page.locator("#machinePrinter")).toBeVisible();
-  await expect(page.locator("#machineFilament")).toBeVisible();
-  await expect(page.locator("#printersMenu #machineOpen")).toBeVisible();
-  await expect(page.locator("#printersMenu #machineSettings")).toBeVisible();
-  await expect(page.locator("#printersMenu #machineOpen")).toHaveText("Printers and filaments…");
-  await expect(page.locator("#printersMenu #machineSettings")).toHaveText("Machine settings…");
-  await page.screenshot({ path: path.join(shots, "printers-menu.png") });
+  const chip = page.locator("#printerChip");
+  await chip.locator("> summary").click();
+  for (const id of ["machinePrinter", "machineFilament", "machineNozzle", "newPrinter", "machineOpen"]) await expect(chip.locator(`#${id}`), id).toBeVisible();
+  await expect(chip.locator("#machineOpen")).toHaveText("Edit printer…");
+  await page.screenshot({ path: path.join(shots, "printer-chip.png") });
 
-  await menu.locator("> summary").click();
-  await expect(menu).not.toHaveAttribute("open", "");
+  await page.keyboard.press("Escape");
+  await expect(chip, "Escape closes a top bar menu").not.toHaveAttribute("open", "");
+  await expect(chip.locator("> summary")).toBeFocused();
 
-  await page.locator("#printerChip > summary").click();
-  await expect(menu).toHaveAttribute("open", "");
-  await expect(page.locator("#machinePrinter")).toBeVisible();
-  await expect(page.locator("#machineFilament")).toBeVisible();
-  await expect(page.locator("#printersMenu #machineSettings")).toBeVisible();
-  await page.screenshot({ path: path.join(shots, "printers-from-chip.png") });
-  await page.locator("#printersMenu #machineSettings").click();
-  await expect(menu).not.toHaveAttribute("open", "");
+  await chip.locator("> summary").click();
+  await chip.locator("#machineOpen").click();
+  await expect(chip).not.toHaveAttribute("open", "");
   await expect(page.locator('#left .group[data-group="printer"]')).toHaveAttribute("open");
   await expect(page.locator("#bedx")).toBeVisible();
 });

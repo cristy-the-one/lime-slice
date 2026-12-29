@@ -309,7 +309,7 @@ test("a running slice shows elapsed time and Cancel aborts the request", async (
   await openCube(page);
   const failed: string[] = [];
   page.on("requestfailed", (req) => failed.push(req.url()));
-  const railBefore = (await page.locator("#banner").boundingBox())!;
+  const railBefore = (await page.locator("#sliceRail").boundingBox())!;
   const stageBefore = (await page.locator(".workspace").boundingBox())!;
   await page.locator("#slice").click();
   await expect(page.locator("[data-state=slicing]")).toHaveClass(/indeterminate/);
@@ -320,7 +320,7 @@ test("a running slice shows elapsed time and Cancel aborts the request", async (
   await expect(page.locator("#cancel")).toBeHidden();
   await expect(page.locator("#toasts .toast")).toHaveCount(0);
   await expect(page.locator("#timing")).toHaveText("");
-  const railAfter = (await page.locator("#banner").boundingBox())!;
+  const railAfter = (await page.locator("#sliceRail").boundingBox())!;
   const stageAfter = (await page.locator(".workspace").boundingBox())!;
   expect(Math.abs(railAfter.height - railBefore.height)).toBeLessThan(1);
   expect(Math.abs(stageAfter.y - stageBefore.y)).toBeLessThan(1);

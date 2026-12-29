@@ -5,7 +5,6 @@ export function mountMarkup(root: HTMLElement) {
   <div class="app">
     <header class="top">
       <div class="brand" id="brand" role="img" aria-label="Lime Slice" data-tip="Lime Slice"><svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path class="brand-rind" d="M12 12 L6.25 21.96 A11.5 11.5 0 1 1 17.75 21.96 Z"/><path class="brand-flesh" d="M12 12 L7.8 19.27 A8.4 8.4 0 1 1 16.2 19.27 Z"/><path class="brand-spokes" d="M12 12 L3.4 12 M12 12 L7.7 4.55 M12 12 L16.3 4.55 M12 12 L20.6 12"/><circle class="brand-core" cx="12" cy="12" r="1.3"/></svg><small id="betaIdentity" hidden>Beta</small></div>
-      <div class="project-title" id="projectTitle">Untitled</div>
       <span class="tandem-activity" id="tandemActivity" role="status" hidden></span>
       <details class="menu tandem-bridge" id="tandemBridge" data-state="off" hidden>
         <summary class="btn ghost" aria-label="Tandem bridge"><span class="tandem-dot" aria-hidden="true"></span><span id="tandemBridgeText">Tandem: off</span></summary>
@@ -16,7 +15,7 @@ export function mountMarkup(root: HTMLElement) {
         </nav>
       </details>
       <details class="menu" id="fileMenu">
-        <summary class="btn ghost" aria-label="File menu">File<span class="caret" aria-hidden="true"></span></summary>
+        <summary class="btn ghost" aria-label="File menu"><span class="project-title" id="projectTitle">Untitled</span><span class="caret" aria-hidden="true"></span></summary>
         <nav>
           <button type="button" data-file-action="new" data-key="Ctrl N">New project</button>
           <button type="button" data-file-action="open" data-key="Ctrl O">Open…</button>
@@ -40,23 +39,16 @@ export function mountMarkup(root: HTMLElement) {
           <button type="button" id="raytraceModel" data-key="Ctrl Shift R">Raytrace…</button>
         </nav>
       </details>
-      <details class="menu" id="printersMenu">
-        <summary class="btn ghost" aria-label="Printers menu">Printers<span class="caret" aria-hidden="true"></span></summary>
+      <details class="menu" id="printerChip">
+        <summary class="btn chip" aria-label="Printer, filament and nozzle" data-tip="Printer, filament and nozzle"><span id="printerChipLabel"></span><span class="caret" aria-hidden="true"></span></summary>
         <div class="printers-panel">
-          <p class="menu-note">Current printer and filament</p>
           <div class="popover" id="printerPick"></div>
-          <nav>
-            <button type="button" id="machineOpen">Printers and filaments…</button>
-            <button type="button" id="machineSettings">Machine settings…</button>
-          </nav>
+          <button class="btn" type="button" id="machineOpen">Edit printer…</button>
         </div>
       </details>
       <input id="file" type="file" accept=".stl,.3mf,.step,.stp,.skp,.lime,.STL,.3MF,.STEP,.STP,.SKP,.LIME" multiple hidden />
       <input id="plateAddFile" type="file" accept=".stl,.3mf,.step,.stp,.skp,.STL,.3MF,.STEP,.STP,.SKP" multiple hidden />
       <input id="projectFile" type="file" accept=".lime,application/json" hidden />
-      <details class="menu" id="printerChip">
-        <summary class="btn chip" aria-label="Printer, filament and nozzle" data-tip="Printer, filament and nozzle"><span id="printerChipLabel"></span><span class="caret" aria-hidden="true"></span></summary>
-      </details>
       <div class="modes title-tabs" role="tablist" aria-label="Workspace">
         <button class="btn mode tab" id="tabModel" type="button" role="tab" data-tab="model" aria-label="Model" aria-selected="false" aria-pressed="false" aria-controls="modelBody" data-key="1">Model</button>
         <button class="btn mode tab" id="tabPose" type="button" role="tab" data-tab="pose" aria-label="Pose" aria-selected="false" aria-pressed="false" aria-controls="poseBody" data-key="2">Pose</button>
@@ -67,16 +59,12 @@ export function mountMarkup(root: HTMLElement) {
       </div>
       <button class="btn panel-toggle" id="toggleLeft" type="button">Settings</button>
       <button class="btn panel-toggle" id="toggleRight" type="button">Results</button>
+      <details class="menu issues" id="issues" hidden>
+        <summary class="btn ghost" aria-label="Issues"><span class="issues-dot" aria-hidden="true"></span><span id="issuesCount"></span></summary>
+        <div class="issues-list" id="banner"></div>
+      </details>
       <div class="estimate-slot"><button class="estimate" id="timing" type="button" aria-controls="rightDock" aria-expanded="false" data-tip="Results panel"></button></div>
       <div class="action-row">
-        <button class="btn rt-tool" id="liveRaytraceBtn" type="button" aria-label="Live RT" aria-pressed="false" data-tip="Live RT · Toggle raytracing in Pose">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M10 8l5 3-5 3z"/></svg>
-          <span>Live RT</span>
-        </button>
-        <button class="btn rt-tool" id="raytraceBtn" type="button" aria-label="Raytrace" data-tip="Raytrace Studio">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>
-          <span>Raytrace</span>
-        </button>
         <button class="btn" id="cancel" type="button" hidden>Cancel</button>
         <button class="btn" id="sendPrinter" type="button" hidden disabled>Send</button>
         <div class="split" id="sliceSplit">
@@ -104,7 +92,7 @@ export function mountMarkup(root: HTMLElement) {
         <label class="row setting" data-label="plugin author" data-tip="The name a plugin you keep is signed with, in the app and through the MCP. Never filled from your account."><span class="row-label">Plugin author</span><input id="pluginAuthor" type="text" maxlength="60" placeholder="unknown" spellcheck="false" autocomplete="off" /></label>
       </div>
     </header>
-    <div class="banner-rail" id="banner"></div>
+    <div class="slice-rail" id="sliceRail"></div>
     <div class="workspace">
       <div class="rail-fly" id="flyColor" role="dialog" aria-label="Color by" hidden>
         <label class="fly-field">Color by
@@ -148,6 +136,12 @@ export function mountMarkup(root: HTMLElement) {
             <button class="btn" type="button" data-pose-view="top" data-tip="Top view">Top</button>
             <button class="btn" type="button" data-pose-view="front" data-tip="Front view">Front</button>
             <button class="btn" type="button" data-pose-view="iso" data-tip="Iso view">Iso</button>
+            <button class="btn rt-tool" id="liveRaytraceBtn" type="button" aria-label="Live RT" aria-pressed="false" data-tip="Live RT · Toggle raytracing in Pose">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M10 8l5 3-5 3z"/></svg>
+            </button>
+            <button class="btn rt-tool" id="raytraceBtn" type="button" aria-label="Raytrace" data-tip="Raytrace Studio">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>
+            </button>
           </div>
           <p class="pose-empty" id="poseEmpty" hidden>Open a project or add a part to pose it.</p>
         </div>

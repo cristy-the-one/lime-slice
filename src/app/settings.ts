@@ -578,7 +578,7 @@ export function toastTransient(message: string, tone: "warn" | "error") {
   pushToast(message, tone);
 }
 
-/** Short-lived notices leave the banner. Blocking problems stay there. */
+/** Short-lived notices are toasts. What still stands in the way is an issue. */
 export function takeTransient() {
   if (state.error && TRANSIENT_ERRORS.has(state.error)) {
     toastTransient(state.error, "error");
@@ -586,9 +586,12 @@ export function takeTransient() {
   }
 }
 
+/** The list the pill last showed, so a repaint that changes nothing leaves the open list and its focus alone. */
+let shownIssues = "";
+
+/** What is wrong now: the pill in the top bar counts it, and its list says it, with the button that fixes it. */
 export function paintBanner() {
   takeTransient();
-  const rail = document.querySelector("#banner")!;
   const bits: string[] = [];
   if (state.engine) bits.push(bannerLine(state.engine));
   if (state.error) bits.push(bannerLine(state.error, "", true));
@@ -604,13 +607,34 @@ export function paintBanner() {
     paintedOnly,
   );
   if (floating) bits.push(bannerLine(floating, "warn", false, paintedOnly ? { id: "paint", label: "Paint supports" } : { id: "supports", label: "Turn on supports" }));
+  paintIssues(bits);
+  paintSliceRail();
+}
+
+function paintIssues(lines: string[]) {
+  const text = lines.join("");
+  if (text === shownIssues) return;
+  const pill = document.querySelector<HTMLDetailsElement>("#issues")!;
+  // An error answers something the user just did, so its list opens by itself. A warning only lights the pill.
+  const failed = !!state.error && !shownIssues.includes(bannerLine(state.error, "", true));
+  shownIssues = text;
+  document.querySelector("#banner")!.innerHTML = text;
+  document.querySelector("#issuesCount")!.textContent = `${lines.length} issue${lines.length === 1 ? "" : "s"}`;
+  pill.hidden = lines.length === 0;
+  pill.dataset.tone = lines.some((line) => !line.includes("banner warn")) ? "error" : "warn";
+  pill.open = failed || (pill.open && lines.length > 0);
+}
+
+/** A slice's progress: a line under the top bar, over the workspace. */
+function paintSliceRail() {
+  let bar = "";
   if (state.busy) {
     const sample = sliceSample();
     const indeterminate = !(sample.fraction > 0 && sample.fraction < 1);
     const pct = indeterminate ? 30 : Math.max(4, sample.fraction * 100);
-    bits.push(`<div class="progress${indeterminate ? " indeterminate" : ""}" data-state="slicing" role="progressbar" aria-label="Slice progress" aria-valuemin="0" aria-valuemax="100"${indeterminate ? "" : ` aria-valuenow="${Math.round(sample.fraction * 100)}"`}><span style="width:${pct}%"></span></div>`);
+    bar = `<div class="progress${indeterminate ? " indeterminate" : ""}" data-state="slicing" role="progressbar" aria-label="Slice progress" aria-valuemin="0" aria-valuemax="100"${indeterminate ? "" : ` aria-valuenow="${Math.round(sample.fraction * 100)}"`}><span style="width:${pct}%"></span></div>`;
   }
-  rail.innerHTML = bits.join("");
+  document.querySelector("#sliceRail")!.innerHTML = bar;
   const meter = document.querySelector<HTMLElement>("#sliceMeter");
   if (!state.busy) meter?.setAttribute("hidden", "");
   else applySliceProgress(sliceSample(), session.liveProgress ? session.busyPhase : "");

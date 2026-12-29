@@ -428,6 +428,10 @@ export function runCommand(id: string) {
     case "raytrace-render":
       void import("../app/raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
       return;
+    // Off Pose this opens Pose first; its button is only there.
+    case "raytrace-live":
+      void import("../app/raytrace-live.ts").then(({ toggleLiveRaytrace }) => toggleLiveRaytrace());
+      return;
     case "samples": {
       const file = document.querySelector<HTMLDetailsElement>("#fileMenu");
       const menu = document.querySelector<HTMLDetailsElement>("#samples");
@@ -436,7 +440,7 @@ export function runCommand(id: string) {
       return;
     }
     case "printer-pick": {
-      const menu = document.querySelector<HTMLDetailsElement>("#printersMenu");
+      const menu = document.querySelector<HTMLDetailsElement>("#printerChip");
       if (menu) menu.open = true;
       document.querySelector<HTMLSelectElement>("#machinePrinter")?.focus();
       return;

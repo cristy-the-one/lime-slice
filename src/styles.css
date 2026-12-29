@@ -102,45 +102,66 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 }
 #cancel { color: var(--danger); border-color: var(--danger); }
 
-/* Takes no space while empty; a slice's progress bar hangs below it over the workspace. */
-.banner-rail {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+/* What needs a look: a pill in the top bar counts it, its list says it and offers the fix. It takes no row of its own. */
+.issues { flex: 0 0 auto; --tone: var(--warn); }
+.issues[data-tone="error"] { --tone: var(--danger); }
+.issues > .btn.ghost {
+  height: 24px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--text);
+  font-size: var(--fs-2);
+  animation: issue-in 1.6s var(--ease) 1;
+}
+.issues-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+@keyframes issue-in {
+  0%, 60% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 70%, transparent); }
+  30%, 100% { box-shadow: 0 0 0 8px transparent; }
+}
+.issues-list {
+  position: absolute;
+  z-index: var(--z-menu);
+  right: var(--space-2);
+  margin-top: var(--space-2);
+  display: grid;
+  width: min(400px, calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-1) 0;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
 }
 .banner {
-  box-sizing: border-box;
-  height: 2.15rem;
-  line-height: 2.15rem;
-  padding: 0 var(--space-3);
-  background: var(--banner);
-  color: var(--banner-text);
-  font-size: var(--fs-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--danger);
+  line-height: 1.4;
 }
-.banner.has-action { display: flex; align-items: center; gap: var(--space-3); }
-.banner-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.banner-action { flex: 0 0 auto; height: 1.6rem; padding: 0 var(--space-3); font-size: var(--fs-2); line-height: 1; }
-.banner.warn { background: var(--banner-warn); color: var(--banner-warn-text); }
-.banner.ok { background: var(--banner-ok); color: var(--ok); }
+.banner + .banner { border-top: 1px solid var(--border); }
+.banner.warn { border-left-color: var(--warn); }
+.banner-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.banner-action { flex: 0 0 auto; }
+.slice-rail { position: relative; z-index: 2; }
 .progress {
   position: absolute;
   left: 0;
   right: 0;
   top: 100%;
   z-index: 2;
-  height: 6px;
+  height: 3px;
   background: var(--progress-track);
 }
 .progress > span {
   display: block;
   height: 100%;
   background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
   width: 30%;
+  transition: width 200ms linear;
 }
 .progress.indeterminate > span { animation: slide 1s ease-in-out infinite; }
 @keyframes slide {
@@ -637,7 +658,7 @@ table.stages tr.total td { border-top: 1px solid var(--line); padding-top: 3px; 
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .chip { max-width: 100%; font-size: var(--fs-2); padding: 3px var(--space-2); border-radius: 12px; overflow-wrap: anywhere; background: var(--chip); color: var(--ok); }
 .chip > span { white-space: nowrap; }
-.chip.bad { background: var(--chip-bad); color: var(--banner-text); }
+.chip.bad { background: var(--chip-bad); color: var(--danger); }
 .legend { font-size: var(--fs-2); color: var(--text); }
 .legend label { display: flex; gap: var(--space-2); align-items: center; min-height: 26px; white-space: nowrap; }
 .swatch { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
@@ -679,7 +700,7 @@ canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .unsaved-card { width: min(420px, calc(100% - 32px)); }
 .unsaved-card p { margin: 0 0 var(--space-4); color: var(--text-dim); }
 .unsaved-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-.project-title { font-size: var(--fs-2); color: var(--muted); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-title { font-size: var(--fs-3); font-weight: 600; color: var(--text); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .help-card { display: flex; flex-direction: column; width: min(860px, calc(100% - 32px)); overflow: hidden; }
 .help-card .sheet-head { flex: none; }
 .help-search { flex: none; width: 100%; margin-bottom: var(--space-3); }

@@ -208,6 +208,7 @@ test("with Painted only the in-air banner names the unpainted overhangs and offe
   await setSupports(page, "paint");
   await sliceOnce(page, bodies);
   await expect(page.locator("#banner")).toContainText("Only painted areas get supports. 2 overhangs would print in the air.");
+  await page.locator("#issues > summary").click();
   await page.locator("#banner").getByRole("button", { name: "Paint supports" }).click();
   await expect(page.locator("#paintBar")).toBeVisible();
 });
