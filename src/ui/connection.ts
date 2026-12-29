@@ -7,6 +7,7 @@ import {
   resolveApiBase,
 } from "./api-base";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 function viteEnv(name: string): string | undefined {
   const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
@@ -18,9 +19,7 @@ function viteEnv(name: string): string | undefined {
 export function mountConnection(onSaved: () => void) {
   const panel = document.querySelector("#gear .gear-panel");
   if (!panel || document.querySelector("#connection")) return;
-  const section = document.createElement("section");
-  section.id = "connection";
-  section.className = "connection";
+  const section = make("section", { id: "connection", className: "connection" });
   section.innerHTML = `
     <div class="gear-label">Connection</div>
     <label class="field">Engine URL

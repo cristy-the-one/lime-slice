@@ -59,6 +59,7 @@ import type { PoseAnimationState } from "./pose.ts";
 import type { ApartAnswer } from "../take-apart.ts";
 import type { PageAsk, PageReply } from "../build-page-worker.ts";
 import { colourRgb } from "../part-colour.ts";
+import { make } from "../ui/dom.ts";
 
 export interface ExportPreset {
   scope?: ExportScope;
@@ -129,32 +130,21 @@ export function showExport(preset: ExportPreset = {}): void {
     ? preset.format
     : formatFor(initialScope);
 
-  const dialog = document.createElement("dialog");
-  dialog.className = "pose-animation-save pose-export-dialog";
-  dialog.setAttribute("aria-label", "Export");
-  dialog.dataset.poseExportDialog = "";
-  dialog.dataset.exportDialog = "";
+  const dialog = make("dialog", { className: "pose-animation-save pose-export-dialog", "aria-label": "Export", "data-pose-export-dialog": "", "data-export-dialog": "" });
 
-  const heading = document.createElement("h2");
-  heading.textContent = "Export";
+  const heading = make("h2", { textContent: "Export" });
   dialog.append(heading);
 
   const addRow = (labelText: string, control: HTMLElement): HTMLLabelElement => {
-    const wrap = document.createElement("label");
-    wrap.textContent = labelText;
+    const wrap = make("label", { textContent: labelText });
     wrap.append(control);
     dialog.append(wrap);
     return wrap;
   };
 
-  const scopeSelect = document.createElement("select");
-  scopeSelect.setAttribute("aria-label", "Scope");
-  scopeSelect.dataset.export = "scope";
+  const scopeSelect = make("select", { "aria-label": "Scope", "data-export": "scope" });
   for (const scope of EXPORT_SCOPES) {
-    const opt = document.createElement("option");
-    opt.value = scope;
-    opt.textContent = SCOPE_LABELS[scope];
-    opt.disabled = !scopeAllowed(scope);
+    const opt = make("option", { value: scope, textContent: SCOPE_LABELS[scope], disabled: !scopeAllowed(scope) });
     if (scope === "plate-print" && facts.objects > 0 && facts.printed === 0) {
       opt.title = NOTHING_PRINTS;
       // A closed list shows no tip, so the reason is in the entry.
@@ -165,13 +155,9 @@ export function showExport(preset: ExportPreset = {}): void {
   scopeSelect.value = initialScope;
   addRow("Scope", scopeSelect);
 
-  const assemblySelect = document.createElement("select");
-  assemblySelect.setAttribute("aria-label", "Assembly");
-  assemblySelect.dataset.poseExport = "assembly";
+  const assemblySelect = make("select", { "aria-label": "Assembly", "data-pose-export": "assembly" });
   for (const row of assemblies) {
-    const opt = document.createElement("option");
-    opt.value = row.id;
-    opt.textContent = row.name;
+    const opt = make("option", { value: row.id, textContent: row.name });
     assemblySelect.append(opt);
   }
   const animationId = preset.animation?.assembly;
@@ -184,81 +170,48 @@ export function showExport(preset: ExportPreset = {}): void {
   if (initialAssembly) assemblySelect.value = initialAssembly;
   const assemblyRow = addRow("Assembly", assemblySelect);
 
-  const configSelect = document.createElement("select");
-  configSelect.setAttribute("aria-label", "Configuration");
-  configSelect.dataset.poseExport = "config";
+  const configSelect = make("select", { "aria-label": "Configuration", "data-pose-export": "config" });
   const configRow = addRow("Configuration", configSelect);
 
-  const formatSelect = document.createElement("select");
-  formatSelect.setAttribute("aria-label", "Format");
-  formatSelect.dataset.poseExport = "format";
+  const formatSelect = make("select", { "aria-label": "Format", "data-pose-export": "format" });
   const formatRow = addRow("Format", formatSelect);
 
-  const stepLayoutSelect = document.createElement("select");
-  stepLayoutSelect.setAttribute("aria-label", "STEP layout");
-  stepLayoutSelect.dataset.poseExport = "step";
+  const stepLayoutSelect = make("select", { "aria-label": "STEP layout", "data-pose-export": "step" });
   for (const [value, label] of [["tree", "Assembly tree (AP242)"], ["flat", "Flat (one solid per part)"]]) {
-    const opt = document.createElement("option");
-    opt.value = value!;
-    opt.textContent = label!;
+    const opt = make("option", { value: value!, textContent: label! });
     stepLayoutSelect.append(opt);
   }
   const stepRow = addRow("STEP structure", stepLayoutSelect);
 
-  const includeAnimInput = document.createElement("input");
-  includeAnimInput.type = "checkbox";
-  includeAnimInput.setAttribute("aria-label", "Include animation");
-  includeAnimInput.dataset.poseExport = "animation";
+  const includeAnimInput = make("input", { type: "checkbox", "aria-label": "Include animation", "data-pose-export": "animation" });
   const animRow = addRow("Include animation", includeAnimInput);
 
-  const stlModeSelect = document.createElement("select");
-  stlModeSelect.setAttribute("aria-label", "STL layout");
-  stlModeSelect.dataset.poseExport = "stl";
+  const stlModeSelect = make("select", { "aria-label": "STL layout", "data-pose-export": "stl" });
   for (const [value, label] of [["one", "One file"], ["each", "One STL per member (.zip)"]]) {
-    const opt = document.createElement("option");
-    opt.value = value!;
-    opt.textContent = label!;
+    const opt = make("option", { value: value!, textContent: label! });
     stlModeSelect.append(opt);
   }
   const stlRow = addRow("STL layout", stlModeSelect);
 
-  const chordInput = document.createElement("input");
-  chordInput.type = "number";
-  chordInput.min = "0.01";
-  chordInput.max = "1";
-  chordInput.step = "0.01";
-  chordInput.value = String(Math.min(1, Math.max(0.01, state.stepTolerance || 0.05)));
-  chordInput.setAttribute("aria-label", "Mesh detail (mm)");
-  chordInput.dataset.poseExport = "chord";
+  const chordInput = make("input", {
+    type: "number", min: "0.01", max: "1", step: "0.01", value: String(Math.min(1, Math.max(0.01, state.stepTolerance || 0.05))), "aria-label": "Mesh detail (mm)",
+    "data-pose-export": "chord",
+  });
   const chordRow = addRow("Mesh detail (mm)", chordInput);
 
-  const fileNameInput = document.createElement("input");
-  fileNameInput.type = "text";
-  fileNameInput.setAttribute("aria-label", "File name");
-  fileNameInput.dataset.poseExport = "filename";
+  const fileNameInput = make("input", { type: "text", "aria-label": "File name", "data-pose-export": "filename" });
   addRow("File name", fileNameInput);
 
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.dataset.poseExportStatus = "";
+  const status = make("p", { role: "status", "data-pose-export-status": "" });
   dialog.append(status);
 
-  const actions = document.createElement("div");
-  actions.className = "pose-buttons";
+  const actions = make("div", { className: "pose-buttons" });
   dialog.append(actions);
 
-  const exportBtn = document.createElement("button");
-  exportBtn.type = "button";
-  exportBtn.className = "btn";
-  exportBtn.textContent = "Export";
-  exportBtn.dataset.poseExportAction = "submit";
+  const exportBtn = make("button", { type: "button", className: "btn", textContent: "Export", "data-pose-export-action": "submit" });
   actions.append(exportBtn);
 
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "btn";
-  cancelBtn.textContent = "Cancel";
-  cancelBtn.dataset.poseExportAction = "cancel";
+  const cancelBtn = make("button", { type: "button", className: "btn", textContent: "Cancel", "data-pose-export-action": "cancel" });
   actions.append(cancelBtn);
 
   let customName = false;
@@ -306,9 +259,7 @@ export function showExport(preset: ExportPreset = {}): void {
     const formats = formatsFor(scope);
     formatSelect.replaceChildren();
     for (const value of formats) {
-      const opt = document.createElement("option");
-      opt.value = value;
-      opt.textContent = formatLabel(scope, value);
+      const opt = make("option", { value, textContent: formatLabel(scope, value) });
       formatSelect.append(opt);
     }
     const pick = preferred && formats.includes(preferred) ? preferred : formatFor(scope);
@@ -318,15 +269,11 @@ export function showExport(preset: ExportPreset = {}): void {
   const refreshConfig = (preferFrame: boolean) => {
     const prev = configSelect.value;
     configSelect.replaceChildren();
-    const nowOpt = document.createElement("option");
-    nowOpt.value = "now";
-    nowOpt.textContent = "Now";
+    const nowOpt = make("option", { value: "now", textContent: "Now" });
     configSelect.append(nowOpt);
     const matched = currentScope() === "assembly" ? matchingAnimation() : null;
     if (matched) {
-      const frameOpt = document.createElement("option");
-      frameOpt.value = "frame";
-      frameOpt.textContent = configLabel({ kind: "frame", animation: matched.title, frameIndex: matched.frameIndex, timeS: matched.timeS });
+      const frameOpt = make("option", { value: "frame", textContent: configLabel({ kind: "frame", animation: matched.title, frameIndex: matched.frameIndex, timeS: matched.timeS }) });
       configSelect.append(frameOpt);
       configSelect.value = preferFrame || prev === "frame" ? "frame" : "now";
       includeAnimInput.checked = true;

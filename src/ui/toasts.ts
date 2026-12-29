@@ -1,4 +1,5 @@
 import { X, createElement } from "lucide";
+import { make } from "./dom.ts";
 
 export type ToastTone = "info" | "warn" | "error";
 
@@ -30,26 +31,17 @@ export function pushToast(message: string, tone: ToastTone = "info", action?: To
   toast.className = `toast toast-${tone}`;
   toast.dataset.toast = String(id);
   toast.setAttribute("role", tone === "error" || tone === "warn" ? "alert" : "status");
-  const text = document.createElement("span");
-  text.className = "toast-text";
-  text.textContent = message;
+  const text = make("span", { className: "toast-text", textContent: message });
   toast.append(text);
   for (const entry of action === undefined ? [] : "label" in action ? [action] : action) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "toast-action";
-    button.textContent = entry.label;
+    const button = make("button", { type: "button", className: "toast-action", textContent: entry.label });
     button.addEventListener("click", () => {
       toast.remove();
       entry.run();
     });
     toast.append(button);
   }
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "toast-close";
-  close.setAttribute("aria-label", "Dismiss");
-  close.append(createElement(X, { width: 14, height: 14, "aria-hidden": "true", class: "ico" }));
+  const close = make("button", { type: "button", className: "toast-close", "aria-label": "Dismiss" }, createElement(X, { width: 14, height: 14, "aria-hidden": "true", class: "ico" }));
   close.addEventListener("click", () => toast.remove());
   toast.append(close);
   rail.prepend(toast);

@@ -6,6 +6,7 @@ import { fx } from "../fx";
 import { defaultBoundaryContinuity, nextContinuity, type SeamContinuity } from "../../model-surface.ts";
 import { openModelTool } from "../../ui/model-chrome";
 import { viewed } from "./view";
+import { make } from "../../ui/dom.ts";
 
 export type { SeamContinuity };
 export { defaultBoundaryContinuity, nextContinuity };
@@ -39,9 +40,7 @@ function edgeMid(index: number): [number, number, number] | null {
 let built: { key: string; buttons: Map<number, HTMLButtonElement> } | null = null;
 
 function badge(index: number, tool: "patch" | "blend", edges: readonly number[]): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.dataset.edge = String(index);
+  const button = make("button", { type: "button", "data-edge": String(index) });
   if (tool === "patch") {
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();

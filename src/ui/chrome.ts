@@ -37,6 +37,7 @@ import { mountTooltips } from "./tooltip";
 import { fx } from "../app/fx";
 import "./chrome.css";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 export type GizmoTool = "all" | "move" | "rotate" | "scale" | "pivot";
 export type Stage = "prepare" | "preview" | "gcode" | "model" | "pose";
@@ -111,13 +112,7 @@ const STAGE_NAME: Record<Stage, string> = { prepare: "Prepare", preview: "Previe
  */
 function mountToolRail(hooks: ChromeHooks) {
   const host = document.querySelector(".workspace");
-  const rail = document.createElement("div");
-  rail.id = "toolRail";
-  rail.className = "tool-rail";
-  rail.setAttribute("role", "toolbar");
-  rail.setAttribute("aria-orientation", "vertical");
-  rail.setAttribute("aria-label", "Prepare tools");
-  rail.dataset.tool = "all";
+  const rail = make("div", { id: "toolRail", className: "tool-rail", role: "toolbar", "aria-orientation": "vertical", "aria-label": "Prepare tools", "data-tool": "all" });
 
   const move = toolButton("move", Move3d, "Move", "Drag the part on the bed, or an arrow. Shift snaps 1 mm.");
   const rotate = toolButton("rotate", Rotate3d, "Turn", "Turn (R)");
@@ -137,11 +132,7 @@ function mountToolRail(hooks: ChromeHooks) {
   supports.classList.add("is-disabled");
   supports.setAttribute("aria-disabled", "true");
   // The paint brushes mount themselves into this group.
-  const paint = document.createElement("div");
-  paint.id = "railPaint";
-  paint.className = "rail-group";
-  paint.setAttribute("role", "group");
-  paint.setAttribute("aria-label", "Paint");
+  const paint = make("div", { id: "railPaint", className: "rail-group", role: "group", "aria-label": "Paint" });
 
   const views = (["flat", "split", "solid"] as const).map((mode) => viewButton(mode, hooks.viewMode()));
   const measure = toolButton("rulers", Ruler, "Measure", "Sizes: the part's length, width and height, a scale bar, and numbers along the bed. The scale bar is measured at the view centre.");
@@ -194,17 +185,13 @@ function mountToolRail(hooks: ChromeHooks) {
   const edits = railSet("preview gcode", "Edit");
   edits.append(sep(), caption("Edit"), supports);
 
-  const foot = document.createElement("div");
-  foot.className = "rail-foot";
+  const foot = make("div", { className: "rail-foot" });
   const leftToggle = toolButton("dock", PanelLeft, "Settings panel", "Settings panel");
   leftToggle.id = "leftToggle";
   leftToggle.setAttribute("aria-controls", "leftDock");
   leftToggle.setAttribute("aria-expanded", "true");
   // Shown only while settings sit in a closed drawer (961–1200 px), so the one way to them is labelled.
-  const label = document.createElement("span");
-  label.className = "rail-label";
-  label.setAttribute("aria-hidden", "true");
-  label.textContent = "Settings";
+  const label = make("span", { className: "rail-label", "aria-hidden": "true", textContent: "Settings" });
   leftToggle.append(label);
   // E3. Model's Undo, Redo and STEP sit over the dock toggle.
   const modelFoot = document.querySelector<HTMLElement>("#railModelFoot");
@@ -250,26 +237,15 @@ function mountToolRail(hooks: ChromeHooks) {
 }
 
 function railSet(stages: string, label: string) {
-  const set = document.createElement("div");
-  set.className = "rail-set";
-  set.dataset.for = stages;
-  set.setAttribute("role", "group");
-  set.setAttribute("aria-label", label);
-  return set;
+  return make("div", { className: "rail-set", "data-for": stages, role: "group", "aria-label": label });
 }
 
 function caption(text: string) {
-  const el = document.createElement("span");
-  el.className = "rail-caption";
-  el.setAttribute("aria-hidden", "true");
-  el.textContent = text;
-  return el;
+  return make("span", { className: "rail-caption", "aria-hidden": "true", textContent: text });
 }
 
 function sep() {
-  const line = document.createElement("div");
-  line.className = "rail-sep";
-  return line;
+  return make("div", { className: "rail-sep" });
 }
 
 const VIEW_MODE: Record<ViewMode, { label: string; icon: IconNode; tip: string }> = {
@@ -447,13 +423,7 @@ function addRailFolds(root: HTMLElement) {
     if (!tools || group.querySelector(":scope > .rail-fold")) continue;
     const name = group.getAttribute("aria-label") ?? "";
     tools.id ||= `railTools-${group.dataset.group}`;
-    const fold = document.createElement("button");
-    fold.type = "button";
-    fold.className = "rail-fold more";
-    fold.hidden = true;
-    fold.setAttribute("aria-label", `${name} tools`);
-    fold.setAttribute("aria-expanded", "false");
-    fold.setAttribute("aria-controls", tools.id);
+    const fold = make("button", { type: "button", className: "rail-fold more", hidden: true, "aria-label": `${name} tools`, "aria-expanded": "false", "aria-controls": tools.id });
     const cap = FOLD_CAPTIONS[group.dataset.group ?? ""];
     if (cap) fold.dataset.cap = cap;
     tools.before(fold);
@@ -609,18 +579,10 @@ function rovingReset(rail: HTMLElement) {
 }
 
 function gizmoNudge() {
-  const row = document.createElement("div");
-  row.id = "gizmoNudge";
-  row.className = "gizmo-nudge";
-  row.hidden = true;
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Fine gizmo nudge");
+  const row = make("div", { id: "gizmoNudge", className: "gizmo-nudge", hidden: true, role: "group", "aria-label": "Fine gizmo nudge" });
   for (const axis of ["x", "y", "z"] as const) {
     for (const sign of [-1, 1] as const) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.axis = axis;
-      button.dataset.sign = String(sign);
+      const button = make("button", { type: "button", "data-axis": axis, "data-sign": String(sign) });
       const dir = sign < 0 ? "−" : "+";
       button.textContent = `${axis.toUpperCase()}${dir}`;
       button.setAttribute("aria-label", `Nudge ${axis.toUpperCase()} ${dir}0.1 mm`);
@@ -631,12 +593,7 @@ function gizmoNudge() {
 }
 
 function toolButton(id: string, node: IconNode, label: string, tip: string) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "tool";
-  button.dataset.tool = id;
-  button.dataset.tip = tip;
-  button.setAttribute("aria-label", label);
+  const button = make("button", { type: "button", className: "tool", "data-tool": id, "data-tip": tip, "aria-label": label });
   const cap = RAIL_CAPTIONS[id];
   if (cap) button.dataset.cap = cap;
   button.append(svgIcon(node));

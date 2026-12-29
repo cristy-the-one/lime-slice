@@ -10,9 +10,10 @@ import type { ModelGhost } from "../model-view";
 import { formatMm } from "../model-plane";
 import type { TransitionOp } from "../model-tree";
 import { CUT_LIP_ONLY, FIND_LABEL, PICK_EDGE, STRAIGHT_ONLY, TRANSITION_MAX_DEG, caseName, cardAimed, chainClick, edgesLine, cardCase, cardFromTransition, degreeSpan, findingSummary, fixOp, fixText, fixableEdges, foundWords, newTransitionCard, sameTransitionCard, transitionAngleLimit, transitionCardRefusal, transitionFix, transitionFromCard, transitionSource, transitionStaleBy, type Finding, type TransitionCard, type TransitionCase, type TransitionPose, type TransitionRow, SLICE_CHECK_NONE, seenText, sliceCheckSummary, sliceOnlyText } from "../model-transition";
-import { closeModelCard, modelCardOpen, openModelCard, refreshModelCard } from "./model-chrome";
+import { closeModelCard, modelCardOpen, openModelCard, pickMode, refreshModelCard } from "./model-chrome";
 import { pushToast } from "./toasts";
-import { html, setHtml } from "./html";
+import { html, joinHtml, raw, setHtml, type Html } from "./html";
+import { el, hide, press, put, setText } from "./dom.ts";
 
 const CARD_ID = "transition";
 export const TRANSITION_TITLE = "Print transition";
@@ -166,18 +167,9 @@ function begin(next: TransitionCard, head?: string, quiet = false) {
   listing = null;
   hovered = null;
   root()?.toggleAttribute("hidden", false);
-  openModelCard({ id: CARD_ID, title: TRANSITION_TITLE, ghost, handles: () => [], drag: () => undefined, closed });
-  const title = document.querySelector<HTMLElement>("#modelEditHead");
-  if (title) {
-    title.hidden = !head;
-    title.textContent = head ?? "";
-    if (head) title.dataset.tip = head;
-  }
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", head ? "modelEditHead" : "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = edit ? "Update" : "Apply";
+  openModelCard({ id: CARD_ID, title: TRANSITION_TITLE, head, ghost, handles: () => [], drag: () => undefined, closed });
   // Edges are what this card picks: the filter goes to Edge, as a fillet's does.
-  if (document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>("#modelPickEdge")?.click();
+  pickMode("Edge");
   writeFields();
   paintFound();
   changed(0);
@@ -243,11 +235,6 @@ export function transitionApplied() {
 
 function closed() {
   root()?.toggleAttribute("hidden", true);
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head && edit) head.hidden = true;
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = "Apply";
   const wasEdit = edit;
   edit = null;
   card = null;
@@ -372,63 +359,19 @@ function paintFound() {
   all.disabled = waiting || old || fixable === 0;
   list.hidden = rows.length === 0;
   const fix = listing?.phase === "done" ? listing.finding.fix : null;
-  list.replaceChildren(...rows.map((row) => {
-    const length = `${formatMm(Math.round(row.lengthMm * 10) / 10)} mm`;
-    const item = document.createElement("li");
-    item.className = "tc-found-row";
-    item.dataset.found = String(row.edge);
-    item.dataset.case = row.case;
-    item.toggleAttribute("data-refused", !!row.refused);
-    item.classList.toggle("is-lit", row.edge === hovered);
-    const pick = document.createElement("button");
-    pick.type = "button";
-    pick.className = "tc-found-pick";
-    pick.dataset.pickFound = String(row.edge);
-    pick.dataset.tip = "Pick this edge, to check its wedge with the card's numbers";
-    const kind = document.createElement("span");
-    kind.className = "tc-case";
-    kind.textContent = caseName(row.case);
-    const size = document.createElement("span");
-    size.className = "tc-length";
-    size.textContent = length;
-    const what = document.createElement("span");
-    what.className = "tc-fix-text";
-    what.textContent = fix ? fixText(row, fix) : "";
-    if (row.curved) {
-      const bend = document.createElement("span");
-      bend.className = "tc-curved";
-      bend.textContent = "curved";
-      bend.dataset.tip = "A curved edge, or an edge on a curved face: the wedge follows it";
-      kind.append(bend);
-    }
-    pick.append(kind, size, what);
-    item.append(pick);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn tc-fix";
-    button.dataset.fixFound = String(row.edge);
-    button.textContent = "Fix";
-    button.disabled = waiting || old || !!row.refused;
-    button.setAttribute("aria-label", `Fix this ${row.curved ? "curved " : ""}${row.case}, ${length}`);
-    item.append(button);
-    if (row.refused) {
-      const why = document.createElement("p");
-      why.className = "tc-refused";
-      why.textContent = row.refused;
-      why.dataset.tip = row.refused;
-      item.append(why);
-    }
-    if (row.seen) {
-      item.dataset.seen = "";
-      const mark = document.createElement("p");
-      mark.className = "tc-seen";
-      mark.textContent = seenText(row.seen);
-      item.append(mark);
-    }
-    return item;
-  }));
+  setHtml(list, joinHtml(rows.map((row) => foundRow(row, fix ? fixText(row, fix) : "", waiting || old || !!row.refused))));
   paintSliceCheck();
   flagFound();
+}
+
+function foundRow(row: Finding["rows"][number], fix: string, off: boolean): Html {
+  const length = `${formatMm(Math.round(row.lengthMm * 10) / 10)} mm`;
+  const flags = `${row.refused ? " data-refused" : ""}${row.seen ? " data-seen" : ""}`;
+  return html`<li class="tc-found-row${row.edge === hovered ? " is-lit" : ""}" data-found="${row.edge}" data-case="${row.case}"${raw(flags)}>
+    <button type="button" class="tc-found-pick" data-pick-found="${row.edge}" data-tip="Pick this edge, to check its wedge with the card's numbers"><span class="tc-case">${caseName(row.case)}${row.curved ? html`<span class="tc-curved" data-tip="A curved edge, or an edge on a curved face: the wedge follows it">curved</span>` : ""}</span><span class="tc-length">${length}</span><span class="tc-fix-text">${fix}</span></button>
+    <button type="button" class="btn tc-fix" data-fix-found="${row.edge}"${raw(off ? " disabled" : "")} aria-label="Fix this ${row.curved ? "curved " : ""}${row.case}, ${length}">Fix</button>
+    ${row.refused ? html`<p class="tc-refused" data-tip="${row.refused}">${row.refused}</p>` : ""}${row.seen ? html`<p class="tc-seen">${seenText(row.seen)}</p>` : ""}
+  </li>`;
 }
 
 /**
@@ -446,25 +389,7 @@ function paintSliceCheck() {
   status.classList.toggle("is-pending", !!finding && !finding.slice);
   const only = finding?.slice?.only ?? [];
   list.hidden = only.length === 0;
-  list.replaceChildren(...only.map((row) => {
-    const item = document.createElement("li");
-    item.className = "tc-found-row tc-only-row";
-    item.dataset.sliceOnly = String(row.edge);
-    const pick = document.createElement("button");
-    pick.type = "button";
-    pick.className = "tc-found-pick";
-    pick.dataset.pickFound = String(row.edge);
-    pick.dataset.tip = "Pick this edge, to check a print transition on it with the card's numbers";
-    const kind = document.createElement("span");
-    kind.className = "tc-case";
-    kind.textContent = "Slice only";
-    const what = document.createElement("span");
-    what.className = "tc-fix-text tc-only-text";
-    what.textContent = sliceOnlyText(row);
-    pick.append(kind, what);
-    item.append(pick);
-    return item;
-  }));
+  setHtml(list, joinHtml(only.map((row) => html`<li class="tc-found-row tc-only-row" data-slice-only="${row.edge}"><button type="button" class="tc-found-pick" data-pick-found="${row.edge}" data-tip="Pick this edge, to check a print transition on it with the card's numbers"><span class="tc-case">Slice only</span><span class="tc-fix-text tc-only-text">${sliceOnlyText(row)}</span></button></li>`)));
 }
 
 function fixFound(edges: readonly number[]) {
@@ -501,36 +426,27 @@ function writeFields() {
     angle.value = formatMm(card.angleDeg);
     angle.min = String(transitionAngleLimit(host.supportAngle()));
   }
-  const mm = $<HTMLInputElement>("#modelTransMm");
-  if (mm) mm.value = formatMm(card.mm);
+  put("modelTransMm", formatMm(card.mm));
   paintSize();
-}
-
-function press(id: string, on: boolean) {
-  const button = $<HTMLElement>(id);
-  button?.setAttribute("aria-pressed", on ? "true" : "false");
-  button?.classList.toggle("on", on);
 }
 
 function paintSize() {
   if (!card) return;
   const face = card.size === "face";
-  press("#modelTransSizeMm", !face);
-  press("#modelTransSizeFace", face);
+  press(el("modelTransSizeMm"), !face);
+  press(el("modelTransSizeFace"), face);
   // A lip's gusset runs back to the part and its ramp to the first edge: the size is a corner's only.
   const lip = cardCase(card, found) === "lip";
-  const sizeRow = $<HTMLElement>("#modelTransSizeRow");
-  if (sizeRow) sizeRow.hidden = lip;
-  const row = $<HTMLElement>("#modelTransMmRow");
-  if (row) row.hidden = face || lip;
+  hide("modelTransSizeRow", lip);
+  hide("modelTransMmRow", face || lip);
 }
 
 /** The case's buttons, what the kernel found, and Add or Cut, which a lip alone offers. */
 function paintCase() {
   if (!card || !host) return;
   const shown = cardCase(card, found);
-  press("#modelTransCorner", shown === "corner");
-  press("#modelTransLip", shown === "lip");
+  press(el("modelTransCorner"), shown === "corner");
+  press(el("modelTransLip"), shown === "lip");
   const note = $<HTMLElement>("#modelTransFound");
   if (note) {
     const text = !found || card.edges.length === 0 ? "" : card.case && found.some((one) => one !== card!.case) ? `Found ${foundWords(found)}; set to ${card.case === "lip" ? "Lip" : "Corner"}.` : `Found ${foundWords(found)}.`;
@@ -538,15 +454,11 @@ function paintCase() {
     note.hidden = text === "";
   }
   const lip = shown === "lip";
-  const modeRow = $<HTMLElement>("#modelTransModeRow");
-  if (modeRow) modeRow.hidden = !lip;
-  press("#modelTransAdd", card.mode === "add");
-  press("#modelTransCut", card.mode === "cut");
-  const floor = $<HTMLElement>("#modelTransFloor");
-  if (floor) {
-    floor.hidden = !(lip && card.mode === "cut");
-    floor.textContent = `The ramp keeps at least ${formatMm(card.floorMm)} mm at the lip's first edge, twice the nozzle.`;
-  }
+  hide("modelTransModeRow", !lip);
+  press(el("modelTransAdd"), card.mode === "add");
+  press(el("modelTransCut"), card.mode === "cut");
+  hide("modelTransFloor", !(lip && card.mode === "cut"));
+  setText("modelTransFloor", `The ramp keeps at least ${formatMm(card.floorMm)} mm at the lip's first edge, twice the nozzle.`);
   paintSize();
 }
 
@@ -565,10 +477,8 @@ function paintSource() {
   const now = host.pose();
   const aimed = transitionStaleBy(card, now) == null;
   const text = transitionSource(host.printerName(card.printer), card.beltDeg ?? null, !aimed);
-  const line = $<HTMLElement>("#modelTransSource");
-  if (line) line.textContent = aimed ? text : `${text} The part or the printer has turned the layers since.`;
-  const aim = $<HTMLButtonElement>("#modelTransAim");
-  if (aim) aim.hidden = aimed;
+  setText("modelTransSource", aimed ? text : `${text} The part or the printer has turned the layers since.`);
+  hide("modelTransAim", aimed);
 }
 
 const mmSpan = (values: readonly number[]) => {

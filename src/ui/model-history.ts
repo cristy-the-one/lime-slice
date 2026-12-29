@@ -16,6 +16,7 @@ import { pickField, sketchValue, type SketchChoice } from "./pick-field";
 import type { PickedFaceValue } from "../recipe/picks";
 import { elideData } from "../recipe/plugin-data";
 import { prefs } from "../prefs.ts";
+import { make } from "./dom.ts";
 
 /** Rows are named by `RowKey`: an open solid's step, or a step of a tool one of its joins takes ("Booleans between objects"). */
 interface ModelHistoryHooks {
@@ -237,9 +238,7 @@ export function mountModelHistory(next: ModelHistoryHooks) {
   toggle.prepend(icon(ChevronDown));
   if (open && !open.querySelector(".ico")) {
     const label = open.textContent?.trim() ?? "History";
-    const text = document.createElement("span");
-    text.className = "model-tool-label";
-    text.textContent = label;
+    const text = make("span", { className: "model-tool-label", textContent: label });
     open.setAttribute("aria-label", label);
     open.replaceChildren(icon(History), text);
   }
@@ -267,15 +266,12 @@ export function mountModelHistory(next: ModelHistoryHooks) {
   staleEl.id = "modelStaleNote";
   staleEl.setAttribute("role", "status");
   staleEl.hidden = true;
-  const staleText = document.createElement("p");
-  staleText.className = "mh-stale-text";
+  const staleText = make("p", { className: "mh-stale-text" });
   const reaim = Object.assign(document.createElement("button"), { type: "button", className: "btn", id: "modelStaleReaim", textContent: "Re-aim" });
   reaim.dataset.tip = "Rebuild these steps with the build direction of this pose. The steps after them rebuild too.";
   const keep = Object.assign(document.createElement("button"), { type: "button", className: "btn", id: "modelStaleKeep", textContent: "Keep" });
   keep.dataset.tip = "Keep them as they are, made for the other pose. The note comes back if the pose changes again.";
-  const actions = document.createElement("div");
-  actions.className = "mh-stale-actions";
-  actions.append(reaim, keep);
+  const actions = make("div", { className: "mh-stale-actions" }, reaim, keep);
   staleEl.append(staleText, actions);
   reaim.addEventListener("click", () => hooks?.reaim?.());
   keep.addEventListener("click", () => hooks?.keepPose?.());
@@ -581,8 +577,7 @@ export function syncModelRecipe(note: RecipeNote | null) {
   recipeEl.hidden = !note;
   recipeEl.replaceChildren();
   if (!note) return;
-  const title = document.createElement("strong");
-  title.textContent = note.title;
+  const title = make("strong", { textContent: note.title });
   recipeEl.append(title);
   if (note.detail) recipeEl.append(document.createTextNode(` ${note.detail}`));
 }
@@ -679,47 +674,32 @@ function paintRow(el: HTMLElement, row: HistoryRow, lanes: number) {
   // --- A10. The swatch sits after the rail and before the label, and only while colour by step is on.
   const colour = ownColour(row);
   if (colour) {
-    const swatch = document.createElement("span");
-    swatch.className = "mh-swatch";
+    const swatch = make("span", { className: "mh-swatch" });
     swatch.style.background = colour;
     swatch.setAttribute("aria-hidden", "true");
     label.before(swatch);
   }
   if (row.toolStart && row.tool != null && row.tool !== row.label) {
     // The lane's first row names whose steps these are, so the merge reads at a glance.
-    const chip = document.createElement("span");
-    chip.className = "mh-tool";
-    chip.textContent = row.tool;
-    chip.setAttribute("aria-hidden", "true");
+    const chip = make("span", { className: "mh-tool", textContent: row.tool, "aria-hidden": "true" });
     label.before(chip);
   }
   if (view) {
-    const mark = document.createElement("span");
-    mark.className = "mh-plugin-mark";
-    mark.setAttribute("aria-hidden", "true");
-    mark.append(icon(Puzzle, 12));
+    const mark = make("span", { className: "mh-plugin-mark", "aria-hidden": "true" }, icon(Puzzle, 12));
     label.before(mark);
   }
   if (row.broken || row.changed || staleRow(row) || view?.note) {
-    const warn = document.createElement("span");
-    warn.className = "mh-warn";
-    warn.append(icon(TriangleAlert, 12));
+    const warn = make("span", { className: "mh-warn" }, icon(TriangleAlert, 12));
     if (row.changed && !row.broken) warn.dataset.tip = `${row.changed}.`;
     else if (view?.note && !row.broken) warn.dataset.tip = view.note;
     edit.before(warn);
   }
   if (row.sheet) {
-    const chip = document.createElement("span");
-    chip.className = "mh-sheet";
-    chip.textContent = "Sheet";
-    chip.dataset.tip = "Open surface (sheet) — thicken or cap & sew before printing.";
+    const chip = make("span", { className: "mh-sheet", textContent: "Sheet", "data-tip": "Open surface (sheet) — thicken or cap & sew before printing." });
     edit.before(chip);
   }
   if (row.plate) {
-    const chip = document.createElement("span");
-    chip.className = "mh-plate";
-    chip.textContent = "Plate";
-    chip.dataset.tip = "This step is what the plate slices.";
+    const chip = make("span", { className: "mh-plate", textContent: "Plate", "data-tip": "This step is what the plate slices." });
     edit.before(chip);
   }
 }
@@ -976,12 +956,7 @@ function startRename(id: RowKey) {
   if (!el || !node || !label) return;
   closeMenu(false);
   window.clearTimeout(jumpTimer);
-  const input = document.createElement("input");
-  input.className = "mh-rename";
-  input.type = "text";
-  input.value = node.name?.trim() || node.label;
-  input.setAttribute("aria-label", "Step name");
-  input.maxLength = 80;
+  const input = make("input", { className: "mh-rename", type: "text", value: node.name?.trim() || node.label, "aria-label": "Step name", maxLength: 80 });
   let done = false;
   const finish = (save: boolean, refocus: boolean) => {
     if (done) return;
@@ -1015,12 +990,7 @@ function startRename(id: RowKey) {
 }
 
 function buildMenu(): HTMLElement {
-  const root = document.createElement("div");
-  root.id = "modelHistoryMenu";
-  root.className = "mh-menu";
-  root.setAttribute("role", "menu");
-  root.setAttribute("aria-label", "Step");
-  root.hidden = true;
+  const root = make("div", { id: "modelHistoryMenu", className: "mh-menu", role: "menu", "aria-label": "Step", hidden: true });
   root.innerHTML = `
     <button type="button" role="menuitem" data-act="edit"><span>Edit step</span><kbd>Shift+E</kbd><small class="mh-why"></small></button>
     <button type="button" role="menuitem" data-act="values" hidden><span>Plugin values…</span></button>
@@ -1148,13 +1118,8 @@ function pluginView(row: HistoryRow | undefined): PluginStepView | null {
 }
 
 function buildPluginCard(): HTMLElement {
-  const card = document.createElement("section");
-  card.className = "mh-plugin";
-  card.id = "modelPluginCard";
-  card.setAttribute("aria-labelledby", "modelPluginTitle");
-  card.hidden = true;
-  const head = document.createElement("div");
-  head.className = "mh-plugin-head";
+  const card = make("section", { className: "mh-plugin", id: "modelPluginCard", "aria-labelledby": "modelPluginTitle", hidden: true });
+  const head = make("div", { className: "mh-plugin-head" });
   const title = Object.assign(document.createElement("h3"), { id: "modelPluginTitle", className: "mh-plugin-title" });
   const kind = Object.assign(document.createElement("span"), { className: "mh-plugin-kind" });
   const close = Object.assign(document.createElement("button"), { type: "button", className: "mh-plugin-close" });
@@ -1373,13 +1338,7 @@ let saveRow: RowKey | null = null;
 let saveReturn: HTMLElement | null = null;
 
 function buildSaveSheet(): HTMLElement {
-  const sheet = document.createElement("div");
-  sheet.id = "modelPluginSaveSheet";
-  sheet.className = "sheet";
-  sheet.hidden = true;
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "true");
-  sheet.setAttribute("aria-labelledby", "modelPluginSaveTitle");
+  const sheet = make("div", { id: "modelPluginSaveSheet", className: "sheet", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "modelPluginSaveTitle" });
   sheet.innerHTML = `
     <form class="sheet-card mh-save-card" novalidate>
       <div class="sheet-head"><h2 id="modelPluginSaveTitle">Save as plugin</h2></div>
@@ -1552,8 +1511,7 @@ function stopPluginPick() {
 /** One value: the one typed and not rebuilt yet, else the one the step was built with. Read-only where it cannot change. */
 function pluginField(field: PluginStepView["fields"][number], editable: boolean): HTMLElement {
   if (field.kind === "face" || field.kind === "outline") return pluginPickField(field, editable);
-  const row = document.createElement("label");
-  row.className = "mh-plugin-field";
+  const row = make("label", { className: "mh-plugin-field" });
   if (field.help) row.dataset.tip = field.help;
   const name = Object.assign(document.createElement("span"), { className: "mh-plugin-name", textContent: field.label });
   const value = pluginDraft.has(field.name) ? pluginDraft.get(field.name)! : field.value;
@@ -1564,8 +1522,7 @@ function pluginField(field: PluginStepView["fields"][number], editable: boolean)
     control = Object.assign(document.createElement("input"), { type: "checkbox", checked: value === true, disabled: !editable });
     control.addEventListener("change", () => noteDraft(field, (control as HTMLInputElement).checked));
   } else if (field.kind === "choice") {
-    const select = document.createElement("select");
-    select.disabled = !editable;
+    const select = make("select", { disabled: !editable });
     for (const option of field.options?.length ? field.options : [String(value)]) select.append(new Option(option, option, false, option === String(value)));
     select.addEventListener("change", () => noteDraft(field, select.value));
     control = select;
@@ -1708,13 +1665,7 @@ async function rebuildFromCard() {
 }
 
 function buildSourceSheet(): HTMLElement {
-  const sheet = document.createElement("div");
-  sheet.id = "modelPluginSource";
-  sheet.className = "sheet";
-  sheet.hidden = true;
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "true");
-  sheet.setAttribute("aria-labelledby", "modelPluginSourceTitle");
+  const sheet = make("div", { id: "modelPluginSource", className: "sheet", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "modelPluginSourceTitle" });
   sheet.innerHTML = `
     <div class="sheet-card mh-source-card">
       <div class="sheet-head"><h2 id="modelPluginSourceTitle"></h2><button class="btn" type="button" data-act="close">Close</button></div>

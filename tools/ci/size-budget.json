@@ -15,10 +15,10 @@
     "engine": 117954,
     "tests: Rust": 101766,
     "tests: browser": 53241,
-    "tests: TypeScript": 82245,
+    "tests: TypeScript": 82244,
     "MCP server": 31185,
-    "modelling and plate logic": 107716,
-    "interface": 66535
+    "modelling and plate logic": 107528,
+    "interface": 64169
   },
   "raised": {
     "tools and CI": "S0: the ledger; S7: tools/ci/specs.mjs, which says where each browser spec runs",

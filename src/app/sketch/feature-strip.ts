@@ -17,27 +17,19 @@ import { hintSteps } from "../../sketch/hints";
 import { ASSIST_PURPOSE, REASON } from "../../sketch/reasons";
 import { axisChoices, sameAxisLine, regionCrossesAxis } from "../../sketch/revolve";
 import { prefs } from "../../prefs.ts";
+import { make } from "../../ui/dom.ts";
 
 /** Replaces Make while Extrude, Revolve, Loft or Sweep is open. */
 export function featureStrip(): HTMLElement {
-  const strip = document.createElement("section");
-  strip.className = "sketch-section sketch-feature";
-  strip.dataset.sketchSection = "feature";
+  const strip = make("section", { className: "sketch-section sketch-feature", "data-sketch-section": "feature" });
   const sentence = pickPrompt();
-  const prompt = document.createElement("p");
-  prompt.className = "sketch-prompt-text model-note";
-  prompt.setAttribute("role", "status");
-  prompt.textContent = sentence;
+  const prompt = make("p", { className: "sketch-prompt-text model-note", role: "status", textContent: sentence });
   prompt.toggleAttribute("hidden", sentence === "");
-  const name = document.createElement("p");
-  name.className = "sketch-feature-name";
-  name.textContent = S.gesture ? "Extrude" : S.revolve ? "Revolve" : S.loft ? "Loft" : S.sweep?.pipe ? "Pipe" : "Sweep";
-  const head = document.createElement("div");
-  head.className = "sketch-feature-row";
+  const name = make("p", { className: "sketch-feature-name", textContent: S.gesture ? "Extrude" : S.revolve ? "Revolve" : S.loft ? "Loft" : S.sweep?.pipe ? "Pipe" : "Sweep" });
+  const head = make("div", { className: "sketch-feature-row" });
   // A demo is always a new object, so Join, Cut and New object have nothing to choose between.
   head.append(name, ...(S.demo ? [] : [modeControl()]));
-  const options = document.createElement("div");
-  options.className = "sketch-feature-row";
+  const options = make("div", { className: "sketch-feature-row" });
   if (S.revolve) options.append(textButton("Flip", { sketchFlip: "" }));
   const axes = S.revolve ? axisRow() : null;
   if (S.sweep?.oneSketch) {
@@ -72,9 +64,7 @@ export function featureStrip(): HTMLElement {
   apply.classList.add("primary");
   apply.dataset.tipIdle = "Keep this feature";
   markBlocked(apply, featureBlocked());
-  const actions = document.createElement("div");
-  actions.className = "sketch-feature-actions";
-  actions.append(apply, textButton("Cancel", { sketchCancel: "" }));
+  const actions = make("div", { className: "sketch-feature-actions" }, apply, textButton("Cancel", { sketchCancel: "" }));
   strip.append(prompt, head, ...(axes ? [axes] : []), options, actions);
   return strip;
 }
@@ -88,13 +78,8 @@ function axisRow(): HTMLElement | null {
   const frame = drawingFrame();
   if (!S.revolve || !sketch) return null;
   S.shownAxes = axisChoices(sketch, S.revolve.regions, S.revolve.follow ? null : S.revolve.axis, frame ? { u: modelAxisName(frame.u), v: modelAxisName(frame.v) } : {});
-  const row = document.createElement("div");
-  row.className = "sketch-feature-row sketch-axes";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Spin around");
-  const lead = document.createElement("span");
-  lead.className = "sketch-axes-lead";
-  lead.textContent = "Spin around:";
+  const row = make("div", { className: "sketch-feature-row sketch-axes", role: "group", "aria-label": "Spin around" });
+  const lead = make("span", { className: "sketch-axes-lead", textContent: "Spin around:" });
   row.append(lead);
   for (const choice of S.shownAxes) {
     const button = textButton(choice.label, { sketchAxis: choice.label });
@@ -143,22 +128,12 @@ export function closeHow(refocus: boolean) {
 
 /** Numbered steps beside the feature strip. Open the first three times, then a ? button. */
 export function howControl(kind: "extrude" | "revolve" | "loft" | "sweep" | "sweep-one" | "pipe" | "profile"): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = "sketch-how";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn sketch-how-open";
-  button.textContent = "?";
-  button.setAttribute("aria-label", "How");
-  const pop = document.createElement("div");
-  pop.id = "sketchHow";
-  pop.className = "sketch-how-pop";
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "How");
+  const wrap = make("div", { className: "sketch-how" });
+  const button = make("button", { type: "button", className: "btn sketch-how-open", textContent: "?", "aria-label": "How" });
+  const pop = make("div", { id: "sketchHow", className: "sketch-how-pop", role: "dialog", "aria-label": "How" });
   const list = document.createElement("ol");
   for (const step of kind === "profile" ? PROFILE_SKETCH_STEPS : hintSteps(kind)) {
-    const item = document.createElement("li");
-    item.textContent = step;
+    const item = make("li", { textContent: step });
     list.append(item);
   }
   // P2 (R5): the first line is Show me, which opens this tool's demo. A demo has none of its own.
@@ -191,10 +166,7 @@ export function howControl(kind: "extrude" | "revolve" | "loft" | "sweep" | "swe
 function modeControl(): HTMLElement {
   const choice = S.sweep ? S.sweep.choice : S.loft ? S.loft.choice : S.revolve ? S.revolve.choice : S.gesture?.choice ?? "auto";
   const resolved = S.sweep ? resolvedSweepMode() : S.loft ? resolvedLoftMode() : S.revolve ? resolvedRevolveMode() : resolvedMode();
-  const seg = document.createElement("div");
-  seg.className = "sketch-modes";
-  seg.setAttribute("role", "group");
-  seg.setAttribute("aria-label", "Join, cut, or new object");
+  const seg = make("div", { className: "sketch-modes", role: "group", "aria-label": "Join, cut, or new object" });
   const modes: { choice: "fuse" | "cut" | "new" | "common"; label: string }[] = [
     { choice: "fuse", label: "Join" },
     { choice: "cut", label: "Cut" },
@@ -221,18 +193,11 @@ function roundControls(round: SweepRound): HTMLElement[] {
   toggle.dataset.tipIdle = ASSIST_PURPOSE.roundCorners;
   markBlocked(toggle, "");
   if (!round.on) return [toggle];
-  const label = document.createElement("label");
-  label.className = "sketch-value sketch-round-radius";
-  label.append("Radius ");
-  const input = document.createElement("input");
-  input.type = "text";
-  input.inputMode = "decimal";
-  input.size = 4;
-  input.value = String(round.radius);
-  input.dataset.sketchRoundRadius = "";
-  input.dataset.ownKeys = "";
-  input.setAttribute("aria-label", "Corner radius");
-  input.title = "The smallest radius the shape can follow. Type a larger one for a wider bend, or clear it for the smallest again.";
+  const label = make("label", { className: "sketch-value sketch-round-radius" }, "Radius ");
+  const input = make("input", {
+    type: "text", inputMode: "decimal", size: 4, value: String(round.radius), "data-sketch-round-radius": "", "data-own-keys": "", "aria-label": "Corner radius",
+    title: "The smallest radius the shape can follow. Type a larger one for a wider bend, or clear it for the smallest again.",
+  });
   // Each keystroke takes the radius, so Enter (which applies the sweep) applies what is typed. The card isn't rebuilt
   // while typing: refreshBlocked writes a radius worked out again into the field only when it isn't focused.
   input.addEventListener("input", () => {
@@ -247,20 +212,15 @@ function roundControls(round: SweepRound): HTMLElement[] {
     publish("skip");
     armSweepProbe();
   });
-  const unit = document.createElement("span");
-  unit.textContent = "mm";
+  const unit = make("span", { textContent: "mm" });
   label.append(input, unit);
   return [toggle, label];
 }
 
 function featureValue(): HTMLLabelElement | null {
   if (S.loft || (!S.gesture && !S.revolve && !S.sweep)) return null;
-  const label = document.createElement("label");
-  label.className = "sketch-value";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.inputMode = "decimal";
-  input.dataset.sketchValue = "";
+  const label = make("label", { className: "sketch-value" });
+  const input = make("input", { type: "text", inputMode: "decimal", "data-sketch-value": "" });
   const unit = document.createElement("span");
   if (S.gesture) {
     input.value = String(S.gesture.distance);

@@ -1,3 +1,4 @@
+import { make } from "../ui/dom.ts";
 /** The card over the Pose view that lists what a check found; a row outlines its parts. One is open at a time. */
 
 export interface ReviewRow {
@@ -11,11 +12,7 @@ export interface ReviewRow {
 }
 
 export function reviewButton(label: string): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "btn";
-  node.textContent = label;
-  return node;
+  return make("button", { type: "button", className: "btn", textContent: label });
 }
 
 let shown: { card: HTMLElement; close(): void } | null = null;
@@ -37,19 +34,13 @@ export function reviewCard(about: {
   closed(restoreFocus: boolean): void;
 }): { card: HTMLElement; hint: HTMLElement; close(restoreFocus?: boolean): void } {
   shown?.close();
-  const card = document.createElement("section");
-  card.className = "pose-collision-review";
-  card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", about.label);
+  const card = make("section", { className: "pose-collision-review", role: "dialog", "aria-label": about.label });
   const head = document.createElement("header");
-  const title = document.createElement("strong");
-  title.textContent = about.title;
+  const title = make("strong", { textContent: about.title });
   const dismiss = reviewButton("Close");
   head.append(title, ...(about.actions ?? []), dismiss);
-  const hint = document.createElement("p");
-  hint.textContent = about.hint;
-  const lists = document.createElement("div");
-  lists.className = "pose-collision-list";
+  const hint = make("p", { textContent: about.hint });
+  const lists = make("div", { className: "pose-collision-list" });
   /** A list of its own: the scrolling box itself when it holds no other. */
   const listOf = (label: string, list: HTMLElement): HTMLElement => {
     list.setAttribute("role", "group");
@@ -72,9 +63,7 @@ export function reviewCard(about: {
       list.append(node);
       return;
     }
-    const line = document.createElement("div");
-    line.className = "pose-review-line";
-    line.append(node, row.aside);
+    const line = make("div", { className: "pose-review-line" }, node, row.aside);
     list.append(line);
   };
   const more = about.more?.rows.length ? about.more : undefined;
@@ -83,8 +72,7 @@ export function reviewCard(about: {
     for (const row of about.rows) add(list, row);
   }
   if (more) {
-    const title = document.createElement("h4");
-    title.textContent = more.title;
+    const title = make("h4", { textContent: more.title });
     lists.append(title);
     const list = listOf(more.title, document.createElement("div"));
     for (const row of more.rows) add(list, row);

@@ -9,7 +9,7 @@ import { faceRows, type FaceRow } from "./modeling/solid-geometry.ts";
 import { closeCracks } from "./mesh-check.ts";
 import { outwardFromMesh } from "./model-blend.ts";
 import { anchorOf, expand, type Piece, type RoundSurface } from "./modeling/compose.ts";
-import { defaultPenGap, DEFAULT_TEXT_FONT, DEFAULT_TEXT_STYLE, fontById, isOutlineFont, isPenFont, isUserFont, penFontOf, STROKE_FONT, styleOf, userFontView, versionedId, type TextStyle } from "./modeling/text-fonts.ts";
+import { defaultPenGap, DEFAULT_TEXT_FONT, DEFAULT_TEXT_STYLE, fontById, isOutlineFont, penFontOf, STROKE_FONT, styleOf, userFontView, versionedId, type TextStyle } from "./modeling/text-fonts.ts";
 import { expandContextFromSolid, type FrameFace } from "./modeling/frames.ts";
 import { applyPose, isIdentity, turnDir, type Affine } from "./model-space.ts";
 import type { GroupOp, LetteringOp, ModelOp } from "./model-tree.ts";
@@ -136,42 +136,6 @@ export const FEATURE_FIELD_DEFAULTS: Record<string, number> = {
   modelTextLines: 1.3,
   modelTextWeight: 400,
 };
-
-/** The choices the panel is showing. `tool` picks which Raise/Cut group is read; text has its own. */
-export function panelChoices(tool?: FeatureTool): FeatureChoices {
-  const pressed = (id: string, attr: string) => document.querySelector<HTMLElement>(`#${id} [aria-pressed="true"]`)?.dataset[attr];
-  const shape = pressed("modelFeatShape", "shape");
-  const from = pressed("modelFeatFrom", "from");
-  const pattern = pressed("modelTexPattern", "pattern");
-  const cell = pressed("modelArrCell", "cell");
-  const along = pressed("modelRibAlong", "along");
-  const fit = pressed("modelArrFit", "fit");
-  const align = pressed("modelTextAlign", "align");
-  const font = pressed("modelTextFont", "font");
-  const style = pressed("modelTextStyle", "style");
-  const way = pressed("modelTextWay", "way");
-  const dir = pressed("modelTextDir", "dir");
-  const wrap = pressed("modelTextWrap", "wrap");
-  const op = pressed(tool === "text" ? "modelTextOp" : "modelFeatOp", "op");
-  return {
-    shape: shape === "circle" || shape === "arch" ? shape : "rect",
-    from: from === "corner" || from === "bottom" || from === "top" ? from : "centre",
-    pattern: pattern === "grid" || pattern === "brick" || pattern === "shingle" ? pattern : "lines",
-    cell: cell === "circle" || cell === "polygon" ? cell : "rect",
-    along: along === "v" ? "v" : "u",
-    op: op === "cut" ? "cut" : "fuse",
-    fit: fit === "centre" ? "centre" : "inside",
-    stagger: document.querySelector<HTMLInputElement>("#modelArrStagger")?.checked ?? false,
-    align: align === "left" || align === "right" ? align : "centre",
-    text: document.querySelector<HTMLInputElement | HTMLTextAreaElement>("#modelFeatText")?.value ?? FEATURE_CHOICE_DEFAULTS.text,
-    font: isPenFont(font) || fontById(font) || isUserFont(font) ? font! : FEATURE_CHOICE_DEFAULTS.font,
-    style: style ? styleOf(style) : FEATURE_CHOICE_DEFAULTS.style,
-    way: way === "axis" ? "axis" : "around",
-    dir: dir === "v" ? "v" : "u",
-    project: wrap === "project",
-    flip: document.querySelector<HTMLInputElement>("#modelTextFlip")?.checked ?? false,
-  };
-}
 
 function numOf(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;

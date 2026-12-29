@@ -4,15 +4,16 @@ import {
   expandFeature,
   featureSource,
   keptFeatureFields,
-  panelChoices,
   posedContext,
   rangeNote,
   readFeatureSpec,
   type FeatureTool,
 } from "../../model-features";
+import { panelChoices } from "../../ui/model-chrome";
 import { S } from "./shared";
 import { num } from "./geometry";
 import { openPose, viewed } from "./view";
+import { setText } from "../../ui/dom.ts";
 
 /** The one picked face, or null when the selection is not exactly one face. */
 export function oneFeatureFace(): number | null {
@@ -40,8 +41,7 @@ export function curvedKind(face: number | null): "round" | "skin" | null {
 }
 
 export function paintTextAnchor() {
-  const note = document.querySelector<HTMLElement>("#modelTextAnchorText");
-  if (note) note.textContent = S.textAnchor ? "Placed where you clicked. Click the face to move it." : "In the middle of the face. Click the face to place the text.";
+  setText("modelTextAnchorText", S.textAnchor ? "Placed where you clicked. Click the face to move it." : "In the middle of the face. Click the face to place the text.");
 }
 
 /** The open feature, expanded on the solid on screen. Memoized across the ghost, the note, and Apply. */

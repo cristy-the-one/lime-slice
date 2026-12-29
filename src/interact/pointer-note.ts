@@ -1,3 +1,4 @@
+import { make } from "../ui/dom.ts";
 /**
  * A sentence at the pointer: why a drag that was just let go did nothing. The readout at the bottom has it too, but the
  * eyes are here. It goes with the next press or key, or by itself after a while.
@@ -13,8 +14,7 @@ export interface PointerNote {
 
 /** `at` is in the parent's coordinates, as the number box's is. */
 export function mountPointerNote(parent: HTMLElement): PointerNote {
-  const element = document.createElement("p");
-  element.className = "pointer-note";
+  const element = make("p", { className: "pointer-note" });
   // The readout is a live region and says the same.
   element.setAttribute("aria-hidden", "true");
   element.hidden = true;

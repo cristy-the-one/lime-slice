@@ -15,7 +15,7 @@
  *
  * State and sentences: src/auto-ribs.ts. The app side (solid, worker, apply, picks): src/app/model/auto-ribs.ts.
  */
-import { Check, X, createElement } from "lucide";
+import { X } from "lucide";
 import type { Affine } from "../model-space.ts";
 import type { DragHandle } from "../model-drag";
 import type { HandleDrag, ModelGhost } from "../model-view";
@@ -25,7 +25,7 @@ import { builtVolumeOf, planFlange, ribNetOf, ribRules, ribsOnFace, wallSpan, wa
 import { mouldingLines, mouldingReport, nearestWallMm } from "../modeling/moulding.ts";
 import type { RibSurface } from "../modeling/rib-net.ts";
 import type { StudyHold, StudyLoad, StudyPlace } from "../sim/study.ts";
-import { againstCase, bucklingFactorAt, bucklingHeadline, BUCKLING_STOPS, IDEAL_BUCKLING, planOptions, stageName, type PlanGoal, type PlanJob, type PlanSource, type RibPlanBody, type V3 } from "../auto-ribs-plan.ts";
+import { againstCase, bucklingFactorAt, bucklingHeadline, BUCKLING_STOPS, IDEAL_BUCKLING, planOptions, stageName, type PlanGoal, type PlannedRib, type PlanJob, type PlanSource, type RibPlanBody, type V3 } from "../auto-ribs-plan.ts";
 import {
   AUTO_RIBS_LABEL,
   AUTO_RIBS_TITLE,
@@ -93,7 +93,9 @@ import {
   type ZoneShape,
 } from "../auto-ribs.ts";
 import { closeModelCard, modelCardOpen, openModelCard, refreshModelCard } from "./model-chrome";
-import { html, setHtml, type Html } from "./html";
+import { html, joinHtml, raw, setHtml, type Html } from "./html";
+import { faceChips, stepMark } from "./card-kit.ts";
+import { disable, hide, icon, put, rows, setText, press } from "./dom.ts";
 
 const CARD_ID = "auto-ribs";
 
@@ -434,13 +436,7 @@ function begin(next: AutoRibsCard, note?: string) {
   selectedZone = null;
   nextZone = Math.max(1, ...card.zones.map((zone) => zone.id + 1));
   root()?.toggleAttribute("hidden", false);
-  openModelCard({ id: CARD_ID, title: AUTO_RIBS_TITLE, ghost, handles, drag, closed, escape });
-  const title = document.querySelector<HTMLElement>("#modelEditHead");
-  if (title) {
-    title.hidden = !edit;
-    title.textContent = edit?.head ?? "";
-  }
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", edit ? "modelEditHead" : "modelPanelTitle");
+  openModelCard({ id: CARD_ID, title: AUTO_RIBS_TITLE, head: edit?.head, ghost, handles, drag, closed, escape });
   host?.pickFaces();
   writeFields();
   const state = host?.state() ?? "none";
@@ -456,13 +452,6 @@ function closed() {
   job = null;
   window.clearTimeout(readTimer);
   root()?.toggleAttribute("hidden", true);
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head && edit) head.hidden = true;
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = "Apply";
-  const cancel = document.querySelector("#modelCancel");
-  if (cancel) cancel.textContent = "Cancel";
   const wasEdit = edit && !applied;
   edit = null;
   run = idleRun();
@@ -781,8 +770,7 @@ async function startRun() {
   lit = null;
   ranWith = { key: read?.key ?? "", goal, body, wall, solid, caseNames: asked.loadCases ? asked.loadCases.map((row) => row.name) : null, process: card.ribs.process };
   const source = host.source();
-  const note = $<HTMLElement>("#autoRibsSourceNote");
-  if (note) note.hidden = source.kind !== "stand-in";
+  hide("autoRibsSourceNote", source.kind !== "stand-in");
   host.readout("Planning ribs…");
   paint();
   const started = source.start(body, (event) => {
@@ -863,8 +851,7 @@ async function applyPlan() {
     return;
   }
   const boxes = keptFace.map((rib) => ribBox({ points: rib.points, normals: rib.normals, heights: rib.heights, width: rib.width }));
-  const button = document.querySelector<HTMLButtonElement>("#modelApply");
-  if (button) button.disabled = true;
+  disable("modelApply", true);
   host.readout(`Adding ${kept.length} rib${kept.length === 1 ? "" : "s"}…`);
   const { faces, report } = ranWith.wall;
   const setup = {
@@ -882,11 +869,8 @@ async function applyPlan() {
   }
   if (!done.ok) {
     host.readout(`${done.reason} The solid is unchanged.`);
-    const error = $<HTMLElement>("#autoRibsError");
-    if (error) {
-      error.hidden = false;
-      error.textContent = `Apply failed: ${done.reason} The solid is unchanged.`;
-    }
+    hide("autoRibsError", false);
+    setText("autoRibsError", `Apply failed: ${done.reason} The solid is unchanged.`);
     paint();
     return;
   }
@@ -953,24 +937,13 @@ function writeFields() {
   }
 }
 
-function press(node: Element | null, on: boolean) {
-  node?.setAttribute("aria-pressed", on ? "true" : "false");
-  node?.classList.toggle("on", on);
-}
-
 function paint() {
   if (!autoRibsCardOpen() || !host) return;
   const state = host.state();
-  const refusal = $<HTMLElement>("#autoRibsRefusal");
-  if (refusal) {
-    refusal.hidden = state === "ok";
-    refusal.textContent = state === "surfaces" ? OPEN_SHELL : state === "none" ? NO_SOLID : "";
-  }
-  const leftOut = $<HTMLElement>("#autoRibsLeftOut");
-  if (leftOut) {
-    leftOut.hidden = !card.leftOut || !!applied;
-    leftOut.textContent = card.leftOut ?? "";
-  }
+  hide("autoRibsRefusal", state === "ok");
+  setText("autoRibsRefusal", state === "surfaces" ? OPEN_SHELL : state === "none" ? NO_SOLID : "");
+  hide("autoRibsLeftOut", !card.leftOut || !!applied);
+  setText("autoRibsLeftOut", card.leftOut ?? "");
   for (const id of ["#autoRibsWallStep", "#autoRibsPlanStep", "#autoRibsHowMuch", "#autoRibsHoldLoad", "#autoRibsKeepClear", "#autoRibsSizes"]) {
     const node = $<HTMLElement>(id);
     if (node) node.hidden = state !== "ok" || !!applied;
@@ -996,47 +969,18 @@ function paintWall() {
     line.classList.toggle("is-prompt", taken === 0);
     line.classList.toggle("is-bad", !!read?.error && read.key === readKey());
   }
-  const clear = $<HTMLButtonElement>("#autoRibsWallClear");
-  if (clear) clear.hidden = taken === 0;
-  const warnings = $<HTMLElement>("#autoRibsWarnings");
-  if (warnings) {
-    const rows = wall?.report.warnings ?? [];
-    warnings.replaceChildren(...rows.map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      return li;
-    }));
-  }
-  mark("#autoRibsWallStep", "1", !!wall);
-  mark("#autoRibsPlanStep", "2", run.phase === "done" && !!run.plan);
-}
-
-function mark(id: string, number: string, done: boolean) {
-  const step = $<HTMLElement>(id);
-  const markNode = step?.querySelector<HTMLElement>("[data-step-mark]");
-  if (!step || !markNode) return;
-  step.toggleAttribute("data-done", done);
-  if (done) {
-    markNode.replaceChildren(createElement(Check, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-    markNode.setAttribute("role", "img");
-    markNode.setAttribute("aria-label", "Done");
-  } else {
-    markNode.textContent = number;
-    markNode.removeAttribute("role");
-    markNode.removeAttribute("aria-label");
-  }
+  hide("autoRibsWallClear", taken === 0);
+  rows("autoRibsWarnings", wall?.report.warnings ?? []);
+  stepMark("autoRibsWallStep", "1", !!wall);
+  stepMark("autoRibsPlanStep", "2", run.phase === "done" && !!run.plan);
 }
 
 function paintProgress() {
-  const box = $<HTMLElement>("#autoRibsProgress");
-  if (box) box.hidden = run.phase === "idle" || (run.phase === "failed" && run.ribs.length === 0) || run.phase === "done";
-  const hint = $<HTMLElement>("#autoRibsPlanHint");
-  if (hint) hint.hidden = run.phase !== "idle";
-  const stage = $<HTMLElement>("#autoRibsStage");
-  if (stage) stage.textContent = stageName(run.stage);
+  hide("autoRibsProgress", run.phase === "idle" || (run.phase === "failed" && run.ribs.length === 0) || run.phase === "done");
+  hide("autoRibsPlanHint", run.phase !== "idle");
+  setText("autoRibsStage", stageName(run.stage));
   const percent = Math.round(run.fraction * 100);
-  const pct = $<HTMLElement>("#autoRibsPercent");
-  if (pct) pct.textContent = `${percent} %`;
+  setText("autoRibsPercent", `${percent} %`);
   const bar = $<HTMLElement>("#autoRibsBar");
   if (bar) {
     bar.setAttribute("aria-valuenow", String(percent));
@@ -1044,13 +988,9 @@ function paintProgress() {
     const fill = bar.querySelector<HTMLElement>("span");
     if (fill) fill.style.width = `${percent}%`;
   }
-  const totals = $<HTMLElement>("#autoRibsTotals");
-  if (totals) totals.textContent = totalsLine(run.totals, host?.densityGCm3() ?? 1.24, host?.solid()?.volumeMm3 ?? 0);
-  const stopButton = $<HTMLButtonElement>("#autoRibsStop");
-  if (stopButton) {
-    stopButton.disabled = run.phase !== "running" || !job;
-    stopButton.textContent = run.phase === "stopping" ? "Stopping…" : "Stop";
-  }
+  setText("autoRibsTotals", totalsLine(run.totals, host?.densityGCm3() ?? 1.24, host?.solid()?.volumeMm3 ?? 0));
+  disable("autoRibsStop", run.phase !== "running" || !job);
+  setText("autoRibsStop", run.phase === "stopping" ? "Stopping…" : "Stop");
   const error = $<HTMLElement>("#autoRibsError");
   if (error && run.phase !== "idle") {
     error.hidden = run.phase !== "failed";
@@ -1115,52 +1055,24 @@ function paintResult() {
   const bucklingLine = plan.bucklingFactor ? numbers?.gain || headline : "";
   set("#autoRibsGain", plan.ribs.length ? numbers?.gain ?? "" : bucklingLine || "No ribs");
   set("#autoRibsFrequency", [frequencyAside(plan), hzCard].filter(Boolean).join(" "));
-  const noteList = $<HTMLElement>("#autoRibsNotes");
-  if (noteList) {
-    const lines = [...(plan.notes ?? []).filter((note) => note !== bucklingLine && note !== headline), ...(ignoredLoads ? [ignoredLoads] : [])];
-    if (ranWith?.goal.kind === "buckling" && ranWith.goal.on != null && ranWith.caseNames) {
-      const named = againstCase(ranWith.caseNames[ranWith.goal.on] ?? "");
-      if (named !== "Against case: " && !lines.includes(named)) lines.push(named);
-    }
-    noteList.hidden = lines.length === 0;
-    noteList.replaceChildren(...lines.map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      return li;
-    }));
+  const lines = [...(plan.notes ?? []).filter((note) => note !== bucklingLine && note !== headline), ...(ignoredLoads ? [ignoredLoads] : [])];
+  if (ranWith?.goal.kind === "buckling" && ranWith.goal.on != null && ranWith.caseNames) {
+    const named = againstCase(ranWith.caseNames[ranWith.goal.on] ?? "");
+    if (named !== "Against case: " && !lines.includes(named)) lines.push(named);
   }
-  const caseLines = $<HTMLElement>("#autoRibsCaseLines");
-  if (caseLines) {
-    const lines = caseResultLines(ranWith?.caseNames ?? [], plan.caseFactors, plan.caseDeflectionMm, plan.frequencyHz != null);
-    caseLines.hidden = lines.length === 0;
-    caseLines.replaceChildren(...lines.map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      return li;
-    }));
-  }
+  rows("autoRibsNotes", lines);
+  rows("autoRibsCaseLines", caseResultLines(ranWith?.caseNames ?? [], plan.caseFactors, plan.caseDeflectionMm, plan.frequencyHz != null));
   set("#autoRibsCost", plan.ribs.length ? numbers?.cost ?? "" : "");
-  const stopped = $<HTMLElement>("#autoRibsStopped");
-  if (stopped) stopped.hidden = !plan.stoppedEarly;
-  const stoppedLine = $<HTMLElement>("#autoRibsStoppedLine");
-  if (stoppedLine) stoppedLine.hidden = !plan.stoppedEarly || plan.ribs.length === 0;
-  const editedBadge = $<HTMLElement>("#autoRibsEdited");
-  if (editedBadge) editedBadge.hidden = run.removed.length === 0;
+  hide("autoRibsStopped", !plan.stoppedEarly);
+  hide("autoRibsStoppedLine", !plan.stoppedEarly || plan.ribs.length === 0);
+  hide("autoRibsEdited", run.removed.length === 0);
   set("#autoRibsGoal", [ranWith ? goalLine(ranWith.goal, plan, density) : "", looseLine(plan)].filter(Boolean).join(" "));
   set("#autoRibsEditedNote", editedNote(run));
   // The card named once: the shell was solved with it, and the panel says whether it is the filament's or the default.
   set("#autoRibsRelative", materialNote ? `Stiffness numbers are relative: the wall is solved as a thin shell. Material: ${materialNote}` : RELATIVE_NOTE);
-  const stale = $<HTMLElement>("#autoRibsStale");
-  if (stale) stale.hidden = !planStale();
-  const compare = $<HTMLElement>("#autoRibsCompare");
-  if (compare) {
-    compare.replaceChildren(...(plan.ribs.length ? comparisonLines(plan, density) : []).map((text, i, all) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      if (i === all.length - 1 && plan.notBetterThanBaseline) li.className = "is-warn";
-      return li;
-    }));
-  }
+  hide("autoRibsStale", !planStale());
+  const compared = plan.ribs.length ? comparisonLines(plan, density) : [];
+  rows("autoRibsCompare", compared, (_, i) => i === compared.length - 1 && !!plan.notBetterThanBaseline);
   const vents = $<HTMLElement>("#autoRibsVents");
   if (vents) {
     const n = plan.vents?.pockets.length ?? 0;
@@ -1183,79 +1095,30 @@ function paintResult() {
     vents.hidden = !show;
     vents.textContent = show ? sentence : "";
   }
-  const moulding = $<HTMLElement>("#autoRibsMoulding");
-  const mouldingList = $<HTMLElement>("#autoRibsMouldingList");
-  if (moulding && mouldingList) {
-    const show = ranWith?.process === "moulded" && plan.ribs.length > 0;
-    moulding.hidden = !show;
-    if (show && ranWith) {
-      const lines = mouldingNow(ranWith);
-      mouldingList.replaceChildren(...lines.map((text) => {
-        const li = document.createElement("li");
-        li.textContent = text;
-        if (!text.startsWith("Moulding checks pass")) li.className = "is-warn";
-        return li;
-      }));
-    }
-  }
+  const moulded = ranWith?.process === "moulded" && plan.ribs.length > 0;
+  hide("autoRibsMoulding", !moulded);
+  if (moulded) rows("autoRibsMouldingList", mouldingNow(ranWith!), (text) => !text.startsWith("Moulding checks pass"));
   const list = $<HTMLElement>("#autoRibsList");
-  if (list) {
-    list.replaceChildren(...plan.ribs.map((rib, i) => {
-      const face = faceRibs[i];
-      const out = run.removed.includes(i);
-      const item = document.createElement("li");
-      item.className = "tc-found-row ar-rib";
-      item.dataset.rib = String(i);
-      item.toggleAttribute("data-removed", out);
-      item.classList.toggle("is-lit", lit === i);
-      const pick = document.createElement("button");
-      pick.type = "button";
-      pick.className = "tc-found-pick";
-      pick.dataset.litRib = String(i);
-      pick.setAttribute("aria-label", `Rib ${i + 1}: ${fmt(rib.lengthMm, 0)} mm long, up to ${fmt(rib.height, 1)} mm tall${out ? ", taken out" : ""}`);
-      const name = document.createElement("span");
-      name.className = "tc-case";
-      name.textContent = `Rib ${i + 1}`;
-      const size = document.createElement("span");
-      size.className = "tc-length";
-      size.textContent = `${fmt(grams(rib.volumeMm3, density), 1)} g`;
-      const what = document.createElement("span");
-      what.className = "tc-fix-text";
-      what.dataset.tip = `${fmt(rib.lengthMm, 0)} mm · up to ${fmt(rib.height, 1)} mm tall · ${face?.why ?? "straight"}`;
-      what.textContent = `${fmt(rib.lengthMm, 0)} mm · up to ${fmt(rib.height, 1)} mm tall · ${face?.profile ?? "straight"}${face?.why && face.why !== "straight" && face.why !== face.profile ? ` · ${face.why}` : ""}`;
-      pick.append(name, size, what);
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "btn tc-fix ar-remove";
-      remove.dataset.removeRib = String(i);
-      remove.setAttribute("aria-label", out ? `Put rib ${i + 1} back` : `Take rib ${i + 1} out of the plan`);
-      remove.dataset.tip = out ? "Put this rib back in the plan" : "Take this rib out of the plan before applying";
-      if (out) remove.textContent = "Back";
-      else remove.append(createElement(X, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-      item.append(pick, remove);
-      return item;
-    }));
-  }
+  if (list) setHtml(list, joinHtml(plan.ribs.map((rib, i) => ribRow(rib, i, density))));
+}
+
+function ribRow(rib: PlannedRib, i: number, density: number): Html {
+  const face = faceRibs[i];
+  const out = run.removed.includes(i);
+  const size = `${fmt(rib.lengthMm, 0)} mm · up to ${fmt(rib.height, 1)} mm tall`;
+  const why = face?.why && face.why !== "straight" && face.why !== face.profile ? ` · ${face.why}` : "";
+  return html`<li class="tc-found-row ar-rib${lit === i ? " is-lit" : ""}" data-rib="${i}"${raw(out ? " data-removed" : "")}>
+    <button type="button" class="tc-found-pick" data-lit-rib="${i}" aria-label="Rib ${i + 1}: ${fmt(rib.lengthMm, 0)} mm long, up to ${fmt(rib.height, 1)} mm tall${out ? ", taken out" : ""}"><span class="tc-case">Rib ${i + 1}</span><span class="tc-length">${fmt(grams(rib.volumeMm3, density), 1)} g</span><span class="tc-fix-text" data-tip="${size} · ${face?.why ?? "straight"}">${size} · ${face?.profile ?? "straight"}${why}</span></button>
+    <button type="button" class="btn tc-fix ar-remove" data-remove-rib="${i}" aria-label="${out ? `Put rib ${i + 1} back` : `Take rib ${i + 1} out of the plan`}" data-tip="${out ? "Put this rib back in the plan" : "Take this rib out of the plan before applying"}">${out ? "Back" : icon(X)}</button>
+  </li>`;
 }
 
 function paintApplied() {
-  const section = $<HTMLElement>("#autoRibsApplied");
-  if (section) section.hidden = !applied;
+  hide("autoRibsApplied", !applied);
   if (!applied) return;
-  const line = $<HTMLElement>("#autoRibsAppliedLine");
-  if (line) line.textContent = applied.measured;
-  const list = $<HTMLElement>("#autoRibsCheck");
-  if (list) {
-    const rows = applied.check ?? ["Checking the part for the current printer…"];
-    list.replaceChildren(...rows.map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      if (/^Rib/.test(text)) li.className = "is-warn";
-      return li;
-    }));
-  }
-  const box = $<HTMLElement>("#autoRibsStressBox");
-  if (box) box.hidden = !host?.stressAvailable() || !lastSetup;
+  setText("autoRibsAppliedLine", applied.measured);
+  rows("autoRibsCheck", applied.check ?? ["Checking the part for the current printer…"], (text) => /^Rib/.test(text));
+  hide("autoRibsStressBox", !host?.stressAvailable() || !lastSetup);
   const button = $<HTMLButtonElement>("#autoRibsStress");
   if (button) {
     button.disabled = stressRun?.phase === "running";
@@ -1270,12 +1133,7 @@ function paintApplied() {
     status.hidden = text === "";
     status.classList.toggle("is-bad", stressRun?.phase === "failed");
   }
-  const result = $<HTMLElement>("#autoRibsStressResult");
-  if (result) result.replaceChildren(...(stressRun?.phase === "done" ? stressRun.lines : []).map((text) => {
-    const li = document.createElement("li");
-    li.textContent = text;
-    return li;
-  }));
+  rows("autoRibsStressResult", stressRun?.phase === "done" ? stressRun.lines : []);
 }
 
 /** The opt-in Stress check after Apply: two sliced solves, with what each says while it runs. */
@@ -1357,17 +1215,11 @@ function paintHowMuch() {
     const key = names.join("\n");
     if (select.dataset.names !== key) {
       select.dataset.names = key;
-      select.replaceChildren(...names.map((name) => {
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        return option;
-      }));
+      select.replaceChildren(...names.map((name) => new Option(name, name)));
     }
     if (select.value !== chosen) select.value = chosen;
   }
-  const note = $<HTMLElement>("#autoRibsSliderNote");
-  if (note) note.textContent = sliderNote(a, balancedFactor, card.quantity);
+  setText("autoRibsSliderNote", sliderNote(a, balancedFactor, card.quantity));
 }
 
 function paintHoldLoad() {
@@ -1376,13 +1228,11 @@ function paintHoldLoad() {
   const held = card.holds.find((hold) => hold.kind === "faces");
   press($("#autoRibsHoldBed"), bed);
   press($("#autoRibsHoldFaces"), !!held);
-  const row = $<HTMLElement>("#autoRibsHoldRow");
-  if (row) row.hidden = !held;
+  hide("autoRibsHoldRow", !held);
   press($("#autoRibsHoldPick"), picking.kind === "hold");
   chips("#autoRibsHoldChips", held?.faces ?? [], "hold");
   const multi = (card.cases?.length ?? 0) >= 2;
-  const single = $<HTMLElement>("#autoRibsLoad");
-  if (single) single.hidden = multi;
+  hide("autoRibsLoad", multi);
   const add = $<HTMLButtonElement>("#autoRibsAddCase");
   if (add) {
     const full = multi && card.cases!.length >= MAX_LOAD_CASES;
@@ -1395,7 +1245,7 @@ function paintHoldLoad() {
     const key = multi ? JSON.stringify({ pick: picking, rows: card.cases!.map((item) => item.loads.map((load) => ({ kind: load.kind, faces: load.faces, place: load.place ?? null }))) }) : "";
     if (key !== paintedCases) {
       paintedCases = key;
-      cases.replaceChildren(...(multi ? card.cases!.map((item, i) => caseField(item, i)) : []));
+      setHtml(cases, joinHtml(multi ? card.cases!.map(caseField) : []));
     }
   }
   if (!multi) {
@@ -1403,10 +1253,8 @@ function paintHoldLoad() {
     const pressure = load?.kind === "pressure";
     press($("#autoRibsLoadForce"), !pressure);
     press($("#autoRibsLoadPressure"), pressure);
-    const label = $<HTMLElement>("#autoRibsForceLabel");
-    if (label) label.textContent = pressure ? "Pressure" : "Force";
-    const unit = $<HTMLElement>("#autoRibsForceUnit");
-    if (unit) unit.textContent = pressure ? "MPa" : "N";
+    setText("autoRibsForceLabel", pressure ? "Pressure" : "Force");
+    setText("autoRibsForceUnit", pressure ? "MPa" : "N");
     press($("#autoRibsLoadPick"), picking.kind === "load");
     chips("#autoRibsLoadChips", load?.faces ?? [], "load");
     const place = $<HTMLElement>("#autoRibsLoadPlace");
@@ -1417,17 +1265,8 @@ function paintHoldLoad() {
     }
   }
   const stress = host.stress();
-  const use = $<HTMLButtonElement>("#autoRibsUseStress");
-  if (use) use.hidden = !stress || stress.holds.length + stress.loads.length === 0;
-  const not = $<HTMLElement>("#autoRibsNotOnWall");
-  if (not) {
-    const lines = read?.key === readKey() ? notOnWallLines(read.wall?.report ?? null, read.missed) : [];
-    not.replaceChildren(...lines.map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      return li;
-    }));
-  }
+  hide("autoRibsUseStress", !stress || stress.holds.length + stress.loads.length === 0);
+  rows("autoRibsNotOnWall", read?.key === readKey() ? notOnWallLines(read.wall?.report ?? null, read.missed) : []);
   // Offered once something missed the wall, and kept visible while it is on so it can be turned off again.
   const even = $<HTMLButtonElement>("#autoRibsEvenPressure");
   if (even) {
@@ -1439,19 +1278,7 @@ function paintHoldLoad() {
 
 function chips(id: string, faces: readonly number[], which: string) {
   const list = $<HTMLElement>(id);
-  if (!list) return;
-  list.replaceChildren(...faces.map((face) => {
-    const item = document.createElement("li");
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "stress-chip";
-    chip.dataset.face = String(face);
-    chip.dataset.chip = which;
-    chip.setAttribute("aria-label", `Remove face ${face + 1}`);
-    chip.append(`Face ${face + 1}`, createElement(X, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-    item.append(chip);
-    return item;
-  }));
+  if (list) setHtml(list, faceChips(faces, which));
 }
 
 function numberField(zone: ZoneRow, key: string, label: string, value: number, step = 1): Html {
@@ -1476,8 +1303,7 @@ function zoneFields(zone: ZoneRow): Html {
 
 function paintZones() {
   const list = $<HTMLElement>("#autoRibsZones");
-  const count = $<HTMLElement>("#autoRibsZoneCount");
-  if (count) count.textContent = card.zones.length ? String(card.zones.length) : "";
+  setText("autoRibsZoneCount", card.zones.length ? String(card.zones.length) : "");
   const hint = $<HTMLElement>("#autoRibsPlaceHint");
   if (hint) {
     const text = picking.kind === "place" ? `Click the wall where the ${picking.shape === "band" ? "plane passes" : picking.shape} goes. Esc cancels.` : picking.kind === "zoneFaces" ? "Click faces for this zone. Esc or Pick faces again to finish." : "";
@@ -1516,22 +1342,15 @@ function paintZones() {
 
 function paintSizes() {
   for (const button of root()?.querySelectorAll<HTMLElement>("[data-profile]") ?? []) press(button, button.dataset.profile === card.ribs.profile);
-  const note = $<HTMLElement>("#autoRibsProfileNote");
-  if (note) note.textContent = card.ribs.profile === "auto" ? AUTOMATIC_NOTE : card.ribs.profile === "straight" ? "Straight: a plain rectangle." : card.ribs.profile === "drafted" ? "Drafted: sides 1° off square with a flared root, as moulding wants." : "T-rib: a flange on top, its underside chamfered so it prints standing up; the most stiffness per gram.";
+  setText("autoRibsProfileNote", card.ribs.profile === "auto" ? AUTOMATIC_NOTE : card.ribs.profile === "straight" ? "Straight: a plain rectangle." : card.ribs.profile === "drafted" ? "Drafted: sides 1° off square with a flared root, as moulding wants." : "T-rib: a flange on top, its underside chamfered so it prints standing up; the most stiffness per gram.");
   const wall = read?.wall ?? null;
   const chosen = wall ? rulesFor(wall) : null;
   const width = $<HTMLInputElement>("#autoRibsWidth");
   if (width) width.placeholder = chosen ? fmt(chosen.width, 2) : "auto";
   const height = $<HTMLInputElement>("#autoRibsHeight");
   if (height) height.placeholder = chosen ? fmt(chosen.maxHeight, 1) : "auto";
-  const list = $<HTMLElement>("#autoRibsDefaults");
   const lines = chosen ? [...chosen.defaults, ...(chosen.mouldedNote ? [chosen.mouldedNote] : [])] : ["Pick the wall to see the defaults it gives."];
-  if (list) list.replaceChildren(...lines.map((text) => {
-    const li = document.createElement("li");
-    const head = text.charAt(0).toUpperCase() + text.slice(1);
-    li.textContent = /[.!?]$/.test(head) ? head : `${head}.`;
-    return li;
-  }));
+  rows("autoRibsDefaults", lines.map((text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`));
 }
 
 function paintFoot() {
@@ -1777,130 +1596,27 @@ function removeLoadCase(index: number) {
   card = { ...rest, loads: left[0]?.loads.length ? left[0].loads : rest.loads.length ? rest.loads : [freshLoad()] };
 }
 
-function caseField(row: PanelLoadCase, index: number): HTMLElement {
+function caseField(row: PanelLoadCase, index: number): Html {
   const load = row.loads[0] ?? freshLoad();
   const pressure = load.kind === "pressure";
-  const box = document.createElement("fieldset");
-  box.className = "stress-group";
-  box.dataset.case = String(index);
-  const legend = document.createElement("legend");
-  legend.textContent = `Case ${index + 1}`;
-  const head = document.createElement("div");
-  head.className = "ar-case-head";
-  const name = document.createElement("input");
-  name.type = "text";
-  name.value = row.name;
-  name.dataset.case = String(index);
-  name.dataset.caseField = "name";
-  name.setAttribute("aria-label", `Case ${index + 1} name`);
-  const weight = document.createElement("input");
-  weight.type = "number";
-  weight.step = "0.1";
-  weight.min = "0.1";
-  weight.value = String(row.weight);
-  weight.dataset.case = String(index);
-  weight.dataset.caseField = "weight";
-  weight.setAttribute("aria-label", `Case ${index + 1} weight`);
-  const weightLabel = document.createElement("label");
-  weightLabel.className = "ar-inline";
-  weightLabel.append("Weight ", weight);
-  head.append(name, weightLabel);
-  const modes = document.createElement("div");
-  modes.className = "modes";
-  modes.setAttribute("role", "group");
-  modes.setAttribute("aria-label", `Case ${index + 1} load kind`);
-  const kindButton = (kind: "force" | "pressure", text: string, on: boolean) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn mode";
-    button.dataset.caseKind = kind;
-    button.dataset.case = String(index);
-    button.textContent = text;
-    press(button, on);
-    return button;
-  };
-  modes.append(kindButton("force", "Force N", !pressure), kindButton("pressure", "Pressure MPa", pressure));
-  const magLabel = document.createElement("label");
-  magLabel.className = "stress-inline";
-  const magName = document.createElement("span");
-  magName.textContent = pressure ? "Pressure" : "Force";
-  const magField = document.createElement("span");
-  magField.className = "stress-unit-field";
-  const mag = document.createElement("input");
-  mag.type = "number";
-  mag.step = "0.1";
-  mag.value = String(load.magnitude);
-  mag.dataset.case = String(index);
-  mag.dataset.caseField = "mag";
-  mag.setAttribute("aria-label", `Case ${index + 1} load magnitude`);
-  const unit = document.createElement("span");
-  unit.className = "stress-unit";
-  unit.textContent = pressure ? "MPa" : "N";
-  magField.append(mag, unit);
-  magLabel.append(magName, magField);
-  const pickRow = document.createElement("div");
-  pickRow.className = "stress-pick-row";
-  const pick = document.createElement("button");
-  pick.type = "button";
-  pick.className = "btn stress-pick";
-  pick.dataset.casePick = String(index);
-  pick.textContent = "Pick faces";
-  press(pick, picking.kind === "load" && picking.case === index);
-  const list = document.createElement("ul");
-  list.className = "stress-chips";
-  list.setAttribute("aria-label", `Case ${index + 1} loaded faces`);
-  for (const face of load.faces) {
-    const item = document.createElement("li");
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "stress-chip";
-    chip.dataset.face = String(face);
-    chip.dataset.chip = "case";
-    chip.dataset.case = String(index);
-    chip.setAttribute("aria-label", `Remove face ${face + 1} from case ${index + 1}`);
-    chip.append(`Face ${face + 1}`, createElement(X, { width: 12, height: 12, "aria-hidden": "true", class: "ico" }));
-    item.append(chip);
-    list.append(item);
-  }
-  pickRow.append(pick, list);
-  const axis = document.createElement("div");
-  axis.className = "stress-axis";
-  axis.setAttribute("role", "group");
-  axis.setAttribute("aria-label", `Case ${index + 1} direction`);
-  const axisLabel = document.createElement("span");
-  axisLabel.className = "stress-axis-label";
-  axisLabel.textContent = "Direction (X, Y, Z)";
-  axis.append(axisLabel);
-  for (const [axisIndex, letter] of ["X", "Y", "Z"].entries()) {
-    const input = document.createElement("input");
-    input.type = "number";
-    input.step = "0.1";
-    input.value = String(load.direction[axisIndex] ?? 0);
-    input.dataset.case = String(index);
-    input.dataset.caseField = "dir";
-    input.dataset.axis = String(axisIndex);
-    input.setAttribute("aria-label", `Case ${index + 1} direction ${letter}`);
-    axis.append(input);
-  }
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "btn ar-small";
-  remove.dataset.caseRemove = String(index);
-  remove.textContent = "Remove";
-  remove.setAttribute("aria-label", `Remove case ${index + 1}`);
-  const notes: string[] = [];
-  if (load.place) notes.push(placeLine(load.place));
-  row.loads.slice(1).forEach((extra, at) => {
-    const where = extra.place ? placeLine(extra.place) : extra.faces.length ? `faces ${extra.faces.map((face) => face + 1).join(", ")}` : "no faces";
-    notes.push(`Load ${at + 2}: ${where}`);
-  });
-  const note = notes.length ? document.createElement("p") : null;
-  if (note) {
-    note.className = "model-note";
-    note.textContent = notes.join(". ");
-  }
-  box.append(legend, head, modes, magLabel, pickRow, axis, ...(note ? [note] : []), remove);
-  return box;
+  const name = `Case ${index + 1}`;
+  const kind = (value: "force" | "pressure", text: string, on: boolean) => html`<button type="button" class="btn mode${on ? " on" : ""}" data-case-kind="${value}" data-case="${index}" aria-pressed="${String(on)}">${text}</button>`;
+  const number = (field: string, value: number, say: string, more: Html = raw("")) => html`<input type="number" step="0.1" value="${value}" data-case="${index}" data-case-field="${field}"${more} aria-label="${name} ${say}">`;
+  const picking_ = picking.kind === "load" && picking.case === index;
+  const notes = [
+    ...(load.place ? [placeLine(load.place)] : []),
+    ...row.loads.slice(1).map((extra, at) => `Load ${at + 2}: ${extra.place ? placeLine(extra.place) : extra.faces.length ? `faces ${extra.faces.map((face) => face + 1).join(", ")}` : "no faces"}`),
+  ];
+  return html`<fieldset class="stress-group" data-case="${index}">
+    <legend>${name}</legend>
+    <div class="ar-case-head"><input type="text" value="${row.name}" data-case="${index}" data-case-field="name" aria-label="${name} name"><label class="ar-inline">Weight ${number("weight", row.weight, "weight", raw(' min="0.1"'))}</label></div>
+    <div class="modes" role="group" aria-label="${name} load kind">${kind("force", "Force N", !pressure)}${kind("pressure", "Pressure MPa", pressure)}</div>
+    <label class="stress-inline"><span>${pressure ? "Pressure" : "Force"}</span><span class="stress-unit-field">${number("mag", load.magnitude, "load magnitude")}<span class="stress-unit">${pressure ? "MPa" : "N"}</span></span></label>
+    <div class="stress-pick-row"><button type="button" class="btn stress-pick${picking_ ? " on" : ""}" data-case-pick="${index}" aria-pressed="${String(picking_)}">Pick faces</button><ul class="stress-chips" aria-label="${name} loaded faces">${faceChips(load.faces, "case", index)}</ul></div>
+    <div class="stress-axis" role="group" aria-label="${name} direction"><span class="stress-axis-label">Direction (X, Y, Z)</span>${["X", "Y", "Z"].map((letter, at) => number("dir", load.direction[at] ?? 0, `direction ${letter}`, raw(` data-axis="${at}"`)))}</div>
+    ${notes.length ? html`<p class="model-note">${notes.join(". ")}</p>` : ""}
+    <button type="button" class="btn ar-small" data-case-remove="${index}" aria-label="Remove case ${index + 1}">Remove</button>
+  </fieldset>`;
 }
 
 /** A place load, in the words the card uses. */
@@ -1953,8 +1669,7 @@ function onClick(ev: Event) {
     let amount = card.amount;
     if ((quantity === "frequency" || quantity === "buckling") && (amount.kind === "deflection" || amount.kind === "budget")) {
       amount = { kind: "slider", stop: 0 };
-      const slider = $<HTMLInputElement>("#autoRibsSlider");
-      if (slider) slider.value = "0";
+      put("autoRibsSlider", "0");
     }
     card = { ...card, quantity, amount };
     return paint();
@@ -2021,8 +1736,7 @@ function onClick(ev: Event) {
     const kind = target.id === "autoRibsLoadPressure" ? "pressure" : "force";
     const load = card.loads[0] ?? readLoad([]);
     card = { ...card, loads: [{ ...load, kind, magnitude: kind === "pressure" ? 0.01 : 10 }] };
-    const input = $<HTMLInputElement>("#autoRibsForce");
-    if (input) input.value = String(card.loads[0]!.magnitude);
+    put("autoRibsForce", String(card.loads[0]!.magnitude));
     return changed();
   }
   if (target.dataset.chip) {

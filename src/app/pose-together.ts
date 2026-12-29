@@ -9,6 +9,7 @@ import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { checkedParts } from "./pose-clashes.ts";
 import { reviewButton, reviewCard } from "./pose-review-card.ts";
+import { make } from "../ui/dom.ts";
 
 type Checked = ReturnType<typeof checkedParts>;
 /** What the worker says of one assembly: the answer, and what the build steps need of its parts. */
@@ -143,10 +144,7 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   }
 
   function controls(panel: HTMLElement, playing: boolean, assemblies: readonly Assembly[], overrides: () => ReadonlyMap<string, MeshOverride>): void {
-    const group = document.createElement("div");
-    group.className = "pose-collisions pose-together";
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", "Can it go together?");
+    const group = make("div", { className: "pose-collisions pose-together", role: "group", "aria-label": "Can it go together?" });
     const locked = found?.some((row) => lockedParts(row.answer) > 0) ?? false;
     status = document.createElement("span");
     status.setAttribute("role", "status");

@@ -6,6 +6,7 @@
 
 import { evaluate, ExprError, type Params } from "../modeling/expr.ts";
 import { appParamMessage, isPlainNumber } from "../modeling/params.ts";
+import { make } from "../ui/dom.ts";
 
 export type { Params };
 
@@ -221,20 +222,13 @@ export interface HudMount {
  * digits, since Ctrl and Alt are held through a drag; other Ctrl, Cmd and Alt keys are left for the app.
  */
 export function mountHud(parent: HTMLElement): HudMount {
-  const element = document.createElement("div");
-  element.className = "interact-hud";
+  const element = make("div", { className: "interact-hud" });
   element.role = "group";
   element.setAttribute("aria-label", "Dimensions");
   element.hidden = true;
-  const live = document.createElement("p");
-  live.className = "interact-hud-live";
-  live.setAttribute("aria-live", "polite");
-  live.setAttribute("aria-atomic", "true");
-  const fields = document.createElement("div");
-  fields.className = "interact-hud-fields";
-  const error = document.createElement("p");
-  error.className = "interact-hud-error";
-  error.setAttribute("aria-hidden", "true");
+  const live = make("p", { className: "interact-hud-live", "aria-live": "polite", "aria-atomic": "true" });
+  const fields = make("div", { className: "interact-hud-fields" });
+  const error = make("p", { className: "interact-hud-error", "aria-hidden": "true" });
   element.append(live, fields, error);
   parent.append(element);
 
@@ -365,39 +359,21 @@ export function mountHud(parent: HTMLElement): HudMount {
     inputs.length = 0;
     model.fields.forEach((field, index) => {
       if (index > 0) {
-        const sep = document.createElement("span");
-        sep.className = "interact-hud-sep";
-        sep.textContent = "·";
-        sep.setAttribute("aria-hidden", "true");
+        const sep = make("span", { className: "interact-hud-sep", textContent: "·", "aria-hidden": "true" });
         fields.append(sep);
       }
       const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "text";
-      input.inputMode = "decimal";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.dataset.field = field.id;
-      input.setAttribute("aria-label", field.label);
+      const input = make("input", { type: "text", inputMode: "decimal", autocomplete: "off", spellcheck: false, "data-field": field.id, "aria-label": field.label });
       input.addEventListener("input", onInput);
       input.addEventListener("focus", () => {
         if (model.active !== index) model = { ...model, active: index, draft: null, error: null };
         paint();
         selectLive(input);
       });
-      const unit = document.createElement("span");
-      unit.className = "interact-hud-unit";
-      unit.textContent = field.unit;
-      const mark = document.createElement("span");
-      mark.className = "expr-mark";
-      mark.textContent = "ƒ";
-      mark.hidden = true;
-      mark.setAttribute("aria-hidden", "true");
+      const unit = make("span", { className: "interact-hud-unit", textContent: field.unit });
+      const mark = make("span", { className: "expr-mark", textContent: "ƒ", hidden: true, "aria-hidden": "true" });
       if (field.mark) {
-        const name = document.createElement("span");
-        name.className = "interact-hud-name";
-        name.textContent = field.mark;
-        name.setAttribute("aria-hidden", "true");
+        const name = make("span", { className: "interact-hud-name", textContent: field.mark, "aria-hidden": "true" });
         label.append(name);
       }
       label.append(input, mark, unit);

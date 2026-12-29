@@ -12,6 +12,7 @@ import { stepLabel } from "./model-history.ts";
 import { tiltOf } from "./model-plane.ts";
 import type { BoreShape } from "./model-gear.ts";
 import type { PrimitiveKind, PrimitiveSpec } from "./model-primitive.ts";
+import { PART_ROWS, PRIMITIVE_ROWS, fieldsFrom } from "./model-fields.ts";
 import { heatRow, isPartKind, isShaftFit, vRow, type PartKind } from "./model-part.ts";
 import { resolveSpring } from "./model-spring.ts";
 import { resolveBearing, type BearingRolling, type BearingForm } from "./model-bearing.ts";
@@ -424,35 +425,17 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
   if (spec.primitive === "gear") return { boreShape: spec.boreShape ?? "round", ...(spec.internal ? { ring: true } : {}), ...(spec.rack ? { rack: true } : {}) };
   if (spec.primitive === "part") {
     const partKind = isPartKind(spec.partKind) ? spec.partKind : "nut";
-    const bearingRes = partKind === "bearing"
-      ? resolveBearing({
-          rolling: spec.rolling,
-          form: spec.form,
-          elementLength: spec.elementLength,
-          nominal: spec.nominal,
-          bore: spec.bore,
-          diameter: spec.diameter,
-          width: spec.height > 0 ? spec.height : undefined,
-          variant: spec.variant,
-          shields: spec.shields,
-          cage: spec.cage,
-          elementCount: spec.elementCount,
-          elementDiameter: spec.elementDiameter,
-          clearance: spec.clearance,
-          phase: spec.phase,
-        })
-      : null;
-    const bearingName = bearingRes && !("reason" in bearingRes) ? bearingRes.name : (spec.nominal || "608");
+    const bearing = partKind === "bearing" ? storedBearing(spec) : null;
     return {
       partKind,
-      nominal: partKind === "bearing" ? bearingName : (spec.nominal || "M6"),
+      nominal: bearing?.name ?? (spec.nominal || (partKind === "bearing" ? "608" : "M6")),
       ...(partKind === "shaft" ? { fit: isShaftFit(spec.fit) ? spec.fit : "sliding" } : {}),
       ...(partKind === "heat-set" ? { article: spec.article || "RX-M3x5,7" } : {}),
       ...(partKind === "spacer" ? { hollow: spec.hollow !== false } : {}),
       ...(partKind === "plate" || partKind === "bracket" ? { holeFor: spec.holeFor || "M4" } : {}),
       ...(partKind === "v" ? { section: vRow(spec.section)?.section ?? "SPZ" } : {}),
       ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number", freeDefault: spec.freeLength === undefined } : {}),
-      ...(partKind === "bearing" ? { rolling: spec.rolling ?? "ball", form: bearingRes && !("reason" in bearingRes) ? bearingRes.form : spec.form, variant: spec.variant ?? "reference", shields: spec.shields || "none", cage: spec.cage !== false, ...(spec.seat ? { seat: spec.seat } : {}) } : {}),
+      ...(partKind === "bearing" ? { rolling: spec.rolling ?? "ball", form: bearing ? bearing.form : spec.form, variant: spec.variant ?? "reference", shields: spec.shields || "none", cage: spec.cage !== false, ...(spec.seat ? { seat: spec.seat } : {}) } : {}),
     };
   }
   return {};
@@ -601,130 +584,47 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
 
 /** The size fields the panel shows for the primitive's kind, and only those, so a field another kind reads keeps its number. */
 function sizeFields(spec: PrimitiveSpec): Record<string, number> {
-  const box = { modelDx: spec.size[0], modelDy: spec.size[1], modelDz: spec.size[2] };
-  switch (spec.primitive) {
-    case "box":
-    case "ellipsoid":
-      return box;
-    case "wedge":
-      return { ...box, modelTopX: spec.topX ?? 0 };
-    case "cylinder":
-      return { modelRadius: spec.radius, modelHeight: spec.height };
-    case "sphere":
-      return { modelRadius: spec.radius };
-    case "cone":
-      return { modelRadius: spec.radius, modelTopR: spec.topRadius ?? 0, modelHeight: spec.height };
-    case "torus":
-      return { modelRadius: spec.radius, modelTube: spec.tubeRadius ?? 0 };
-    case "tube":
-      return { modelRadius: spec.radius, modelInnerR: spec.innerRadius ?? 0, modelHeight: spec.height };
-    case "polygon":
-      return { modelSides: spec.sides ?? 0, modelAcross: spec.across ?? 0, modelHeight: spec.height };
-    case "gear":
-      return {
-        modelHeight: spec.height,
-        modelGearTeeth: spec.teeth ?? 0,
-        modelGearModule: spec.module ?? 0,
-        modelGearPressure: spec.pressureDeg ?? 20,
-        modelGearBacklash: spec.backlash ?? 0.1,
-        modelGearShift: spec.profileShift ?? 0,
-        modelGearPhase: spec.phaseDeg ?? 0,
-        modelGearBore: spec.bore ?? 0,
-        modelGearBoreFlat: spec.boreFlat ?? 0,
-        modelGearHub: spec.hubDiameter ?? 0,
-        modelGearHubH: spec.hubHeight ?? 0,
-        modelGearRim: spec.rim ?? 0,
-        modelGearBack: spec.back ?? 0,
-      };
-    case "part": {
-      const kind = spec.partKind ?? "nut";
-      const thick = spec.height > 0 ? spec.height : 0;
-      if (kind === "socket") {
-        return {
-          modelPartLength: spec.length ?? 25,
-          modelPartHeadD: spec.headDiameter ?? 0,
-          modelPartHeadH: spec.headHeight ?? thick,
-          modelPartSocket: spec.socketDepth ?? 0,
-        };
-      }
-      if (kind === "hex") return { modelPartLength: spec.length ?? 20, modelPartThick: thick };
-      if (kind === "spacer") return { modelPartDiameter: spec.diameter ?? 10, modelPartLength: spec.height > 0 ? spec.height : 12, modelPartBore: spec.bore ?? 4.2 };
-      if (kind === "shaft") return { modelPartDiameter: spec.diameter ?? 8, modelPartLength: spec.height > 0 ? spec.height : 40, modelPartAllowance: spec.allowance ?? 0.1 };
-      if (kind === "collar") return { modelPartBore: spec.bore ?? 8, modelPartDiameter: spec.diameter ?? 14, modelPartLength: spec.height > 0 ? spec.height : 6, modelPartScrew: spec.setScrew ?? 3 };
-      if (kind === "gt2") return { modelPartTeeth: spec.teeth ?? 20, modelPartLength: spec.height > 0 ? spec.height : 6, modelPartBore: spec.bore ?? 5 };
-      if (kind === "v") {
-        const row = vRow(spec.section);
-        return { modelPartDiameter: spec.diameter ?? row?.ddDefault ?? 63, modelPartGrooves: spec.grooves ?? 1, modelPartBore: spec.bore ?? 8 };
-      }
-      if (kind === "spring") {
-        const res = resolveSpring(spec);
-        const freeLength = spec.freeLength !== undefined
-          ? spec.freeLength
-          : !("reason" in res) ? Math.round(res.params.freeLength * 100) / 100 : 15.33;
-        const printLength = typeof spec.printLength === "number" ? spec.printLength : freeLength;
-        return {
-          modelPartWire: spec.wire ?? 1,
-          modelPartDiameter: spec.diameter ?? 10,
-          modelPartCoils: spec.coils ?? 6,
-          modelPartFreeLength: freeLength,
-          modelPartPrintLength: printLength,
-          modelPartRate: spec.rate ?? 0,
-        };
-      }
-      if (kind === "bearing") {
-        const res = resolveBearing({
-          rolling: spec.rolling,
-          form: spec.form,
-          elementLength: spec.elementLength,
-          nominal: spec.nominal,
-          bore: spec.bore,
-          diameter: spec.diameter,
-          width: spec.height > 0 ? spec.height : undefined,
-          variant: spec.variant,
-          shields: spec.shields,
-          cage: spec.cage,
-          elementCount: spec.elementCount,
-          elementDiameter: spec.elementDiameter,
-          clearance: spec.clearance,
-          phase: spec.phase,
-        });
-        const bore = !("reason" in res) ? res.bore : (spec.bore ?? 8);
-        const outer = !("reason" in res) ? res.outer : (spec.diameter ?? 22);
-        const width = !("reason" in res) ? res.width : (spec.height > 0 ? spec.height : 7);
-        const elemCount = !("reason" in res) ? res.elementCount : (spec.elementCount ?? 7);
-        const elemDiameter = !("reason" in res) ? res.elementDiameter : (spec.elementDiameter ?? 3.969);
-        return {
-          modelPartBore: bore,
-          modelPartDiameter: outer,
-          modelPartBearingWidth: width,
-          modelPartElements: elemCount,
-          modelPartElementDiameter: elemDiameter,
-          modelPartElementLength: !("reason" in res) ? (res.elementLength ?? 0) : (spec.elementLength ?? 0),
-          modelPartAllowance: spec.allowance ?? 0.1,
-        };
-      }
-      if (kind === "heat-set") {
-        const row = heatRow(spec.article);
-        const boss = row ? row.d1 + 2 * row.w : 7.8;
-        const length = row?.l ?? 5.7;
-        return { modelPartDiameter: spec.diameter ?? boss, modelPartLength: spec.height > 0 ? spec.height : length, modelPartTaper: spec.taper ?? 0, modelPartAllowance: spec.allowance ?? 0 };
-      }
-      if (kind === "plate" || kind === "bracket") {
-        const [a, b, c] = spec.size;
-        const plate = kind === "plate";
-        return {
-          modelPartWidth: a > 0 ? a : plate ? 80 : 40,
-          modelPartDepth: b > 0 ? b : plate ? 60 : 30,
-          modelPartGauge: c > 0 ? c : plate ? 4 : 3,
-          modelPartHoles: spec.holes ?? (plate ? 4 : 2),
-          modelPartPitch: spec.pitchCircle ?? 0,
-          modelPartAllowance: spec.allowance ?? 0.2,
-          modelPartBore: spec.bore ?? 4.7,
-        };
-      }
-      return { modelPartAllowance: spec.allowance ?? 0, modelPartThick: thick };
+  if (spec.primitive !== "part") return fieldsFrom(PRIMITIVE_ROWS[spec.primitive], spec);
+  const kind = spec.partKind ?? "nut";
+  const fields = fieldsFrom(PART_ROWS[kind], spec);
+  switch (kind) {
+    case "socket":
+      return { ...fields, modelPartHeadH: spec.headHeight ?? Math.max(0, spec.height) };
+    case "v":
+      return { ...fields, modelPartDiameter: spec.diameter ?? vRow(spec.section)?.ddDefault ?? 63 };
+    case "heat-set": {
+      const row = heatRow(spec.article);
+      return { ...fields, modelPartDiameter: spec.diameter ?? (row ? row.d1 + 2 * row.w : 7.8), modelPartLength: spec.height > 0 ? spec.height : row?.l ?? 5.7 };
     }
+    case "plate":
+    case "bracket":
+      return { ...fields, modelPartBore: spec.bore ?? 4.7 };
+    case "spring": {
+      const res = resolveSpring(spec);
+      const free = spec.freeLength ?? ("reason" in res ? 15.33 : Math.round(res.params.freeLength * 100) / 100);
+      return { ...fields, modelPartFreeLength: free, modelPartPrintLength: typeof spec.printLength === "number" ? spec.printLength : free };
+    }
+    case "bearing": {
+      const res = storedBearing(spec);
+      return {
+        ...fields,
+        modelPartBore: res?.bore ?? spec.bore ?? 8,
+        modelPartDiameter: res?.outer ?? spec.diameter ?? 22,
+        modelPartBearingWidth: res?.width ?? (spec.height > 0 ? spec.height : 7),
+        modelPartElements: res?.elementCount ?? spec.elementCount ?? 7,
+        modelPartElementDiameter: res?.elementDiameter ?? spec.elementDiameter ?? 3.969,
+        modelPartElementLength: (res ? res.elementLength : spec.elementLength) ?? 0,
+      };
+    }
+    default:
+      return fields;
   }
+}
+
+/** A stored bearing's sizes from its catalogue row and its own numbers, or null when they make none. */
+function storedBearing(spec: PrimitiveSpec) {
+  const res = resolveBearing({ ...spec, width: spec.height > 0 ? spec.height : undefined });
+  return "reason" in res ? null : res;
 }
 
 const AXES: readonly Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

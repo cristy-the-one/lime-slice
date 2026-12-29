@@ -5,6 +5,7 @@
  * outline**. **Use default** drops the pick. The form's owner handles the buttons through their `data-pick-act`.
  */
 import { pickText, stepOf } from "../recipe/picks";
+import { make } from "./dom.ts";
 
 /** A sketch a person may pick: an extrude's or a revolve's step with an outline, on a part on the plate. */
 export interface SketchChoice {
@@ -47,25 +48,19 @@ export function pickValueText(kind: "face" | "outline", value: unknown, fallback
 }
 
 export function pickField(spec: PickFieldSpec): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "mh-plugin-field mh-pick-field";
-  row.dataset.pickField = spec.name;
+  const row = make("div", { className: "mh-plugin-field mh-pick-field", "data-pick-field": spec.name });
   if (spec.help) row.dataset.tip = spec.help;
   const name = Object.assign(document.createElement("span"), { className: "mh-plugin-name", textContent: spec.label });
   const shown = Object.assign(document.createElement("span"), { className: "mh-pick-value", textContent: pickValueText(spec.kind, spec.value, spec.fallback) });
   shown.dataset.name = spec.name;
   shown.toggleAttribute("data-typed", spec.typed);
   if (spec.value === undefined || spec.value === null) shown.classList.add(spec.fallback === undefined || spec.fallback === null ? "is-missing" : "is-default");
-  const actions = document.createElement("div");
-  actions.className = "mh-pick-actions";
+  const actions = make("div", { className: "mh-pick-actions" });
   const button = (act: string, text: string, tip: string, pressed = false) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn mh-pick-btn";
-    b.dataset.pickAct = act;
-    b.dataset.name = spec.name;
-    b.textContent = text;
-    b.dataset.tip = spec.blocked && act !== "clear" ? `${tip}\n${spec.blocked}` : tip;
+    const b = make("button", {
+      type: "button", className: "btn mh-pick-btn", "data-pick-act": act, "data-name": spec.name, textContent: text,
+      "data-tip": spec.blocked && act !== "clear" ? `${tip}\n${spec.blocked}` : tip,
+    });
     if (pressed) b.setAttribute("aria-pressed", "true");
     if (!spec.editable || (spec.blocked && act !== "clear")) {
       b.disabled = true;
@@ -76,12 +71,7 @@ export function pickField(spec: PickFieldSpec): HTMLElement {
   if (spec.kind === "face") {
     actions.append(button("face", spec.picking ? "Click a face…" : "Pick face", spec.picking ? PURPOSE.facePicking : PURPOSE.face, spec.picking));
   } else {
-    const select = document.createElement("select");
-    select.className = "mh-pick-sketch";
-    select.dataset.pickAct = "sketch";
-    select.dataset.name = spec.name;
-    select.dataset.tip = PURPOSE.sketch;
-    select.setAttribute("aria-label", `${spec.label}: pick a sketch`);
+    const select = make("select", { className: "mh-pick-sketch", "data-pick-act": "sketch", "data-name": spec.name, "data-tip": PURPOSE.sketch, "aria-label": `${spec.label}: pick a sketch` });
     const current = spec.value && typeof spec.value === "object" ? (spec.value as { sketch?: unknown; object?: unknown }) : null;
     const at = current?.sketch !== undefined ? `${String(current.object ?? "")}|${stepOf(current.sketch)}` : "";
     select.append(new Option(spec.sketches.length ? "Pick a sketch…" : "No sketches on the plate", "", false, at === ""));

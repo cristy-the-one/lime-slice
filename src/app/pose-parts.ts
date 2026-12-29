@@ -10,6 +10,7 @@ import { openDock } from "../ui/dock-reveal.ts";
 import { liveAssemblies } from "./assemblies.ts";
 import { fx } from "./fx.ts";
 import { session, state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 /** The parents that are folded, by object. A view of the list, not of the project: it is not saved. */
 const folded = new Set<string>();
@@ -47,8 +48,7 @@ function button(parent: HTMLElement, text: string, action: string): HTMLButtonEl
 }
 
 function build(): Parts {
-  const section = document.createElement("div");
-  section.className = "pose-parts";
+  const section = make("div", { className: "pose-parts" });
   const head = add(section, "div", "", "pose-assembly");
   add(head, "h3", "Parts");
   const deselect = button(head, "Deselect", "deselect");

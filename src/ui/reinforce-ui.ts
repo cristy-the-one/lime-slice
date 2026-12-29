@@ -20,6 +20,7 @@ import { haptic } from "./haptics";
 import { pushToast } from "./toasts";
 import "./support-paint.css";
 import { html, setHtml } from "./html";
+import { make } from "./dom.ts";
 
 const STRIP_OFFSET_MAX_MM = 50;
 
@@ -50,23 +51,15 @@ export interface ReinforcePaintHooks {
 
 export function mountReinforcePaint(prepare: PrepareView, hooks: ReinforcePaintHooks) {
   const rail = document.querySelector<HTMLElement>("#toolRail");
-  const tool = document.createElement("button");
-  tool.type = "button";
-  tool.className = "tool";
-  tool.dataset.tool = "reinforce";
-  tool.dataset.cap = "Reinforce";
-  tool.dataset.tip = "Paint or adjust regions that print denser infill up to 100% solid.";
-  tool.setAttribute("aria-label", "Reinforce");
-  tool.setAttribute("aria-pressed", "false");
-  tool.append(createElement(Shield, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }));
+  const tool = make("button", {
+    type: "button", className: "tool", "data-tool": "reinforce", "data-cap": "Reinforce",
+    "data-tip": "Paint or adjust regions that print denser infill up to 100% solid.", "aria-label": "Reinforce", "aria-pressed": "false",
+  },
+    createElement(Shield, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }),
+  );
   rail?.querySelector("#railPaint")?.append(tool);
 
-  const bar = document.createElement("div");
-  bar.className = "paint-bar reinforce-bar";
-  bar.id = "reinforceBar";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "Reinforce");
-  bar.hidden = true;
+  const bar = make("div", { className: "paint-bar reinforce-bar", id: "reinforceBar", role: "toolbar", "aria-label": "Reinforce", hidden: true });
   setHtml(bar, html`
     <div class="pb-kind" id="reinforceMode" role="group" aria-label="Reinforce mode">
       <button type="button" data-reinforce-mode="brush" aria-pressed="true">Brush</button>
@@ -190,9 +183,7 @@ export function mountReinforcePaint(prepare: PrepareView, hooks: ReinforcePaintH
       regionsList.lastElementChild?.remove();
     }
     while (regionsList.children.length < regions.length) {
-      const row = document.createElement("div");
-      row.className = "pb-region-row";
-      row.setAttribute("role", "listitem");
+      const row = make("div", { className: "pb-region-row", role: "listitem" });
       setHtml(row, html`
         <button type="button" class="pb-region-select"></button>
         <span class="pb-region-end">Normal</span>

@@ -12,6 +12,7 @@ import { noShapeReason, REASON, namesOpenEnds, ASSIST_PURPOSE } from "../../sket
 import { type ClosedGap, closeGap } from "../../sketch/close-gap";
 import { shapeAbove, settleAbove, planeAbove } from "../../sketch/loft-above";
 import { sketchRegions } from "../../sketch/regions";
+import { make } from "../../ui/dom.ts";
 
 /** --- E1. What Close the gap would make of each drawing, worked out once per drawing. --- */
 const gapOf = new WeakMap<SketchData, ClosedGap | null>();
@@ -152,20 +153,13 @@ function setAboveHeight(value: number) {
 }
 
 export function heightField(): HTMLLabelElement {
-  const label = document.createElement("label");
-  label.className = "sketch-value sketch-height";
-  const name = document.createElement("span");
-  name.className = "sketch-scrub";
-  name.textContent = "Height";
-  name.title = "Drag sideways to change the height, or type it.";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.inputMode = "decimal";
-  input.value = formatHeight(S.above && aboveOpen() ? S.above.height : S.aboveHeight);
-  input.dataset.sketchAboveHeight = "";
-  input.setAttribute("aria-label", "Height of the shape above, mm");
-  const unit = document.createElement("span");
-  unit.textContent = "mm";
+  const label = make("label", { className: "sketch-value sketch-height" });
+  const name = make("span", { className: "sketch-scrub", textContent: "Height", title: "Drag sideways to change the height, or type it." });
+  const input = make("input", {
+    type: "text", inputMode: "decimal", value: formatHeight(S.above && aboveOpen() ? S.above.height : S.aboveHeight), "data-sketch-above-height": "",
+    "aria-label": "Height of the shape above, mm",
+  });
+  const unit = make("span", { textContent: "mm" });
   input.addEventListener("change", () => setAboveHeight(Number(input.value.trim().replace(",", "."))));
   input.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;
@@ -201,27 +195,17 @@ export function heightField(): HTMLLabelElement {
 
 /** In place of Make on the shape above: what it is, its height, Back to loft and Cancel. */
 export function aboveStrip(): HTMLElement {
-  const strip = document.createElement("section");
-  strip.className = "sketch-section sketch-feature sketch-above";
-  strip.dataset.sketchSection = "above";
-  const head = document.createElement("div");
-  head.className = "sketch-feature-row";
-  const name = document.createElement("p");
-  name.className = "sketch-feature-name";
-  name.textContent = "Shape above";
+  const strip = make("section", { className: "sketch-section sketch-feature sketch-above", "data-sketch-section": "above" });
+  const head = make("div", { className: "sketch-feature-row" });
+  const name = make("p", { className: "sketch-feature-name", textContent: "Shape above" });
   head.append(name, heightField());
-  const note = document.createElement("p");
-  note.className = "sketch-above-note model-note";
-  note.setAttribute("role", "status");
-  note.textContent = "Edit the copy for the loft's top: drag it, set its sizes, or delete it and draw another shape.";
+  const note = make("p", { className: "sketch-above-note model-note", role: "status", textContent: "Edit the copy for the loft's top: drag it, set its sizes, or delete it and draw another shape." });
   const done = textButton("Back to loft", { sketchAboveDone: "" });
   done.classList.add("primary");
   done.dataset.tipIdle = ASSIST_PURPOSE.backToLoft;
   const sketch = activeSketch(S.editor);
   markBlocked(done, sketch && S.above ? aboveBlocked(settleAbove(S.above.copy, sketch).sketch) : "");
-  const actions = document.createElement("div");
-  actions.className = "sketch-feature-actions";
-  actions.append(done, textButton("Cancel", { sketchAboveCancel: "" }));
+  const actions = make("div", { className: "sketch-feature-actions" }, done, textButton("Cancel", { sketchAboveCancel: "" }));
   strip.append(note, head, actions);
   return strip;
 }

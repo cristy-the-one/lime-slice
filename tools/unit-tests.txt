@@ -369,6 +369,7 @@ mcp/vars-links.test.ts # os
 src/param-rebuild.test.ts
 src/ui/diameter-expr.test.ts
 src/ui/dock-panes.test.ts
+src/ui/model-cards.test.ts
 src/modeling/partition.test.ts
 src/modeling/partition-export.test.ts
 src/modeling/joint-down.test.ts

@@ -11,6 +11,7 @@ import { currentPoseCamera, onPoseCameraChange } from "./pose.ts";
 import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, releaseRaytraceScene, saveRaytracePrefs } from "./raytrace-dialog.ts";
 import { frameSize, raytraceFrames } from "./raytrace-frames.ts";
 import { state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 interface LiveView {
   pose: HTMLCanvasElement;
@@ -31,8 +32,7 @@ let liveStylesMounted = false;
 function ensureLiveStyles(): void {
   if (liveStylesMounted) return;
   liveStylesMounted = true;
-  const style = document.createElement("style");
-  style.textContent = `
+  const style = make("style", { textContent: `
     canvas.rt-live-canvas {
       position: absolute;
       inset: 0;
@@ -71,7 +71,7 @@ function ensureLiveStyles(): void {
       cursor: pointer;
     }
     .rt-live-hud button:hover { background: var(--stage-chip-on); }
-  `;
+  ` });
   document.head.append(style);
 }
 
@@ -271,10 +271,8 @@ export async function startLiveRaytrace(): Promise<void> {
     pushToast("Pose viewport is unavailable.", "error");
     return;
   }
-  const canvas = document.createElement("canvas");
-  canvas.className = "rt-live-canvas";
-  const hud = document.createElement("div");
-  hud.className = "rt-live-hud";
+  const canvas = make("canvas", { className: "rt-live-canvas" });
+  const hud = make("div", { className: "rt-live-hud" });
   hud.innerHTML = `
     <strong>Live RT</strong>
     <select id="rtLiveEngine" aria-label="Live raytrace engine">

@@ -25,48 +25,6 @@ function isFeatureDrag(tool: ModelTool | null): tool is "pocket" | "boss" | "tex
 }
 // --- end A3 ---
 
-/** A primitive's size fields, whichever kind shows them. New solid and Boolean share them. */
-const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves", "modelPartWire", "modelPartCoils", "modelPartFreeLength", "modelPartPrintLength", "modelPartBearingWidth"];
-
-/** The fields a mouse can drag, per tool. The panel shows each of them as a number too. */
-export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
-  create: SIZE_FIELDS,
-  boolean: ["modelX", "modelY", "modelZ", ...SIZE_FIELDS, "modelRx", "modelRy", "modelRz"],
-  split: ["modelPlane", "modelTiltA", "modelTiltB"],
-  fillet: ["modelBlend", "modelFilletRho", "modelFilletStart", "modelFilletMid", "modelFilletEnd"],
-  chamfer: ["modelBlend", "modelChamfer2", "modelChamferAngle"],
-  hole: ["modelX", "modelY", "modelZ", "modelHoleR", "modelHoleD", "modelBoreR", "modelBoreD"],
-  // --- A2 shell ---
-  shell: ["modelShell"],
-  scale: ["modelFactor"],
-  // --- docs/plan-kicad-parts.md D7. Set origin: the new origin, in the part's own frame, and the turn about it.
-  origin: ["modelOriginX", "modelOriginY", "modelOriginZ", "modelOriginRx", "modelOriginRy", "modelOriginRz"],
-  measure: ["modelAx", "modelAy", "modelAz", "modelBx", "modelBy", "modelBz"],
-  workplane: ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"],
-  // Check's threshold is typed in Prepare's list, not on this dock.
-  check: [],
-  // --- P1: the distance a face push or pull writes. The arrow sits on the face, not on the dock. ---
-  pushpull: ["modelPull"],
-  // --- A3 composite features ---
-  pocket: ["modelFeatW", "modelFeatH", "modelFeatR", "modelFeatDia", "modelFeatDepth", "modelFeatU", "modelFeatV", "modelFeatBarsV", "modelFeatBarsH", "modelFeatBarW"],
-  boss: ["modelFeatW", "modelFeatH", "modelFeatR", "modelFeatDia", "modelFeatDepth", "modelFeatU", "modelFeatV"],
-  texture: ["modelFeatDepth", "modelTexPitchU", "modelTexPitchV", "modelTexGroove"],
-  array: ["modelFeatDepth", "modelArrW", "modelArrH", "modelArrDia", "modelArrSides", "modelArrAcross", "modelArrTurn", "modelArrPitchU", "modelArrPitchV", "modelArrAngle", "modelArrMargin"],
-  ribs: ["modelFeatDepth", "modelRibWidth", "modelRibPitch", "modelRibCount", "modelRibAngle", "modelRibMargin"],
-  text: ["modelFeatDepth", "modelFeatU", "modelFeatV", "modelTextHeight", "modelTextStroke", "modelTextSpace", "modelTextTrack", "modelTextLines", "modelTextAngle", "modelTextWeight"],
-  // --- end A3 ---
-  // --- A4 pattern and mirror. Every number the panel shows, whichever mode has it on screen. ---
-  pattern: ["modelPatSx", "modelPatSy", "modelPatSz", "modelPatCount", "modelPatS2x", "modelPatS2y", "modelPatS2z", "modelPatCount2", "modelPatAngle", "modelPatCx", "modelPatCy", "modelPatCz", "modelPatPx", "modelPatPy", "modelPatPz"],
-  mirror: ["modelMirX", "modelMirY", "modelMirZ"],
-  // --- end A4 ---
-  draft: ["modelDraft", "modelDraftPullX", "modelDraftPullY", "modelDraftPullZ"],
-  // --- S5: badges and sliders, not dock number fields.
-  patch: [],
-  blend: [],
-  // S6: the triad and the Exact NURBS drawer, not dock number fields.
-  sculpt: [],
-};
-
 /**
  * `axis` slides along `dir`. One field changes by `rate` per millimetre of travel; three fields (x, y, z)
  * are a point that moves along `dir`, so a hole slides in its face plane.

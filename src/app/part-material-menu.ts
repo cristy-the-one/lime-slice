@@ -11,6 +11,7 @@ import { fx } from "./fx.ts";
 import { flushEdit, noteEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 const partOf = (id: string) => state.plate.objects.find((obj) => obj.id === id);
 
@@ -49,22 +50,14 @@ export function openMaterialMenu(id: string | null = state.plate.selectedId): vo
   }
   buttonOf(id)!.scrollIntoView({ block: "nearest" });
 
-  const card = document.createElement("div");
-  card.className = "obj-material-menu";
-  card.id = "partMaterialMenu";
-  card.setAttribute("role", "menu");
-  card.setAttribute("aria-label", `Material of ${part.name}`);
+  const card = make("div", { className: "obj-material-menu", id: "partMaterialMenu", role: "menu", "aria-label": `Material of ${part.name}` });
   const now = part.material ?? null;
   const rows: [PartMaterial | null, string, number][] = [
     [null, "Filament", state.profile.filamentDensityGCm3],
     ...MATERIAL_NAMES.map((name): [PartMaterial, string, number] => [name, materialName(name), MATERIALS[name]]),
   ];
   for (const [material, label, density] of rows) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.setAttribute("role", "menuitemradio");
-    row.setAttribute("aria-checked", material === now ? "true" : "false");
-    row.dataset.material = material === null ? "filament" : String(material);
+    const row = make("button", { type: "button", role: "menuitemradio", "aria-checked": material === now ? "true" : "false", "data-material": material === null ? "filament" : String(material) });
     const name = document.createElement("span"), figure = document.createElement("span");
     name.textContent = label;
     figure.textContent = material === "nothing" ? "for show" : `${density}`;
@@ -76,14 +69,8 @@ export function openMaterialMenu(id: string | null = state.plate.selectedId): vo
     card.append(row);
   }
   const typed = document.createElement("label");
-  const caption = document.createElement("span");
-  caption.textContent = "Other, g/cm³";
-  const input = document.createElement("input");
-  input.type = "number";
-  input.min = String(DENSITY_RANGE.min);
-  input.max = String(DENSITY_RANGE.max);
-  input.step = "any";
-  input.id = "partDensity";
+  const caption = make("span", { textContent: "Other, g/cm³" });
+  const input = make("input", { type: "number", min: String(DENSITY_RANGE.min), max: String(DENSITY_RANGE.max), step: "any", id: "partDensity" });
   if (typeof now === "number") input.value = String(now);
   typed.append(caption, input);
   card.append(typed);

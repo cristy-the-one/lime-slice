@@ -30,6 +30,7 @@ import { refreshObjectList } from "./settings.ts";
 import { state } from "./state.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
+import { make } from "../ui/dom.ts";
 
 export type MoveEvent =
   | { phase: "start"; kind: "move" | "turn"; object: string }
@@ -331,13 +332,10 @@ let alignPicked: { part: string; to: string; how: string } | null = null;
 export function appendMoveCard(panel: HTMLElement): void {
   const id = state.plate.selectedId;
   const obj = id ? objectOf(id) : undefined;
-  const card = document.createElement("div");
-  card.id = "poseMove";
-  card.className = "pose-move";
+  const card = make("div", { id: "poseMove", className: "pose-move" });
   if (id) card.dataset.moveFor = id;
   if (!obj) {
-    const note = document.createElement("p");
-    note.textContent = "Select a part to move it in design space.";
+    const note = make("p", { textContent: "Select a part to move it in design space." });
     card.append(note);
     panel.append(card);
     return;
@@ -347,97 +345,64 @@ export function appendMoveCard(panel: HTMLElement): void {
   const member = assemblyOf(liveAssemblies(), obj.id);
   const mover = heldBy(obj.id);
   if (mover) {
-    const how = document.createElement("div");
-    how.id = "poseMoveBy";
-    how.className = "modes";
-    how.setAttribute("role", "group");
-    how.setAttribute("aria-label", "A drag does");
+    const how = make("div", { id: "poseMoveBy", className: "modes", role: "group", "aria-label": "A drag does" });
     const by = mover === obj.id ? "Its joint" : `${objectOf(mover)?.name ?? "The part under it"}'s joint`;
     for (const [value, label, tip] of [
       ["push", "Push", `A drag pushes the part. ${by} holds it, so it turns or slides as it would in the hand.`],
       ["place", "Place", "A drag takes the part to another place, where its joint then is."],
     ] as const) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn mode";
-      button.dataset.poseMoveBy = value;
-      button.dataset.poseAction = "move-by";
-      button.textContent = label;
-      button.dataset.tip = tip;
-      button.setAttribute("aria-pressed", String(moveBy === value));
+      const button = make("button", {
+        type: "button", className: "btn mode", "data-pose-move-by": value, "data-pose-action": "move-by", textContent: label, "data-tip": tip,
+        "aria-pressed": String(moveBy === value),
+      });
       how.append(button);
     }
     card.append(how);
   }
   if (member) {
     const frame = obj.frame === "part" ? "part" : "model";
-    const row = document.createElement("div");
-    row.id = "poseMoveFrame";
-    row.className = "modes";
-    row.setAttribute("role", "group");
-    row.setAttribute("aria-label", "Numbers in");
+    const row = make("div", { id: "poseMoveFrame", className: "modes", role: "group", "aria-label": "Numbers in" });
     for (const [value, label, tip] of [
       ["part", "Part frame", "Numbers in this part's own frame, as its drawing gives them. Model draws the part as it was modelled."],
       ["model", "Model frame", "Numbers in model space, where the assembly puts the part."],
     ] as const) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn mode";
-      button.dataset.placeFrame = value;
-      button.dataset.poseAction = "move-frame";
-      button.textContent = label;
-      button.dataset.tip = tip;
-      button.setAttribute("aria-pressed", String(frame === value));
+      const button = make("button", {
+        type: "button", className: "btn mode", "data-place-frame": value, "data-pose-action": "move-frame", textContent: label, "data-tip": tip,
+        "aria-pressed": String(frame === value),
+      });
       row.append(button);
     }
     card.append(row);
   }
-  const grid = document.createElement("div");
-  grid.className = "pose-move-fields";
+  const grid = make("div", { className: "pose-move-fields" });
   for (const key of ["x", "y", "z", "rx", "ry", "rz"] as const) {
-    const label = document.createElement("label");
-    label.className = "pose-field";
+    const label = make("label", { className: "pose-field" });
     const name = key === "rx" ? "Turn X" : key === "ry" ? "Turn Y" : key === "rz" ? "Turn Z" : key.toUpperCase();
-    const span = document.createElement("span");
-    span.textContent = name;
-    const input = document.createElement("input");
-    input.id = FIELD_ID[key];
-    input.type = "number";
-    input.step = key.startsWith("r") ? "1" : "0.1";
-    input.value = showNum(fields[key]);
-    input.setAttribute("aria-label", key.startsWith("r") ? `Turn in design space about ${key[1]}, degrees` : `Move in design space ${key}`);
+    const span = make("span", { textContent: name });
+    const input = make("input", {
+      id: FIELD_ID[key], type: "number", step: key.startsWith("r") ? "1" : "0.1", value: showNum(fields[key]),
+      "aria-label": key.startsWith("r") ? `Turn in design space about ${key[1]}, degrees` : `Move in design space ${key}`,
+    });
     label.append(span, input);
     grid.append(label);
   }
   card.append(grid);
   const others = state.plate.objects.filter((item) => item.id !== obj.id);
-  const align = document.createElement("div");
-  align.id = "poseAlign";
-  align.className = "pose-move-align";
+  const align = make("div", { id: "poseAlign", className: "pose-move-align" });
   const toLabel = document.createElement("label");
-  const toSpan = document.createElement("span");
-  toSpan.textContent = "Align to…";
-  const to = document.createElement("select");
-  to.id = "poseAlignTo";
-  to.setAttribute("aria-label", "Align to");
+  const toSpan = make("span", { textContent: "Align to…" });
+  const to = make("select", { id: "poseAlignTo", "aria-label": "Align to" });
   for (const item of others) {
-    const option = document.createElement("option");
-    option.value = item.id;
-    option.textContent = item.name;
+    const option = make("option", { value: item.id, textContent: item.name });
     to.append(option);
   }
   to.disabled = others.length === 0;
   toLabel.append(toSpan, to);
   const howLabel = document.createElement("label");
-  const howSpan = document.createElement("span");
-  howSpan.textContent = "How";
-  const how = document.createElement("select");
-  how.id = "poseAlignHow";
-  how.setAttribute("aria-label", "Align how");
+  const howSpan = make("span", { textContent: "How" });
+  const how = make("select", { id: "poseAlignHow", "aria-label": "Align how" });
   for (const relation of ALIGN_RELATIONS) {
-    const option = document.createElement("option");
-    option.value = relation;
-    option.textContent = ALIGN_LABELS[relation];
+    const option = make("option", { value: relation, textContent: ALIGN_LABELS[relation] });
     how.append(option);
   }
   howLabel.append(howSpan, how);
@@ -446,22 +411,14 @@ export function appendMoveCard(panel: HTMLElement): void {
     how.value = alignPicked.how;
   }
   align.addEventListener("change", () => { alignPicked = { part: obj.id, to: to.value, how: how.value }; });
-  const go = document.createElement("button");
-  go.id = "poseAlignGo";
-  go.type = "button";
-  go.className = "btn";
-  go.dataset.poseAction = "move-align";
-  go.textContent = "Align";
-  go.disabled = others.length === 0;
-  go.dataset.tip = "Move this part to line up with the pick, as one Move step.";
+  const go = make("button", {
+    id: "poseAlignGo", type: "button", className: "btn", "data-pose-action": "move-align", textContent: "Align", disabled: others.length === 0,
+    "data-tip": "Move this part to line up with the pick, as one Move step.",
+  });
   align.append(toLabel, howLabel, go);
   card.append(align);
-  const settle = document.createElement("label");
-  settle.className = "pose-field";
-  const box = document.createElement("input");
-  box.id = "poseSettleOn";
-  box.type = "checkbox";
-  box.checked = settleOn();
+  const settle = make("label", { className: "pose-field" });
+  const box = make("input", { id: "poseSettleOn", type: "checkbox", checked: settleOn() });
   settle.append(box, document.createTextNode(" Settle on the bed"));
   settle.dataset.tip = "While you turn the part, snap it to the flat face that touches most, near the angle you hold. Prepare's switch too.";
   card.append(settle);

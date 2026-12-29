@@ -1,12 +1,10 @@
 import type { PosePlayback } from "../pose-playback.ts";
 import "./pose-transport.css";
+import { make } from "../ui/dom.ts";
 
 /** Keep the same controls through seeks and panel refreshes so focus and pointer capture survive. */
 export function transport(clock: PosePlayback, motion: boolean, toggle: () => void, seek: (index: number) => void, stop: () => void, caption?: { bar: HTMLElement; update(frame: number): void }) {
-  const bar = document.createElement("div");
-  bar.className = "stage-chip pose-transport";
-  bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Playback");
+  const bar = make("div", { className: "stage-chip pose-transport", role: "group", "aria-label": "Playback" });
   bar.innerHTML = `
     <button type="button" class="transport-play" aria-keyshortcuts="Space"><span></span></button>
     <button type="button" data-pose-action="animation-stop" aria-label="Stop" data-tip="Stop and restore pose (Esc)"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>

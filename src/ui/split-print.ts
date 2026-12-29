@@ -15,13 +15,14 @@ import type { PartitionModelOp, Vec3 } from "../model-tree";
 import type { Affine } from "../model-space";
 import type { CutTrace } from "../cut-trace.ts";
 import { CURVED, NO_CUTS, PICK_FACE, SPLIT_PRINT_STEPS, withProfileField, withProfileKind, SPLIT_PRINT_TITLE, cardFromFit, cardFromOp, cardOp, cardPlanes, cutBase, cutFieldName, cutSummary, emptyCard, exportTarget, fitLabel, jointPoints, pieceLines, sameCard, withCutAdded, withCutChanged, withCutDeleted, withCutMode, withCutsCleared, withJointCount, withJointField, withJointPoints, withJointsOn, withJointsRefit, withJointType, withProfileSketch, withSelected, squareTo, type Card, type CardCut, type CardFrame, type CardJointType, type ConnectorMark, type CutMode, type FitOnBed, type LabelSizes, type PieceCheck, type Placement, type ProfileKind, SHIFTED_KINDS, type ShapedInfo } from "../split-print";
-import { closeModelCard, fieldNumber, modelCardOpen, openModelCard, refreshModelCard } from "./model-chrome";
+import { closeModelCard, fieldNumber, modelCardOpen, openModelCard, pickMode, refreshModelCard } from "./model-chrome";
 import { chainFromSketch, chainSummary, readChain, sketchFromChain, type Chain } from "../modeling/sketch-profile.ts";
 import { emptySketch, type SketchData } from "../sketch/model.ts";
 import { planeOf } from "../sketch/frame.ts";
 import { pushToast } from "./toasts";
-import { html, setHtml, type Html } from "./html";
+import { html, joinHtml, raw, setHtml, type Html } from "./html";
 import { prefs } from "../prefs.ts";
+import { hide, press, put, rows, say, setText, tick } from "./dom.ts";
 
 const CARD_ID = "split-print";
 
@@ -347,13 +348,10 @@ function paintResults() {
     const label = had === undefined ? "" : couponLabel(had);
     select.value = had === undefined ? "" : labels.includes(label) ? label : OTHER;
     value.value = had !== undefined && select.value === OTHER ? String(had) : "";
-    const other = $<HTMLElement>(`#modelPartResultOther-${fit}`);
-    if (other) other.hidden = select.value !== OTHER;
+    hide(`modelPartResultOther-${fit}`, select.value !== OTHER);
   }
-  const wallRow = $<HTMLElement>("#modelPartResultWallRow");
-  if (wallRow) wallRow.hidden = key !== "resin";
-  const wall = $<HTMLInputElement>("#modelPartResultWall");
-  if (wall) wall.value = key === "resin" && host?.fits()?.resinFeatureMm !== undefined ? String(host.fits()!.resinFeatureMm) : "";
+  hide("modelPartResultWallRow", key !== "resin");
+  put("modelPartResultWall", key === "resin" && host?.fits()?.resinFeatureMm !== undefined ? String(host.fits()!.resinFeatureMm) : "");
 }
 
 function openResults() {
@@ -372,8 +370,7 @@ function openResults() {
 }
 
 function closeResults() {
-  const panel = $<HTMLElement>("#modelPartResults");
-  if (panel) panel.hidden = true;
+  hide("modelPartResults", true);
   $<HTMLButtonElement>("#modelPartResultsOpen")?.setAttribute("aria-expanded", "false");
 }
 
@@ -482,20 +479,9 @@ function begin(solid: Box, filled: Card, fitNotes: string[]) {
   settled = card;
   host?.undoChanged();
   root()?.toggleAttribute("hidden", false);
-  openModelCard({ id: CARD_ID, title: SPLIT_PRINT_TITLE, ghost, handles, drag, closed });
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head) {
-    head.hidden = !edit;
-    head.textContent = edit?.head ?? "";
-    if (edit) head.dataset.tip = edit.head;
-  }
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", edit ? "modelEditHead" : "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = edit ? "Update" : "Apply";
-  const layout = $<HTMLInputElement>("#modelPartLayout");
-  if (layout) layout.checked = card.layout;
-  const numbers = $<HTMLInputElement>("#modelPartNumbers");
-  if (numbers) numbers.checked = card.numbers;
+  openModelCard({ id: CARD_ID, title: SPLIT_PRINT_TITLE, head: edit?.head, ghost, handles, drag, closed });
+  tick("modelPartLayout", card.layout);
+  tick("modelPartNumbers", card.numbers);
   renderTargets();
   paintMode();
   // The steps show the first three times the card opens, as the sketch card's do; the ? brings them back.
@@ -565,11 +551,6 @@ function closed() {
   future = [];
   host?.undoChanged();
   root()?.toggleAttribute("hidden", true);
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head && edit) head.hidden = true;
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = "Apply";
   const wasEdit = edit;
   edit = null;
   check = null;
@@ -599,38 +580,20 @@ export function showSplitPrintDone(result: SplitPrintDone) {
   done = result;
   root()?.toggleAttribute("hidden", false);
   openModelCard({ id: CARD_ID, title: SPLIT_PRINT_TITLE, ghost, handles, drag, closed });
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head) head.hidden = true;
-  document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", "modelPanelTitle");
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = "Apply";
   paintMode();
 }
 
 /** The form, or what an export Apply left; Export… and Close in the foot only for the second. */
 function paintMode() {
-  const form = $<HTMLElement>("#modelPartForm");
-  const result = $<HTMLElement>("#modelPartDone");
-  if (form) form.hidden = !!done;
-  if (result) result.hidden = !done;
-  const exportButton = document.querySelector<HTMLElement>("#modelPartExport");
-  if (exportButton) exportButton.hidden = !done;
-  const cancel = document.querySelector("#modelCancel");
-  if (cancel) cancel.textContent = done ? "Close" : "Cancel";
+  hide("modelPartForm", !!done);
+  hide("modelPartDone", !done);
+  hide("modelPartExport", !done);
+  setText("modelCancel", done ? "Close" : "Cancel");
   if (done) {
-    const text = (selector: string, value: string) => {
-      const node = $<HTMLElement>(selector);
-      if (node) node.textContent = value;
-    };
-    text("#modelPartDoneHead", `Cut for the ${done.printer}. ${done.names.length} pieces${done.pins ? " and their pins" : ""} stay in Model, off the plate.`);
-    text("#modelPartDoneSupport", SUPPORT_NOTE);
-    const list = $<HTMLOListElement>("#modelPartDonePieces");
-    list?.replaceChildren(...[...done.names.map((name, at) => `Part ${at + 1} · ${name}`), ...(done.pins ? [`Pins · ${done.pins}`] : [])].map((line) => Object.assign(document.createElement("li"), { textContent: line })));
-    const sentences = $<HTMLElement>("#modelPartDoneNotes");
-    if (sentences) {
-      sentences.textContent = done.notes.join(" ");
-      sentences.hidden = done.notes.length === 0;
-    }
+    setText("modelPartDoneHead", `Cut for the ${done.printer}. ${done.names.length} pieces${done.pins ? " and their pins" : ""} stay in Model, off the plate.`);
+    setText("modelPartDoneSupport", SUPPORT_NOTE);
+    rows("modelPartDonePieces", [...done.names.map((name, at) => `Part ${at + 1} · ${name}`), ...(done.pins ? [`Pins · ${done.pins}`] : [])]);
+    say("modelPartDoneNotes", done.notes.join(" "));
   }
   paintFoot();
 }
@@ -732,45 +695,15 @@ function atField(index: number): string {
 function renderCuts() {
   const list = $<HTMLOListElement>("#modelPartCuts");
   if (!list) return;
-  list.replaceChildren(
-    ...card.cuts.map((cut, index) => {
-      const row = document.createElement("li");
-      row.className = "sp-cut";
-      row.dataset.cut = String(index);
-      const pick = document.createElement("button");
-      pick.type = "button";
-      pick.className = "sp-cut-pick";
-      pick.dataset.cutPick = String(index);
-      pick.textContent = `Cut ${index + 1}`;
-      const label = document.createElement("label");
-      label.className = "sp-cut-at";
-      label.dataset.snap = "1";
-      const name = document.createElement("span");
-      name.className = "scrub-label";
-      name.dataset.scrub = "";
-      name.textContent = cutFieldName(cut, frame);
-      const input = document.createElement("input");
-      input.id = atField(index);
-      input.type = "number";
-      input.step = "any";
-      input.value = formatMm(cut.value);
-      input.setAttribute("aria-label", `Cut ${index + 1}, ${cutFieldName(cut, frame)}, millimetres`);
-      const unit = document.createElement("span");
-      unit.className = "sp-unit";
-      unit.textContent = "mm";
-      unit.setAttribute("aria-hidden", "true");
-      label.append(name, input, unit);
-      const drop = document.createElement("button");
-      drop.type = "button";
-      drop.className = "btn ghost sp-cut-drop";
-      drop.dataset.cutDrop = String(index);
-      drop.setAttribute("aria-label", `Delete cut ${index + 1}`);
-      drop.dataset.tip = `Delete cut ${index + 1}`;
-      drop.textContent = "×";
-      row.append(pick, label, drop);
-      return row;
-    }),
-  );
+  setHtml(list, joinHtml(card.cuts.map((cut, index) => {
+    const name = `Cut ${index + 1}`;
+    const field = cutFieldName(cut, frame);
+    return html`<li class="sp-cut" data-cut="${index}">
+      <button type="button" class="sp-cut-pick" data-cut-pick="${index}">${name}</button>
+      <label class="sp-cut-at" data-snap="1"><span class="scrub-label" data-scrub>${field}</span><input id="${atField(index)}" type="number" step="any" value="${formatMm(cut.value)}" aria-label="${name}, ${field}, millimetres"><span class="sp-unit" aria-hidden="true">mm</span></label>
+      <button type="button" class="btn ghost sp-cut-drop" data-cut-drop="${index}" aria-label="Delete cut ${index + 1}" data-tip="Delete cut ${index + 1}">×</button>
+    </li>`;
+  })));
 }
 
 function paintRows() {
@@ -802,12 +735,9 @@ function paintPlane() {
   const cut = card.cuts[card.selected];
   if (section) section.hidden = !cut;
   if (!cut) return;
-  const head = $<HTMLElement>("#modelPartPlaneHead");
-  if (head) head.textContent = `Cut ${card.selected + 1} plane`;
+  setText("modelPartPlaneHead", `Cut ${card.selected + 1} plane`);
   root()?.querySelectorAll<HTMLButtonElement>("#modelPartModes [data-cut-mode]").forEach((button) => {
-    const on = button.dataset.cutMode === cut.mode;
-    button.classList.toggle("on", on);
-    button.setAttribute("aria-pressed", on ? "true" : "false");
+    press(button, button.dataset.cutMode === cut.mode);
   });
   for (const [id, value] of [["#modelPartTiltA", cut.tiltA], ["#modelPartTiltB", cut.tiltB]] as const) {
     const input = $<HTMLInputElement>(id);
@@ -827,14 +757,11 @@ function paintProfile() {
     if (input && document.activeElement !== input && !(input as HTMLInputElement).dataset?.expr) input.value = value;
   };
   put("#modelPartProfileKind", kind);
-  const fields = $<HTMLElement>("#modelPartProfileFields");
-  if (fields) fields.hidden = kind === "straight" || kind === "sketch";
+  hide("modelPartProfileFields", kind === "straight" || kind === "sketch");
   const side = $<HTMLElement>("#modelPartProfileSideRow");
   if (side) side.hidden = kind === "straight" || kind === "sketch";
-  const slideRow = $<HTMLElement>("#modelPartProfileSlideRow");
-  if (slideRow) slideRow.hidden = kind !== "dovetail";
-  const sketchRow = $<HTMLElement>("#modelPartProfileSketchRow");
-  if (sketchRow) sketchRow.hidden = kind !== "sketch";
+  hide("modelPartProfileSlideRow", kind !== "dovetail");
+  hide("modelPartProfileSketchRow", kind !== "sketch");
   const note = $<HTMLElement>("#modelPartProfileNote");
   if (kind === "straight") {
     if (note) note.hidden = true;
@@ -887,10 +814,8 @@ function paintProfile() {
 function paintSketchRow(profile: SketchProfile, note: HTMLElement | null) {
   const chain = readChain(profile);
   const drawn = "reason" in chain ? null : chain;
-  const text = $<HTMLElement>("#modelPartProfileSketchText");
-  if (text) text.textContent = drawn ? `Sketch · ${chainSummary(drawn)}` : "Sketch · not drawn yet";
-  const button = $<HTMLButtonElement>("#modelPartProfileSketch");
-  if (button) button.textContent = drawn ? "Edit sketch" : "Draw sketch";
+  setText("modelPartProfileSketchText", drawn ? `Sketch · ${chainSummary(drawn)}` : "Sketch · not drawn yet");
+  setText("modelPartProfileSketch", drawn ? "Edit sketch" : "Draw sketch");
   const sketch = profile.sketch as SketchData | undefined;
   const sentences = [...(drawn ? [] : [sketch && sketch.entities.length > 0 ? ((chainFromSketch(sketch) as { reason?: string }).reason ?? "") : (chain as { reason: string }).reason])].filter((line) => line !== "");
   if (note) {
@@ -956,8 +881,7 @@ function paintJoints() {
   const cut = card.cuts[card.selected];
   if (section) section.hidden = !cut;
   if (!cut) return;
-  const on = $<HTMLInputElement>("#modelPartJointsOn");
-  if (on) on.checked = cut.joints.on;
+  tick("modelPartJointsOn", cut.joints.on);
   const fields = $<HTMLElement>("#modelPartJointFields");
   // Off hides the fields, not merely disables them, so a plain cut shows a plain card (section 12).
   if (fields) fields.hidden = !cut.joints.on;
@@ -994,8 +918,7 @@ function paintJoints() {
   put("#modelPartJointCount", filled.count === "fit" ? "" : String(filled.count));
   const named = typeof spec.clearance === "string" ? spec.clearance : spec.clearance == null && d.clearance ? "snug" : "typed";
   put("#modelPartJointFit", named);
-  const typedRow = $<HTMLElement>("#modelPartJointTypedRow");
-  if (typedRow) typedRow.hidden = named !== "typed";
+  hide("modelPartJointTypedRow", named !== "typed");
   if (named === "typed") put("#modelPartJointClearance", filled.clearance == null ? "" : mm(filled.clearance));
   const fitNote = $<HTMLElement>("#modelPartJointFitNote");
   if (fitNote) {
@@ -1012,11 +935,8 @@ function paintJoints() {
   // "Cut 1: 2 of 4 dowels fit." leads, beside Use N; the sentence for each one left out follows.
   const summary = (note: string) => / fit\.$|It is a plain cut\.$/.test(note);
   const shown = [...new Set([...mine, ...kernel])].sort((a, b) => Number(summary(b)) - Number(summary(a)));
-  const notesLine = $<HTMLElement>("#modelPartJointNotes");
-  if (notesLine) {
-    notesLine.textContent = shown.join(" ");
-    notesLine.hidden = shown.length === 0;
-  }
+  setText("modelPartJointNotes", shown.join(" "));
+  hide("modelPartJointNotes", shown.length === 0);
   const fit = placement?.fits.find((row) => row.cut === cutNumber);
   const use = $<HTMLButtonElement>("#modelPartJointUse");
   if (use) {
@@ -1033,31 +953,17 @@ function paintJoints() {
 /** Placed by hand: each connector's U and V on the cut, typed or dragged, and Refit; hidden while Fit or a count places them. */
 function paintPoints(type: string) {
   const points = jointPoints(card, card.selected);
-  const box = $<HTMLElement>("#modelPartJointPoints");
-  if (box) box.hidden = !points;
+  hide("modelPartJointPoints", !points);
   const count = $<HTMLInputElement>("#modelPartJointCount");
   if (count) count.placeholder = points ? "By hand" : "Fit";
-  const rows = $<HTMLElement>("#modelPartJointPointRows");
-  if (!rows || !points) return;
+  const fields = $<HTMLElement>("#modelPartJointPointRows");
+  if (!fields || !points) return;
   const name = connectorName(card.selected);
   // Built again when the count or the type changes: each label names the type.
-  if (rows.children.length !== points.length * 2 || rows.dataset.type !== type) {
-    rows.replaceChildren(
-      ...points.flatMap((_, k) =>
-        (["u", "v"] as const).map((axis) => {
-          const label = document.createElement("label");
-          const text = Object.assign(document.createElement("span"), { className: "scrub-label", textContent: `${name} ${k + 1} ${axis.toUpperCase()}` });
-          text.dataset.scrub = "";
-          const input = Object.assign(document.createElement("input"), { id: pointField(k, axis), type: "number" });
-          input.step = "0.5";
-          input.setAttribute("aria-label", `${name} ${k + 1}, ${axis.toUpperCase()} on the cut, millimetres`);
-          label.append(text, input);
-          return label;
-        }),
-      ),
-    );
+  if (fields.children.length !== points.length * 2 || fields.dataset.type !== type) {
+    setHtml(fields, joinHtml(points.flatMap((_, k) => (["u", "v"] as const).map((axis) => html`<label><span class="scrub-label" data-scrub>${name} ${k + 1} ${axis.toUpperCase()}</span><input id="${pointField(k, axis)}" type="number" step="0.5" aria-label="${name} ${k + 1}, ${axis.toUpperCase()} on the cut, millimetres"></label>`))));
   }
-  rows.dataset.type = type;
+  fields.dataset.type = type;
   points.forEach((uv, k) =>
     (["u", "v"] as const).forEach((axis, i) => {
       const input = document.getElementById(pointField(k, axis));
@@ -1101,15 +1007,9 @@ function paintFit() {
 }
 
 /** Part `at`'s orientation on the plate: as cut, or its larger cut face down on the bed (plan D4, section 10). */
-function orientMenu(at: number): HTMLSelectElement {
-  const select = document.createElement("select");
-  select.className = "sp-orient";
-  select.dataset.pieceOrient = String(at);
-  select.setAttribute("aria-label", `Part ${at + 1} on the plate`);
-  select.dataset.tip = "Keep prints the part as it was cut. Joint down turns it so its larger cut face lies on the bed.";
-  for (const [value, name] of [["keep", "Keep"], ["joint", "Joint down"]] as const) select.append(Object.assign(document.createElement("option"), { value, textContent: name }));
-  select.value = card.orient[at] === "joint" ? "joint" : "keep";
-  return select;
+function orientMenu(at: number): Html {
+  const joint = card.orient[at] === "joint";
+  return html`<select class="sp-orient" data-piece-orient="${at}" aria-label="Part ${at + 1} on the plate" data-tip="Keep prints the part as it was cut. Joint down turns it so its larger cut face lies on the bed."><option value="keep">Keep</option><option value="joint"${raw(joint ? " selected" : "")}>Joint down</option></select>`;
 }
 
 function paintPieces() {
@@ -1123,25 +1023,16 @@ function paintPieces() {
   else bad = check.error;
   const parts = check && check.phase === "done" && check.ok ? check.parts.length : 0;
   const orientable = !exportTarget(card.target);
-  list.replaceChildren(...lines.map((line, at) => {
-    const item = Object.assign(document.createElement("li"), { textContent: line });
-    if (orientable && at < parts) item.append(orientMenu(at));
-    return item;
-  }));
+  setHtml(list, joinHtml(lines.map((line, at) => html`<li>${line}${orientable && at < parts ? orientMenu(at) : ""}</li>`)));
   list.dataset.pieces = String(parts || "");
-  const orientNote = $<HTMLElement>("#modelPartOrientNote");
-  if (orientNote) orientNote.hidden = orientable || parts === 0;
+  hide("modelPartOrientNote", orientable || parts === 0);
   const face = card.cuts[card.selected];
   if (card.cuts.length === 0) status(NO_CUTS, false);
   else if (face?.mode === "face" && !face.face) status(PICK_FACE, false);
   else if (bad) status(bad, true);
   else status("", false);
-  const sentences = $<HTMLElement>("#modelPartNumberNotes");
   const kernel = check && check.phase === "done" && check.ok && card.numbers ? (check.notes ?? []) : [];
-  if (sentences) {
-    sentences.textContent = kernel.join(" ");
-    sentences.hidden = kernel.length === 0;
-  }
+  say("modelPartNumberNotes", kernel.join(" "));
 }
 
 function status(text: string, bad: boolean) {
@@ -1614,7 +1505,7 @@ function onClick(ev: Event) {
   if (mode && card.cuts[card.selected]) {
     const face = mode === "face" ? host?.pickedFace() : null;
     card = withCutMode(card, card.selected, mode, box, center, frame, face && face !== "curved" ? face : null);
-    if (mode === "face" && document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
+    if (mode === "face") pickMode("Face");
     changed(0);
     if (face === "curved") status(CURVED, true);
   }
@@ -1783,8 +1674,7 @@ function onChange(ev: Event) {
     if (ev.target.id === "modelPartResultsRow") paintResults();
     const fit = ev.target instanceof HTMLSelectElement ? ev.target.dataset.result : undefined;
     if (fit && ev.target instanceof HTMLSelectElement) {
-      const other = $<HTMLElement>(`#modelPartResultOther-${fit}`);
-      if (other) other.hidden = ev.target.value !== OTHER;
+      hide(`modelPartResultOther-${fit}`, ev.target.value !== OTHER);
     }
     return;
   }

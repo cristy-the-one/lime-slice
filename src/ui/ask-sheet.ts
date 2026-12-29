@@ -7,6 +7,7 @@
  */
 
 import { html, setHtml } from "./html.ts";
+import { make } from "./dom.ts";
 
 export interface AskInput {
   /** The field's visible label. */
@@ -54,14 +55,7 @@ function parts(node: HTMLElement) {
 }
 
 function build(): HTMLElement {
-  const node = document.createElement("div");
-  node.id = ID;
-  node.className = "sheet ask-sheet";
-  node.hidden = true;
-  node.setAttribute("role", "dialog");
-  node.setAttribute("aria-modal", "true");
-  node.setAttribute("aria-labelledby", `${ID}Title`);
-  node.setAttribute("aria-describedby", `${ID}Body`);
+  const node = make("div", { id: ID, className: "sheet ask-sheet", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": `${ID}Title`, "aria-describedby": `${ID}Body` });
   // Constant markup: every word of a question goes in through textContent below.
   setHtml(node, html`
     <form class="sheet-card ask-card" novalidate>

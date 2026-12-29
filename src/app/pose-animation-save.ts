@@ -6,6 +6,7 @@ import { colourRgb } from "../part-colour.ts";
 import type { AnimationFrame } from "../pose-anim.ts";
 import { themeColors } from "../theme.ts";
 import type { PoseAnimationState } from "./pose.ts";
+import { make } from "../ui/dom.ts";
 
 interface SaveContext {
   current: PoseAnimationState;
@@ -22,39 +23,38 @@ export function showAnimationSave(context: SaveContext): void {
   const view = context.view;
   const sceneShift = context.shift;
   current.clock.pause(performance.now());
-  const dialog = document.createElement("dialog"); dialog.className = "pose-animation-save"; dialog.setAttribute("aria-label", "Save animation");
-  const title = document.createElement("h2"); title.textContent = "Save animation"; dialog.append(title);
-  const field = (label: string, control: HTMLElement) => { const wrap = document.createElement("label"); wrap.textContent = label; wrap.append(control); dialog.append(wrap); };
-  const format = document.createElement("select"); format.setAttribute("aria-label", "Animation format");
-  for (const [value, text] of [["gif", "GIF"], ["apng", "Animated PNG (lossless)"], ["png", "PNG frames"]]) { const option = document.createElement("option"); option.value = value!; option.textContent = text!; format.append(option); }
+  const dialog = make("dialog", { className: "pose-animation-save", "aria-label": "Save animation" });
+  const title = make("h2", { textContent: "Save animation" }); dialog.append(title);
+  const field = (label: string, control: HTMLElement) => { const wrap = make("label", { textContent: label }); wrap.append(control); dialog.append(wrap); };
+  const format = make("select", { "aria-label": "Animation format" });
+  for (const [value, text] of [["gif", "GIF"], ["apng", "Animated PNG (lossless)"], ["png", "PNG frames"]]) { const option = make("option", { value: value!, textContent: text! }); format.append(option); }
   field("Format", format);
-  const size = document.createElement("input"); size.type = "number"; size.min = "320"; size.max = "1920"; size.step = "1"; size.value = "640"; size.setAttribute("aria-label", "Animation size"); field("Long edge (px)", size);
-  const fps = document.createElement("input"); fps.type = "number"; fps.min = "4"; fps.max = "30"; fps.step = "1"; fps.value = String(current.result.fps); fps.setAttribute("aria-label", "Animation FPS"); field("Frames per second", fps);
-  const camera = document.createElement("select"); camera.setAttribute("aria-label", "Animation camera");
-  for (const [value, text] of [["view", "This view"], ["script", "Script camera"]]) { const option = document.createElement("option"); option.value = value!; option.textContent = text!; option.disabled = value === "script" && !current.camera; camera.append(option); }
+  const size = make("input", { type: "number", min: "320", max: "1920", step: "1", value: "640", "aria-label": "Animation size" }); field("Long edge (px)", size);
+  const fps = make("input", { type: "number", min: "4", max: "30", step: "1", value: String(current.result.fps), "aria-label": "Animation FPS" }); field("Frames per second", fps);
+  const camera = make("select", { "aria-label": "Animation camera" });
+  for (const [value, text] of [["view", "This view"], ["script", "Script camera"]]) { const option = make("option", { value: value!, textContent: text!, disabled: value === "script" && !current.camera }); camera.append(option); }
   camera.value = current.camera ? "script" : "view"; field("Camera", camera);
   // The view follows the swatch, so Play shows what Save writes. Leaving without saving puts the colour back.
-  const background = document.createElement("input"); background.type = "color"; background.setAttribute("aria-label", "Animation background");
+  const background = make("input", { type: "color", "aria-label": "Animation background" });
   const startBackground = current.background, changing = startBackground === undefined && current.result.frames.some((frame) => frame.background);
   // What a frame is drawn on: the colour picked, else its own, else the stage's.
   const stage = themeColors().stage, shownBehind = (frame: AnimationFrame | undefined) => current.background ?? frame?.background ?? stage;
   background.value = shownBehind(current.result.frames[0]); field("Background", background);
   if (changing) {
-    const note = document.createElement("p"); note.className = "pose-animation-note";
-    note.textContent = "The animation changes its background as it plays. Pick a colour here to keep one all through."; dialog.append(note);
+    const note = make("p", { className: "pose-animation-note", textContent: "The animation changes its background as it plays. Pick a colour here to keep one all through." }); dialog.append(note);
   }
   const showBackground = (color: string | undefined) => { current.background = color; if (context.active() === current && context.isPose()) context.sync(); };
   background.addEventListener("input", () => showBackground(background.value));
   let saved = false;
-  const swatchesOn = document.createElement("input"); swatchesOn.type = "checkbox"; swatchesOn.setAttribute("aria-label", "Use member colours"); field("Use member colours", swatchesOn);
+  const swatchesOn = make("input", { type: "checkbox", "aria-label": "Use member colours" }); field("Use member colours", swatchesOn);
   const swatches = new Map<string, HTMLInputElement>();
   for (const part of current.parts) {
-    const input = document.createElement("input"); input.type = "color"; input.value = current.result.frames[0]?.colors.get(part.object) ?? "#a0a0a0"; input.setAttribute("aria-label", `${part.name} colour`); swatches.set(part.object, input); field(part.name, input);
+    const input = make("input", { type: "color", value: current.result.frames[0]?.colors.get(part.object) ?? "#a0a0a0", "aria-label": `${part.name} colour` }); swatches.set(part.object, input); field(part.name, input);
   }
-  const status = document.createElement("p"); status.setAttribute("role", "status"); dialog.append(status);
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; dialog.append(actions);
-  const save = document.createElement("button"); save.type = "button"; save.className = "btn"; save.textContent = "Save"; actions.append(save);
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Cancel"; actions.append(cancel);
+  const status = make("p", { role: "status" }); dialog.append(status);
+  const actions = make("div", { className: "pose-buttons" }); dialog.append(actions);
+  const save = make("button", { type: "button", className: "btn", textContent: "Save" }); actions.append(save);
+  const cancel = make("button", { type: "button", className: "btn", textContent: "Cancel" }); actions.append(cancel);
   let cancelled = false;
   cancel.addEventListener("click", () => { cancelled = true; if (!save.disabled) dialog.close(); });
   dialog.addEventListener("cancel", (event) => { if (save.disabled) { event.preventDefault(); cancelled = true; } });

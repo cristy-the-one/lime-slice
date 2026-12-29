@@ -8,6 +8,7 @@ import { appParamMessage, evaluateTable, expressionMentions, isPlainNumber, type
 import { openDock } from "./dock-reveal.ts";
 import { prefs, type Prefs } from "../prefs.ts";
 import { provenanceTip, type Provenance } from "../recipe/provenance.ts";
+import { hide, make } from "./dom.ts";
 
 export interface ParameterHooks {
   table(): ParamTable;
@@ -138,8 +139,7 @@ export function mountParameters(next: ParameterHooks) {
 }
 
 function setFolded(on: boolean) {
-  const main = document.querySelector<HTMLElement>("#modelParamsMain");
-  if (main) main.hidden = on;
+  hide("modelParamsMain", on);
   document.querySelector("#modelParamsToggle")?.setAttribute("aria-expanded", on ? "false" : "true");
   const section = document.querySelector<HTMLElement>("#modelParams");
   section?.setAttribute("data-collapsed", on ? "1" : "0");
@@ -252,8 +252,7 @@ function paint(addBlank: boolean) {
   if (addBlank) rows.push({ name: "", text: "" });
   body.replaceChildren();
   if (rows.length === 0) rows.push({ name: "", text: "" });
-  const table = document.createElement("table");
-  table.className = "model-params-table";
+  const table = make("table", { className: "model-params-table" });
   const head = document.createElement("thead");
   head.innerHTML = '<tr><th>Name</th><th>Value</th><th>Evaluated</th><th>Used by</th><th><span class="sr-only">Order and delete</span></th></tr>';
   table.append(head);
@@ -266,33 +265,16 @@ function paint(addBlank: boolean) {
 }
 
 function rowView(row: { name: string; text: string }, index: number, count: number): HTMLTableRowElement {
-  const tr = document.createElement("tr");
-  tr.dataset.paramRow = String(index);
-  const name = document.createElement("input");
-  name.type = "text";
-  name.value = row.name;
-  name.spellcheck = false;
-  name.autocomplete = "off";
-  name.setAttribute("aria-label", "Parameter name");
-  name.placeholder = "Name";
-  name.dataset.paramName = "";
-  const value = document.createElement("input");
-  value.type = "text";
-  value.value = row.text;
-  value.spellcheck = false;
-  value.autocomplete = "off";
-  value.setAttribute("aria-label", "Value or expression");
-  value.placeholder = "Value";
-  value.dataset.paramValue = "";
-  const evaluated = document.createElement("td");
-  evaluated.dataset.paramEval = "";
-  const used = document.createElement("td");
-  used.dataset.paramUsed = "";
-  const actions = document.createElement("td");
-  actions.className = "model-params-actions";
-  actions.append(iconButton("data-param-up", "Move up", index === 0), iconButton("data-param-down", "Move down", index === count - 1), iconButton("data-param-delete", "Delete", false));
-  const nameCell = document.createElement("td");
-  nameCell.append(name);
+  const tr = make("tr", { "data-param-row": String(index) });
+  const name = make("input", { type: "text", value: row.name, spellcheck: false, autocomplete: "off", "aria-label": "Parameter name", placeholder: "Name", "data-param-name": "" });
+  const value = make("input", { type: "text", value: row.text, spellcheck: false, autocomplete: "off", "aria-label": "Value or expression", placeholder: "Value", "data-param-value": "" });
+  const evaluated = make("td", { "data-param-eval": "" });
+  const used = make("td", { "data-param-used": "" });
+  const actions = make("td", { className: "model-params-actions" },
+    iconButton("data-param-up", "Move up", index === 0), iconButton("data-param-down", "Move down", index === count - 1),
+    iconButton("data-param-delete", "Delete", false),
+  );
+  const nameCell = make("td", {}, name);
   // --- docs/plan-kicad-parts.md D12. A value set as estimated (model_params {about}) is marked; the row's tip says
   // the source and the tolerance.
   const about = row.name ? hooks?.about?.(row.name) ?? null : null;
@@ -300,31 +282,20 @@ function rowView(row: { name: string; text: string }, index: number, count: numb
     const tip = provenanceTip(about);
     if (tip) tr.dataset.tip = tip;
     if (about.estimated) {
-      const mark = document.createElement("span");
-      mark.className = "model-param-estimated";
-      mark.textContent = "est.";
-      mark.setAttribute("aria-label", "estimated");
+      const mark = make("span", { className: "model-param-estimated", textContent: "est.", "aria-label": "estimated" });
       nameCell.append(mark);
       tr.dataset.estimated = "";
     } else tr.dataset.sourced = "";
   }
-  const valueCell = document.createElement("td");
-  valueCell.append(value);
-  const error = document.createElement("p");
-  error.className = "model-param-error";
-  error.dataset.paramError = "";
-  error.hidden = true;
+  const valueCell = make("td", {}, value);
+  const error = make("p", { className: "model-param-error", "data-param-error": "", hidden: true });
   valueCell.append(error);
   tr.append(nameCell, valueCell, evaluated, used, actions);
   return tr;
 }
 
 function iconButton(attr: string, label: string, disabled: boolean): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn";
-  button.textContent = label === "Move up" ? "Up" : label === "Move down" ? "Down" : "Delete";
-  button.setAttribute("aria-label", label);
+  const button = make("button", { type: "button", className: "btn", textContent: label === "Move up" ? "Up" : label === "Move down" ? "Down" : "Delete", "aria-label": label });
   button.setAttribute(attr, "");
   button.disabled = disabled;
   return button;

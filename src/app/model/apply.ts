@@ -22,7 +22,8 @@ import { applyRequest, keepSketch } from "../../model-request";
 import { storedEdgeStep } from "../../model-edge-step";
 import { type PullMade } from "../../push-pull-ui";
 import { straightText, type Straight } from "../../push-pull";
-import { closeModelTool, resetKeepTool } from "../../ui/model-chrome";
+import { tick } from "../../ui/dom.ts";
+import { closeModelTool } from "../../ui/model-chrome";
 import { applyPluginsPanel, pluginsPanelOpen } from "../../ui/plugins-panel";
 import { withoutObject } from "../../plate";
 import { place } from "../files";
@@ -307,7 +308,7 @@ export async function applyOp(asked: ModelOp, working: string): Promise<boolean>
   remember(probeName(at.key, node, op), { phase: "applied" });
   // The tree that names the tool is in place first, so the tool's tree stays for it once the object leaves.
   if (stored.kind === "join" && !stored.keepTool) takeOffPlate(stored.tool.object);
-  if (stored.kind === "join") resetKeepTool();
+  if (stored.kind === "join") tick("modelKeepTool", false);
   // Apply ends the tool: no ghost, panel or handles stay behind. Undo takes the step back, and the tool opens again on these numbers.
   closeModelTool();
   present(parsed, appliedMessage(stored, parsed, why));

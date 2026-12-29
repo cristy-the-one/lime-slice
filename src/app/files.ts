@@ -43,6 +43,7 @@ import { supportModeState } from "../support-source";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync";
 import { heldPivotPose, pivotOrCentre, centreOf, sourceToBedPoint, usingCustomPivot } from "../pivot.ts";
 import { refreshOwnLink, scaledDescendants, solveDescendants } from "../chain.ts";
+import { make } from "../ui/dom.ts";
 
 export async function loadNamed(name: string) {
   state.error = "";
@@ -734,9 +735,7 @@ export async function exportPrintLayoutStl(fileName: string, mode: "one" | "each
 }
 
 export function download(data: string | Blob, name: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(typeof data === "string" ? new Blob([data], { type: "text/plain" }) : data);
-  a.download = name;
+  const a = make("a", { href: URL.createObjectURL(typeof data === "string" ? new Blob([data], { type: "text/plain" }) : data), download: name });
   a.click();
   URL.revokeObjectURL(a.href);
 }

@@ -9,6 +9,7 @@ import { html, setHtml } from "../html";
 import { moveDetent, sheetHeight, snapDetent, type Detent } from "./sheet";
 import { mountCompactTouch } from "./touch";
 import "./compact.css";
+import { make } from "../dom.ts";
 
 type CompactTab = "prepare" | "settings" | "model" | "preview" | "device";
 
@@ -125,32 +126,20 @@ function icon(node: IconNode) {
 }
 
 function topBar() {
-  const bar = document.createElement("header");
-  bar.id = "compactTop";
-  const file = document.createElement("button");
-  file.type = "button";
-  file.className = "compact-file";
-  file.id = "compactFile";
+  const bar = make("header", { id: "compactTop" });
+  const file = make("button", { type: "button", className: "compact-file", id: "compactFile" });
   file.innerHTML = `<b>No mesh</b><span></span>`;
   file.addEventListener("click", () => {
     haptic("tap");
     pickModelFile();
   });
-  const search = document.createElement("button");
-  search.type = "button";
-  search.className = "compact-icon";
-  search.setAttribute("aria-label", "Search");
-  search.append(icon(Search));
+  const search = make("button", { type: "button", className: "compact-icon", "aria-label": "Search" }, icon(Search));
   search.addEventListener("click", () => {
     haptic("tap");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
   });
-  const more = document.createElement("details");
-  more.className = "compact-overflow";
-  const summary = document.createElement("summary");
-  summary.className = "compact-icon";
-  summary.setAttribute("aria-label", "More");
-  summary.append(icon(MoreHorizontal));
+  const more = make("details", { className: "compact-overflow" });
+  const summary = make("summary", { className: "compact-icon", "aria-label": "More" }, icon(MoreHorizontal));
   const nav = document.createElement("nav");
   for (const [label, run] of [
     ["20 mm cube", () => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click()],
@@ -167,9 +156,7 @@ function topBar() {
     }],
     ["Shortcuts", () => document.dispatchEvent(new CustomEvent("lime-open-help"))],
   ] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
+    const button = make("button", { type: "button", textContent: label });
     button.addEventListener("click", () => {
       more.open = false;
       run();
@@ -182,15 +169,8 @@ function topBar() {
 }
 
 function sheet() {
-  const el = document.createElement("section");
-  el.id = "compactSheet";
-  el.dataset.detent = "peek";
-  const handle = document.createElement("button");
-  handle.type = "button";
-  handle.id = "compactSheetHandle";
-  handle.setAttribute("aria-label", "Resize settings");
-  handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Home End");
-  handle.setAttribute("aria-valuetext", detent);
+  const el = make("section", { id: "compactSheet", "data-detent": "peek" });
+  const handle = make("button", { type: "button", id: "compactSheetHandle", "aria-label": "Resize settings", "aria-keyshortcuts": "ArrowUp ArrowDown Home End", "aria-valuetext": detent });
   handle.addEventListener("keydown", (ev) => {
     const next = moveDetent(detent, ev.key);
     if (!next) return;
@@ -203,13 +183,9 @@ function sheet() {
     applyHeights(sheetHeight(next, window.innerHeight), true);
     window.dispatchEvent(new Event("resize"));
   });
-  const body = document.createElement("div");
-  body.id = "compactSheetBody";
-  const supports = document.createElement("div");
-  supports.id = "compactSupports";
-  supports.hidden = true;
-  const peek = document.createElement("p");
-  peek.id = "compactSupportPeek";
+  const body = make("div", { id: "compactSheetBody" });
+  const supports = make("div", { id: "compactSupports", hidden: true });
+  const peek = make("p", { id: "compactSupportPeek" });
   supports.append(peek);
   handle.addEventListener("pointerdown", (ev) => beginDrag(ev, el, handle));
   body.append(supports);
@@ -250,10 +226,7 @@ function beginDrag(ev: PointerEvent, sheetEl: HTMLElement, handle: HTMLButtonEle
 const PEEK_MIN = 56;
 
 function tabs() {
-  const nav = document.createElement("nav");
-  nav.id = "compactTabs";
-  nav.setAttribute("role", "tablist");
-  nav.setAttribute("aria-label", "Compact");
+  const nav = make("nav", { id: "compactTabs", role: "tablist", "aria-label": "Compact" });
   const specs: [CompactTab, string, IconNode][] = [
     ["prepare", "Prepare", Box],
     ["settings", "Settings", SlidersHorizontal],
@@ -262,15 +235,12 @@ function tabs() {
     ["device", "Device", Printer],
   ];
   for (const [id, label, node] of specs) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "compact-tab";
-    button.dataset.tab = id;
-    button.setAttribute("role", "tab");
-    button.setAttribute("aria-selected", id === "prepare" ? "true" : "false");
-    button.setAttribute("aria-controls", id === "device" ? "compactDevice" : id === "preview" || id === "model" ? "stage" : "compactSheet");
-    button.tabIndex = id === "prepare" ? 0 : -1;
-    button.append(icon(node), document.createTextNode(label));
+    const button = make("button", {
+      type: "button", className: "compact-tab", "data-tab": id, role: "tab", "aria-selected": id === "prepare" ? "true" : "false",
+      "aria-controls": id === "device" ? "compactDevice" : id === "preview" || id === "model" ? "stage" : "compactSheet", tabIndex: id === "prepare" ? 0 : -1,
+    },
+      icon(node), document.createTextNode(label),
+    );
     button.addEventListener("click", () => selectTab(id));
     button.addEventListener("keydown", (ev) => {
       if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
@@ -292,11 +262,7 @@ function tabs() {
 }
 
 function isoButton() {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.id = "compactIso";
-  button.textContent = "Iso";
-  button.setAttribute("aria-label", "Iso view");
+  const button = make("button", { type: "button", id: "compactIso", textContent: "Iso", "aria-label": "Iso view" });
   button.addEventListener("click", () => {
     haptic("tap");
     document.querySelector<HTMLButtonElement>("#viewPresets button:last-child")?.click();
@@ -305,23 +271,17 @@ function isoButton() {
 }
 
 function progressLine() {
-  const line = document.createElement("div");
-  line.id = "compactProgress";
+  const line = make("div", { id: "compactProgress" });
   line.innerHTML = `<span></span><i></i>`;
   return line;
 }
 
 function layerTip() {
-  const tip = document.createElement("div");
-  tip.id = "compactLayerTip";
-  tip.textContent = "Layer";
-  return tip;
+  return make("div", { id: "compactLayerTip", textContent: "Layer" });
 }
 
 function devicePage() {
-  const page = document.createElement("section");
-  page.id = "compactDevice";
-  page.className = "compact-device";
+  const page = make("section", { id: "compactDevice", className: "compact-device" });
   page.innerHTML = `
     <h2>Device</h2>
     <h3>Slicing engine</h3>
@@ -359,19 +319,14 @@ function devicePage() {
 }
 
 function menu() {
-  const el = document.createElement("div");
-  el.id = "compactMenu";
-  el.hidden = true;
-  el.setAttribute("role", "menu");
+  const el = make("div", { id: "compactMenu", hidden: true, role: "menu" });
   for (const [label, run] of [
     ["Fit view", () => document.querySelector<HTMLButtonElement>("#viewPresets button:last-child")?.click()],
     ["Lay flat", () => document.querySelector<HTMLButtonElement>("#layflat")?.click()],
     ["Section", () => document.querySelector<HTMLButtonElement>("#toolRail [data-tool=section]")?.click()],
     ["Measure", () => document.querySelector<HTMLButtonElement>("#measureField")?.click()],
   ] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
+    const button = make("button", { type: "button", textContent: label });
     button.addEventListener("click", () => {
       el.hidden = true;
       run();
@@ -411,13 +366,7 @@ function showChrome() {
 
 function mountChromeShow() {
   if (document.querySelector("#compactChromeShow")) return;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.id = "compactChromeShow";
-  button.className = "compact-chrome-show";
-  button.textContent = "Show controls";
-  button.setAttribute("aria-label", "Show controls");
-  button.dataset.tip = "Show controls";
+  const button = make("button", { type: "button", id: "compactChromeShow", className: "compact-chrome-show", textContent: "Show controls", "aria-label": "Show controls", "data-tip": "Show controls" });
   button.addEventListener("click", () => showChrome());
   document.body.append(button);
 }

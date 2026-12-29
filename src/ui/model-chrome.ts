@@ -15,25 +15,25 @@ import { isProbed, probeAllowsApply, probeNote, toolBlockedTip, type ProbeView }
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
 import { clampTilt, splitNote, type FaceSeat, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
-import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
+import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
 import { planePrimitive, turnCentre } from "../model-solid-op";
 import { lastFace, selectedEdges, selectedFaces } from "../model-blend";
-import { edgeOfText, isEdgeFilter, type EdgeSource } from "../model-edge-step";
+import { edgeOfText, type EdgeSource } from "../model-edge-step";
 import type { EdgeFilter } from "../model-tree";
 import { SCREWS, screwOf } from "../model-hole";
 import { holePointsSentence, refusedHole } from "../sketch/holes.ts";
-import { GEAR_DEFAULTS, gearRefusal, isBoreShape, type BoreShape, type GearFields } from "../model-gear";
-import { bearingInput, bearingSizeNames, bearingFormsFor, bearingNameForForm, bearingRowText, heatRow, ISO_273, isPartKind, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
-import { isSpringEnds, springDefaultFreeLength } from "../model-spring";
+import { GEAR_DEFAULTS, gearRefusal, type BoreShape, type GearFields } from "../model-gear";
+import { bearingInput, bearingSizeNames, bearingFormsFor, bearingNameForForm, bearingRowText, heatRow, ISO_273, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
+import { springDefaultFreeLength, type SpringEnds } from "../model-spring";
 import { bearingRow, defaultBearingSeatFit, bearingAxialLine, resolveBearing, type BearingRolling, type BearingForm } from "../model-bearing";
 import { gearAt, nearestVerdict, verdictSentence, type WorldGear } from "../gear-pair";
 import { gearOf, isPrimitiveKind, primitiveBounds, primitiveMesh, primitiveSpec, type PrimitiveKind, type PrimitiveSpec } from "../model-primitive";
-import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, panelChoices, type FeatureChoices, type FeatureTool } from "../model-features";
+import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, type FeatureChoices, type FeatureTool } from "../model-features";
 import { dropPathPoint, isRepeatTool, panelRepeatChoices, pathPointCount, pushPathPoint, repeatModeNow, repeatSourceIds, resetRepeatDraft, setLastPathPoint, setRepeatDraft, unlockMirrorFace, type RepeatChoices } from "../model-repeat";
 import { paintRepeatSources } from "./model-history";
 import type { Piece, RoundSurface } from "../modeling/compose";
 import { centreOf, cornerOf, originFromCentre, originFromCorner } from "../modeling/placement";
-import { defaultPenGap, fontById, isHersheyFont, isOutlineFont, isUserFont, styleHasFile, styleOf, styleRefusal, userFontView } from "../modeling/text-fonts";
+import { defaultPenGap, fontById, isHersheyFont, isOutlineFont, isPenFont, isUserFont, styleHasFile, styleOf, styleRefusal, userFontView } from "../modeling/text-fonts";
 import { missingFontSentence, restrictedNote, userStyleRefusal } from "../modeling/user-fonts";
 import { addFontFile, ensureLibrary, listedFonts, onUserFontsChange, removeUserFont } from "../app/user-fonts";
 import type { LetteringOp } from "../model-tree";
@@ -53,6 +53,10 @@ import { revealStress } from "./stress.ts";
 import { COMMANDS, shortcutOf, shortcutShadowed, tipWithShortcut } from "./commands.ts";
 import { revealDock } from "./dock-reveal.ts";
 import { diameterExpr, radiusExpr } from "./diameter-expr.ts";
+import { GEAR_ROWS, PART_LISTS, PART_ROWS } from "../model-fields.ts";
+import { CONDITIONS, MODES, PART_DRESS, type ModeId } from "./model-cards.ts";
+import { choice, choose } from "./card-kit.ts";
+import { disable, el, picked, press, pressIn, pressedIn, put, setText, setTip, tick, ticked, make } from "./dom.ts";
 import "./model-dock.css";
 import { prefs } from "../prefs.ts";
 import { SET_ORIGIN_MEMBER } from "../model-set-origin.ts";
@@ -295,8 +299,7 @@ function paintOpenTool(next: string | null, cardTitle?: string) {
     if (next) node.dataset.tool = next;
     else delete node.dataset.tool;
   }
-  const title = document.querySelector("#modelPanelTitle");
-  if (title) title.textContent = next ? cardTitle ?? toolTitle(next as ModelTool) : "";
+  setText("modelPanelTitle", next ? cardTitle ?? toolTitle(next as ModelTool) : "");
   // A tool's card shows the lessons about its kind of step; a card that is not a tool shows none.
   showLessonsFor(next && cardTitle === undefined ? next : null);
   if (next) {
@@ -318,8 +321,6 @@ let sheetMode = false;
 const WP_FIELDS = ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"] as const;
 
 // --- A5. Fillet and chamfer: picked edges, or every edge one history step made. ---
-let edgeSource: EdgeSource = "picked";
-let edgeFilter: EdgeFilter = "all";
 /** Indexes on the solid on screen, from the engine, so the highlight and the size handle sit on them. */
 let stepEdgeIndexes: number[] = [];
 let edgeStepRows: { id: number; label: string }[] = [];
@@ -422,12 +423,119 @@ function iconize(id: string, node: IconNode) {
 /** An icon and its name: the rail shows the icon and names the button by the text, which a tip and the phone strip show. */
 function labelWithIcon(button: HTMLElement, node: IconNode, label: string) {
   button.replaceChildren(svgIcon(node));
-  const text = document.createElement("span");
-  text.className = "model-tool-label";
-  text.textContent = label;
+  const text = make("span", { className: "model-tool-label", textContent: label });
   button.append(text);
   // The painted caption is a ::before. An aria-label keeps that from joining this name.
   button.setAttribute("aria-label", label);
+}
+
+/** The card changed: what it shows, the ghost, Apply and the note follow, and the op is asked about again. */
+function cardChanged(typing = false) {
+  syncFields();
+  refreshGhost();
+  keepNewSolidInView();
+  refreshApply();
+  refreshNote();
+  hooks?.paramsChanged(typing);
+}
+
+/** A greyed button says why in a toast, and does nothing else. */
+function saysWhyNot(button: HTMLButtonElement): boolean {
+  if (button.getAttribute("aria-disabled") !== "true") return false;
+  const why = button.dataset.tip || button.title;
+  if (why) pushToast(why, "info");
+  return true;
+}
+
+/** A click in the view picks faces, or edges, from here on. */
+export function pickMode(what: "Face" | "Edge") {
+  const button = el<HTMLButtonElement>(`modelPick${what}`);
+  if (button?.getAttribute("aria-pressed") !== "true") button?.click();
+}
+
+const isChoice = (target: EventTarget | null): target is HTMLInputElement | HTMLSelectElement =>
+  target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type === "checkbox");
+
+/** What a list or a box does to the other fields before the card follows it. */
+const ON_PICK: Record<string, (() => void) | undefined> = {
+  modelScrew: onScrew,
+  modelPartKind: onPartKind,
+  modelPartArticle: onHeatArticle,
+  modelPartHoleFor: onHoleFor,
+  modelPartSection: onVSection,
+  modelPartEnds: syncSpringDefaultFree,
+  modelPartPrintMode: onSpringPrintMode,
+  modelPartBearingType: onBearingType,
+  modelPartBearingForm: onBearingForm,
+  modelPartBearingSize: onBearingSize,
+  modelPartCage: onBearingSize,
+  modelPartShields: onBearingShields,
+  modelPartSeatFit: () => el("modelPartSeatFit")!.dataset.picked = "1",
+};
+
+/** Fields a part's own numbers fill until a person writes them. */
+const OWNED: ReadonlySet<string> = new Set(["modelPartLength", "modelPartDiameter", "modelPartBore", "modelPartFreeLength", "modelPartPrintLength"]);
+const BEARING_SIZES: ReadonlySet<string> = new Set(["modelPartBore", "modelPartDiameter", "modelPartBearingWidth", "modelPartElements", "modelPartElementDiameter", "modelPartElementLength"]);
+function touch(id: string) {
+  const field = el(id);
+  if (field) field.dataset.touched = "1";
+}
+
+/** A field was typed or dragged: a length is then the person's, a spring's free length follows its coil, and a bearing off its row is custom. */
+function fieldMoved(id: string, typed: boolean) {
+  if (typed ? OWNED.has(id) : id === "modelPartFreeLength" || id === "modelPartPrintLength") touch(id);
+  if (id === "modelPartWire" || id === "modelPartDiameter" || id === "modelPartCoils") syncSpringDefaultFree();
+  if (partKindNow() !== "bearing" || !BEARING_SIZES.has(id) || (typed && partFields().nominal !== "custom")) return;
+  put("modelPartBearingSize", "custom");
+  if (typed) paintBearingForms("custom", bearingFormNow());
+}
+
+/** A choice of the card was clicked. Most only change the card; the plane, the edges and a font do more. */
+function chooseOption(button: HTMLButtonElement) {
+  if (saysWhyNot(button)) return;
+  if (button.id === "modelWpFlip") return flipWpPlane();
+  if (button.dataset.font) {
+    pressIn("modelTextFont", "font", button.dataset.font);
+    fontChosen(button.dataset.font);
+    return cardChanged();
+  }
+  const id = button.parentElement!.id as ModeId;
+  const value = button.dataset[MODES[id].attr]!;
+  if (id === "modelWpModes") return setWpSource(value as WorkplaneSource);
+  if (id === "modelWpPlanes") return setWpPlane(value as PlaneName, el<HTMLElement>("modelWpFlip")?.getAttribute("aria-pressed") === "true");
+  if (id === "modelEdgeModes") return setEdgeSource(value as EdgeSource);
+  if (id === "modelPlaceBy") {
+    // --- docs/plan-kicad-parts.md D8. X, Y, Z change to the new point, so the tool stays where it is.
+    if (value === placeBy()) return;
+    const { origin } = fieldPrimitive();
+    choose(id, value as "corner" | "centre");
+    writePlaceFrom(origin);
+  } else choose(id, value as never);
+  // --- D15. An Edge axis is picked as an edge, and a mirror face as a face: the pick mode follows the choice.
+  if (value === "pick") pickMode("Edge");
+  if (id === "modelMirPlane" && value === "face") pickMode("Face");
+  if (id === "modelPlaneModes") applySplitDefaults();
+  if (id === "modelEdgeFilter") paintEdgeOf();
+  cardChanged();
+}
+
+/** What a new font changes: which styles it allows, its own spacing, and what the sample shows. */
+function fontChosen(font: string) {
+  // A Hershey font spaces itself: moving to or from Stroke and Line moves the Spacing field only if it still holds the other's default.
+  const height = num("#modelTextHeight") || 6;
+  if (!isOutlineFont(font) && !isUserFont(font)) {
+    const other = defaultPenGap(isHersheyFont(font) ? "stroke" : "hershey-simplex", height);
+    if (Math.abs(num("#modelTextSpace") - other) < 0.051) put("modelTextSpace", Math.round(defaultPenGap(font, height) * 10) / 10);
+  }
+  // A style the new font cannot make (a bold the stencil lacks) goes back to Regular, not to a refusal.
+  const chosen = fontById(font);
+  const user = userFontView(font);
+  const style = choice("modelTextStyle");
+  if (chosen && styleRefusal(chosen, style)) choose("modelTextStyle", "regular");
+  // --- Text milestone 4: a font of the person's has the styles its file has; a variable font takes its weight from the field.
+  if (user && (userStyleRefusal(user, style) || (user.weight && (style === "bold" || style === "bold-italic")))) choose("modelTextStyle", user.weight && style === "bold-italic" ? "italic" : "regular");
+  const weight = num("#modelTextWeight");
+  if (user?.weight && !(weight >= user.weight.min && weight <= user.weight.max)) put("modelTextWeight", user.weight.default);
 }
 
 export function mountModelChrome(next: ModelChromeHooks) {
@@ -506,101 +614,31 @@ export function mountModelChrome(next: ModelChromeHooks) {
       return;
     }
     if (featureItem?.dataset.tool && isFeatureTool(featureItem.dataset.tool)) {
-      if (featureItem.getAttribute("aria-disabled") === "true") {
-        const why = featureItem.dataset.tip || featureItem.title;
-        if (why) pushToast(why, "info");
-        return;
-      }
+      if (saysWhyNot(featureItem)) return;
       chooseFeature(featureItem.dataset.tool);
       return;
     }
-    // --- A4 pattern and mirror ---
-    const patMode = target?.closest<HTMLButtonElement>("#modelPatMode [data-pat], #modelPatAxis [data-axis], #modelMirPlane [data-plane]");
-    if (patMode) {
-      paintModeGroup(patMode);
-      // --- D15. An Edge axis is picked as an edge, and a mirror face as a face: the pick mode follows the choice.
-      const wants = patMode.dataset.axis === "pick" ? "#modelPickEdge" : patMode.dataset.plane === "face" ? "#modelPickFace" : null;
-      if (wants && document.querySelector(wants)?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>(wants)?.click();
-      syncFields();
-      refreshGhost();
-      refreshNote();
-      hooks?.paramsChanged();
+    const option = target.closest<HTMLButtonElement>("#modelPanelBody .modes > button.mode, #modelTextFont .font-pick");
+    if (option && !option.closest("[data-card-for]")) {
+      chooseOption(option);
       return;
     }
     if (target?.closest("#modelPathAdd")) {
-      pushPathPoint([num("#modelPatPx"), num("#modelPatPy"), num("#modelPatPz")]);
+      pushPathPoint(triple("modelPatPx", "modelPatPy", "modelPatPz"));
       paintPathList();
-      refreshGhost();
-      hooks?.paramsChanged();
+      cardChanged();
       return;
     }
     if (target?.closest("#modelPathDrop")) {
       const last = dropPathPoint();
       if (last) writeFields(["modelPatPx", "modelPatPy", "modelPatPz"], last);
       paintPathList();
-      refreshGhost();
-      hooks?.paramsChanged();
+      cardChanged();
       return;
     }
-    // --- end A4 ---
-    // --- docs/plan-kicad-parts.md D8. Corner or Centre: X, Y, Z change to the new point, so the tool stays where it is.
-    const placeMode = target?.closest<HTMLButtonElement>("#modelPlaceBy [data-place-by]");
-    if (placeMode) {
-      if (placeMode.getAttribute("aria-pressed") === "true") return;
-      const origin = fieldPrimitive().origin;
-      paintModeGroup(placeMode);
-      writePlaceFrom(origin);
-      syncFields();
-      refreshGhost();
-      hooks?.paramsChanged();
-      return;
-    }
-    const featureMode = target?.closest<HTMLButtonElement>("#modelFeatShape [data-shape], #modelFeatFrom [data-from], #modelTexPattern [data-pattern], #modelArrCell [data-cell], #modelArrFit [data-fit], #modelRibAlong [data-along], #modelFeatOp [data-op], #modelTextAlign [data-align], #modelTextWay [data-way], #modelTextDir [data-dir], #modelTextWrap [data-wrap], #modelTextOp [data-op], #modelTextFont [data-font], #modelTextStyle [data-style], #modelChamferForm [data-chamfer-form], #modelFilletProfile [data-fillet-profile], #modelBlendContinuity [data-blend-continuity]");
-    if (featureMode) {
-      // --- Text with real fonts: a style the font cannot make says why, and changes nothing.
-      if (featureMode.getAttribute("aria-disabled") === "true") {
-        const why = featureMode.dataset.tip || featureMode.title;
-        if (why) pushToast(why, "info");
-        return;
-      }
-      paintModeGroup(featureMode);
-      // A new font changes which styles it allows and what the sample shows.
-      if (featureMode.closest("#modelTextFont")) {
-        // A Hershey font spaces itself: moving to or from Stroke and Line moves the Spacing field only if it still holds the other's default.
-        const spaceField = document.querySelector<HTMLInputElement>("#modelTextSpace");
-        const heightNow = Number(document.querySelector<HTMLInputElement>("#modelTextHeight")?.value) || 6;
-        const fontNow = featureMode.dataset.font;
-        if (spaceField && !isOutlineFont(fontNow) && !isUserFont(fontNow)) {
-          const other = defaultPenGap(isHersheyFont(fontNow) ? "stroke" : "hershey-simplex", heightNow);
-          if (Math.abs(Number(spaceField.value) - other) < 0.051) spaceField.value = String(Math.round(defaultPenGap(fontNow, heightNow) * 10) / 10);
-        }
-        // A style the new font cannot make (a bold the stencil lacks) goes back to Regular, not to a refusal.
-        const chosen = fontById(featureMode.dataset.font);
-        const user = userFontView(featureMode.dataset.font);
-        const style = panelChoices("text").style;
-        if (chosen && styleRefusal(chosen, style)) paintNamed("modelTextStyle", "style", "regular");
-        // --- Text milestone 4: a font of the person's has the styles its file has; a variable font takes its weight from the field.
-        if (user && (userStyleRefusal(user, style) || (user.weight && (style === "bold" || style === "bold-italic")))) paintNamed("modelTextStyle", "style", user.weight && style === "bold-italic" ? "italic" : "regular");
-        if (user?.weight) {
-          const field = document.querySelector<HTMLInputElement>("#modelTextWeight");
-          if (field && !(Number(field.value) >= user.weight.min && Number(field.value) <= user.weight.max)) field.value = String(user.weight.default);
-        }
-
-        paintTextFont();
-      }
-      syncFields();
-      refreshGhost();
-      hooks?.paramsChanged();
-      return;
-    }
-    // --- end A3 ---
     const toolButton = target?.closest<HTMLButtonElement>(".model-tool[data-tool]");
     if (toolButton?.dataset.tool) {
-      if (toolButton.getAttribute("aria-disabled") === "true") {
-        const why = toolButton.dataset.tip || toolButton.title;
-        if (why) pushToast(why, "info");
-        return;
-      }
+      if (saysWhyNot(toolButton)) return;
       // Check's list is in Prepare. This button opens that list.
       if (toolButton.dataset.tool === "check") {
         openPrepareCheck();
@@ -609,28 +647,11 @@ export function mountModelChrome(next: ModelChromeHooks) {
       toggleTool(toolButton.dataset.tool as ModelTool);
       return;
     }
-    const op = target?.closest<HTMLButtonElement>("#modelFuse, #modelCut, #modelCommon");
-    if (op) setBoolOp(op.id);
     const object = target?.closest<HTMLButtonElement>("#modelObjects [data-object]")?.dataset.object;
     if (object) pickJoinTool(object);
     const kind = target?.closest<HTMLButtonElement>("#modelPrim [data-kind]")?.dataset.kind;
     if (isPrimitiveKind(kind)) setPrimitive(kind, false);
     if (kind === "object") setWithObject(true);
-    const across = target?.closest<HTMLButtonElement>("#modelCorners, #modelFlats");
-    if (across) setAcross(across.id === "modelFlats");
-    const plane = target?.closest<HTMLButtonElement>("#modelPlaneModes [data-plane]");
-    if (plane) setPlaneMode(plane.dataset.plane as PlaneMode);
-    const wp = target?.closest<HTMLButtonElement>("#modelWpModes [data-wp]")?.dataset.wp;
-    if (wp === "global" || wp === "bed" || wp === "face") setWpSource(wp);
-    // --- docs/plan-kicad-parts.md D9. A named plane, or Flip, through the frame's origin.
-    const named = target?.closest<HTMLButtonElement>("#modelWpPlanes [data-wp-plane]")?.dataset.wpPlane;
-    if (isPlaneName(named)) setWpPlane(named, document.querySelector("#modelWpFlip")?.getAttribute("aria-pressed") === "true");
-    if (target?.closest("#modelWpFlip")) flipWpPlane();
-    // --- A5. ---
-    const edgeMode = target?.closest<HTMLButtonElement>("#modelEdgeModes [data-edge-mode]")?.dataset.edgeMode;
-    if (edgeMode === "picked" || edgeMode === "step") setEdgeSource(edgeMode);
-    const edgeWhich = target?.closest<HTMLButtonElement>("#modelEdgeFilter [data-edge-filter]")?.dataset.edgeFilter;
-    if (isEdgeFilter(edgeWhich)) setEdgeFilter(edgeWhich);
     if (target?.closest("#modelWpPrint")) {
       hooks?.printWUp();
       refreshWpPrint();
@@ -643,69 +664,13 @@ export function mountModelChrome(next: ModelChromeHooks) {
     if (card) return;
     // --- A5. The step list and the step number are the same step. ---
     if (ev.target instanceof HTMLSelectElement && ev.target.id === "modelEdgeStep") {
-      const id = Number(ev.target.value);
-      if (Number.isInteger(id) && id >= 0) writeEdgeStep(id);
+      setEdgeStep(Number(ev.target.value));
       return;
     }
-    if (ev.target instanceof HTMLElement && HOLE_CHOICES.has(ev.target.id)) {
-      holeChoiceChanged(ev.target.id);
-      return;
-    }
-    // --- A2 shell: the closed box ignores picks. It changes the op at once, as a hole's boxes do. ---
-    if (ev.target instanceof HTMLElement && ev.target.id === "modelShellClosed") {
-      refreshNote();
-      refreshGhost();
-      hooks?.paramsChanged();
-      return;
-    }
-    // A gear's bore shape shows or hides the D bore's Flat, and changes the ghost at once.
-    if (ev.target instanceof HTMLElement && (ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind")) {
-      syncFields();
-      refreshGhost();
-      keepNewSolidInView();
-      refreshApply();
-      refreshNote();
-      hooks?.paramsChanged();
-      return;
-    }
-    // A part's kind, nominal, fit, article, section, hollow, spring, or bearing selects change the row, the fields and the ghost at once.
-    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode" || ev.target.id === "modelPartBearingType" || ev.target.id === "modelPartBearingForm" || ev.target.id === "modelPartVariant" || ev.target.id === "modelPartBearingSize" || ev.target.id === "modelPartShields" || ev.target.id === "modelPartCage" || ev.target.id === "modelPartSeat" || ev.target.id === "modelPartSeatFit")) {
-      if (ev.target.id === "modelPartKind") onPartKind();
-      if (ev.target.id === "modelPartArticle") onHeatArticle();
-      if (ev.target.id === "modelPartHoleFor") onHoleFor();
-      if (ev.target.id === "modelPartSection") onVSection();
-      if (ev.target.id === "modelPartEnds") syncSpringDefaultFree();
-      if (ev.target.id === "modelPartPrintMode") onSpringPrintMode();
-      if (ev.target.id === "modelPartBearingType") onBearingType();
-      if (ev.target.id === "modelPartBearingForm") onBearingForm();
-      if (ev.target.id === "modelPartBearingSize" || ev.target.id === "modelPartCage") onBearingSize();
-      if (ev.target.id === "modelPartSeatFit") ev.target.dataset.picked = "1";
-      if (ev.target.id === "modelPartShields") onBearingShields();
-      syncFields();
-      refreshGhost();
-      keepNewSolidInView();
-      refreshApply();
-      refreshNote();
-      hooks?.paramsChanged();
-      return;
-    }
-    if (ev.target instanceof HTMLElement && ev.target.id === "modelChamferFlip") {
-      paintChamferSide();
-      refreshGhost();
-      hooks?.paramsChanged();
-      return;
-    }
-    if (ev.target instanceof HTMLElement && ev.target.id === "modelFilletVariable") {
-      syncFields();
-      refreshGhost();
-      hooks?.paramsChanged();
-      return;
-    }
-    // --- A4. Align to the path changes the group at once. ---
-    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPatAlign" || ev.target.id === "modelPatCombine")) {
-      refreshNote();
-      refreshGhost();
-      hooks?.paramsChanged();
+    // A list or a box changes the card at once, after what it does to the other fields.
+    if (isChoice(ev.target)) {
+      ON_PICK[ev.target.id]?.();
+      cardChanged();
       return;
     }
     keepNewSolidInView();
@@ -722,30 +687,18 @@ export function mountModelChrome(next: ModelChromeHooks) {
   });
   document.querySelector("#modelPanel")?.addEventListener("input", (ev) => {
     if (card) return;
+    // A box or a list changes on `change`, all at once.
+    if (isChoice(ev.target)) return;
     const typed = ev.target instanceof HTMLElement ? ev.target.id : "";
-    if (typed === "modelAx" || typed === "modelAy" || typed === "modelAz") {
-      measureEnds.A = null;
-      clearMeasureHit("A");
+    const end = /^model([AB])[xyz]$/.exec(typed)?.[1] as "A" | "B" | undefined;
+    if (end) {
+      measureEnds[end] = null;
+      clearMeasureHit(end);
+      if (tool === "measure") refreshNote();
     }
-    if (typed === "modelBx" || typed === "modelBy" || typed === "modelBz") {
-      measureEnds.B = null;
-      clearMeasureHit("B");
-    }
-    if (tool === "measure" && (typed === "modelAx" || typed === "modelAy" || typed === "modelAz" || typed === "modelBx" || typed === "modelBy" || typed === "modelBz")) refreshNote();
-    // A box or the screw list changes on `change`, all at once.
-    if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode" || ev.target.id === "modelPartBearingType" || ev.target.id === "modelPartBearingForm" || ev.target.id === "modelPartVariant" || ev.target.id === "modelPartBearingSize" || ev.target.id === "modelPartShields" || ev.target.id === "modelPartCage" || ev.target.id === "modelPartSeat" || ev.target.id === "modelPartSeatFit")) return;
-    if (ev.target instanceof HTMLInputElement && partKindNow() === "bearing" && ["modelPartBore", "modelPartDiameter", "modelPartBearingWidth", "modelPartElements", "modelPartElementDiameter", "modelPartElementLength"].includes(ev.target.id)) {
-      if (partFields().nominal === "custom") {
-        const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
-        if (size) size.value = "custom";
-        paintBearingForms("custom", bearingFormNow());
-      }
-    }
-    if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore" || ev.target.id === "modelPartFreeLength" || ev.target.id === "modelPartPrintLength")) ev.target.dataset.touched = "1";
-    if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartWire" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartCoils")) syncSpringDefaultFree();
+    fieldMoved(typed, true);
     if (tool === "workplane") {
-      const id = ev.target instanceof HTMLElement ? ev.target.id : "";
-      if ((WP_FIELDS as readonly string[]).includes(id)) workplaneChanged([id], [num(`#${id}`)], "typed");
+      if ((WP_FIELDS as readonly string[]).includes(typed)) workplaneChanged([typed], [fieldNumber(typed)], "typed");
       return;
     }
     if (tool === "split") syncSplitField();
@@ -753,10 +706,10 @@ export function mountModelChrome(next: ModelChromeHooks) {
     // --- Text with real fonts: the sample line under the picker follows the typing.
     if (tool === "text" && (typed === "modelFeatText" || typed === "modelTextWeight")) paintTextFont();
     // --- A5. A typed step number follows the list, and the line names that row. ---
-    if (ev.target instanceof HTMLElement && ev.target.id === "modelEdgeNode") syncEdgeSelect();
+    if (typed === "modelEdgeNode") syncEdgeSelect();
     // --- A4. The path fields edit the last point. ---
-    if (tool === "pattern" && ev.target instanceof HTMLElement && (ev.target.id === "modelPatPx" || ev.target.id === "modelPatPy" || ev.target.id === "modelPatPz")) {
-      if (pathPointCount() > 0) setLastPathPoint([num("#modelPatPx"), num("#modelPatPy"), num("#modelPatPz")]);
+    if (tool === "pattern" && typed.startsWith("modelPatP")) {
+      if (pathPointCount() > 0) setLastPathPoint(triple("modelPatPx", "modelPatPy", "modelPatPz"));
       paintPathList();
     }
     refreshGhost();
@@ -794,23 +747,12 @@ export function mountModelChrome(next: ModelChromeHooks) {
   });
   // --- end A3 ---
   document.querySelector("#modelPartUseCurrentLength")?.addEventListener("click", () => {
-    const btn = document.querySelector<HTMLButtonElement>("#modelPartUseCurrentLength");
-    if (!btn || btn.getAttribute("aria-disabled") === "true") return;
-    const len = hooks?.seatedSpringLength?.();
-    if (!(len && Number.isFinite(len) && len > 0)) return;
-    const mode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
-    const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
-    if (mode) mode.value = "typed";
-    if (printLen) {
-      printLen.value = String(Math.round(len * 100) / 100);
-      printLen.dataset.touched = "1";
-    }
-    syncFields();
-    refreshGhost();
-    paintPartNote();
-    refreshApply();
-    refreshNote();
-    hooks?.paramsChanged(true);
+    const len = seatedSpring();
+    if (len == null) return;
+    put("modelPartPrintMode", "typed");
+    put("modelPartPrintLength", Math.round(len * 100) / 100);
+    touch("modelPartPrintLength");
+    cardChanged(true);
   });
   syncFields();
   refreshTools();
@@ -823,6 +765,8 @@ export function mountModelChrome(next: ModelChromeHooks) {
 export interface ModelCard {
   id: string;
   title: string;
+  /** The step the card edits, as its heading. */
+  head?: string;
   ghost(): ModelGhost | null;
   handles(): DragHandle[];
   drag(drag: HandleDrag): void;
@@ -845,10 +789,21 @@ export function openModelCard(next: ModelCard) {
     panel.dataset.card = next.id;
     panel.hidden = false;
   }
-  const cancel = document.querySelector("#modelCancel");
-  if (cancel) cancel.textContent = "Cancel";
+  setText("modelCancel", "Cancel");
+  headCard(next.head, next.head ? "Update" : "Apply");
   refreshGhost();
   hooks?.paramsChanged();
+}
+
+/** The card is named by the step it edits, or by its title, and its button says what it does. */
+function headCard(head: string | undefined, apply: string) {
+  const node = el<HTMLElement>("modelEditHead")!;
+  node.hidden = !head;
+  node.textContent = head ?? "";
+  // A long label ellipsizes: the tip has it whole.
+  node.dataset.tip = head ?? "";
+  el<HTMLElement>("modelPanel")?.setAttribute("aria-labelledby", head ? "modelEditHead" : "modelPanelTitle");
+  setText("modelApply", apply);
 }
 
 export function closeModelCard() {
@@ -866,6 +821,8 @@ export function closeModelCard() {
   fx.model?.setGhost(null);
   fx.model?.setHandles([]);
   if (!tool) fx.model?.setPreview(null);
+  headCard(undefined, "Apply");
+  setText("modelCancel", "Cancel");
   was.closed();
   refreshGhost();
   hooks?.paramsChanged();
@@ -919,7 +876,7 @@ export function syncModelChrome(next: readonly ModelPickRef[]) {
   picks = next.map((pick) => ({ kind: pick.kind, index: pick.index }));
   // A new face to cut from: the plane starts in the middle of the part behind it.
   if (tool === "split" && splitMode() === "face" && lastFace(picks) !== seatedFace) applySplitDefaults();
-  if (tool === "workplane" && wpMode() === "face" && lastFace(picks) !== seatedWpFace) applyWpFace();
+  if (tool === "workplane" && choice("modelWpModes") === "face" && lastFace(picks) !== seatedWpFace) applyWpFace();
   if (tool === "hole" && lastFace(picks) !== holeFace) holeFaceChanged();
   // --- Text on a cylinder or a cone: Direction, Flip and the anchor show for a round face, U and V for a flat one.
   if (tool === "text") syncFields();
@@ -1076,7 +1033,7 @@ function toggleTool(next: ModelTool, editing = false) {
       showFeatureButton(next);
       rememberFeature(next);
     }
-    if (document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
+    pickMode("Face");
   }
   if (isRepeatTool(next) && !editing) {
     resetRepeatDraft();
@@ -1094,9 +1051,7 @@ function toggleTool(next: ModelTool, editing = false) {
     button.setAttribute("aria-pressed", button.dataset.tool === next ? "true" : "false");
   });
   document.querySelector("#modelPanel")?.toggleAttribute("hidden", false);
-  if ((next === "fillet" || next === "chamfer") && document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") {
-    document.querySelector<HTMLButtonElement>("#modelPickEdge")?.click();
-  }
+  if (next === "fillet" || next === "chamfer") pickMode("Edge");
   if (next === "split") {
     // A tilt is about the part it was set on, so the tool opens square to its base.
     writeFields(["modelTiltA", "modelTiltB"], [0, 0]);
@@ -1105,19 +1060,14 @@ function toggleTool(next: ModelTool, editing = false) {
   if (next === "hole") {
     seatHole();
     // The hole drills into the face clicked last, so a click picks faces.
-    if (document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
+    pickMode("Face");
   }
   // --- D26. Closed inside is asked per shell, as Keep the tool object is: it opens off. An edit fills its own.
-  if (next === "shell" && !editing) setShellClosed(false);
-  // --- A2 shell: open faces are face picks. ---
-  if (next === "shell" && document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") {
-    document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
-  }
-  if (next === "draft" && document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") {
-    document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
-  }
+  if (next === "shell" && !editing) tick("modelShellClosed", false);
+  // Open faces, and the walls a draft leans, are face picks.
+  if (next === "shell" || next === "draft") pickMode("Face");
   // Keep the tool object is asked per op: it opens off.
-  if (next === "boolean") resetKeepTool();
+  if (next === "boolean") tick("modelKeepTool", false);
   if (next === "measure") applyMeasureDefaults();
   if (next === "workplane") {
     wpProblem = null;
@@ -1129,10 +1079,8 @@ function toggleTool(next: ModelTool, editing = false) {
   // The workplane and Check change nothing on Apply, so the button only closes the tool. NURBS commits each
   // drag on release, so there is nothing left to apply or to cancel either: its one button is Done, and Undo takes a
   // drag back.
-  const cancel = document.querySelector("#modelCancel");
-  if (cancel) cancel.textContent = next === "workplane" || next === "check" || next === "sculpt" ? "Done" : "Cancel";
-  const apply = document.querySelector("#modelApply");
-  if (apply) apply.textContent = editing ? "Update" : next === "create" ? "Create" : "Apply";
+  setText("modelCancel", next === "workplane" || next === "check" || next === "sculpt" ? "Done" : "Cancel");
+  setText("modelApply", editing ? "Update" : next === "create" ? "Create" : "Apply");
   // --- A5. A fillet opened fresh starts on picked edges. An edit fills its own mode next. ---
   if ((next === "fillet" || next === "chamfer") && !editing) resetEdgeSource();
   // The edit's own numbers go in before anything reads the fields.
@@ -1157,7 +1105,7 @@ function toggleTool(next: ModelTool, editing = false) {
  */
 export function openEditTool(panel: EditPanel, head: string) {
   if (tool) closeTool();
-  edit = { panel, head, before: { primKind, withObject, joinTool, hole: holeBoxes(), feature: panelChoices(isFeatureTool(tool) ? tool : undefined), repeat: panelRepeatChoices(), shellClosed: shellClosed() } };
+  edit = { panel, head, before: { primKind, withObject, joinTool, hole: holeBoxes(), feature: panelChoices(isFeatureTool(tool) ? tool : undefined), repeat: panelRepeatChoices(), shellClosed: ticked("modelShellClosed") } };
   if (panel.primitive) primKind = panel.primitive;
   withObject = !!panel.join;
   joinTool = null;
@@ -1168,127 +1116,82 @@ export function openEditTool(panel: EditPanel, head: string) {
 function fillEdit() {
   const panel = edit?.panel;
   if (!panel) return;
-  if (panel.boolOp) paintBoolOp(`model${{ fuse: "Fuse", cut: "Cut", common: "Common" }[panel.boolOp]}`);
-  if (panel.flats !== undefined) paintAcross(panel.flats);
+  if (panel.boolOp) choose("modelBoolOp", panel.boolOp);
+  if (panel.flats !== undefined) choose("modelAcrossModes", panel.flats ? "flats" : "corners");
   if (panel.primitive === "gear") {
-    const shape = document.querySelector<HTMLSelectElement>("#modelGearBoreShape");
-    if (shape) shape.value = panel.boreShape ?? "round";
-    const kind = document.querySelector<HTMLSelectElement>("#modelGearKind");
-    if (kind) kind.value = panel.rack ? "rack" : panel.ring ? "ring" : "external";
+    put("modelGearBoreShape", panel.boreShape ?? "round");
+    put("modelGearKind", panel.rack ? "rack" : panel.ring ? "ring" : "external");
   }
-  if (panel.primitive === "part") {
-    const kind = document.querySelector<HTMLSelectElement>("#modelPartKind");
-    if (kind && panel.partKind) kind.value = panel.partKind;
-    const nominal = document.querySelector<HTMLSelectElement>("#modelPartNominal");
-    if (nominal && panel.nominal) nominal.value = panel.nominal;
-    const article = document.querySelector<HTMLSelectElement>("#modelPartArticle");
-    if (article && panel.article) article.value = panel.article;
-    const fit = document.querySelector<HTMLSelectElement>("#modelShaftFit");
-    if (fit && panel.fit) fit.value = panel.fit;
-    const section = document.querySelector<HTMLSelectElement>("#modelPartSection");
-    if (section && panel.section) section.value = panel.section;
-    const ends = document.querySelector<HTMLSelectElement>("#modelPartEnds");
-    if (ends && panel.ends) ends.value = panel.ends;
-    const hand = document.querySelector<HTMLSelectElement>("#modelPartHand");
-    if (hand && panel.hand) hand.value = panel.hand;
-    const printMode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
-    if (printMode && panel.partKind === "spring") printMode.value = panel.printTyped ? "typed" : "free";
-    if (panel.partKind === "bearing") {
-      const bType = document.querySelector<HTMLSelectElement>("#modelPartBearingType");
-      if (bType) bType.value = panel.rolling ?? "ball";
-      paintBearingForms(panel.nominal ?? "608", panel.form);
-      paintBearingSizes(panel.nominal ?? "608");
-      const variant = document.querySelector<HTMLSelectElement>("#modelPartVariant");
-      if (variant) variant.value = panel.variant ?? "reference";
-      const bShields = document.querySelector<HTMLSelectElement>("#modelPartShields");
-      if (bShields) bShields.value = panel.shields || "none";
-      const bCage = document.querySelector<HTMLInputElement>("#modelPartCage");
-      if (bCage) bCage.checked = panel.cage !== false;
-      const bSeat = document.querySelector<HTMLInputElement>("#modelPartSeat");
-      if (bSeat) bSeat.checked = !!panel.seat;
-      const bSeatFit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
-      if (bSeatFit) {
-        delete bSeatFit.dataset.picked;
-        if (panel.seat) { bSeatFit.value = panel.seat; bSeatFit.dataset.picked = "1"; }
-        else syncBearingDefaultFit();
-      }
-    }
-    const holeFor = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
-    if (holeFor && panel.holeFor) {
-      holeFor.value = panel.holeFor;
-      if (panel.holeFor !== "free") holeFor.dataset.screw = panel.holeFor;
-    }
-    const hollow = document.querySelector<HTMLInputElement>("#modelPartHollow");
-    if (hollow && panel.hollow !== undefined) hollow.checked = panel.hollow;
-    const length = document.querySelector<HTMLInputElement>("#modelPartLength");
-    const diameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
-    if (panel.partKind === "heat-set") {
-      const row = heatRow(panel.article);
-      const storedL = panel.fields.modelPartLength;
-      const storedD = panel.fields.modelPartDiameter;
-      if (length && row && storedL !== undefined && Math.abs(storedL - row.l) > 1e-6) length.dataset.touched = "1";
-      if (diameter && row && storedD !== undefined && Math.abs(storedD - (row.d1 + 2 * row.w)) > 1e-6) diameter.dataset.touched = "1";
-    } else if (panel.partKind === "v") {
-      const row = vRow(panel.section);
-      const storedD = panel.fields.modelPartDiameter;
-      if (diameter && row && storedD !== undefined && Math.abs(storedD - row.ddDefault) > 1e-6) diameter.dataset.touched = "1";
-    } else if (panel.partKind === "spring") {
-      const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
-      const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
-      if (freeLen) {
-        if (panel.freeDefault) delete freeLen.dataset.touched;
-        else freeLen.dataset.touched = "1";
-      }
-      if (printLen) {
-        if (panel.printTyped) printLen.dataset.touched = "1";
-        else delete printLen.dataset.touched;
-      }
-    } else if (length) length.dataset.touched = "1";
-  }
-  if (panel.plane) paintPlaneMode(panel.plane.mode);
-  if (panel.hole) setHoleBoxes(panel.hole.through, panel.hole.counterbore);
+  if (panel.primitive === "part") fillPart(panel);
+  if (panel.plane) choose("modelPlaneModes", panel.plane.mode);
+  if (panel.hole) setHoleBoxes(panel.hole);
   // --- A5. A stored step pick opens on that step; picked edges stay picked. ---
   if (panel.step) {
-    setEdgeFilter(panel.step.filter, true);
+    choose("modelEdgeFilter", panel.step.filter);
     setEdgeSource("step", { step: panel.step.fromNode, quiet: true });
-  } else if (panel.tool === "fillet" || panel.tool === "chamfer") {
-    setEdgeSource("picked", { quiet: true });
+  } else if (panel.tool === "fillet" || panel.tool === "chamfer") setEdgeSource("picked", { quiet: true });
+  if (panel.tool === "chamfer") {
+    choose("modelChamferForm", panel.chamfer?.form ?? "equal");
+    tick("modelChamferFlip", panel.chamfer?.flip ?? false);
   }
-  if (panel.tool === "chamfer") paintChamfer(panel.chamfer ?? { form: "equal", flip: false });
-  if (panel.tool === "fillet") paintFillet(panel.fillet ?? { continuity: "g1", variable: false });
-  // --- A2 shell ---
-  if (panel.shellClosed !== undefined) setShellClosed(panel.shellClosed);
-  if (panel.join) {
-    const keep = document.querySelector<HTMLInputElement>("#modelKeepTool");
-    if (keep) keep.checked = panel.join.keepTool;
+  if (panel.tool === "fillet") {
+    choose("modelFilletProfile", panel.fillet?.continuity ?? "g1");
+    tick("modelFilletVariable", panel.fillet?.variable ?? false);
   }
-  // --- A3 composite features ---
+  if (panel.shellClosed !== undefined) tick("modelShellClosed", panel.shellClosed);
+  if (panel.join) tick("modelKeepTool", panel.join.keepTool);
   if (panel.feature) paintFeature(panel.feature);
-  // --- end A3 ---
-  // --- A4 pattern and mirror ---
   if (panel.repeat) paintRepeat(panel.repeat);
-  // --- end A4 ---
   writeFields(Object.keys(panel.fields), Object.values(panel.fields));
   restoreFieldExprs(panel.exprs);
-  for (const [id, value] of Object.entries(panel.fields)) {
-    const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    if (input) exact.set(id, { text: input.value, value });
-  }
+  for (const [id, value] of Object.entries(panel.fields)) keepExact(id, value);
   // --- docs/plan-kicad-parts.md D8. A Boolean step opens with its stored origin shown as the panel's corner or centre.
-  if (panel.tool === "boolean" && panel.fields.modelX !== undefined && panel.fields.modelY !== undefined && panel.fields.modelZ !== undefined) {
-    const mode = document.querySelector<HTMLButtonElement>(`#modelPlaceBy [data-place-by="${editPlaceBy(panel.primitive, panel.exprs)}"]`);
-    if (mode) paintModeGroup(mode);
-    writePlaceFrom([panel.fields.modelX, panel.fields.modelY, panel.fields.modelZ]);
+  const { modelX, modelY, modelZ } = panel.fields;
+  if (panel.tool === "boolean" && modelX !== undefined && modelY !== undefined && modelZ !== undefined) {
+    choose("modelPlaceBy", editPlaceBy(panel.primitive, panel.exprs));
+    writePlaceFrom([modelX, modelY, modelZ]);
   }
   syncSplitField();
-  const head = document.querySelector<HTMLElement>("#modelEditHead");
-  if (head) {
-    head.textContent = edit!.head;
-    // A long label ellipsizes: the tip has it whole.
-    head.dataset.tip = edit!.head;
-    head.hidden = false;
-    document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", head.id);
+  headCard(edit!.head, "Update");
+}
+
+/** A stored part: its kind and lists, and which of its lengths the person had set over the kind's own. */
+function fillPart(panel: EditPanel) {
+  const kind = panel.partKind ?? "nut";
+  put("modelPartKind", kind);
+  for (const [key, id] of PART_LISTS[kind] ?? []) if (panel[key]) put(id, panel[key]);
+  if (panel.holeFor && panel.holeFor !== "free") el("modelPartHoleFor")!.dataset.screw = panel.holeFor;
+  if (panel.hollow !== undefined) tick("modelPartHollow", panel.hollow);
+  const own = (id: string, theirs: boolean) => {
+    const field = el(id);
+    if (theirs) touch(id);
+    else if (field) delete field.dataset.touched;
+  };
+  const off = (id: string, row: number | undefined) => {
+    const stored = panel.fields[id];
+    if (row !== undefined && stored !== undefined && Math.abs(stored - row) > 1e-6) touch(id);
+  };
+  if (kind === "bearing") {
+    paintBearingForms(panel.nominal ?? "608", panel.form);
+    paintBearingSizes(panel.nominal ?? "608");
+    tick("modelPartCage", panel.cage !== false);
+    tick("modelPartSeat", !!panel.seat);
+    delete el("modelPartSeatFit")!.dataset.picked;
+    if (panel.seat) {
+      put("modelPartSeatFit", panel.seat);
+      el("modelPartSeatFit")!.dataset.picked = "1";
+    } else syncBearingDefaultFit();
   }
+  if (kind === "heat-set") {
+    const row = heatRow(panel.article);
+    off("modelPartLength", row?.l);
+    off("modelPartDiameter", row && row.d1 + 2 * row.w);
+  } else if (kind === "v") off("modelPartDiameter", vRow(panel.section)?.ddDefault);
+  else if (kind === "spring") {
+    put("modelPartPrintMode", panel.printTyped ? "typed" : "free");
+    own("modelPartFreeLength", !panel.freeDefault);
+    own("modelPartPrintLength", !!panel.printTyped);
+  } else touch("modelPartLength");
 }
 
 /** The step being edited, while its panel is open. */
@@ -1319,16 +1222,14 @@ function closeTool() {
   resetEdgeSource();
   if (ended) {
     ({ primKind, withObject, joinTool } = ended.before);
-    setHoleBoxes(ended.before.hole.through, ended.before.hole.counterbore);
+    setHoleBoxes(ended.before.hole);
     // --- A3 composite features ---
     paintFeature(ended.before.feature);
     // --- end A3 ---
     // --- A4. The choices from before the edit, without marking history while the tool is closed. ---
     setRepeatDraft(ended.before.repeat);
-    setShellClosed(ended.before.shellClosed);
-    document.querySelector<HTMLElement>("#modelEditHead")?.toggleAttribute("hidden", true);
-    // E3. The card is named by its title again.
-    document.querySelector("#modelPanel")?.setAttribute("aria-labelledby", "modelPanelTitle");
+    tick("modelShellClosed", ended.before.shellClosed);
+    headCard(undefined, "Apply");
     paintPrimRow();
   }
   if (!ended) resetRepeatDraft();
@@ -1390,19 +1291,9 @@ function paintPrimRow() {
 function setWithObject(on: boolean) {
   withObject = on;
   paintPrimRow();
-  syncFields();
   renderJoinChoices();
   fx.model?.setObjectPicking(joinOpen());
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
-}
-
-/** Keep the tool object goes back off. */
-export function resetKeepTool() {
-  const keep = document.querySelector<HTMLInputElement>("#modelKeepTool");
-  if (keep) keep.checked = false;
+  cardChanged();
 }
 
 /** Take object `id` as the tool: from the list, or a click on it in the view. False when it is not on offer. */
@@ -1410,10 +1301,7 @@ function pickJoinTool(id: string): boolean {
   if (!picksObject() || !hooks?.joinChoices().some((choice) => choice.id === id)) return false;
   joinTool = id;
   renderJoinChoices();
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
+  cardChanged();
   return true;
 }
 
@@ -1422,11 +1310,7 @@ export function refreshJoinChoices() {
   if (!joinOpen()) return;
   const before = joinTool;
   renderJoinChoices();
-  if (before === joinTool) return;
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
+  if (before !== joinTool) cardChanged();
 }
 
 function renderJoinChoices() {
@@ -1435,9 +1319,7 @@ function renderJoinChoices() {
   const fixed = edit?.panel.join;
   if (fixed) {
     list.removeAttribute("role");
-    const note = document.createElement("p");
-    note.className = "model-objects-empty";
-    note.textContent = `The tool stays ${fixed.name}. To use another, delete this step and join again.`;
+    const note = make("p", { className: "model-objects-empty", textContent: `The tool stays ${fixed.name}. To use another, delete this step and join again.` });
     list.replaceChildren(note);
     return;
   }
@@ -1447,27 +1329,17 @@ function renderJoinChoices() {
   if (choices.length > 0) list.setAttribute("role", "radiogroup");
   else list.removeAttribute("role");
   if (choices.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "model-objects-empty";
-    empty.textContent = "No other solid on the plate.";
+    const empty = make("p", { className: "model-objects-empty", textContent: "No other solid on the plate." });
     list.replaceChildren(empty);
     return;
   }
   const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.object : undefined;
   const first = joinTool ?? choices[0]!.id;
   list.replaceChildren(
-    ...choices.map((choice) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "model-object";
-      button.setAttribute("role", "radio");
-      button.dataset.object = choice.id;
-      button.dataset.tip = choice.name;
-      button.setAttribute("aria-checked", choice.id === joinTool ? "true" : "false");
-      button.tabIndex = choice.id === first ? 0 : -1;
-      button.textContent = choice.name;
-      return button;
-    }),
+    ...choices.map((choice) => make("button", {
+      type: "button", className: "model-object", role: "radio", "data-object": choice.id, "data-tip": choice.name,
+      "aria-checked": choice.id === joinTool ? "true" : "false", tabIndex: choice.id === first ? 0 : -1, textContent: choice.name,
+    })),
   );
   if (focused) list.querySelector<HTMLElement>(`[data-object="${CSS.escape(focused)}"]`)?.focus();
 }
@@ -1486,76 +1358,65 @@ function onObjectKey(ev: KeyboardEvent) {
   document.querySelector<HTMLElement>(`#modelObjects [data-object="${CSS.escape(id)}"]`)?.focus();
 }
 
-function setBoolOp(id: string) {
-  paintBoolOp(id);
-  syncFields();
-  refreshGhost();
-  refreshApply();
-  refreshNote();
-  hooks?.paramsChanged();
+/** The card as it stands, for the questions its rows ask (`CONDITIONS`). A fact left undefined is not asked: the row shows. */
+function cardFacts(): Partial<Record<(typeof CONDITIONS)[number], string | readonly string[] | null>> {
+  const part = partKindNow();
+  const gear = gearKind();
+  const seat = bearingSeatOnNow();
+  // Around and Along are for a cylinder or a cone; U, V, Wrap and Project for a sphere, a torus or a freeform face.
+  const curved = tool === "text" ? hooks?.pickedCurved() ?? null : null;
+  return {
+    for: tool,
+    // Only Boolean asks what it combines with: New solid and Hole show their fields whatever Boolean has picked.
+    with: tool !== "boolean" ? undefined : withObject ? "object" : "primitive",
+    prim: primKind,
+    partKind: [part, `${part}-${picked("modelPartHoleFor") === "free" ? "free" : "sized"}`, ...(seat ? ["bearing-seat"] : [])],
+    gearKind: gear,
+    gearBore: gear === "external" ? gearBoreShape() : null,
+    springPrint: picked("modelPartPrintMode"),
+    bearingKind: bearingTypeNow(),
+    bearingSeat: seat ? "on" : null,
+    shape: choice("modelFeatShape"),
+    cell: choice("modelArrCell"),
+    fontkind: tool === "text" ? fontKindsNow() : undefined,
+    round: curved && "1",
+    curved,
+    flat: curved ? null : "1",
+    bore: ticked("modelCounterbore") ? "on" : null,
+    chamfer: choice("modelChamferForm"),
+    filletProfile: choice("modelFilletProfile"),
+    filletVar: ticked("modelFilletVariable") ? "1" : null,
+    when: tool === "fillet" || tool === "chamfer" ? edgeMode() : null,
+    mode: tool === "pattern" ? choice("modelPatMode") : null,
+    hole: holePointCount != null ? "points" : "single",
+  };
 }
 
-function paintBoolOp(id: string) {
-  for (const opId of ["modelFuse", "modelCut", "modelCommon"]) {
-    const button = document.querySelector<HTMLButtonElement>(`#${opId}`);
-    const on = opId === id;
-    button?.setAttribute("aria-pressed", on ? "true" : "false");
-    button?.classList.toggle("on", on);
+/** Say and limit the fields the part kinds share as this kind does (`PART_DRESS`). */
+function dressPart(kind: PartKind) {
+  for (const [id, by] of Object.entries(PART_DRESS)) {
+    const [label, aria = label, limits] = by[kind] ?? by.other!;
+    relabel(id, label, aria);
+    const field = el(id);
+    if (!field || !limits) continue;
+    if (limits.max === undefined) field.removeAttribute("max");
+    for (const [limit, value] of Object.entries(limits)) field.setAttribute(limit, String(value));
   }
 }
 
 function syncFields() {
-  const kind = primitiveKind();
-  const withMode = withObject ? "object" : "primitive";
   syncBearingSeat();
   syncBearingControls();
-  document.querySelectorAll<HTMLElement>("#modelPanel [data-bearing-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.bearingKind!.split(" ").includes(bearingTypeNow())));
-  // --- A5. `[data-when]` is the step-edge fields, shown with Fillet and Chamfer in that mode. ---
-  // A field under a gear's More that only one kind of gear takes (Shift: an external gear's).
-  document.querySelectorAll<HTMLElement>("#modelPanel [data-gear-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.gearKind!.split(" ").includes(gearKind())));
-  document.querySelectorAll<HTMLElement>("#modelPanel [data-part-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.partKind!.split(" ").includes(partKindNow())));
-  document.querySelectorAll<HTMLElement>("#modelPanel [data-for], #modelPanel [data-when], #modelPanel [data-fontkind]").forEach((node) => {
-    const forOk = !node.dataset.for || (!!tool && node.dataset.for.split(" ").includes(tool));
-    const primOk = !node.dataset.prim || node.dataset.prim.split(" ").includes(kind);
-    // Only Boolean asks what it combines with: New solid and Hole show their fields whatever Boolean has picked.
-    const withOk = !node.dataset.with || tool !== "boolean" || node.dataset.with === withMode;
-    // An edited boolean cannot become a join, which takes another object's history.
-    const editOk = !edit || node.id !== "modelWithObject" || !!edit.panel.join;
-    // A counterbore's fields show while its box is ticked.
-    const boreOk = node.dataset.bore === undefined || holeBoxes().counterbore;
-    // --- A3 composite features: a shape or a cell shows only its own sizes. ---
-    const shapeOk = !node.dataset.shape || node.dataset.shape.split(" ").includes(panelChoices().shape);
-    // --- Text with real fonts: the stroke font keeps its Stroke and Spacing; an outline font has its style, letter and line spacing.
-    const fontOk = !node.dataset.fontkind || tool !== "text" || fontKindsNow().includes(node.dataset.fontkind);
-    const cellOk = !node.dataset.cell || node.dataset.cell.split(" ").includes(panelChoices().cell);
-    // --- Text on a curved face: Direction, Flip and the anchor's line show for one; the flat face's U and V do not. Around and Along are
-    // for a cylinder or a cone, U, V, Wrap and Project for a sphere, a torus or a freeform face.
-    const curvedNow = tool === "text" ? hooks?.pickedCurved() ?? null : null;
-    const roundOk = (node.dataset.round === undefined || curvedNow !== null) && (node.dataset.curved === undefined || node.dataset.curved === curvedNow);
-    const flatOk = node.dataset.flat === undefined || tool !== "text" || curvedNow === null;
-    // --- end A3 ---
-    const chamferOk = !node.dataset.chamfer || node.dataset.chamfer.split(" ").includes(chamferChoice().form);
-    const filletNow = filletChoice();
-    const filletProfileOk = !node.dataset.filletProfile || node.dataset.filletProfile.split(" ").includes(filletNow.continuity);
-    const filletVarOk = node.dataset.filletVar === undefined || filletNow.variable;
-    // --- A5. `[data-when]` is the step-edge fields, shown with Fillet and Chamfer in that mode. ---
-    const whenOk = !node.dataset.when || (node.dataset.when === edgeSource && (tool === "fillet" || tool === "chamfer"));
-    // --- A4. A pattern mode shows only its own fields. Count stays for every mode. ---
-    const modeOk = !node.dataset.mode || node.dataset.mode === (tool === "pattern" ? repeatModeNow() : "");
-    // --- F4. One hole per point hides the origin and shows the points line. A single hole does the opposite. ---
-    const pointsHoles = document.querySelector<HTMLElement>("#modelPanel")?.dataset.holes === "points";
-    const holeOk = !node.dataset.hole || (node.dataset.hole === "points" ? pointsHoles : !pointsHoles);
-    // --- A gear's Flat is for a D bore.
-    const gearBoreOk = (!node.dataset.gearBore || (node.dataset.gearBore === gearBoreShape() && gearKind() === "external")) && (!node.dataset.gearKind || node.dataset.gearKind.split(" ").includes(gearKind()));
-    const partOk = !node.dataset.partKind || node.dataset.partKind.split(" ").includes(partKindNow());
-    const springPrintOk = !node.dataset.springPrint || node.dataset.springPrint === springPrintModeNow();
-    const bearingKindOk = !node.dataset.bearingKind || node.dataset.bearingKind.split(" ").includes(bearingTypeNow());
-    const bearingSeatOk = (!node.dataset.bearingSeat || (node.dataset.bearingSeat === "on" && bearingSeatOnNow()))
-      && !(partKindNow() === "bearing" && node.querySelector("#modelPartAllowance") && !bearingSeatOnNow());
-    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk && bearingKindOk && bearingSeatOk));
-  });
-  // --- A3 composite features ---
-  // --- Text with real fonts: what the font picked allows, and the sample line, whenever the card shows.
+  const facts = cardFacts();
+  for (const node of document.querySelectorAll<HTMLElement>("#modelPanel :is([data-for], [data-when], [data-part-kind], [data-gear-kind], [data-bearing-kind])")) {
+    node.hidden = !CONDITIONS.every((key) => {
+      const wanted = node.dataset[key];
+      const fact = facts[key];
+      return wanted === undefined || fact === undefined || (fact !== null && wanted.split(" ").some((word) => (typeof fact === "string" ? word === fact : fact.includes(word))));
+    });
+  }
+  // An edited boolean cannot become a join, which takes another object's history.
+  if (edit && !edit.panel.join) el("modelWithObject")!.hidden = true;
   if (tool === "text") {
     // --- Text milestone 4: the person's fonts (the library, and this project's) list under the bundled ones.
     void ensureLibrary();
@@ -1563,97 +1424,40 @@ function syncFields() {
     paintTextFont();
   }
   if (isFeatureTool(tool)) {
-    const depthAria: Record<FeatureTool, string> = {
-      pocket: "Into the face",
-      boss: "Out of the face",
-      texture: "Groove depth, default 0.6",
-      array: "Out of the face, or into it",
-      ribs: "Out of the face, or into it",
-      text: "Out of the face, or into it",
-    };
-    document.querySelector("#modelFeatDepth")?.setAttribute("aria-label", depthAria[tool]);
-    const depthMax = tool === "texture" ? "50" : tool === "pocket" || tool === "boss" ? "1000" : "100";
-    document.querySelector<HTMLInputElement>("#modelFeatDepth")?.setAttribute("max", depthMax);
+    const depth = el("modelFeatDepth");
+    depth?.setAttribute("aria-label", tool === "pocket" ? "Into the face" : tool === "boss" ? "Out of the face" : tool === "texture" ? "Groove depth, default 0.6" : "Out of the face, or into it");
+    depth?.setAttribute("max", tool === "texture" ? "50" : tool === "pocket" || tool === "boss" ? "1000" : "100");
   }
-  // --- end A3 ---
   if (tool === "fillet" || tool === "chamfer") fillEdgeStepList();
   // Through all cuts to wherever the part ends: there is no depth to type.
-  const depth = document.querySelector<HTMLInputElement>("#modelHoleD");
-  if (depth) depth.disabled = holeBoxes().through;
+  const depth = el("modelHoleD");
+  if (depth) depth.disabled = ticked("modelThrough");
   paintScrew();
   retitleAxes();
-  const radius = RADIUS_LABELS[kind] ?? "Radius";
-  setLabel("#modelRadiusLabel", "#modelRadius", radius);
-  setLabel("#modelHeightLabel", "#modelHeight", kind === "gear" ? "Thickness" : "Height");
-  const thick = document.querySelector<HTMLElement>("#modelPartThick")?.closest("label")?.querySelector("span");
-  if (thick) thick.textContent = partKindNow() === "hex" ? "Head height" : "Thickness";
-  const partKind = partKindNow();
-  setLabel("#modelPartLengthLabel", "#modelPartLength", partKind === "collar" ? "Width" : partKind === "heat-set" ? "Height" : partKind === "gt2" ? "Belt width" : "Length", partKind === "collar" ? "Collar width, mm" : partKind === "heat-set" ? "Boss height, mm" : partKind === "gt2" ? "Belt width, mm" : "Length, mm");
-  setLabel("#modelPartDiameterLabel", "#modelPartDiameter", partKind === "shaft" ? "Nominal ⌀" : partKind === "heat-set" ? "Boss ⌀" : partKind === "v" ? "Datum ⌀" : partKind === "spring" ? "Mean ⌀" : "Outside ⌀", partKind === "v" ? "Datum diameter, mm" : partKind === "spring" ? "Mean coil diameter, mm" : undefined);
-  setLabel("#modelPartBoreLabel", "#modelPartBore", partKind === "collar" || partKind === "gt2" || partKind === "v" || partKind === "bearing" ? "Bore ⌀" : "Hole ⌀");
-  const partDiameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
-  if (partDiameter) {
-    partDiameter.step = partKind === "v" ? "0.5" : "0.1";
-    if (partKind === "v") partDiameter.max = "400";
-    else partDiameter.removeAttribute("max");
-  }
-  const partLength = document.querySelector<HTMLInputElement>("#modelPartLength");
-  if (partLength) {
-    partLength.min = partKind === "gt2" ? "4" : "0";
-    partLength.max = partKind === "shaft" ? "300" : partKind === "collar" ? "15" : partKind === "heat-set" ? "40" : partKind === "gt2" ? "15" : "200";
-    partLength.step = partKind === "socket" || partKind === "hex" || partKind === "gt2" ? "0.5" : "0.1";
-  }
-  const partBore = document.querySelector<HTMLInputElement>("#modelPartBore");
-  if (partBore) {
-    if (partKind === "gt2") {
-      partBore.min = "3";
-      partBore.max = "20";
-    } else if (partKind === "v") {
-      partBore.min = "3";
-      partBore.removeAttribute("max");
-    } else {
-      partBore.min = "0";
-      partBore.removeAttribute("max");
-    }
-  }
-  const partAllowance = document.querySelector<HTMLInputElement>("#modelPartAllowance");
-  if (partAllowance) partAllowance.max = partKind === "shaft" ? "0.5" : "1";
-  const bracket = partKind === "plate" || partKind === "bracket";
-  const free = holeForNow() === "free";
-  if (bracket) {
-    document.querySelector("#modelPartBore")?.closest("label")?.toggleAttribute("hidden", !free);
-    document.querySelector("#modelPartAllowance")?.closest("label")?.toggleAttribute("hidden", free);
-  }
-  setLabel("#modelPartWidthLabel", "#modelPartWidth", partKind === "bracket" ? "Leg" : "Width", partKind === "bracket" ? "Leg, mm" : "Width, mm");
-  setLabel("#modelPartDepthLabel", "#modelPartDepth", partKind === "bracket" ? "Width" : "Depth", partKind === "bracket" ? "Width, mm" : "Depth, mm");
-  setLabel("#modelPartHolesLabel", "#modelPartHoles", partKind === "bracket" ? "Holes per leg" : "Holes");
-  if (bracket && free) setLabel("#modelPartBoreLabel", "#modelPartBore", "Free ⌀", "Free diameter, mm");
+  relabel("modelRadius", RADIUS_LABELS[primKind] ?? "Radius");
+  relabel("modelHeight", primKind === "gear" ? "Thickness" : "Height");
+  relabel("modelAcross", acrossFlats() ? "Across flats" : "Across corners", acrossFlats() ? "Width across flats" : "Width across corners");
+  dressPart(partKindNow());
   paintPartNote();
-  const flats = acrossFlats();
-  setLabel("#modelAcrossLabel", "#modelAcross", flats ? "Across flats" : "Across corners", flats ? "Width across flats" : "Width across corners");
+  setText("modelChamferSide", `Size runs along each edge's ${ticked("modelChamferFlip") ? "lower" : "upper"} face.`);
 }
 
-function setLabel(labelId: string, inputId: string, text: string, aria = text) {
-  const label = document.querySelector(labelId);
-  if (label && label.textContent !== text) label.textContent = text;
-  document.querySelector(inputId)?.setAttribute("aria-label", aria);
+/** A field's label, and what a screen reader says for it. */
+function relabel(id: string, text: string, aria = text) {
+  setText(`${id}Label`, text);
+  el(id)?.setAttribute("aria-label", aria);
 }
 
 // --- A5. Edges a step made. ---
 
 /** Picked edges, or the edges of one history step. */
-export function edgeMode(): EdgeSource {
-  return edgeSource;
-}
-
+export const edgeMode = (): EdgeSource => choice("modelEdgeModes");
 /** All of the step's sharp edges, or only the convex or the concave ones. */
-export function edgeFilterChoice(): EdgeFilter {
-  return edgeFilter;
-}
+export const edgeFilterChoice = (): EdgeFilter => choice("modelEdgeFilter");
 
 /** The step number in the field, or null while it is not a whole number. */
 export function edgeStepId(): number | null {
-  const value = Number(document.querySelector<HTMLInputElement>("#modelEdgeNode")?.value);
+  const value = Number(picked("modelEdgeNode"));
   return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
@@ -1671,23 +1475,14 @@ export function stepEdgesOnSolid(): readonly number[] {
 /** The engine's answer: which edges of the step are still on the solid on screen. */
 export function setStepEdgeIndexes(indexes: readonly number[]) {
   stepEdgeIndexes = indexes.filter((index) => Number.isInteger(index) && index >= 0);
-  if (edgeSource === "step") refreshGhost();
+  if (edgeMode() === "step") refreshGhost();
 }
 
 /** A history row was clicked, or a step was typed: both fields show it. */
 export function setEdgeStep(id: number) {
-  writeEdgeStep(id);
-}
-
-function writeEdgeStep(id: number) {
-  const input = document.querySelector<HTMLInputElement>("#modelEdgeNode");
-  if (input) input.value = String(id);
+  put("modelEdgeNode", id);
   syncEdgeSelect();
-  paintEdgeOf();
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
+  cardChanged();
 }
 
 function syncEdgeSelect() {
@@ -1702,51 +1497,13 @@ function syncEdgeSelect() {
 }
 
 function setEdgeSource(next: EdgeSource, opts?: { step?: number; quiet?: boolean }) {
-  const was = edgeSource;
-  edgeSource = next;
-  paintEdgeSource();
-  if (next === "step") {
-    // Clicking A step again keeps the step already chosen. Opening the mode starts at the step on screen.
-    const kept = was === "step" ? edgeStepId() : null;
-    const id = opts?.step ?? kept ?? hooks?.shownNode();
-    if (id != null) {
-      const input = document.querySelector<HTMLInputElement>("#modelEdgeNode");
-      if (input) input.value = String(id);
-    }
-  } else {
-    stepEdgeIndexes = [];
-  }
+  // Clicking A step again keeps the step already chosen. Opening the mode starts at the step on screen.
+  const id = opts?.step ?? (edgeMode() === "step" ? edgeStepId() : null) ?? hooks?.shownNode();
+  choose("modelEdgeModes", next);
+  if (next === "picked") stepEdgeIndexes = [];
+  else if (id != null) put("modelEdgeNode", id);
+  if (!opts?.quiet) return cardChanged();
   syncFields();
-  paintEdgeOf();
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  if (!opts?.quiet) hooks?.paramsChanged();
-}
-
-function setEdgeFilter(next: EdgeFilter, quiet = false) {
-  edgeFilter = next;
-  paintEdgeFilter();
-  paintEdgeOf();
-  refreshApply();
-  refreshNote();
-  if (!quiet) hooks?.paramsChanged();
-}
-
-function paintEdgeSource() {
-  document.querySelectorAll<HTMLButtonElement>("#modelEdgeModes [data-edge-mode]").forEach((button) => {
-    const on = button.dataset.edgeMode === edgeSource;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-}
-
-function paintEdgeFilter() {
-  document.querySelectorAll<HTMLButtonElement>("#modelEdgeFilter [data-edge-filter]").forEach((button) => {
-    const on = button.dataset.edgeFilter === edgeFilter;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
 }
 
 function fillEdgeStepList() {
@@ -1758,12 +1515,7 @@ function fillEdgeStepList() {
   if (select.dataset.sig !== sig) {
     select.dataset.sig = sig;
     select.replaceChildren(
-      ...steps.map((step) => {
-        const option = document.createElement("option");
-        option.value = String(step.id);
-        option.textContent = step.label;
-        return option;
-      }),
+      ...steps.map((step) => make("option", { value: String(step.id), textContent: step.label })),
     );
   }
   const id = edgeStepId();
@@ -1785,20 +1537,16 @@ function paintEdgeOf() {
   } else if (!step) {
     text = `Step ${id} is not on this solid. Pick this step or one above it.`;
     bad = true;
-  } else {
-    text = edgeOfText(step.label, edgeFilter);
-  }
+  } else text = edgeOfText(step.label, edgeFilterChoice());
   line.textContent = text;
   line.classList.toggle("is-bad", bad);
 }
 
 function resetEdgeSource() {
-  edgeSource = "picked";
-  edgeFilter = "all";
   stepEdgeIndexes = [];
   edgeStepRows = [];
-  paintEdgeSource();
-  paintEdgeFilter();
+  choose("modelEdgeModes", "picked");
+  choose("modelEdgeFilter", "all");
 }
 
 /** The primitive picked last, for Boolean and New solid alike. */
@@ -1812,17 +1560,13 @@ function primitiveFromRow(): PrimitiveKind {
   return isPrimitiveKind(kind) ? kind : "box";
 }
 
-function acrossFlats(): boolean {
-  return document.querySelector("#modelFlats")?.getAttribute("aria-pressed") === "true";
-}
+const acrossFlats = () => choice("modelAcrossModes") === "flats";
 
 /**
  * --- docs/plan-kicad-parts.md D8. What Boolean's X, Y, Z name: the min corner of the tool's box before its turn
  * (`corner`, the default) or the point it turns about (`centre`). The stored op keeps its origin either way.
  */
-export function placeBy(): "corner" | "centre" {
-  return document.querySelector<HTMLButtonElement>('#modelPlaceBy [aria-pressed="true"]')?.dataset.placeBy === "centre" ? "centre" : "corner";
-}
+export const placeBy = () => choice("modelPlaceBy");
 
 /**
  * X, Y, Z for a tool whose stored origin is `origin`, in the Place by the panel shows. An axis whose field already
@@ -1834,8 +1578,7 @@ function writePlaceFrom(origin: [number, number, number]): void {
   (["modelX", "modelY", "modelZ"] as const).forEach((id, i) => {
     if (at[i] === num(`#${id}`)) return;
     writeFields([id], [at[i]!]);
-    const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    if (input) exact.set(id, { text: input.value, value: at[i]! });
+    keepExact(id, at[i]!);
   });
 }
 
@@ -1853,7 +1596,7 @@ function editPlaceBy(kind: PrimitiveKind | undefined, exprs: Record<string, stri
 /** The primitive the panel describes, in model space: its kind, its sizes, and Boolean's place (corner or centre) and turn. */
 export function fieldPrimitive(): PrimitiveSpec {
   const spec = fieldPrimitiveAt();
-  const typed: [number, number, number] = [num("#modelX"), num("#modelY"), num("#modelZ")];
+  const typed = triple("modelX", "modelY", "modelZ");
   return { ...spec, origin: placeBy() === "centre" ? originFromCentre(spec, typed) : originFromCorner(spec, typed) };
 }
 
@@ -1862,7 +1605,7 @@ function fieldPrimitiveAt(): PrimitiveSpec {
   return primitiveSpec(
     primitiveKind(),
     {
-      size: [num("#modelDx"), num("#modelDy"), num("#modelDz")],
+      size: triple("modelDx", "modelDy", "modelDz"),
       radius: num("#modelRadius"),
       height: num("#modelHeight"),
       topRadius: num("#modelTopR"),
@@ -1876,250 +1619,94 @@ function fieldPrimitiveAt(): PrimitiveSpec {
       ...(primitiveKind() === "part" ? { part: partFields() } : {}),
     },
     [0, 0, 0],
-    [num("#modelRx"), num("#modelRy"), num("#modelRz")],
+    triple("modelRx", "modelRy", "modelRz"),
   );
 }
 
-/** The bore shape picked for a gear. */
 /** The gear card's kind: an external gear, a ring (stage 2) or a rack (stage 3) of docs/plan-gear-kinds.md. */
-function gearKind(): "external" | "ring" | "rack" {
-  const value = document.querySelector<HTMLSelectElement>("#modelGearKind")?.value;
-  return value === "ring" || value === "rack" ? value : "external";
-}
-function gearRing(): boolean {
-  return gearKind() === "ring";
-}
+const gearKind = () => (picked("modelGearKind") || "external") as "external" | "ring" | "rack";
+const gearBoreShape = () => (picked("modelGearBoreShape") || "round") as BoreShape;
 
-function gearBoreShape(): BoreShape {
-  const value = document.querySelector<HTMLSelectElement>("#modelGearBoreShape")?.value;
-  return isBoreShape(value) ? value : "round";
-}
+/** The numbers each kind of gear may add to its teeth and module. A bore and a hub are added on their own. */
+const GEAR_TAKES = { external: ["pressureDeg", "backlash", "profileShift", "phaseDeg"], ring: ["rim", "pressureDeg", "backlash", "phaseDeg"], rack: ["back", "pressureDeg", "backlash"] } as const;
 
 /**
  * The gear's numbers from the panel. A field left at what the engine assumes is not sent: the tooth form at its
  * defaults, no bore at 0, a D bore's flat at 0 (0.9 x the bore), and a hub unless both its sizes are above 0.
  */
 function gearFields(): GearFields {
-  const out: GearFields = { teeth: num("#modelGearTeeth"), module: num("#modelGearModule") };
-  if (gearKind() === "rack") {
-    // A rack: no shift, phase, bore, hub or rim; its back, or 1.5 modules.
-    out.rack = true;
-    const back = num("#modelGearBack");
-    if (back > 0) out.back = back;
-    const pressure = num("#modelGearPressure");
-    if (pressure !== GEAR_DEFAULTS.pressureDeg) out.pressureDeg = pressure;
-    const backlash = num("#modelGearBacklash");
-    if (backlash !== GEAR_DEFAULTS.backlash) out.backlash = backlash;
-    return out;
+  const kind = gearKind();
+  const out: GearFields = { teeth: num("#modelGearTeeth"), module: num("#modelGearModule"), ...(kind === "rack" ? { rack: true } : kind === "ring" ? { internal: true } : {}) };
+  for (const key of GEAR_TAKES[kind]) {
+    const [, id, opens] = GEAR_ROWS[key];
+    const value = fieldNumber(id);
+    if (value !== opens) out[key] = value;
   }
-  if (gearRing()) {
-    // A ring: no shift, bore or hub; its rim, or the least one.
-    out.internal = true;
-    const rim = num("#modelGearRim");
-    if (rim > 0) out.rim = rim;
-    const pressure = num("#modelGearPressure");
-    if (pressure !== GEAR_DEFAULTS.pressureDeg) out.pressureDeg = pressure;
-    const backlash = num("#modelGearBacklash");
-    if (backlash !== GEAR_DEFAULTS.backlash) out.backlash = backlash;
-    const phase = num("#modelGearPhase");
-    if (phase !== GEAR_DEFAULTS.phaseDeg) out.phaseDeg = phase;
-    return out;
-  }
-  const pressure = num("#modelGearPressure");
-  if (pressure !== GEAR_DEFAULTS.pressureDeg) out.pressureDeg = pressure;
-  const backlash = num("#modelGearBacklash");
-  if (backlash !== GEAR_DEFAULTS.backlash) out.backlash = backlash;
-  const shift = num("#modelGearShift");
-  if (shift !== GEAR_DEFAULTS.profileShift) out.profileShift = shift;
-  const phase = num("#modelGearPhase");
-  if (phase !== GEAR_DEFAULTS.phaseDeg) out.phaseDeg = phase;
-  const bore = num("#modelGearBore");
-  if (bore > 0) {
-    const shape = gearBoreShape();
-    out.bore = bore;
-    out.boreShape = shape;
-    const flat = num("#modelGearBoreFlat");
-    if (shape === "d" && flat > 0) out.boreFlat = flat;
-  }
-  const hub = num("#modelGearHub");
-  const hubHeight = num("#modelGearHubH");
-  if (hub > 0 && hubHeight > 0) {
-    out.hubDiameter = hub;
-    out.hubHeight = hubHeight;
-  }
+  if (kind !== "external") return out;
+  const bore = num("#modelGearBore"), flat = num("#modelGearBoreFlat"), hub = num("#modelGearHub"), hubHeight = num("#modelGearHubH");
+  if (bore > 0) Object.assign(out, { bore, boreShape: gearBoreShape() }, gearBoreShape() === "d" && flat > 0 ? { boreFlat: flat } : {});
+  if (hub > 0 && hubHeight > 0) Object.assign(out, { hubDiameter: hub, hubHeight });
   return out;
 }
 
 /** The fastener kind on the card. */
-function partKindNow(): PartKind {
-  const value = document.querySelector<HTMLSelectElement>("#modelPartKind")?.value;
-  return isPartKind(value) ? value : "nut";
-}
+const partKindNow = () => (picked("modelPartKind") || "nut") as PartKind;
 
-/** Each kind opens on its own defaults. A number the person has typed keeps its value until the kind changes. */
-function holeForNow(): string {
-  return document.querySelector<HTMLSelectElement>("#modelPartHoleFor")?.value || "M4";
-}
+const holeForNow = () => picked("modelPartHoleFor") || "M4";
 
 /** Switching to Free leaves the diameter at the screw hole that was showing, unless that field was typed. */
 function onHoleFor() {
-  const select = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
-  if (!select) return;
-  const next = select.value;
-  const previous = select.dataset.screw || "M4";
-  if (next === "free") {
-    const bore = document.querySelector<HTMLInputElement>("#modelPartBore");
-    if (bore && !bore.dataset.touched) {
-      const clearance = ISO_273.find((row) => row.nominal === previous)?.hole ?? 4.5;
-      const drilled = Math.round((clearance + num("#modelPartAllowance")) * 10) / 10;
-      bore.value = String(drilled);
-    }
-  } else {
-    select.dataset.screw = next;
+  const select = el("modelPartHoleFor")!;
+  if (select.value !== "free") select.dataset.screw = select.value;
+  else if (!el("modelPartBore")?.dataset.touched) {
+    const clearance = ISO_273.find((row) => row.nominal === (select.dataset.screw || "M4"))?.hole ?? 4.5;
+    put("modelPartBore", Math.round((clearance + num("#modelPartAllowance")) * 10) / 10);
   }
 }
 
-function springEndsNow(): "open" | "closed" | "closed-ground" {
-  const raw = document.querySelector<HTMLSelectElement>("#modelPartEnds")?.value;
-  return isSpringEnds(raw) ? raw : "closed-ground";
-}
+const springEndsNow = () => (picked("modelPartEnds") || "closed-ground") as SpringEnds;
 
-function springPrintModeNow(): "free" | "typed" {
-  return document.querySelector<HTMLSelectElement>("#modelPartPrintMode")?.value === "typed" ? "typed" : "free";
-}
+const springPrintModeNow = () => (picked("modelPartPrintMode") === "typed" ? "typed" : "free");
 
 function syncSpringDefaultFree() {
-  if (partKindNow() !== "spring") return;
-  const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
-  if (!freeLen || freeLen.dataset.touched) return;
-  const wire = num("#modelPartWire");
-  const diameter = num("#modelPartDiameter");
-  const coils = num("#modelPartCoils");
-  const ends = springEndsNow();
+  if (partKindNow() !== "spring" || el("modelPartFreeLength")?.dataset.touched) return;
+  const [wire, diameter, coils] = triple("modelPartWire", "modelPartDiameter", "modelPartCoils");
   if (!(wire > 0 && diameter > 0 && coils > 0)) return;
-  const def = springDefaultFreeLength(wire, diameter, coils, ends);
-  if (!Number.isFinite(def) || def <= 0) return;
-  freeLen.value = String(Math.round(def * 100) / 100);
-  const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
-  if (printLen && !printLen.dataset.touched) printLen.value = freeLen.value;
+  const free = springDefaultFreeLength(wire, diameter, coils, springEndsNow());
+  if (!Number.isFinite(free) || free <= 0) return;
+  put("modelPartFreeLength", Math.round(free * 100) / 100);
+  if (!el("modelPartPrintLength")?.dataset.touched) put("modelPartPrintLength", picked("modelPartFreeLength"));
 }
 
 function onSpringPrintMode() {
-  if (springPrintModeNow() !== "typed") return;
-  const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
-  const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
-  if (printLen && freeLen && !printLen.dataset.touched) printLen.value = freeLen.value;
+  if (springPrintModeNow() === "typed" && !el("modelPartPrintLength")?.dataset.touched) put("modelPartPrintLength", picked("modelPartFreeLength"));
 }
 
+/** Each kind opens on its own numbers and lists (`PART_ROWS`, `PART_LISTS`). A number typed for the kind before is let go. */
 function onPartKind() {
-  for (const id of ["#modelPartLength", "#modelPartDiameter", "#modelPartBore", "#modelPartAllowance", "#modelPartTaper", "#modelPartScrew", "#modelPartTeeth", "#modelPartGrooves", "#modelPartWidth", "#modelPartDepth", "#modelPartGauge", "#modelPartHoles", "#modelPartPitch", "#modelPartWire", "#modelPartCoils", "#modelPartFreeLength", "#modelPartPrintLength", "#modelPartRate"]) {
-    const field = document.querySelector<HTMLInputElement>(id);
-    if (field) delete field.dataset.touched;
-  }
+  for (const field of document.querySelectorAll<HTMLElement>('#modelPanel [id^="modelPart"][data-touched]')) delete field.dataset.touched;
   const kind = partKindNow();
-  const length = document.querySelector<HTMLInputElement>("#modelPartLength");
-  const diameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
-  const bore = document.querySelector<HTMLInputElement>("#modelPartBore");
-  const allowance = document.querySelector<HTMLInputElement>("#modelPartAllowance");
-  const screw = document.querySelector<HTMLInputElement>("#modelPartScrew");
-  const taper = document.querySelector<HTMLInputElement>("#modelPartTaper");
-  const teeth = document.querySelector<HTMLInputElement>("#modelPartTeeth");
-  const grooves = document.querySelector<HTMLInputElement>("#modelPartGrooves");
-  const section = document.querySelector<HTMLSelectElement>("#modelPartSection");
-  const hollow = document.querySelector<HTMLInputElement>("#modelPartHollow");
-  const fit = document.querySelector<HTMLSelectElement>("#modelShaftFit");
-  if (kind === "hex" && length) length.value = "20";
-  else if (kind === "socket" && length) length.value = "25";
-  else if (kind === "spacer") {
-    if (diameter) diameter.value = "10";
-    if (bore) bore.value = "4.2";
-    if (length) length.value = "12";
-    if (hollow) hollow.checked = true;
-  } else if (kind === "shaft") {
-    if (diameter) diameter.value = "8";
-    if (length) length.value = "40";
-    if (allowance) allowance.value = "0.1";
-    if (fit) fit.value = "sliding";
-  } else if (kind === "collar") {
-    if (bore) bore.value = "8";
-    if (diameter) diameter.value = "14";
-    if (length) length.value = "6";
-    if (screw) screw.value = "3";
-  } else if (kind === "gt2") {
-    if (teeth) teeth.value = "20";
-    if (length) length.value = "6";
-    if (bore) bore.value = "5";
-  } else if (kind === "v") {
-    if (section) section.value = "SPZ";
-    if (grooves) grooves.value = "1";
-    if (bore) bore.value = "8";
-    onVSection();
-  } else if (kind === "spring") {
-    const wire = document.querySelector<HTMLInputElement>("#modelPartWire");
-    const coils = document.querySelector<HTMLInputElement>("#modelPartCoils");
-    const ends = document.querySelector<HTMLSelectElement>("#modelPartEnds");
-    const hand = document.querySelector<HTMLSelectElement>("#modelPartHand");
-    const printMode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
-    const rate = document.querySelector<HTMLInputElement>("#modelPartRate");
-    if (wire) wire.value = "1";
-    if (diameter) diameter.value = "10";
-    if (coils) coils.value = "6";
-    if (ends) ends.value = "closed-ground";
-    if (hand) hand.value = "right";
-    if (printMode) printMode.value = "free";
-    if (rate) rate.value = "0";
+  for (const [, id, opens] of [...PART_ROWS[kind], ...(PART_LISTS[kind] ?? [])]) if (opens !== undefined) put(id, opens);
+  if (kind === "spacer") tick("modelPartHollow", true);
+  if (kind === "v") onVSection();
+  if (kind === "heat-set") onHeatArticle();
+  if (kind === "plate" || kind === "bracket") el("modelPartHoleFor")!.dataset.screw = "M4";
+  if (kind === "spring") {
+    put("modelPartPrintMode", "free");
     syncSpringDefaultFree();
-  } else if (kind === "bearing") {
-    const bType = document.querySelector<HTMLSelectElement>("#modelPartBearingType");
-    const bShields = document.querySelector<HTMLSelectElement>("#modelPartShields");
-    const bCage = document.querySelector<HTMLInputElement>("#modelPartCage");
-    const bSeat = document.querySelector<HTMLInputElement>("#modelPartSeat");
-    const bSeatFit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
-    const variant = document.querySelector<HTMLSelectElement>("#modelPartVariant");
-    if (bType) bType.value = "ball";
-    if (bShields) bShields.value = "none";
-    if (bCage) bCage.checked = true;
-    if (bSeat) bSeat.checked = false;
-    if (bSeatFit) { bSeatFit.value = "sliding"; delete bSeatFit.dataset.picked; }
-    if (variant) variant.value = "reference";
-    if (allowance) allowance.value = "0.1";
+  }
+  if (kind === "bearing") {
+    tick("modelPartCage", true);
+    tick("modelPartSeat", false);
+    delete el("modelPartSeatFit")!.dataset.picked;
     onBearingType();
-  } else if (kind === "heat-set") {
-    if (taper) taper.value = "0";
-    if (allowance) allowance.value = "0";
-    onHeatArticle();
-  } else if (kind === "plate" || kind === "bracket") {
-    const width = document.querySelector<HTMLInputElement>("#modelPartWidth");
-    const depth = document.querySelector<HTMLInputElement>("#modelPartDepth");
-    const gauge = document.querySelector<HTMLInputElement>("#modelPartGauge");
-    const holes = document.querySelector<HTMLInputElement>("#modelPartHoles");
-    const pitch = document.querySelector<HTMLInputElement>("#modelPartPitch");
-    const holeFor = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
-    if (kind === "plate") {
-      if (width) width.value = "80";
-      if (depth) depth.value = "60";
-      if (gauge) gauge.value = "4";
-      if (holes) holes.value = "4";
-      if (pitch) pitch.value = "0";
-    } else {
-      if (width) width.value = "40";
-      if (depth) depth.value = "30";
-      if (gauge) gauge.value = "3";
-      if (holes) holes.value = "2";
-    }
-    if (allowance) allowance.value = "0.2";
-    if (holeFor) {
-      holeFor.value = "M4";
-      holeFor.dataset.screw = "M4";
-    }
   }
 }
 
-function bearingTypeNow(): BearingRolling {
-  return (document.querySelector<HTMLSelectElement>("#modelPartBearingType")?.value || "ball") as BearingRolling;
-}
+const bearingTypeNow = () => (picked("modelPartBearingType") || "ball") as BearingRolling;
 function bearingFormNow(): BearingForm | undefined {
-  return bearingTypeNow() === "ball" ? undefined : (document.querySelector<HTMLSelectElement>("#modelPartBearingForm")?.value || (bearingTypeNow() === "roller" ? "nu" : "hk")) as BearingForm;
+  const type = bearingTypeNow();
+  return type === "ball" ? undefined : ((picked("modelPartBearingForm") || (type === "roller" ? "nu" : "hk")) as BearingForm);
 }
 function paintBearingForms(nominal: string, preferred?: BearingForm) {
   const select = document.querySelector<HTMLSelectElement>("#modelPartBearingForm");
@@ -2141,36 +1728,32 @@ function onBearingType() {
   onBearingSize();
 }
 function onBearingForm() {
-  const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value ?? "custom";
+  const size = picked("modelPartBearingSize") || "custom";
   const form = bearingFormNow();
   paintBearingSizes(form ? bearingNameForForm(size, form) : size);
   onBearingSize();
 }
 function syncBearingDefaultFit() {
-  const fit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
-  if (!fit || fit.dataset.picked) return;
-  fit.value = defaultBearingSeatFit({ rolling: bearingTypeNow(), form: bearingFormNow() });
+  if (!el("modelPartSeatFit")?.dataset.picked) put("modelPartSeatFit", defaultBearingSeatFit({ rolling: bearingTypeNow(), form: bearingFormNow() }));
 }
 
 /** Fill element and boundary dimensions from the selected type's resolved catalogue row. */
 function onBearingSize() {
-  const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value ?? "custom";
+  const size = picked("modelPartBearingSize") || "custom";
   if (size === "custom") {
     paintBearingForms(size, bearingFormNow());
     syncBearingDefaultFit();
     return;
   }
-  const res = resolveBearing({ rolling: bearingTypeNow(), nominal: size,
-    shields: bearingTypeNow() === "ball" ? document.querySelector<HTMLSelectElement>("#modelPartShields")?.value : "none",
-    cage: document.querySelector<HTMLInputElement>("#modelPartCage")?.checked ?? true });
+  const res = resolveBearing({ rolling: bearingTypeNow(), nominal: size, shields: bearingTypeNow() === "ball" ? picked("modelPartShields") : "none", cage: ticked("modelPartCage") });
   if ("reason" in res) return;
   paintBearingForms(size, res.form);
-  const values = { modelPartBore: res.bore, modelPartDiameter: res.outer, modelPartBearingWidth: res.width,
-    modelPartElements: res.elementCount, modelPartElementDiameter: res.elementDiameter, modelPartElementLength: res.elementLength ?? 0 };
-  for (const [id, value] of Object.entries(values)) {
-    const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    if (input) input.value = String(value);
-  }
+  put("modelPartBore", res.bore);
+  put("modelPartDiameter", res.outer);
+  put("modelPartBearingWidth", res.width);
+  put("modelPartElements", res.elementCount);
+  put("modelPartElementDiameter", res.elementDiameter);
+  put("modelPartElementLength", res.elementLength ?? 0);
   syncBearingDefaultFit();
 }
 
@@ -2178,223 +1761,126 @@ function onBearingSize() {
 function syncBearingControls() {
   const type = bearingTypeNow();
   const word = type === "ball" ? "Ball" : type === "roller" ? "Roller" : "Needle";
-  const label = document.querySelector("#modelPartElementsLabel");
-  const diameterLabel = document.querySelector("#modelPartElementDiameterLabel");
-  if (label) label.textContent = `${word}s`;
-  if (diameterLabel) diameterLabel.textContent = `${word} ⌀`;
-  for (const [id, aria, tip] of [["modelPartElements", `${word} count`, `Number of rolling ${word.toLowerCase()}s.`], ["modelPartElementDiameter", `${word} diameter, mm`, `${word} diameter, mm.`]]) {
-    const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    input?.setAttribute("aria-label", aria!);
-    const wrap = input?.closest<HTMLElement>("label");
-    if (wrap) wrap.dataset.tip = tip!;
-  }
-  const shields = document.querySelector<HTMLSelectElement>("#modelPartShields");
-  if (shields) {
-    shields.disabled = type !== "ball";
-    if (shields.disabled) shields.value = "none";
-    const tip = type === "ball" ? "" : "Roller and needle bearings have no shields here.";
-    shields.dataset.tip = tip;
-    const wrap = shields.closest<HTMLElement>("label");
-    if (wrap) { wrap.dataset.tip = tip; wrap.classList.toggle("is-disabled", shields.disabled); }
-  }
-  const variant = document.querySelector<HTMLSelectElement>("#modelPartVariant");
-  const print = variant?.querySelector<HTMLOptionElement>('option[value="print"]');
-  const printTip = type === "needle" ? "A printed needle is too thin to turn: use a cylindrical roller."
+  relabel("modelPartElements", `${word}s`, `${word} count`);
+  relabel("modelPartElementDiameter", `${word} ⌀`, `${word} diameter, mm`);
+  el("modelPartElements")!.closest("label")!.dataset.tip = `Number of rolling ${word.toLowerCase()}s.`;
+  el("modelPartElementDiameter")!.closest("label")!.dataset.tip = `${word} diameter, mm.`;
+  const shields = el<HTMLSelectElement>("modelPartShields")!;
+  shields.disabled = type !== "ball";
+  if (shields.disabled) shields.value = "none";
+  setTip("modelPartShields", shields.disabled ? "Roller and needle bearings have no shields here." : "");
+  shields.closest("label")!.classList.toggle("is-disabled", shields.disabled);
+  const tip = type === "needle" ? "A printed needle is too thin to turn: use a cylindrical roller."
     : type === "roller" ? "Printed roller bearings come with the fit coupon (milestone 6)." : "Print-in-place bearings are not available yet.";
-  if (print) { print.disabled = true; print.dataset.tip = printTip; print.title = printTip; }
-  if (variant) { variant.dataset.tip = printTip; const wrap = variant.closest<HTMLElement>("label"); if (wrap) wrap.dataset.tip = printTip; }
+  setTip("modelPartVariant", tip);
+  const print = document.querySelector<HTMLOptionElement>('#modelPartVariant option[value="print"]')!;
+  Object.assign(print, { disabled: true, title: tip });
+  print.dataset.tip = tip;
 }
 
 /** Switching Shields None ↔ Both updates Width between openWidth and ZZ width for a standard row. */
 function onBearingShields() {
-  const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value || "608";
-  const row = bearingRow(size);
+  const row = bearingRow(picked("modelPartBearingSize") || "608");
   if (!row) return;
-  const wEl = document.querySelector<HTMLInputElement>("#modelPartBearingWidth");
-  if (!wEl) return;
-  const cur = Number(wEl.value);
-  const openW = row.openWidth ?? row.width;
-  if (Math.abs(cur - row.width) <= 1e-6 || Math.abs(cur - openW) <= 1e-6) {
-    const shields = document.querySelector<HTMLSelectElement>("#modelPartShields")?.value || "none";
-    wEl.value = String(shields === "both" ? row.width : openW);
-  }
+  const width = num("#modelPartBearingWidth");
+  const open = row.openWidth ?? row.width;
+  if (Math.abs(width - row.width) <= 1e-6 || Math.abs(width - open) <= 1e-6) put("modelPartBearingWidth", picked("modelPartShields") === "both" ? row.width : open);
 }
 
 /** Whether Seat can run right now: Cut mode on a selected body. */
 function bearingCanSeat(): boolean {
-  if (!hooks?.solidBox()) return false;
-  if (tool !== "boolean" || withObject) return false;
-  return document.querySelector<HTMLButtonElement>("#modelCut")?.getAttribute("aria-pressed") === "true";
+  return !!hooks?.solidBox() && tool === "boolean" && !withObject && choice("modelBoolOp") === "cut";
 }
 
 function syncBearingSeat() {
-  const seat = document.querySelector<HTMLInputElement>("#modelPartSeat");
-  const wrap = document.querySelector<HTMLElement>("#modelPartSeatWrap");
-  if (!seat || !wrap) return;
+  const seat = el("modelPartSeat")!;
   const ok = bearingCanSeat();
   seat.disabled = !ok;
   if (!ok) seat.checked = false;
-  wrap.classList.toggle("is-disabled", !ok);
-  const tip = ok
+  seat.closest("label")!.classList.toggle("is-disabled", !ok);
+  setTip("modelPartSeat", ok
     ? "Cut a stepped bearing housing (ISO 286 pocket + inner-ring through bore) instead of the bearing."
-    : !hooks?.solidBox()
-      ? "Select the body to cut the seat into."
-      : "Switch to Boolean → Cut to cut a bearing seat.";
-  wrap.dataset.tip = tip;
-  seat.dataset.tip = tip;
+    : !hooks?.solidBox() ? "Select the body to cut the seat into." : "Switch to Boolean → Cut to cut a bearing seat.");
 }
 
-function bearingSeatOnNow(): boolean {
-  const seat = document.querySelector<HTMLInputElement>("#modelPartSeat");
-  return !!seat && !seat.disabled && seat.checked;
-}
+const bearingSeatOnNow = () => ticked("modelPartSeat") && !el("modelPartSeat")!.disabled;
 
 /** The article's boss and height, while those fields are still the row's. */
 function onHeatArticle() {
-  const row = heatRow(document.querySelector<HTMLSelectElement>("#modelPartArticle")?.value);
-  if (!row) return;
-  const diameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
-  const length = document.querySelector<HTMLInputElement>("#modelPartLength");
-  if (diameter && !diameter.dataset.touched) diameter.value = String(row.d1 + 2 * row.w);
-  if (length && !length.dataset.touched) length.value = String(row.l);
+  const row = heatRow(picked("modelPartArticle"));
+  if (row && !el("modelPartDiameter")?.dataset.touched) put("modelPartDiameter", row.d1 + 2 * row.w);
+  if (row && !el("modelPartLength")?.dataset.touched) put("modelPartLength", row.l);
 }
 
 /** The section's default datum diameter, while that field is still the row's. */
 function onVSection() {
-  const row = vRow(document.querySelector<HTMLSelectElement>("#modelPartSection")?.value);
-  if (!row) return;
-  const diameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
-  if (diameter && !diameter.dataset.touched) diameter.value = String(row.ddDefault);
+  const row = vRow(picked("modelPartSection"));
+  if (row && !el("modelPartDiameter")?.dataset.touched) put("modelPartDiameter", row.ddDefault);
 }
 
+/** The part the card describes: its kind's lists and numbers, and the few that hang on a choice. An override left at 0 is not sent. */
 function partFields(): PartSpec {
   const kind = partKindNow();
   const spec: PartSpec = { partKind: kind, height: 0 };
-  if (kind === "nut" || kind === "socket" || kind === "hex" || kind === "washer") {
-    spec.nominal = document.querySelector<HTMLSelectElement>("#modelPartNominal")?.value || "M6";
+  if (kind === "bearing") return bearingFields(spec);
+  for (const [key, id, opens] of PART_LISTS[kind] ?? []) Object.assign(spec, { [key]: picked(id) || opens });
+  for (const [key, id] of PART_ROWS[kind]) {
+    if (typeof key === "number") (spec.size ??= [0, 0, 0])[key] = fieldNumber(id);
+    else Object.assign(spec, { [key]: fieldNumber(id) });
   }
-  if (kind === "nut" || kind === "washer") {
-    spec.allowance = num("#modelPartAllowance");
-    spec.height = num("#modelPartThick");
-  }
-  if (kind === "socket" || kind === "hex") spec.length = num("#modelPartLength");
-  if (kind === "hex") spec.height = num("#modelPartThick");
-  if (kind === "socket") {
-    const head = num("#modelPartHeadH");
-    spec.headDiameter = num("#modelPartHeadD");
-    spec.headHeight = head;
-    spec.socketDepth = num("#modelPartSocket");
-    spec.height = head;
-  }
-  if (kind === "spacer") {
-    spec.diameter = num("#modelPartDiameter");
-    spec.bore = num("#modelPartBore");
-    spec.height = num("#modelPartLength");
-    if (!document.querySelector<HTMLInputElement>("#modelPartHollow")?.checked) spec.hollow = false;
-  }
-  if (kind === "shaft") {
-    spec.diameter = num("#modelPartDiameter");
-    spec.height = num("#modelPartLength");
-    spec.allowance = num("#modelPartAllowance");
-    spec.fit = document.querySelector<HTMLSelectElement>("#modelShaftFit")?.value || "sliding";
-  }
-  if (kind === "collar") {
-    spec.diameter = num("#modelPartDiameter");
-    spec.bore = num("#modelPartBore");
-    spec.height = num("#modelPartLength");
-    spec.setScrew = num("#modelPartScrew");
-  }
-  if (kind === "gt2") {
-    spec.teeth = num("#modelPartTeeth");
-    spec.height = num("#modelPartLength");
-    spec.bore = num("#modelPartBore");
-  }
-  if (kind === "v") {
-    spec.section = document.querySelector<HTMLSelectElement>("#modelPartSection")?.value || "SPZ";
-    spec.diameter = num("#modelPartDiameter");
-    spec.grooves = num("#modelPartGrooves");
+  for (const key of ["taper", "pitchCircle", "rate"] as const) if (spec[key] === 0) delete spec[key];
+  if (kind === "heat-set" && spec.allowance === 0) delete spec.allowance;
+  if (kind === "socket") spec.height = spec.headHeight!;
+  if (kind === "spacer" && !ticked("modelPartHollow")) spec.hollow = false;
+  if (spec.holeFor === "free") {
+    delete spec.allowance;
     spec.bore = num("#modelPartBore");
   }
   if (kind === "spring") {
-    spec.wire = num("#modelPartWire");
-    spec.diameter = num("#modelPartDiameter");
-    spec.coils = num("#modelPartCoils");
-    spec.ends = springEndsNow();
-    spec.hand = document.querySelector<HTMLSelectElement>("#modelPartHand")?.value || "right";
-    const freeLenEl = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
-    if (freeLenEl?.dataset.touched) {
-      spec.freeLength = num("#modelPartFreeLength");
-    }
-    if (springPrintModeNow() === "typed") {
-      spec.printLength = num("#modelPartPrintLength");
-    }
-    const rate = num("#modelPartRate");
-    if (rate !== 0) spec.rate = rate;
-  }
-  if (kind === "bearing") {
-    const rolling = bearingTypeNow();
-    const form = bearingFormNow();
-    const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value || "608";
-    const shields = rolling === "ball" ? document.querySelector<HTMLSelectElement>("#modelPartShields")?.value || "none" : "none";
-    const cage = document.querySelector<HTMLInputElement>("#modelPartCage")?.checked ?? true;
-    const bore = num("#modelPartBore"), outer = num("#modelPartDiameter"), width = num("#modelPartBearingWidth");
-    const elementCount = num("#modelPartElements"), elementDiameter = num("#modelPartElementDiameter"), elementLength = num("#modelPartElementLength");
-    const row = size === "custom" ? null : resolveBearing({ rolling, form, nominal: size, shields, cage });
-    const matchesRow = row && !("reason" in row) && Math.abs(bore-row.bore)<1e-6 && Math.abs(outer-row.outer)<1e-6
-      && Math.abs(width-row.width)<1e-6 && elementCount===row.elementCount && Math.abs(elementDiameter-row.elementDiameter)<1e-6
-      && (rolling === "ball" || Math.abs(elementLength-row.elementLength!)<1e-6);
-    spec.rolling = rolling;
-    if (form) spec.form = form;
-    if (rolling !== "ball") spec.elementLength = elementLength;
-    spec.nominal = matchesRow ? size : "custom";
-    if (!matchesRow) {
-      spec.bore = bore; spec.diameter = outer; spec.height = width;
-      spec.elementCount = elementCount; spec.elementDiameter = elementDiameter;
-    }
-    spec.variant = document.querySelector<HTMLSelectElement>("#modelPartVariant")?.value || "reference";
-    spec.shields = shields;
-    spec.cage = cage;
-    if (bearingSeatOnNow()) {
-      spec.seat = document.querySelector<HTMLSelectElement>("#modelPartSeatFit")?.value || "sliding";
-      spec.allowance = num("#modelPartAllowance");
-    }
-  }
-  if (kind === "heat-set") {
-    spec.article = document.querySelector<HTMLSelectElement>("#modelPartArticle")?.value || "RX-M3x5,7";
-    spec.diameter = num("#modelPartDiameter");
-    spec.height = num("#modelPartLength");
-    const taper = num("#modelPartTaper");
-    if (taper !== 0) spec.taper = taper;
-    const allowance = num("#modelPartAllowance");
-    if (allowance !== 0) spec.allowance = allowance;
-  }
-  if (kind === "plate" || kind === "bracket") {
-    spec.size = [num("#modelPartWidth"), num("#modelPartDepth"), num("#modelPartGauge")];
-    spec.holeFor = holeForNow();
-    spec.holes = num("#modelPartHoles");
-    if (kind === "plate") {
-      const pitch = num("#modelPartPitch");
-      if (pitch !== 0) spec.pitchCircle = pitch;
-    }
-    if (holeForNow() === "free") spec.bore = num("#modelPartBore");
-    else spec.allowance = num("#modelPartAllowance");
+    if (el("modelPartFreeLength")?.dataset.touched) spec.freeLength = num("#modelPartFreeLength");
+    if (springPrintModeNow() === "typed") spec.printLength = num("#modelPartPrintLength");
   }
   return spec;
 }
 
+/** A bearing off its catalogue row is custom, and says every size; one on its row says only its name. */
+function bearingFields(spec: PartSpec): PartSpec {
+  const rolling = bearingTypeNow();
+  const form = bearingFormNow();
+  const size = picked("modelPartBearingSize") || "608";
+  const shields = rolling === "ball" ? picked("modelPartShields") || "none" : "none";
+  const cage = ticked("modelPartCage");
+  const [bore, outer, width] = triple("modelPartBore", "modelPartDiameter", "modelPartBearingWidth");
+  const [elementCount, elementDiameter, elementLength] = triple("modelPartElements", "modelPartElementDiameter", "modelPartElementLength");
+  const row = size === "custom" ? null : resolveBearing({ rolling, form, nominal: size, shields, cage });
+  const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  const onRow = row && !("reason" in row) && same(bore, row.bore) && same(outer, row.outer) && same(width, row.width)
+    && elementCount === row.elementCount && same(elementDiameter, row.elementDiameter) && (rolling === "ball" || same(elementLength, row.elementLength!));
+  return {
+    ...spec, rolling,
+    ...(form ? { form } : {}),
+    ...(rolling !== "ball" ? { elementLength } : {}),
+    nominal: onRow ? size : "custom",
+    ...(onRow ? {} : { bore, diameter: outer, height: width, elementCount, elementDiameter }),
+    variant: picked("modelPartVariant") || "reference", shields, cage,
+    ...(bearingSeatOnNow() ? { seat: picked("modelPartSeatFit") || "sliding", allowance: num("#modelPartAllowance") } : {}),
+  };
+}
+
+/** The length this spring sits at in Pose, or null while it is not seated there. */
+function seatedSpring(): number | null {
+  const length = hooks?.editing?.() && partKindNow() === "spring" ? hooks?.seatedSpringLength?.() : null;
+  return length && Number.isFinite(length) && length > 0 ? length : null;
+}
+
 function syncSpringCurrentLengthButton() {
-  const btn = document.querySelector<HTMLButtonElement>("#modelPartUseCurrentLength");
-  if (!btn) return;
-  const len = hooks?.editing?.() && partKindNow() === "spring" ? hooks?.seatedSpringLength?.() : null;
-  if (len && Number.isFinite(len) && len > 0) {
-    btn.removeAttribute("aria-disabled");
-    btn.classList.remove("is-disabled");
-    btn.dataset.tip = `Copy seated length (${len.toFixed(2)} mm) into Typed length.`;
-  } else {
-    btn.setAttribute("aria-disabled", "true");
-    btn.classList.add("is-disabled");
-    btn.dataset.tip = "Seat this spring in Pose to copy its current length.";
-  }
+  const button = el<HTMLButtonElement>("modelPartUseCurrentLength");
+  if (!button) return;
+  const length = seatedSpring();
+  if (length != null) button.removeAttribute("aria-disabled");
+  else button.setAttribute("aria-disabled", "true");
+  button.classList.toggle("is-disabled", length == null);
+  button.dataset.tip = length != null ? `Copy seated length (${length.toFixed(2)} mm) into Typed length.` : "Seat this spring in Pose to copy its current length.";
 }
 
 function paintPartNote() {
@@ -2441,14 +1927,8 @@ function setPrimitive(kind: PrimitiveKind, focus: boolean) {
   if (wasObject) {
     renderJoinChoices();
     fx.model?.setObjectPicking(false);
-    refreshApply();
-    refreshNote();
   }
-  syncFields();
-  refreshGhost();
-  keepNewSolidInView();
-  paintGearMesh();
-  hooks?.paramsChanged();
+  cardChanged();
 }
 
 function onPrimKey(ev: KeyboardEvent) {
@@ -2467,22 +1947,6 @@ function onPrimKey(ev: KeyboardEvent) {
   document.querySelector<HTMLElement>("#modelWithObject")?.focus();
 }
 
-function setAcross(flats: boolean) {
-  paintAcross(flats);
-  syncFields();
-  refreshGhost();
-  keepNewSolidInView();
-  hooks?.paramsChanged();
-}
-
-function paintAcross(flats: boolean) {
-  for (const [id, on] of [["#modelCorners", !flats], ["#modelFlats", flats]] as const) {
-    const button = document.querySelector(id);
-    button?.setAttribute("aria-pressed", on ? "true" : "false");
-    button?.classList.toggle("on", on);
-  }
-}
-
 /** --- F4. The Hole panel is placing one hole at each sketch point. --- */
 export function sketchHolesArmed(): boolean {
   return holePointCount != null && tool === "hole";
@@ -2496,27 +1960,14 @@ export function sketchHoleCount(): number | null {
 /** Open the Hole panel for `count` points. Already-open Hole stays open, so H does not toggle it shut. */
 export function openSketchHolePanel(count: number) {
   holePointCount = count;
-  const panel = document.querySelector<HTMLElement>("#modelPanel");
-  if (panel) panel.dataset.holes = "points";
-  const note = document.querySelector("#modelHolePoints");
-  if (note) note.textContent = holePointsSentence(count);
-  if (tool === "hole") {
-    syncFields();
-    refreshApply();
-    refreshNote();
-    refreshGhost();
-    hooks?.paramsChanged();
-    return;
-  }
-  toggleTool("hole");
+  setText("modelHolePoints", holePointsSentence(count));
+  if (tool === "hole") cardChanged();
+  else toggleTool("hole");
 }
 
 function clearSketchHoles() {
   holePointCount = null;
-  const panel = document.querySelector<HTMLElement>("#modelPanel");
-  if (panel) delete panel.dataset.holes;
-  const note = document.querySelector("#modelHolePoints");
-  if (note) note.textContent = "";
+  setText("modelHolePoints", "");
 }
 
 const HOLE_PLACE = ["modelX", "modelY", "modelZ"] as const;
@@ -2538,8 +1989,7 @@ function holePlaceText(): string {
 function putHole(at: Vec3, face: boolean) {
   writeFields(HOLE_PLACE, at);
   HOLE_PLACE.forEach((id, i) => {
-    const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    if (face && input) exact.set(id, { text: input.value, value: at[i]! });
+    if (face) keepExact(id, at[i]!);
     else exact.delete(id);
   });
   holePut = { text: holePlaceText(), face };
@@ -2570,7 +2020,7 @@ function applyHoleDefaults() {
   const box = hooks?.solidBox();
   if (!box) return;
   const frame = toolFrame();
-  const typed: Vec3 = [num("#modelX"), num("#modelY"), num("#modelZ")];
+  const typed = triple("modelX", "modelY", "modelZ");
   holePut ??= { text: holePlaceText(), face: false };
   const seat = hooks?.holeSeat();
   if (seat) {
@@ -2596,114 +2046,38 @@ function applyHoleDefaults() {
   putHole([(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.max[2]], false);
 }
 
-/** The hole's Through all and Counterbore boxes, and the screw list that ticks both. */
-const HOLE_CHOICES: ReadonlySet<string> = new Set(["modelThrough", "modelCounterbore", "modelScrew"]);
-
-/** The hole's Through all and Counterbore boxes, as ticked. */
-/** S3 (U5). Fillet profile (G1 circular, G2 smooth, conic) and variable-radius toggle. */
 /** S5. The blend's seam, G1 unless G2 is pressed. */
-export function blendChoice(): "g1" | "g2" {
-  const on = document.querySelector<HTMLButtonElement>('#modelBlendContinuity [aria-pressed="true"]')?.dataset.blendContinuity;
-  return on === "g2" ? "g2" : "g1";
-}
-
-export function filletChoice(): FilletChoice {
-  const on = document.querySelector<HTMLButtonElement>('#modelFilletProfile [aria-pressed="true"]')?.dataset.filletProfile;
-  const continuity = on === "g2" || on === "conic" ? on : "g1";
-  return { continuity, variable: document.querySelector<HTMLInputElement>("#modelFilletVariable")?.checked ?? false };
-}
-
-function paintFillet(choice: FilletChoice) {
-  document.querySelectorAll<HTMLButtonElement>("#modelFilletProfile [data-fillet-profile]").forEach((button) => {
-    const on = button.dataset.filletProfile === choice.continuity;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-  const box = document.querySelector<HTMLInputElement>("#modelFilletVariable");
-  if (box) box.checked = choice.variable;
-  syncFields();
-}
-
+export const blendChoice = () => choice("modelBlendContinuity");
+/** S3 (U5). The fillet's profile (G1 circular, G2 smooth, conic) and its variable radius. */
+export const filletChoice = (): FilletChoice => ({ continuity: choice("modelFilletProfile"), variable: ticked("modelFilletVariable") });
 /** A chamfer's sides: equal, two sizes, or a size and an angle, and whether Size runs along the lower face. */
-export function chamferChoice(): ChamferChoice {
-  const on = document.querySelector<HTMLButtonElement>('#modelChamferForm [aria-pressed="true"]')?.dataset.chamferForm;
-  const form = on === "two" || on === "angle" ? on : "equal";
-  return { form, flip: document.querySelector<HTMLInputElement>("#modelChamferFlip")?.checked ?? false };
+export const chamferChoice = (): ChamferChoice => ({ form: choice("modelChamferForm"), flip: ticked("modelChamferFlip") });
+/** The hole's Through all and Counterbore boxes, as ticked. */
+export const holeBoxes = () => ({ through: ticked("modelThrough"), counterbore: ticked("modelCounterbore") });
+function setHoleBoxes(boxes: { through: boolean; counterbore: boolean }) {
+  tick("modelThrough", boxes.through);
+  tick("modelCounterbore", boxes.counterbore);
 }
-
-function paintChamfer(choice: ChamferChoice) {
-  document.querySelectorAll<HTMLButtonElement>("#modelChamferForm [data-chamfer-form]").forEach((button) => {
-    const on = button.dataset.chamferForm === choice.form;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-  const box = document.querySelector<HTMLInputElement>("#modelChamferFlip");
-  if (box) box.checked = choice.flip;
-  paintChamferSide();
-  syncFields();
-}
-
-function paintChamferSide() {
-  const note = document.querySelector("#modelChamferSide");
-  if (note) note.textContent = chamferChoice().flip ? "Size runs along each edge's lower face." : "Size runs along each edge's upper face.";
-}
-
-export function holeBoxes(): { through: boolean; counterbore: boolean } {
-  return {
-    through: document.querySelector<HTMLInputElement>("#modelThrough")?.checked ?? false,
-    counterbore: document.querySelector<HTMLInputElement>("#modelCounterbore")?.checked ?? false,
-  };
-}
-
-function setHoleBoxes(through: boolean, counterbore: boolean) {
-  const boxes = [["#modelThrough", through], ["#modelCounterbore", counterbore]] as const;
-  for (const [id, on] of boxes) {
-    const box = document.querySelector<HTMLInputElement>(id);
-    if (box) box.checked = on;
-  }
-}
-
-// --- A2 shell ---
 /** The Shell panel's closed box: on, the picks are ignored and the void stays inside. */
-export function shellClosed(): boolean {
-  return document.querySelector<HTMLInputElement>("#modelShellClosed")?.checked ?? false;
-}
-
-function setShellClosed(closed: boolean) {
-  const box = document.querySelector<HTMLInputElement>("#modelShellClosed");
-  if (box) box.checked = closed;
-}
+export const shellClosed = () => ticked("modelShellClosed");
 
 /** "2 faces open", or that the shell stays closed. */
 function refreshShellFaces() {
-  const note = document.querySelector("#modelShellFaces");
-  if (!note) return;
-  note.textContent = shellFacesLabel(selectedFaces(picks).length, shellClosed());
+  setText("modelShellFaces", shellFacesLabel(selectedFaces(picks).length, shellClosed()));
 }
 
-/** A box ticked or a screw picked: a screw fills the hole, through, with its counterbore. The fields follow at once. */
-function holeChoiceChanged(id: string) {
-  if (id === "modelScrew") {
-    const name = document.querySelector<HTMLSelectElement>("#modelScrew")?.value;
-    const screw = SCREWS.find((entry) => entry.name === name);
-    if (screw) {
-      setHoleBoxes(true, true);
-      writeFields(["modelHoleR", "modelBoreR", "modelBoreD"], [screw.hole / 2, screw.bore / 2, screw.boreDepth]);
-    }
-  }
-  syncFields();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
+/** A screw fills the hole: through, with its counterbore. */
+function onScrew() {
+  const screw = SCREWS.find((entry) => entry.name === picked("modelScrew"));
+  if (!screw) return;
+  setHoleBoxes({ through: true, counterbore: true });
+  writeFields(["modelHoleR", "modelBoreR", "modelBoreD"], [screw.hole / 2, screw.bore / 2, screw.boreDepth]);
 }
 
 /** The screw list shows the screw the numbers are, else Custom. */
 function paintScrew() {
-  const list = document.querySelector<HTMLSelectElement>("#modelScrew");
-  if (!list || tool !== "hole") return;
-  const { through, counterbore } = holeBoxes();
-  const screw = screwOf({ radius: num("#modelHoleR"), through, counterbore, boreRadius: num("#modelBoreR"), boreDepth: num("#modelBoreD") });
-  list.value = screw?.name ?? "";
+  if (tool !== "hole") return;
+  put("modelScrew", screwOf({ radius: num("#modelHoleR"), ...holeBoxes(), boreRadius: num("#modelBoreR"), boreDepth: num("#modelBoreD") })?.name ?? "");
 }
 
 /** Where the hole drills, so the face pick is found: into the face clicked last, else as an edited step drilled, else down. */
@@ -2817,28 +2191,7 @@ function writeFields(fields: readonly string[], values: readonly number[]) {
 }
 
 /** The Split panel's base: X, Y, Z, or Face. */
-export function splitMode(): PlaneMode {
-  const mode = document.querySelector<HTMLElement>('#modelPlaneModes [aria-pressed="true"]')?.dataset.plane;
-  return mode === "x" || mode === "y" || mode === "face" ? mode : "z";
-}
-
-/** X, Y, Z, or Face. The plane goes to the middle of the part along the new base; the tilts stay. */
-function setPlaneMode(mode: PlaneMode) {
-  paintPlaneMode(mode);
-  applySplitDefaults();
-  refreshApply();
-  refreshNote();
-  refreshGhost();
-  hooks?.paramsChanged();
-}
-
-function paintPlaneMode(mode: PlaneMode) {
-  document.querySelectorAll<HTMLButtonElement>("#modelPlaneModes [data-plane]").forEach((button) => {
-    const on = button.dataset.plane === mode;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-}
+export const splitMode = (): PlaneMode => choice("modelPlaneModes");
 
 function splitPlan(): SplitPlan | null {
   const split = hooks?.split();
@@ -2850,9 +2203,7 @@ let seatedFace: number | null = null;
 
 /** The plane's number goes to the middle of the part, and its label and limits follow the mode. Face picks faces. */
 function applySplitDefaults() {
-  if (splitMode() === "face" && document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") {
-    document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
-  }
+  if (splitMode() === "face") pickMode("Face");
   seatedFace = lastFace(picks);
   const range = splitPlan()?.range;
   if (range) writeFields(["modelPlane"], [range.mid]);
@@ -2862,12 +2213,10 @@ function applySplitDefaults() {
 /** "Plane X" or "Offset into the part", and the limits a scrub stops at, which a tilt moves. */
 function syncSplitField() {
   const mode = splitMode();
-  const label = document.querySelector("#modelPlaneLabel");
-  const input = document.querySelector<HTMLInputElement>("#modelPlane");
+  const input = el("modelPlane");
   const text = mode === "face" ? "Offset into the part" : `Plane ${axisNames()["xyz".indexOf(mode)]}`;
-  if (label) label.textContent = text;
+  relabel("modelPlane", text, `${text}, mm`);
   if (!input) return;
-  input.setAttribute("aria-label", `${text}, mm`);
   const range = splitPlan()?.range;
   if (!range) {
     input.removeAttribute("min");
@@ -2985,7 +2334,7 @@ function refreshApply() {
     parallel.disabled = !!reason;
     parallel.dataset.tip = parallel.dataset.tipIdle + (reason ? "\n" + reason : "");
   }
-  const stepBlend = (current === "fillet" || current === "chamfer") && edgeSource === "step";
+  const stepBlend = (current === "fillet" || current === "chamfer") && edgeMode() === "step";
   const ready = !current
     ? false
     : stepBlend
@@ -3020,7 +2369,7 @@ function refreshNote() {
   } else if (tool === "split") {
     const split = hooks?.split();
     if (split) ({ text, bad } = splitNote(split));
-  } else if ((tool === "fillet" || tool === "chamfer") && edgeSource === "step") {
+  } else if ((tool === "fillet" || tool === "chamfer") && edgeMode() === "step") {
     // --- D32. A step that is not on this solid is said once, on the line under its field.
     if (!edgeStepKnown()) {
       text = "";
@@ -3075,8 +2424,7 @@ function refreshNote() {
   } else if (isRepeatTool(tool)) {
     // --- A4 pattern and mirror ---
     const view = hooks?.repeatView();
-    const line = document.querySelector("#modelRepeatOf");
-    if (line) line.textContent = view?.repeating ?? "";
+    setText("modelRepeatOf", view?.repeating ?? "");
     if (view?.note) {
       text = view.note;
       bad = true;
@@ -3194,12 +2542,12 @@ function dragContext(): DragContext {
   const center: Vec3 = box ? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2] : [0, 0, 0];
   const extent = box ? Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2], 1) : 1;
   // --- A5. The size handle sits on a step edge when the blend takes its edges from a step. ---
-  const edge = (tool === "fillet" || tool === "chamfer") && edgeSource === "step" ? (stepEdgeIndexes[0] ?? null) : lastEdge(picks);
+  const edge = (tool === "fillet" || tool === "chamfer") && edgeMode() === "step" ? (stepEdgeIndexes[0] ?? null) : lastEdge(picks);
   const points = edge == null ? null : hooks?.edgePoints(edge) ?? null;
   return {
     read: (field) => num(`#${field}`),
     primitive: primitiveKind(),
-    ring: gearRing(),
+    ring: gearKind() === "ring",
     rack: gearKind() === "rack",
     partKind: primitiveKind() === "part" ? partKindNow() : undefined,
     holeFree: primitiveKind() === "part" && (partKindNow() === "plate" || partKindNow() === "bracket") && holeForNow() === "free",
@@ -3278,19 +2626,7 @@ function onHandleDrag(drag: HandleDrag) {
     setLastPathPoint([drag.values[0] ?? 0, drag.values[1] ?? 0, drag.values[2] ?? 0]);
     paintPathList();
   }
-  // A spring's length knob writes its field as a person typing it would: the length is then theirs, not the default.
-  // A drag of wire, mean diameter or coils re-derives an untouched free length, as typing those does.
-  for (const field of drag.handle.fields) {
-    if (field === "modelPartFreeLength" || field === "modelPartPrintLength") {
-      const el = document.querySelector<HTMLInputElement>(`#${field}`);
-      if (el) el.dataset.touched = "1";
-    }
-    if (field === "modelPartWire" || field === "modelPartDiameter" || field === "modelPartCoils") syncSpringDefaultFree();
-    if (partKindNow() === "bearing" && (field === "modelPartDiameter" || field === "modelPartBearingWidth")) {
-      const bSize = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
-      if (bSize) bSize.value = "custom";
-    }
-  }
+  for (const field of drag.handle.fields) fieldMoved(field, false);
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
   if (tool === "measure") refreshNote();
   if (phase === "end") {
@@ -3329,37 +2665,15 @@ function axisNames(): string {
   return isIdentityFrame(toolFrame()) ? "XYZ" : "UVW";
 }
 
-function wpMode(): WorkplaneSource {
-  const mode = document.querySelector<HTMLElement>('#modelWpModes [aria-pressed="true"]')?.dataset.wp;
-  return mode === "bed" || mode === "face" ? mode : "global";
-}
-
-function paintWpMode(source: WorkplaneSource) {
-  document.querySelectorAll<HTMLButtonElement>("#modelWpModes [data-wp]").forEach((button) => {
-    const on = button.dataset.wp === source;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-}
-
 /** Origin and turn fields, and Split's axis buttons, name the frame's axes. */
 function retitleAxes() {
-  const names = axisNames();
-  for (const [i, id] of ["modelX", "modelY", "modelZ"].entries()) retitle(id, names[i]!, `Origin ${names[i]!.toLowerCase()}`);
-  for (const [i, id] of ["modelRx", "modelRy", "modelRz"].entries()) retitle(id, `Turn ${names[i]}`, `Turn about ${names[i]!.toLowerCase()}, degrees`);
-  for (const [i, id] of ["modelSplitX", "modelSplitY", "modelSplitZ"].entries()) {
-    const button = document.querySelector<HTMLElement>(`#${id}`);
-    if (!button || button.textContent === names[i]) continue;
-    button.textContent = names[i]!;
-    button.dataset.tip = `Cut square to ${names[i]}`;
-  }
-}
-
-function retitle(id: string, text: string, aria: string) {
-  const input = document.querySelector(`#${id}`);
-  const span = input?.parentElement?.querySelector(".scrub-label");
-  if (span && span.textContent !== text) span.textContent = text;
-  if (input && input.getAttribute("aria-label") !== aria) input.setAttribute("aria-label", aria);
+  [...axisNames()].forEach((name, i) => {
+    const axis = "XYZ"[i]!;
+    relabel(`model${axis}`, name, `Origin ${name.toLowerCase()}`);
+    relabel(`modelR${axis.toLowerCase()}`, `Turn ${name}`, `Turn about ${name.toLowerCase()}, degrees`);
+    setText(`modelSplit${axis}`, name);
+    el<HTMLElement>(`modelSplit${axis}`)!.dataset.tip = `Cut square to ${name}`;
+  });
 }
 
 /** The datum shows while the Workplane tool is open and whenever the part has a frame, except while a step is edited. */
@@ -3382,9 +2696,7 @@ function setWpSource(source: WorkplaneSource) {
     if (box) putPlane(workplaneOnBed(box));
     return;
   }
-  if (document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") {
-    document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
-  }
+  pickMode("Face");
   applyWpFace();
 }
 
@@ -3400,7 +2712,7 @@ function applyWpFace() {
   }
   wpAwaitsFace = true;
   wpProblem = face === "curved" ? { text: CURVED_FACE, bad: true } : { text: "Click a flat face to put the frame on it.", bad: false };
-  paintWpMode("face");
+  choose("modelWpModes", "face");
   refreshNote();
 }
 
@@ -3432,7 +2744,7 @@ function workplaneChanged(fields: readonly string[], values: readonly number[], 
   wpAwaitsFace = false;
   wpExact = next;
   hooks?.workplaneMoved(next, phase);
-  paintWpMode(next.source);
+  choose("modelWpModes", next.source);
   paintWpPlanes(next);
   refreshNote();
   refreshGhost();
@@ -3459,7 +2771,7 @@ export function syncWorkplaneFields(all = false) {
     wpAwaitsFace = false;
     wpProblem = null;
   }
-  paintWpMode(wpAwaitsFace ? "face" : plane.source);
+  choose("modelWpModes", wpAwaitsFace ? "face" : plane.source);
   paintWpPlanes(plane);
   refreshWpPrint();
   refreshNote();
@@ -3477,34 +2789,20 @@ function setWpPlane(name: PlaneName, flip: boolean) {
 /** Flip turns a named plane over; on any other frame it only says how the next named plane is put. */
 function flipWpPlane() {
   const named = planeNameOf(openPlane().turn);
-  if (named) {
-    setWpPlane(named.plane, !named.flip);
-    return;
-  }
-  const button = document.querySelector<HTMLButtonElement>("#modelWpFlip");
-  const on = button?.getAttribute("aria-pressed") !== "true";
-  button?.setAttribute("aria-pressed", on ? "true" : "false");
-  button?.classList.toggle("on", on);
+  if (named) return setWpPlane(named.plane, !named.flip);
+  const button = el<HTMLElement>("modelWpFlip");
+  press(button, button?.getAttribute("aria-pressed") !== "true");
 }
 
 /** XY, XZ or YZ is pressed when the frame is that plane; Flip when it is flipped. Another frame presses none. */
 function paintWpPlanes(plane: Workplane) {
   const named = planeNameOf(plane.turn);
-  document.querySelectorAll<HTMLButtonElement>("#modelWpPlanes [data-wp-plane]").forEach((button) => {
-    const on = named?.plane === button.dataset.wpPlane;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-  const flip = document.querySelector<HTMLButtonElement>("#modelWpFlip");
-  if (flip && named) {
-    flip.setAttribute("aria-pressed", named.flip ? "true" : "false");
-    flip.classList.toggle("on", named.flip);
-  }
+  choose("modelWpPlanes", named?.plane ?? "");
+  if (named) press(el("modelWpFlip"), named.flip);
 }
 
 function refreshWpPrint() {
-  const button = document.querySelector<HTMLButtonElement>("#modelWpPrint");
-  if (button) button.disabled = tool !== "workplane" || (hooks?.printsWUp() ?? true);
+  disable("modelWpPrint", tool !== "workplane" || (hooks?.printsWUp() ?? true));
 }
 
 function readBedPref(): boolean {
@@ -3523,7 +2821,7 @@ function setBed(on: boolean) {
 }
 
 function point(which: "A" | "B"): Vec3 {
-  return [num(`#model${which}x`), num(`#model${which}y`), num(`#model${which}z`)];
+  return triple(`model${which}x`, `model${which}y`, `model${which}z`);
 }
 
 /** The last ghost mesh built, by the sizes it was built from: a move or a turn builds nothing. */
@@ -3621,7 +2919,7 @@ function ghostFor(current: ModelTool): ModelGhost | null {
   }
   // --- end A4 ---
   // --- A5. A step's edges stand in for the picks until the dry-run's shape replaces them. ---
-  const edges = edgeSource === "step" ? stepEdgeIndexes : selectedEdges(picks);
+  const edges = edgeMode() === "step" ? stepEdgeIndexes : selectedEdges(picks);
   if (edges.length === 0) return null;
   return { kind: "blend", edges, radius: num("#modelBlend") };
 }
@@ -3629,6 +2927,9 @@ function ghostFor(current: ModelTool): ModelGhost | null {
 function num(id: string) {
   return fieldNumber(id.slice(1));
 }
+
+/** Three fields as a point, a size or a turn. */
+const triple = (a: string, b: string, c: string): Vec3 => [fieldNumber(a), fieldNumber(b), fieldNumber(c)];
 
 /** A checked shape is up for the numbers in the panel now, not one from before a number moved. */
 function previewFresh(): boolean {
@@ -3640,6 +2941,10 @@ function previewFresh(): boolean {
  * left alone sends its number exactly, though it shows it to the hundredth.
  */
 const exact = new Map<string, { text: string; value: number }>();
+function keepExact(id: string, value: number) {
+  const input = el(id);
+  if (input) exact.set(id, { text: input.value, value });
+}
 
 /** The number in field `id` (no `#`): as typed, an expression, or an edited step's own while that field is untouched. */
 export function fieldNumber(id: string): number {
@@ -4020,47 +3325,32 @@ function onFeatureMenuKey(ev: KeyboardEvent) {
   } else if (ev.key === "Tab") closeFeatureMenu();
 }
 
-function paintModeGroup(button: HTMLButtonElement) {
-  // The font picker's buttons of the person's sit one level in, each with its remove button: the group is the picker.
-  const group = button.closest<HTMLElement>("#modelTextFont") ?? button.parentElement;
-  group?.querySelectorAll<HTMLButtonElement>("button:not(.font-remove)").forEach((item) => {
-    const on = item === button;
-    item.setAttribute("aria-pressed", on ? "true" : "false");
-    item.classList.toggle("on", on);
-  });
-}
-
-function paintNamed(id: string, attr: string, value: string) {
-  document.querySelectorAll<HTMLButtonElement>(`#${id} [data-${attr}]`).forEach((button) => {
-    const on = button.dataset[attr] === value;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
-}
-
 function paintFeature(choices: FeatureChoices) {
-  paintNamed("modelFeatShape", "shape", choices.shape);
-  paintNamed("modelFeatFrom", "from", choices.from);
-  paintNamed("modelTexPattern", "pattern", choices.pattern);
-  paintNamed("modelArrCell", "cell", choices.cell);
-  paintNamed("modelArrFit", "fit", choices.fit);
-  paintNamed("modelRibAlong", "along", choices.along);
-  paintNamed("modelFeatOp", "op", choices.op);
-  paintNamed("modelTextAlign", "align", choices.align);
-  paintNamed("modelTextOp", "op", choices.op);
+  for (const [key, id] of FEATURE_GROUPS) choose(id, choices[key] as never);
+  choose("modelTextOp", choices.op);
+  choose("modelTextDir", choices.dir ?? "u");
+  choose("modelTextWrap", choices.project === true ? "project" : "wrap");
   paintUserFonts(choices.font);
-  paintNamed("modelTextFont", "font", choices.font);
-  paintNamed("modelTextStyle", "style", choices.style);
-  paintNamed("modelTextWay", "way", choices.way);
-  paintNamed("modelTextDir", "dir", choices.dir ?? "u");
-  paintNamed("modelTextWrap", "wrap", choices.project === true ? "project" : "wrap");
-  const flip = document.querySelector<HTMLInputElement>("#modelTextFlip");
-  if (flip) flip.checked = choices.flip;
-  const stagger = document.querySelector<HTMLInputElement>("#modelArrStagger");
-  if (stagger) stagger.checked = choices.stagger;
-  const text = document.querySelector<HTMLInputElement | HTMLTextAreaElement>("#modelFeatText");
-  if (text) text.value = choices.text;
+  pressIn("modelTextFont", "font", choices.font);
+  tick("modelTextFlip", choices.flip);
+  tick("modelArrStagger", choices.stagger);
+  put("modelFeatText", choices.text);
   paintTextFont();
+}
+
+/** The card's groups by the feature choice each one holds. */
+const FEATURE_GROUPS = [["shape", "modelFeatShape"], ["from", "modelFeatFrom"], ["pattern", "modelTexPattern"], ["cell", "modelArrCell"], ["fit", "modelArrFit"], ["along", "modelRibAlong"], ["op", "modelFeatOp"], ["align", "modelTextAlign"], ["style", "modelTextStyle"], ["way", "modelTextWay"]] as const satisfies readonly (readonly [keyof FeatureChoices, ModeId])[];
+
+/** The choices the panel is showing. `open` picks which Raise/Cut group is read; text has its own. */
+export function panelChoices(open?: FeatureTool): FeatureChoices {
+  const font = pressedIn("modelTextFont", "font");
+  return {
+    shape: choice("modelFeatShape"), from: choice("modelFeatFrom"), pattern: choice("modelTexPattern"), cell: choice("modelArrCell"), along: choice("modelRibAlong"),
+    op: choice(open === "text" ? "modelTextOp" : "modelFeatOp"), fit: choice("modelArrFit"), stagger: ticked("modelArrStagger"), align: choice("modelTextAlign"),
+    text: picked("modelFeatText"),
+    font: isPenFont(font) || fontById(font) || isUserFont(font) ? font! : FEATURE_CHOICE_DEFAULTS.font,
+    style: choice("modelTextStyle"), way: choice("modelTextWay"), dir: choice("modelTextDir"), project: choice("modelTextWrap") === "project", flip: ticked("modelTextFlip"),
+  };
 }
 
 /**
@@ -4148,50 +3438,37 @@ function paintUserFonts(select?: string) {
   const missing = isUserFont(pressed) && !listed.some((font) => font.id === pressed) ? pressed : "";
   const signature = `${listed.map((font) => `${font.id}|${font.cssFamily ?? ""}|${font.pack}|${font.restricted}|${font.name}`).join(";")}#${missing}`;
   if (host.dataset.signature === signature) {
-    if (pressed) paintNamed("modelTextFont", "font", pressed);
+    if (pressed) pressIn("modelTextFont", "font", pressed);
     return;
   }
   host.dataset.signature = signature;
   host.replaceChildren();
   for (const font of listed) {
-    const wrap = document.createElement("div");
-    wrap.className = "font-user";
-    const pick = document.createElement("button");
-    pick.className = "btn mode font-pick";
-    pick.type = "button";
-    pick.dataset.font = font.id;
-    pick.setAttribute("aria-pressed", "false");
-    pick.textContent = font.name;
+    const wrap = make("div", { className: "font-user" });
+    const pick = make("button", { className: "btn mode font-pick", type: "button", "data-font": font.id, "aria-pressed": "false", textContent: font.name });
     if (font.cssFamily) pick.style.fontFamily = `'${font.cssFamily}', sans-serif`;
     pick.dataset.tip = font.pack ? `${font.name}: only the letters this project used.` : font.restricted ? (restrictedNote(font) ?? font.name) : font.name;
-    const remove = document.createElement("button");
-    remove.className = "font-remove";
-    remove.type = "button";
-    remove.dataset.removeFont = font.id;
-    remove.setAttribute("aria-label", `Remove ${font.name} from your fonts`);
-    remove.dataset.tip = `Remove ${font.name} from your fonts. A project that uses it keeps its copy.`;
-    remove.textContent = "×";
+    const remove = make("button", {
+      className: "font-remove", type: "button", "data-remove-font": font.id, "aria-label": `Remove ${font.name} from your fonts`,
+      "data-tip": `Remove ${font.name} from your fonts. A project that uses it keeps its copy.`, textContent: "×",
+    });
     wrap.append(pick, remove);
     host.append(wrap);
   }
   if (isUserFont(pressed) && !listed.some((font) => font.id === pressed)) {
-    const gone = document.createElement("button");
-    gone.className = "btn mode font-pick";
-    gone.type = "button";
-    gone.dataset.font = pressed;
-    gone.setAttribute("aria-pressed", "false");
-    gone.setAttribute("aria-disabled", "true");
-    gone.textContent = "Missing font";
-    gone.dataset.tip = missingFontSentence(pressed);
+    const gone = make("button", {
+      className: "btn mode font-pick", type: "button", "data-font": pressed, "aria-pressed": "false", "aria-disabled": "true", textContent: "Missing font",
+      "data-tip": missingFontSentence(pressed),
+    });
     host.append(gone);
   }
-  if (pressed) paintNamed("modelTextFont", "font", pressed);
+  if (pressed) pressIn("modelTextFont", "font", pressed);
 }
 
 async function removeAddedFont(id: string) {
   const wasChosen = panelChoices("text").font === id;
   await removeUserFont(id, hooks?.usedFontIds().has(id) ?? false);
-  if (wasChosen && !listedFonts().some((font) => font.id === id)) paintNamed("modelTextFont", "font", FEATURE_CHOICE_DEFAULTS.font);
+  if (wasChosen && !listedFonts().some((font) => font.id === id)) pressIn("modelTextFont", "font", FEATURE_CHOICE_DEFAULTS.font);
   paintUserFonts();
   syncFields();
   refreshGhost();
@@ -4205,12 +3482,7 @@ async function takeFontFile(file: File, face?: number) {
   if (!result.ok) {
     if ("collection" in result && faces) {
       // A collection: the person picks which font of it.
-      faces.replaceChildren(...[{ index: -1, name: "Which font of this file?" }, ...result.collection].map((row) => {
-        const option = document.createElement("option");
-        option.value = String(row.index);
-        option.textContent = row.name;
-        return option;
-      }));
+      faces.replaceChildren(...[{ index: -1, name: "Which font of this file?" }, ...result.collection].map((row) => make("option", { value: String(row.index), textContent: row.name })));
       faces.hidden = false;
       pendingFontFile = file;
       return;
@@ -4224,10 +3496,9 @@ async function takeFontFile(file: File, face?: number) {
   paintUserFonts(result.font.id);
   // A style the new font cannot make goes back to Regular.
   const style = panelChoices("text").style;
-  if (user && (userStyleRefusal(user, style) || (user.weight && (style === "bold" || style === "bold-italic")))) paintNamed("modelTextStyle", "style", user.weight && style === "bold-italic" ? "italic" : "regular");
+  if (user && (userStyleRefusal(user, style) || (user.weight && (style === "bold" || style === "bold-italic")))) choose("modelTextStyle", user.weight && style === "bold-italic" ? "italic" : "regular");
   if (user?.weight) {
-    const field = document.querySelector<HTMLInputElement>("#modelTextWeight");
-    if (field) field.value = String(user.weight.default);
+    put("modelTextWeight", String(user.weight.default));
   }
   syncFields();
   refreshGhost();
@@ -4275,13 +3546,11 @@ const featureMeshes = new Map<string, Float32Array>();
 // --- A4 pattern and mirror ---
 function paintRepeat(choices: RepeatChoices) {
   setRepeatDraft(choices);
-  paintNamed("modelPatMode", "pat", choices.mode);
-  paintNamed("modelPatAxis", "axis", choices.axis);
-  paintNamed("modelMirPlane", "plane", choices.plane);
-  const align = document.querySelector<HTMLInputElement>("#modelPatAlign");
-  if (align) align.checked = choices.align;
-  const combine = document.querySelector<HTMLInputElement>("#modelPatCombine");
-  if (combine) combine.checked = choices.combine === true;
+  choose("modelPatMode", choices.mode);
+  choose("modelPatAxis", choices.axis);
+  choose("modelMirPlane", choices.plane);
+  tick("modelPatAlign", choices.align);
+  tick("modelPatCombine", choices.combine === true);
   paintPathList();
   paintRepeatSources(repeatSourceIds());
 }

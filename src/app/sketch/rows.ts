@@ -17,6 +17,7 @@ import { splineEndsClosed } from "../../sketch/model";
 import { type SketchTool, activeSketch, constrainChoices } from "../../sketch/session";
 import { EDIT_BUTTONS, PURPOSE, ASSIST_PURPOSE, MAKE_BUTTONS, REASON } from "../../sketch/reasons";
 import { isConstrainTool, CONSTRAIN_MENU } from "../../sketch/constrain";
+import { make } from "../../ui/dom.ts";
 
 export function editingRow(): Node[] {
   const feature = S.gesture || S.revolve || S.loft || S.sweep;
@@ -31,19 +32,11 @@ export function editingRow(): Node[] {
 
 /** In place of Make while a split's profile is drawn: its name, what the chain still needs, and How. */
 function profileStrip(): HTMLElement {
-  const strip = document.createElement("section");
-  strip.className = "sketch-section sketch-feature sketch-profile";
-  strip.dataset.sketchSection = "profile";
-  const head = document.createElement("div");
-  head.className = "sketch-feature-row";
-  const name = document.createElement("p");
-  name.className = "sketch-feature-name";
-  name.textContent = "Sketch profile";
+  const strip = make("section", { className: "sketch-section sketch-feature sketch-profile", "data-sketch-section": "profile" });
+  const head = make("div", { className: "sketch-feature-row" });
+  const name = make("p", { className: "sketch-feature-name", textContent: "Sketch profile" });
   head.append(name, howControl("profile"));
-  const note = document.createElement("p");
-  note.className = "sketch-profile-note model-note";
-  note.id = "sketchProfileNote";
-  note.setAttribute("role", "status");
+  const note = make("p", { className: "sketch-profile-note model-note", id: "sketchProfileNote", role: "status" });
   const sentence = profileNote();
   note.textContent = sentence;
   note.hidden = sentence === "";
@@ -52,15 +45,9 @@ function profileStrip(): HTMLElement {
 }
 
 function sketchSection(title: string, kind: string, children: Node[]): HTMLElement {
-  const node = document.createElement("section");
-  node.className = `sketch-section sketch-section-${kind}`;
-  node.dataset.sketchSection = kind;
-  const heading = document.createElement("h3");
-  heading.className = "sketch-section-title";
-  heading.textContent = title;
-  const body = document.createElement("div");
-  body.className = `sketch-section-body sketch-${kind}`;
-  body.append(...children);
+  const node = make("section", { className: `sketch-section sketch-section-${kind}`, "data-sketch-section": kind });
+  const heading = make("h3", { className: "sketch-section-title", textContent: title });
+  const body = make("div", { className: `sketch-section-body sketch-${kind}` }, ...children);
   node.append(heading, body);
   return node;
 }
@@ -133,10 +120,7 @@ function selectedSplineInfo(): { entityId: number; mode: "cv" | "through"; close
 
 /** S2 (U3): Exact NURBS spline mode toggle, curvature comb, and CV weight / crease / knot controls. */
 function splineRow(): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "sketch-wall sketch-nurbs-row";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Spline options");
+  const row = make("div", { className: "sketch-wall sketch-nurbs-row", role: "group", "aria-label": "Spline options" });
   const info = selectedSplineInfo();
   // The buttons show what a click changes: the selected splines' own mode when whole splines are selected (a click
   // converts them), else the mode the Spline tool draws with (a picked point's spline is not converted).
@@ -188,10 +172,7 @@ function splineRow(): HTMLElement {
 
 /** O1: Both sides, Close the ends, and Keep the line as a helper, each pressed while on. */
 function wallRow(): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "sketch-wall";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Offset options");
+  const row = make("div", { className: "sketch-wall", role: "group", "aria-label": "Offset options" });
   const wall = S.editor.draw.wall;
   const ends = offsetHasEnds();
   const option = (key: "both" | "close" | "helper", label: string, tip: string) => {
@@ -208,9 +189,7 @@ function wallRow(): HTMLElement {
   if (wall.both || !wall.close || ends === false) row.append(option("helper", "Keep the line as a helper", ASSIST_PURPOSE.wallHelper));
   const gesture = S.editor.draw.gesture;
   if (gesture?.kind === "offset" && Math.abs(gesture.distance) > 1e-6 && (wall.both || wall.close)) {
-    const note = document.createElement("p");
-    note.className = "sketch-wall-note";
-    note.setAttribute("role", "status");
+    const note = make("p", { className: "sketch-wall-note", role: "status" });
     const thick = Math.abs(gesture.distance) * (wall.both ? 2 : 1);
     note.textContent = `Wall ${formatHeight(thick)} mm`;
     row.append(note);
@@ -228,27 +207,14 @@ export function offsetHasEnds(): boolean | null {
 
 /** P2 on the Edit row: a ? after the tools, whose How lists a Show me for each Edit tool. */
 function editHow(): Node[] {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn sketch-make-how sketch-edit-how";
-  button.textContent = "?";
-  button.dataset.sketchEditHow = "";
-  button.setAttribute("aria-label", "Edit tool demos");
-  button.setAttribute("aria-expanded", S.editHowOpen ? "true" : "false");
-  button.setAttribute("aria-controls", "sketchEditHow");
-  button.dataset.tip = ASSIST_PURPOSE.editHow;
-  button.title = button.dataset.tip;
-  const pop = document.createElement("div");
-  pop.id = "sketchEditHow";
-  pop.className = "sketch-how-pop sketch-make-how-pop";
-  pop.setAttribute("role", "group");
-  pop.setAttribute("aria-label", "Show me");
-  pop.hidden = !S.editHowOpen;
-  const lead = document.createElement("p");
-  lead.className = "sketch-how-lead";
-  lead.textContent = EDIT_DEMO_LEAD;
-  const row = document.createElement("div");
-  row.className = "sketch-how-demos";
+  const button = make("button", {
+    type: "button", className: "btn sketch-make-how sketch-edit-how", textContent: "?", "data-sketch-edit-how": "", "aria-label": "Edit tool demos",
+    "aria-expanded": S.editHowOpen ? "true" : "false", "aria-controls": "sketchEditHow", "data-tip": ASSIST_PURPOSE.editHow,
+  });
+  button.title = button.dataset.tip!;
+  const pop = make("div", { id: "sketchEditHow", className: "sketch-how-pop sketch-make-how-pop", role: "group", "aria-label": "Show me", hidden: !S.editHowOpen });
+  const lead = make("p", { className: "sketch-how-lead", textContent: EDIT_DEMO_LEAD });
+  const row = make("div", { className: "sketch-how-demos" });
   for (const kind of EDIT_DEMO_KINDS) row.append(showMeButton(kind, DEMOS[kind].label));
   pop.append(lead, row);
   return [button, pop];
@@ -286,11 +252,7 @@ function makeTools(): Node[] {
 
 /** The full hint, then the small chip, while Look around is on. */
 function lookHint(): HTMLElement {
-  const node = document.createElement("p");
-  node.className = "sketch-look-hint";
-  node.dataset.sketchLookHint = "open";
-  node.setAttribute("role", "status");
-  node.dataset.tip = LOOK_AROUND_HINT;
+  const node = make("p", { className: "sketch-look-hint", "data-sketch-look-hint": "open", role: "status", "data-tip": LOOK_AROUND_HINT });
   const elapsed = S.lookHintAt > 0 ? performance.now() - S.lookHintAt : 0;
   if (lookHintPhase(true, elapsed) === "chip") {
     node.classList.add("is-chip");
@@ -301,9 +263,7 @@ function lookHint(): HTMLElement {
 }
 
 function sketchFooter(): HTMLElement {
-  const foot = document.createElement("div");
-  foot.className = "sketch-foot";
-  foot.dataset.sketchSection = "foot";
+  const foot = make("div", { className: "sketch-foot", "data-sketch-section": "foot" });
   const look = textButton(S.editor.lookAround ? "Lock view" : "Look around", { sketchLook: S.editor.lookAround ? "1" : "0" });
   look.dataset.tip = tipWithShortcut(S.editor.lookAround ? "Lock the view for drawing. Esc does this too." : "Look around the sketch", keyOf("sketch-look"));
   const hint = S.editor.lookAround ? [lookHint()] : [];
@@ -348,32 +308,22 @@ function namedTool(tool: SketchTool, label: string, tip: string): HTMLButtonElem
 }
 
 function constrainMenu(): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = "sketch-menu";
+  const wrap = make("div", { className: "sketch-menu" });
   const current = isConstrainTool(S.editor.tool) ? CONSTRAIN_MENU.find((item) => item.action === S.editor.tool) : undefined;
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "btn";
-  open.dataset.sketchMenu = "constrain";
-  open.dataset.tip = PURPOSE.constrain;
-  open.title = PURPOSE.constrain;
-  open.textContent = current?.label ?? "Constrain";
-  open.setAttribute("aria-haspopup", "menu");
-  open.setAttribute("aria-expanded", S.menuOpen === "constrain" ? "true" : "false");
-  const menu = document.createElement("div");
-  menu.className = "sketch-menu-list";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Constraints");
-  menu.hidden = S.menuOpen !== "constrain";
+  const open = make("button", {
+    type: "button", className: "btn", "data-sketch-menu": "constrain", "data-tip": PURPOSE.constrain, title: PURPOSE.constrain,
+    textContent: current?.label ?? "Constrain", "aria-haspopup": "menu", "aria-expanded": S.menuOpen === "constrain" ? "true" : "false",
+  });
+  const menu = make("div", { className: "sketch-menu-list", role: "menu", "aria-label": "Constraints", hidden: S.menuOpen !== "constrain" });
   let group = "";
   let section: HTMLElement = menu;
   // K1: with something selected, only the rules that fit it are listed. Nothing selected lists every rule.
   const fit = constrainChoices(S.editor);
   if (fit) {
-    const why = document.createElement("p");
-    why.className = "sketch-menu-label";
-    why.dataset.sketchMenuFit = String(fit.length);
-    why.textContent = fit.length ? "Rules that fit the selection. Click empty space to see all." : "Nothing fits this selection. Click empty space to see every rule.";
+    const why = make("p", {
+      className: "sketch-menu-label", "data-sketch-menu-fit": String(fit.length),
+      textContent: fit.length ? "Rules that fit the selection. Click empty space to see all." : "Nothing fits this selection. Click empty space to see every rule.",
+    });
     menu.append(why);
   }
   for (const item of CONSTRAIN_MENU) {
@@ -381,19 +331,14 @@ function constrainMenu(): HTMLElement {
     if (item.group !== group) {
       group = item.group;
       const name = item.group === "geom" ? "Geometry" : item.group === "size" ? "Size" : "Edit";
-      const heading = document.createElement("p");
-      heading.className = "sketch-menu-label";
-      heading.textContent = name;
-      heading.setAttribute("aria-hidden", "true");
+      const heading = make("p", { className: "sketch-menu-label", textContent: name, "aria-hidden": "true" });
       section = document.createElement("div");
       section.setAttribute("role", "group");
       section.setAttribute("aria-label", name);
       section.style.display = "contents";
       menu.append(heading, section);
     }
-    const node = document.createElement("button");
-    node.type = "button";
-    node.className = "btn";
+    const node = make("button", { type: "button", className: "btn" });
     // "Remove constraint" is a command; the others arm a constraint tool, one at a time.
     const command = item.action === "remove";
     node.setAttribute("role", command ? "menuitem" : "menuitemradio");

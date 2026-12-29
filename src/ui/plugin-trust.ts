@@ -11,6 +11,7 @@
 import { MAY_DO, type ImportFile } from "../plugins/share";
 import { dataSize, elideData } from "../recipe/plugin-data";
 import { carriesText } from "../plugins/share";
+import { make } from "./dom.ts";
 
 export type TrustChoice = "add" | "keep-both" | "replace" | "run" | null;
 
@@ -28,13 +29,7 @@ let settle: ((choice: TrustChoice) => void) | null = null;
 let returnFocus: HTMLElement | null = null;
 
 function build(): HTMLElement {
-  const node = document.createElement("div");
-  node.id = "pluginTrust";
-  node.className = "sheet";
-  node.hidden = true;
-  node.setAttribute("role", "dialog");
-  node.setAttribute("aria-modal", "true");
-  node.setAttribute("aria-labelledby", "pluginTrustTitle");
+  const node = make("div", { id: "pluginTrust", className: "sheet", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "pluginTrustTitle" });
   node.innerHTML = `
     <div class="sheet-card pt-card">
       <div class="sheet-head"><h2 id="pluginTrustTitle"></h2></div>
@@ -120,8 +115,7 @@ export function showTrust(view: TrustView): Promise<TrustChoice> {
   fact(facts, "Author", f.author && f.author !== "unknown" ? f.author : "Not named");
   fact(facts, "Made with", f.madeBy || "Not named");
   fact(facts, "Version", `v${f.version} · recipe API ${f.api}`);
-  const hash = document.createElement("span");
-  hash.className = "pt-hash-row";
+  const hash = make("span", { className: "pt-hash-row" });
   const code = Object.assign(document.createElement("code"), { id: "pluginTrustHash", className: "pt-hash", textContent: f.sha256 });
   const copy = Object.assign(document.createElement("button"), { type: "button", id: "pluginTrustCopy", className: "btn pt-copy", textContent: "Copy" });
   copy.dataset.tip = "Copy the hash, to compare it with the one its author sees.";

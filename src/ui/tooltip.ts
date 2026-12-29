@@ -1,4 +1,5 @@
 import { computePosition, flip, offset, shift } from "@floating-ui/dom";
+import { make } from "./dom.ts";
 
 import { COMMANDS, commandForElement, shortcutOf, shortcutShadowed, targetSelector, tipWithShortcut, type CommandSpec } from "./commands";
 
@@ -17,9 +18,7 @@ function opensMenu(el: HTMLElement): boolean {
 /** Small tooltip for elements with `data-tip` and for the buttons of keyed commands, which show their first key. */
 export function mountTooltips(root: ParentNode = document) {
   const hostSelector = `[data-tip], ${targetSelector()}`;
-  const tip = document.createElement("div");
-  tip.className = "lime-tip";
-  tip.setAttribute("role", "tooltip");
+  const tip = make("div", { className: "lime-tip", role: "tooltip" });
   document.body.append(tip);
 
   let host: HTMLElement | null = null;
@@ -59,18 +58,15 @@ export function mountTooltips(root: ParentNode = document) {
     tip.replaceChildren();
     if (lines.length === 1) tip.append(document.createTextNode(lines[0]!));
     else if (lines.length > 1) {
-      const body = document.createElement("span");
-      body.className = "lime-tip-lines";
+      const body = make("span", { className: "lime-tip-lines" });
       for (const line of lines) {
-        const row = document.createElement("span");
-        row.textContent = line;
+        const row = make("span", { textContent: line });
         body.append(row);
       }
       tip.append(body);
     }
     if (shortcut) {
-      const kbd = document.createElement("kbd");
-      kbd.textContent = shortcut;
+      const kbd = make("kbd", { textContent: shortcut });
       tip.append(kbd);
     }
     tip.dataset.open = "true";

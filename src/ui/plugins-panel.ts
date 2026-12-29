@@ -74,6 +74,7 @@ import { pickField, sketchValue, type SketchChoice } from "./pick-field";
 import type { PickedFaceValue } from "../recipe/picks";
 import { approveFirstRun, exportPluginFile, importPluginText, mountPluginShare, needsFirstRun, pickPluginFiles } from "./plugin-import";
 import { prefs } from "../prefs.ts";
+import { put, setText, make } from "./dom.ts";
 
 const CARD_ID = "plugins";
 const KIND_NOUN: Readonly<Record<Exclude<NuggetKind, "all">, string>> = { plugin: "plugin", ingredient: "ingredient", preset: "preset", lesson: "lesson" };
@@ -530,10 +531,7 @@ function detail(plugin: PanelPlugin): HTMLElement {
     if (presets.length > 0) {
       const label = el("label", "pp-preset-pick");
       label.append(Object.assign(el("span", "pp-name"), { textContent: "Preset" }));
-      const select = document.createElement("select");
-      select.id = "modelPluginsPreset";
-      select.dataset.tip = PURPOSE.presets;
-      select.append(new Option("Defaults", "", false, preset === ""));
+      const select = make("select", { id: "modelPluginsPreset", "data-tip": PURPOSE.presets }, new Option("Defaults", "", false, preset === ""));
       for (const p of presets) select.append(new Option(p.name, p.name, false, p.name === preset));
       select.disabled = busy;
       label.append(select);
@@ -755,8 +753,7 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
   if (param.kind === "toggle") {
     control = Object.assign(document.createElement("input"), { type: "checkbox", checked: value === true, disabled: ro });
   } else if (param.kind === "choice") {
-    const select = document.createElement("select");
-    select.disabled = ro;
+    const select = make("select", { disabled: ro });
     for (const option of param.options?.length ? param.options : [String(value)]) select.append(new Option(option, option, false, option === String(value)));
     control = select;
   } else {
@@ -1118,8 +1115,7 @@ function setPicked(name: string, value: FormValue) {
 /** A value typed by hand: the form no longer holds the preset's values. */
 function unsetPreset() {
   preset = "";
-  const box = $<HTMLSelectElement>("#modelPluginsPreset");
-  if (box) box.value = "";
+  put("modelPluginsPreset", "");
 }
 
 function select(key: string) {
@@ -1529,8 +1525,7 @@ export function refreshPluginsPanel() {
     if (greyed !== needs) paint();
     return;
   }
-  const line = $<HTMLElement>("#modelPluginsTarget");
-  if (line) line.textContent = targetLine(plugin);
+  setText("modelPluginsTarget", targetLine(plugin));
   paintRun();
 }
 

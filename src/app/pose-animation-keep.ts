@@ -14,6 +14,7 @@ import { splitPluginData } from "../recipe/plugin-data.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { PoseAnimationState } from "./pose.ts";
 import { session, state } from "./state.ts";
+import { make } from "../ui/dom.ts";
 
 interface KeepContext {
   current: PoseAnimationState;
@@ -87,20 +88,21 @@ async function keep(context: KeepContext, title: string, description: string): P
 export function showAnimationKeep(context: KeepContext): void {
   const { current, file } = context;
   current.clock.pause(performance.now());
-  const dialog = document.createElement("dialog"); dialog.className = "pose-animation-save pose-animation-keep"; dialog.setAttribute("aria-label", "Keep animation in library");
-  const heading = document.createElement("h2"); heading.textContent = "Keep in library"; dialog.append(heading);
-  const sub = document.createElement("p"); sub.textContent = "Keeps this animation in your plugin library, so Pose offers it on any assembly and agents find it with nugget."; dialog.append(sub);
-  const field = (label: string, control: HTMLElement) => { const wrap = document.createElement("label"); wrap.textContent = label; wrap.append(control); dialog.append(wrap); };
-  const title = document.createElement("input"); title.type = "text"; title.maxLength = TITLE_MAX; title.spellcheck = false; title.autocomplete = "off"; title.setAttribute("aria-label", "Animation title");
-  title.value = (file?.title ?? current.plugin.name).replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()).slice(0, TITLE_MAX);
+  const dialog = make("dialog", { className: "pose-animation-save pose-animation-keep", "aria-label": "Keep animation in library" });
+  const heading = make("h2", { textContent: "Keep in library" }); dialog.append(heading);
+  const sub = make("p", { textContent: "Keeps this animation in your plugin library, so Pose offers it on any assembly and agents find it with nugget." }); dialog.append(sub);
+  const field = (label: string, control: HTMLElement) => { const wrap = make("label", { textContent: label }); wrap.append(control); dialog.append(wrap); };
+  const title = make("input", {
+    type: "text", maxLength: TITLE_MAX, spellcheck: false, autocomplete: "off", "aria-label": "Animation title",
+    value: (file?.title ?? current.plugin.name).replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()).slice(0, TITLE_MAX),
+  });
   field("Title", title);
-  const description = document.createElement("textarea"); description.maxLength = DESCRIPTION_MAX; description.rows = 3; description.setAttribute("aria-label", "Animation description");
-  description.value = file && file.description !== "Saved with this project." ? file.description : "";
+  const description = make("textarea", { maxLength: DESCRIPTION_MAX, rows: 3, "aria-label": "Animation description", value: file && file.description !== "Saved with this project." ? file.description : "" });
   field("Description", description);
-  const status = document.createElement("p"); status.setAttribute("role", "status"); dialog.append(status);
-  const actions = document.createElement("div"); actions.className = "pose-buttons"; dialog.append(actions);
-  const save = document.createElement("button"); save.type = "button"; save.className = "btn primary"; save.textContent = "Keep"; actions.append(save);
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Cancel"; actions.append(cancel);
+  const status = make("p", { role: "status" }); dialog.append(status);
+  const actions = make("div", { className: "pose-buttons" }); dialog.append(actions);
+  const save = make("button", { type: "button", className: "btn primary", textContent: "Keep" }); actions.append(save);
+  const cancel = make("button", { type: "button", className: "btn", textContent: "Cancel" }); actions.append(cancel);
   cancel.addEventListener("click", () => { if (!save.disabled) dialog.close(); });
   dialog.addEventListener("cancel", (event) => { if (save.disabled) event.preventDefault(); });
   dialog.addEventListener("close", () => dialog.remove(), { once: true });

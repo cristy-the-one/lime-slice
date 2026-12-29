@@ -8,6 +8,7 @@ import { type SketchData } from "../../sketch/model";
 import { sketchOnFace, FACE_REFUSAL, holeTargets, POINT_REFUSAL, type HoleTarget, everyHoleSelection, DRILL_ALL_QUESTION } from "../../sketch/holes.ts";
 import { activeSketch } from "../../sketch/session";
 import { REASON } from "../../sketch/reasons";
+import { make } from "../../ui/dom.ts";
 
 export function beginHoles() {
   const sketch = activeSketch(S.editor);
@@ -78,16 +79,9 @@ export function dropAsk() {
 
 /** In place of Make while H asks: the question, how many holes, Yes and No. */
 export function askStrip(): HTMLElement {
-  const strip = document.createElement("section");
-  strip.className = "sketch-section sketch-feature sketch-drill";
-  strip.dataset.sketchSection = "drill";
-  const name = document.createElement("p");
-  name.className = "sketch-feature-name";
-  name.textContent = "Holes";
-  const question = document.createElement("p");
-  question.className = "sketch-drill-note model-note";
-  question.setAttribute("role", "status");
-  question.textContent = DRILL_ALL_QUESTION;
+  const strip = make("section", { className: "sketch-section sketch-feature sketch-drill", "data-sketch-section": "drill" });
+  const name = make("p", { className: "sketch-feature-name", textContent: "Holes" });
+  const question = make("p", { className: "sketch-drill-note model-note", role: "status", textContent: DRILL_ALL_QUESTION });
   const count = S.drillAsk?.count ?? 0;
   const yes = textButton(count === 1 ? "Yes, drill 1 hole" : `Yes, drill ${count} holes`, { sketchDrillYes: "" });
   yes.classList.add("primary");
@@ -96,9 +90,7 @@ export function askStrip(): HTMLElement {
   const no = textButton("No, I'll pick", { sketchDrillNo: "" });
   no.dataset.tip = "Select the points or circles yourself, then press H (Esc)";
   no.title = no.dataset.tip;
-  const actions = document.createElement("div");
-  actions.className = "sketch-feature-actions";
-  actions.append(yes, no);
+  const actions = make("div", { className: "sketch-feature-actions" }, yes, no);
   strip.append(name, question, actions);
   return strip;
 }

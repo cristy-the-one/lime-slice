@@ -44,6 +44,7 @@ import type { Opened } from "./shared";
 import { syncUndo } from "./undo";
 import { boxOf, openBox, openPose, present, settleSplitPrint, viewFrame } from "./view";
 import { forgetWorkplaneSteps } from "./workplane";
+import { setText } from "../../ui/dom.ts";
 
 /**
  * New solid: the primitive the panel describes becomes a plate object of its own, the root of a tree of its own,
@@ -201,8 +202,7 @@ export function showEmpty(mesh: boolean, meshStep = false) {
   document.querySelector("#modelEmptyOpenMesh")?.classList.toggle("primary", mesh);
   document.querySelector("#modelEmptyNew")?.classList.toggle("primary", !mesh);
   syncOpenMeshButton();
-  const fileButton = document.querySelector("#modelEmptyOpen");
-  if (fileButton) fileButton.textContent = state.plate.objects.length > 0 ? "Add a file" : "Open a file";
+  setText("modelEmptyOpen", state.plate.objects.length > 0 ? "Add a file" : "Open a file");
   if (card) card.hidden = false;
   S.framedFor = null;
   const boxes = plateBoxes();

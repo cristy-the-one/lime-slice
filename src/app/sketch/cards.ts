@@ -17,6 +17,7 @@ import { activeSketch, constrainChoices, type SketchTool } from "../../sketch/se
 import { namesOpenEnds } from "../../sketch/reasons";
 import { settleAbove } from "../../sketch/loft-above";
 import { revealDock } from "../../ui/dock-reveal.ts";
+import { make } from "../../ui/dom.ts";
 
 // R2: a greyed button whose reason is about the drawing marks the place while its tip is read.
 export const markFromButton = (ev: Event) => {
@@ -143,42 +144,23 @@ function pinnedRow(id: number, name: string): Node[] {
 }
 
 function card(children: Node[]): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "sketch-card";
-  row.append(...children);
-  return row;
+  return make("div", { className: "sketch-card" }, ...children);
 }
 
 export function paragraph(text: string): HTMLElement {
-  const node = document.createElement("p");
-  node.textContent = text;
-  return node;
+  return make("p", { textContent: text });
 }
 
 export function planeButton(name: OriginPlane["name"], label: string): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "btn";
-  node.dataset.sketchPlane = name;
-  node.textContent = label;
-  return node;
+  return make("button", { type: "button", className: "btn", "data-sketch-plane": name, textContent: label });
 }
 
 export function toolButton(tool: SketchTool, label: string): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "btn";
-  node.dataset.sketchTool = tool;
-  node.textContent = label;
-  node.setAttribute("aria-pressed", S.editor.tool === tool ? "true" : "false");
-  return node;
+  return make("button", { type: "button", className: "btn", "data-sketch-tool": tool, textContent: label, "aria-pressed": S.editor.tool === tool ? "true" : "false" });
 }
 
 export function textButton(label: string, data: Record<string, string>): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "btn";
-  node.textContent = label;
+  const node = make("button", { type: "button", className: "btn", textContent: label });
   for (const [key, value] of Object.entries(data)) node.dataset[key] = value;
   return node;
 }

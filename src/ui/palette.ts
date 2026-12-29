@@ -36,6 +36,7 @@ import { loadRecent, pushRecent, withRecents } from "./palette-recent";
 import { toggleDock } from "./splitters";
 import { pushToast } from "./toasts";
 import "./phase2.css";
+import { make } from "./dom.ts";
 
 const MAX_ROWS = 12;
 const PALETTE_CHORD = shortcutOf(COMMANDS.find((command) => command.id === "palette")!)!;
@@ -68,13 +69,7 @@ export function mountStageTabs() {
 }
 
 export function mountPalette() {
-  const root = document.createElement("div");
-  root.id = "palette";
-  root.className = "palette";
-  root.hidden = true;
-  root.setAttribute("role", "dialog");
-  root.setAttribute("aria-modal", "true");
-  root.setAttribute("aria-labelledby", "paletteLabel");
+  const root = make("div", { id: "palette", className: "palette", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "paletteLabel" });
   root.innerHTML = `
     <div class="palette-card">
       <div class="palette-head">
