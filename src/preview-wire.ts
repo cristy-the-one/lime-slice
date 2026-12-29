@@ -36,10 +36,6 @@ export interface PreviewPath {
   object?: number;
 }
 
-export function pathCount(cols: PathColumns): number {
-  return cols.kind.length;
-}
-
 export function decodePaths(cols: PathColumns, layerZ: number): PreviewPath[] {
   const out: PreviewPath[] = new Array(cols.kind.length);
   for (let i = 0; i < cols.kind.length; i++) {

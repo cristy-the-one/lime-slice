@@ -2,7 +2,7 @@
  * Model mode's toolbar, the tool that is open, and the ghost that follows its numbers.
  * Apply still lives in `app/model.ts`. This file only decides what is on screen.
  */
-import { Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, MoveVertical, Plus, Radius, Redo2, Rows3, Ruler, Scaling, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, createElement, type IconNode } from "lucide";
+import { Activity, Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, MoveVertical, PaintBucket, Plus, Puzzle, Radius, Redo2, Rows3, Ruler, Scaling, Scissors, SlidersHorizontal, Spline, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, Waves, createElement, type IconNode } from "lucide";
 import type { HandleDrag, ModelGhost, ModelGrabHooks, ModelSolid } from "../model-view";
 import type { ContextPart } from "../model-context";
 import { edgeAnchor, fieldText, handlesFor, measureNote, type DragContext, type DragHandle, type ModelTool, type Vec3 } from "../model-drag";
@@ -11,7 +11,7 @@ import { showLessonsFor } from "./lessons-note";
 import { endsText, type PickedPoint } from "../measure-points";
 import { gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "../measure-feature.ts";
 import type { ParsedSolid } from "../model-reply.ts";
-import { isProbed, probeAllowsApply, probeNote, toolAvailable, toolBlockedTip, type ProbeView } from "../model-feasibility";
+import { isProbed, probeAllowsApply, probeNote, toolBlockedTip, type ProbeView } from "../model-feasibility";
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
 import { clampTilt, splitNote, type FaceSeat, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
@@ -248,6 +248,20 @@ const FEATURE_ICONS: Record<FeatureTool, IconNode> = {
   text: Type,
 };
 
+/** The other rows of the Features menu, by tool or id. */
+const MENU_ICONS: Record<string, IconNode> = {
+  ...FEATURE_ICONS,
+  patch: PaintBucket,
+  blend: Spline,
+  sculpt: Waves,
+  modelMenuParameters: SlidersHorizontal,
+  modelMenuPlugins: Puzzle,
+  modelMenuAutoRibs: Grid3x3,
+  modelMenuStress: Activity,
+  modelMenuSplitPrint: Scissors,
+  modelMenuTransition: TriangleRight,
+};
+
 /**
  * B24. Diameter fields over a radius the op stores: CAD names a hole by its diameter, as History does. The field shows
  * twice the number every reader and writer here works in, so the conversion happens at the field and nowhere else.
@@ -426,6 +440,9 @@ export function mountModelChrome(next: ModelChromeHooks) {
     button.replaceChildren(createElement(kind === "object" ? Boxes : PRIMITIVE_ICONS[kind], { width: 18, height: 18, "aria-hidden": "true", class: "ico" }));
   });
   primKind = primitiveFromRow();
+  for (const item of document.querySelectorAll<HTMLElement>("#modelFeatureMenu [role=menuitem]")) {
+    item.prepend(svgIcon(MENU_ICONS[item.dataset.tool ?? item.id]!));
+  }
   iconize("#modelStep", Download);
   iconize("#modelUndo", Undo2);
   iconize("#modelRedo", Redo2);
@@ -2891,8 +2908,8 @@ function refreshTools() {
     const viewOnly = !editable && !KEEPS_SOLID.has(id) && !(sheetMode && SHEET_TOOLS.has(id));
     // --- docs/plan-kicad-parts.md D7. Set origin is off on a member of an assembly, with the reason in its tip.
     const member = id === "origin" ? originBlocked() : "";
-    const blocked = held ? locked : viewOnly ? VIEW_ONLY_TIP : member || toolBlockedTip(id, picks, legal);
-    const off = held || viewOnly || member !== "" || !toolAvailable(id, picks, legal);
+    const blocked = held ? locked : viewOnly ? VIEW_ONLY_TIP : member || toolBlockedTip(id, legal);
+    const off = !!blocked;
     // aria-disabled stays in the tab order, so a keyboard user can land on the button and read why.
     button.disabled = false;
     button.setAttribute("aria-disabled", off ? "true" : "false");

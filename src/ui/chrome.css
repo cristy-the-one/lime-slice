@@ -185,7 +185,7 @@ html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"
   height: 34px;
   align-items: start;
 }
-html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"]) .model-feature .model-tool {
+html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"]) .model-feature > .model-tool {
   position: static;
   width: 24px;
   height: 24px;
@@ -198,7 +198,7 @@ html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"
   height: 24px;
   align-self: start;
 }
-html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"]) .model-feature .model-tool::before {
+html[data-rail-captions="1"]:not(.layout-compact) #toolRail:not([data-caps="off"]) .model-feature > .model-tool::before {
   content: attr(data-cap);
   position: absolute;
   left: 0;

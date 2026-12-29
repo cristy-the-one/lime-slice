@@ -3,7 +3,6 @@ import { ARROW_UNIT_PX, HANDLE_ARROW_TIP } from "../gizmo-math";
 import { ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP } from "../gizmo-handle";
 import type { DragHandle } from "../model-drag";
 
-
 /** P2. The edge drag's ghost is rebuilt when its size changes by this much. */
 export const BLEND_GHOST_STEP_MM = 0.05;
 
@@ -17,8 +16,6 @@ export const IDLE_EDGE = 0x8d9780;
 /** --- Organic surfaces S4 (U6): bright open-border highlight and subtle cool inside-face tint on open sheets. */
 export const NAKED_EDGE = 0xf97316;
 export const SHEET_BACK_TINT = 0x64748b;
-/** Where an arrow's head is centred, in handle units. */
-export const ARROW_HEAD = HANDLE_ARROW_TIP - 0.15;
 /** A size knob's side and a point's radius, in handle units. */
 export const KNOB_SIZE = 0.13;
 export const DOT_RADIUS = 0.1;

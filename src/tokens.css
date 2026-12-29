@@ -119,6 +119,10 @@
   --group-supports: #7aa2f7;
   --group-printer: #8b93a1;
   /* One hue per stage: its tab and the edge of its panel. */
+  --step-add: #7bc96f;
+  --step-cut: #f0716b;
+  --step-round: #5fb3f0;
+  --step-repeat: #b78cf2;
   --stage-model: #6aa7ff;
   --stage-pose: var(--pose);
   --stage-prepare: #2ec4b6;
@@ -194,6 +198,10 @@
   --group-cooling: #0e7490;
   --group-supports: #4f46e5;
   --group-printer: #64748b;
+  --step-add: #3f8f35;
+  --step-cut: #cf3f39;
+  --step-round: #1c7fc4;
+  --step-repeat: #7d4fd0;
   --stage-model: #2563eb;
   --stage-pose: #d5533b;
   --stage-prepare: #0f766e;

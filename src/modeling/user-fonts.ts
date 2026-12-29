@@ -341,7 +341,3 @@ export function userStyleRefusal(font: Pick<UserFont, "name" | "bold" | "weight"
   return bold && !font.bold && !font.weight ? `${font.name} has no bold. Pick Regular, or another font.` : null;
 }
 
-/** Whether a style is drawn from the file itself (not slanted or, for a variable font, from the weight). */
-export function userStyleHasFile(font: Pick<UserFont, "italic">, style: string): boolean {
-  return style !== "italic" && style !== "bold-italic" ? true : font.italic;
-}

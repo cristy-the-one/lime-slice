@@ -364,7 +364,8 @@ export function wireApp() {
       clearPlateSelection();
       return;
     }
-    const plateSelect = t.closest<HTMLElement>("[data-plate-select]")?.dataset.plateSelect;
+    // The whole row selects, its notes too; only its buttons do something else.
+    const plateSelect = t.closest<HTMLElement>("[data-plate-select]")?.dataset.plateSelect ?? (t.closest("button") ? undefined : t.closest<HTMLElement>("#objectList .obj-row")?.dataset.plateId);
     if (plateSelect) {
       selectPlateObject(plateSelect);
       return;

@@ -15,6 +15,7 @@ import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, 
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
+import { mountLightPools, type PooledPart } from "./light-pool";
 import { posedBounds } from "./model-space";
 import { sharpEdges } from "./mesh-edges";
 import { creasedNormals } from "./mesh-crease";
@@ -177,6 +178,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   mountStudioLights(scene, "z-up");
   const viewHelper = mountViewHelper(camera, canvas);
   const bedRef = mountBedReference(scene, "z-up");
+  const pools = mountLightPools(scene, (x, y, z) => [x, y, z]);
   let colors: ThemeColors = themeColors();
   let background: string | null = null;
   const clearColor = () => hexToThree(background ?? colors.stage);
@@ -460,6 +462,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     const glassIds: string[] = [];
     const published: string[] = [];
     const looks: string[] = [];
+    const pooled: PooledPart[] = [];
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
     let grabBox: Bounds | null = null;
@@ -563,10 +566,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           ? { min: [Math.min(union.min[0], one.min[0]), Math.min(union.min[1], one.min[1]), Math.min(union.min[2], one.min[2])], max: [Math.max(union.max[0], one.max[0]), Math.max(union.max[1], one.max[1]), Math.max(union.max[2], one.max[2])] }
           : one;
       }
+      if (one) pooled.push({ ...one, colour: own ?? next.palette?.get(part.id) ?? colors.context });
       if (part.id === next.selectedId && one) selectedBox = one;
       if (next.gizmo?.kind === "grab" && part.id === next.gizmo.key && one) grabBox = one;
       if (look !== "part") looks.push(`${part.id}:${look}`);
     }
+    // A playing animation brings its own colours, and a background that is the whole backdrop.
+    pools.set(next.colors || next.background ? [] : pooled, (union as Bounds | null)?.min[2] ?? 0);
     for (const material of [...idleSolid, ...idleGlass]) material.dispose();
     // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
     for (const [k, oldInst] of bearingInstanced) {

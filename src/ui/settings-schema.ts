@@ -944,10 +944,6 @@ export function controlsOf(group: GroupId): ControlSpec[] {
   return CONTROLS.filter((spec) => spec.group === group);
 }
 
-export function groupById(id: GroupId): GroupSpec {
-  return GROUPS.find((group) => group.id === id)!;
-}
-
 /** Search words of a control: the extra keywords, with the id looked up for rows the panel renders itself. */
 export function keywordsOf(id: string): string {
   return BY_ID.get(id)?.keywords ?? "";

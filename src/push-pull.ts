@@ -15,9 +15,6 @@ import type { FaceExtrudeOp, ModelOp, MoveFacesOp } from "./model-tree.ts";
 /** How long after a pull Tab still reopens the distance. */
 export const TAB_EDIT_MS = 3000;
 
-/** The panel's distance, the same number the drag writes. */
-export const PULL_FIELD = "modelPull";
-
 export interface PullFace {
   index: number;
   /** Outward unit normal, in the solid's frame. */

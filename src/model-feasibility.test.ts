@@ -1,35 +1,13 @@
 import { readFileSync } from "node:fs";
-import { isProbed, probeAllowsApply, probeFromBody, probeKey, probeNote, toolAvailable, toolBlockedTip, PROBE_WAIT_MS } from "./model-feasibility.ts";
+import { isProbed, probeAllowsApply, probeFromBody, probeKey, probeNote, toolBlockedTip, PROBE_WAIT_MS } from "./model-feasibility.ts";
+import { check, done, eq } from "./test-kit.ts";
 
-let failed = 0;
-function eq(name: string, got: unknown, want: unknown) {
-  const left = JSON.stringify(got);
-  const right = JSON.stringify(want);
-  if (left === right) return;
-  failed += 1;
-  console.error(`FAIL ${name}\n  got  ${left}\n  want ${right}`);
-}
-function check(name: string, ok: boolean) {
-  if (ok) return;
-  failed += 1;
-  console.error(`FAIL ${name}`);
-}
-
-const face = (index: number) => ({ kind: "face" as const, index });
-const edge = (index: number) => ({ kind: "edge" as const, index });
-
-check("fillet waits for an edge", toolAvailable("fillet", [face(1)], true) === false);
-check("chamfer uses the last edge", toolAvailable("chamfer", [face(1), edge(2)], true));
-check("a hole does not need a pick", toolAvailable("hole", [], true));
-check("boolean stays available", toolAvailable("boolean", [], false));
-check("scale stays available", toolAvailable("scale", [], true));
-check("split waits on a sheet that is too thin", toolAvailable("split", [], false) === false);
-check("split is available inside a thick solid", toolAvailable("split", [], true));
 check("the dry-run waits out a keystroke", PROBE_WAIT_MS >= 200);
 
-eq("a disabled fillet says how to enable it", toolBlockedTip("fillet", [], true), "Pick an edge to fillet. Switch to Edge, then click the edges.");
-eq("a disabled split says why", toolBlockedTip("split", [], false), "This solid is too thin to split.");
-eq("an enabled tool has no reason", toolBlockedTip("hole", [], true), "");
+eq("Fillet opens without an edge, and picks them once open", toolBlockedTip("fillet", true), "");
+eq("a disabled split says why", toolBlockedTip("split", false), "This solid is too thin to split.");
+eq("a split of a thick solid is open", toolBlockedTip("split", true), "");
+eq("an enabled tool has no reason", toolBlockedTip("hole", true), "");
 
 for (const tool of ["fillet", "chamfer", "hole", "boolean"]) check(`${tool} is checked by the kernel before Apply`, isProbed(tool));
 check("split is checked from its range", !isProbed("split"));
@@ -137,8 +115,4 @@ const commands = [...desktop.matchAll(/#\[tauri::command(\(async\))?\]\s*(?:asyn
 check("the desktop shell has the Model tree command", commands.some((match) => match[2] === "model_tree"));
 for (const match of commands) check(`${match[2]} runs off the UI thread`, match[1] === "(async)");
 
-if (failed) {
-  console.error(`model-feasibility: ${failed} failed`);
-  throw new Error(`model-feasibility: ${failed} failed`);
-}
-console.log("model-feasibility: tool gates, dry-run status, and off-thread commands ok");
+done("model-feasibility: tool gates, dry-run status, and off-thread commands ok");

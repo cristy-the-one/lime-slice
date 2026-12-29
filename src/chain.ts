@@ -50,10 +50,6 @@ export interface BedSize {
   y: number;
 }
 
-export function copyLink(link: ChainLink): ChainLink {
-  return { parent: link.parent, offset: [...link.offset] as Vec3, turn: [...link.turn] as Mat3 };
-}
-
 export function copyLimits(limits: JointLimits): JointLimits {
   return {
     ...(limits.x ? { x: [...limits.x] as [number, number] } : {}),

@@ -218,7 +218,6 @@ export function settingsHash() {
   return JSON.stringify(hashed);
 }
 
-
 function orderFieldsOf(rules: Rules) {
   return orderFields(rules, { printOrder: state.printOrder, clearanceMm: state.sequentialClearance, gantryMm: state.sequentialGantry });
 }

@@ -102,6 +102,16 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 }
 #cancel { color: var(--danger); border-color: var(--danger); }
 
+/* The stage darkens to its corners, so the eye stays on the part. Drawn over the canvas: a render or a capture has none of it. */
+.stage-body:has(> canvas)::before, #pane3d::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 95% at 50% 45%, transparent 55%, color-mix(in srgb, #000 42%, transparent));
+}
+/* An animation's own background is exact, to the pixel. */
+#poseBody:has(> :is([data-animation-colors], [data-animation-background]))::before { content: none; }
 /* What needs a look: a pill in the top bar counts it, its list says it and offers the fix. It takes no row of its own. */
 .issues { flex: 0 0 auto; --tone: var(--warn); }
 .issues[data-tone="error"] { --tone: var(--danger); }
@@ -320,7 +330,7 @@ select option, select optgroup { background: var(--surface-1); color: var(--text
 .stage-tools .btn { background: var(--stage-chip); border-color: var(--stage-chip-line); color: var(--on-stage-dim); }
 .stage-tools .btn:hover:not(:disabled) { background: var(--stage-chip-on); color: var(--on-stage); border-color: var(--stage-chip-line); }
 .stage { --vslider-w: 48px; }
-.stage-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--vslider-w) minmax(0, 1fr); }
+.stage-body { position: relative; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--vslider-w) minmax(0, 1fr); }
 #prepareBody, #previewBody, #modelBody, #poseBody { min-height: 0; }
 .previews { min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
 .pane { min-width: 0; min-height: 0; position: relative; }
@@ -757,7 +767,11 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   box-shadow: 0 8px 24px color-mix(in srgb, #000 36%, transparent);
 }
 .model-feature-menu[hidden] { display: none; }
-.model-feature-menu .model-tool { justify-content: flex-start; width: 100%; }
+/* Small shapes are tiles, three to a row; a workflow with a card of its own has the whole row. */
+.model-feature-menu:not([hidden]) { display: grid; grid-template-columns: repeat(3, 72px); }
+.model-feature-menu .menu-head { grid-column: 1 / -1; margin: 6px 6px 2px; font-size: var(--fs-1); font-weight: 600; color: var(--text-faint); }
+.model-feature-menu > button { grid-column: 1 / -1; }
+.model-feature-menu .model-tool { grid-column: auto; }
 /* end A3 */
 .model-tool {
   display: inline-flex;
@@ -1080,6 +1094,9 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   line-height: 1.2;
   text-align: center;
 }
+.sketch-planes { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 3px; }
+.sketch-card .sketch-offset { display: flex; align-items: center; gap: var(--space-2); }
+.sketch-card .sketch-offset input { width: 72px; }
 .sketch-card .btn[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
 .sketch-modes { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .sketch-modes .btn { border-radius: 0; }
@@ -1373,8 +1390,14 @@ html:not(.layout-compact) .model-history[data-collapsed="1"] .mh-position { bord
 .mh-rail line { stroke: var(--border-strong); stroke-width: 1.5; }
 .mh-rail line.hot { stroke: var(--accent); }
 .mh-rail circle { fill: var(--text-faint); }
-.mh-row[data-state="past"] .mh-rail circle { fill: var(--accent); }
-.mh-row[data-state="current"] .mh-rail circle { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+/* A step's dot says what it does to the material: adds, cuts, rounds or repeats. The rail behind it stays the way here. */
+.mh-row { --step: var(--accent); }
+.mh-row[data-effect="add"] { --step: var(--step-add); }
+.mh-row[data-effect="cut"] { --step: var(--step-cut); }
+.mh-row[data-effect="round"] { --step: var(--step-round); }
+.mh-row[data-effect="repeat"] { --step: var(--step-repeat); }
+.mh-row[data-state="past"] .mh-rail circle { fill: var(--step); }
+.mh-row[data-state="current"] .mh-rail circle { fill: var(--step); stroke: var(--panel); stroke-width: 1.5; }
 .mh-row[data-broken] .mh-rail circle { fill: var(--warn); }
 /* --- Print transitions: a step made for another pose turns amber, and the note above the rows offers Re-aim and Keep. */
 .mh-row[data-stale] .mh-label { color: var(--warn); }

@@ -8,7 +8,6 @@ import { bearingSeatToolVolume, type PartSpec } from "./model-part.ts";
 import { formatMm } from "./model-plane.ts";
 import { primitiveBounds, turnCentre, type PrimitiveSpec } from "./model-primitive.ts";
 import { eulerOrient } from "./mesh-place.ts";
-import { lastEdge, type ModelPickRef } from "./model-select.ts";
 
 /**
  * Wait after a typed or dragged number before asking the kernel, so typing "12.5" asks once.
@@ -63,18 +62,12 @@ export function isProbed(tool: string | null | undefined): tool is ProbedTool {
   return !!tool && (PROBED_TOOLS as readonly string[]).includes(tool);
 }
 
-/** Fillet and chamfer need an edge. A split needs a solid thick enough to cut. */
-export function toolAvailable(tool: string, picks: readonly ModelPickRef[], splitLegal: boolean): boolean {
-  if (tool === "fillet" || tool === "chamfer") return lastEdge(picks) != null;
-  if (tool === "split") return splitLegal;
-  return true;
-}
-
-/** Why a toolbar button is off. Empty when it is on. */
-export function toolBlockedTip(tool: string, picks: readonly ModelPickRef[], splitLegal: boolean): string {
-  if (toolAvailable(tool, picks, splitLegal)) return "";
-  if (tool === "split") return "This solid is too thin to split.";
-  return tool === "fillet" ? "Pick an edge to fillet. Switch to Edge, then click the edges." : "Pick an edge to chamfer. Switch to Edge, then click the edges.";
+/**
+ * Why a toolbar button is off, or "" when it is on. Only what no click can put right shuts a tool: Fillet and Chamfer
+ * open without an edge, and the open tool picks edges (docs/plan-beta-interface.md B1).
+ */
+export function toolBlockedTip(tool: string, splitLegal: boolean): string {
+  return tool === "split" && !splitLegal ? "This solid is too thin to split." : "";
 }
 
 function readMeasure(value: unknown): ProbeMeasure | null {

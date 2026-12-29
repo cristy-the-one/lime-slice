@@ -28,10 +28,6 @@ export interface IroningWire {
   spacing?: number;
 }
 
-export function defaultIroning(): IroningChoice {
-  return { on: false, flow: IRONING_FLOW, speed: IRONING_SPEED, spacing: IRONING_SPACING };
-}
-
 /** The request object the engine reads. Off is omitted. Defaults are omitted keys. */
 export function ironingRequest(choice: IroningChoice): { ironing: IroningWire } | Record<string, never> {
   if (!choice.on) return {};

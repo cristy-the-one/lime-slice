@@ -20,7 +20,6 @@ export const CROSSES_ITSELF = "The profile crosses itself.";
 export const CHAIN_MISSES = "The sketch has to cross the section: start it past one side of the part and end it past the other.";
 export const CHAIN_NEEDED = "The sketch profile has no chain yet. Draw it across the cut, or give start and chain.";
 export const ONE_CHAIN = "Draw one open chain of lines and arcs, from one side of the part to the other.";
-export const NO_FLAT = "no straight segment";
 
 function point(value: unknown): UV | null {
   return Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0], value[1]] : null;

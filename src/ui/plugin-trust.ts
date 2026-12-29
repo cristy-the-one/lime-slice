@@ -105,11 +105,6 @@ function action(label: string, choice: TrustChoice, tip: string, primary = false
   return b;
 }
 
-/** Whether the sheet is showing. */
-export function trustOpen(): boolean {
-  return !!sheet && !sheet.hidden;
-}
-
 /** Shows the view and resolves with the person's choice; null is Cancel (also Esc and a click outside). */
 export function showTrust(view: TrustView): Promise<TrustChoice> {
   sheet ??= build();

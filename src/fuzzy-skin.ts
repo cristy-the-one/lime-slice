@@ -23,10 +23,6 @@ export interface FuzzyWire {
   pointDistance?: number;
 }
 
-export function defaultFuzzy(): FuzzyChoice {
-  return { on: false, thickness: FUZZY_THICKNESS, pointDistance: FUZZY_POINT_DISTANCE };
-}
-
 /** The request object the engine reads. Off is omitted. Defaults are omitted keys. */
 export function fuzzyRequest(choice: FuzzyChoice): { fuzzySkin: FuzzyWire } | Record<string, never> {
   if (!choice.on) return {};

@@ -8,13 +8,18 @@ export function chooserRow(): Node[] {
   return [
     ...(S.faceForHoles ? [paragraph(FACE_FOR_HOLES)] : []),
     paragraph("Sketch on"),
-    planeButton("XY", "XY plane"),
-    planeButton("XZ", "XZ plane"),
-    planeButton("YZ", "YZ plane"),
-    planeButton("workplane", "Workplane"),
+    planes(),
     offsetField(),
     textButton("Cancel", { sketchCancel: "" }),
   ];
+}
+
+/** The planes are drawn in the view too, where a click on one, or on a flat face, does the same. */
+function planes(): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "sketch-planes";
+  row.append(planeButton("XY", "XY"), planeButton("XZ", "XZ"), planeButton("YZ", "YZ"), planeButton("workplane", "Workplane"));
+  return row;
 }
 
 function offsetField(): HTMLElement {

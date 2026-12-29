@@ -73,12 +73,6 @@ export function layoutOf(step: LetteringOp, nozzleMm: number, ready: () => void)
   return null;
 }
 
-/** Forget every layout, as when the engine restarts. */
-export function forgetLayouts() {
-  held.clear();
-  heldCurved.clear();
-}
-
 /** Triangles of a face: its outline and holes, flat on the plane at height `w`, facing +W. */
 function cap(face: LaidFace, w: number, out: number[], at: (u: number, v: number, w: number) => [number, number, number]) {
   const [outer, ...holes] = face.loops;
@@ -214,11 +208,6 @@ export function curvedLayoutOf(step: LetteringOp, on: Anchored, nozzleMm: number
     ready();
   });
   return null;
-}
-
-/** Forget every curved layout (the solid changed, or the engine restarted). */
-export function forgetCurvedLayouts() {
-  heldCurved.clear();
 }
 
 /** The ghost of text on a cylinder or a cone: the letters' walls and caps between the face and the top (or the floor). */

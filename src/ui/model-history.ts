@@ -589,6 +589,8 @@ export function syncModelRecipe(note: RecipeNote | null) {
 
 function paintRow(el: HTMLElement, row: HistoryRow, lanes: number) {
   el.dataset.state = row.state;
+  if (row.effect) el.dataset.effect = row.effect;
+  else delete el.dataset.effect;
   paintChosen(el, row);
   el.toggleAttribute("data-broken", !!row.broken);
   el.toggleAttribute("data-blocked", row.blocked);

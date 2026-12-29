@@ -142,6 +142,3 @@ export function saveProfile(profile: PrinterProfile) {
   prefs.set(KEY, JSON.stringify(profile));
 }
 
-export function profileJson(profile: PrinterProfile) {
-  return JSON.stringify(profile, null, 2);
-}

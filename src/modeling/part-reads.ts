@@ -6,7 +6,6 @@
 import { buildDirection, type BeltSettings } from "../belt.ts";
 import { closeCracks, edgeReport } from "../mesh-check.ts";
 import { printFrame } from "../model-check.ts";
-import { applyPose, type Affine } from "../model-space.ts";
 import type { ModelOp, ModelTree, NodeId } from "../model-tree.ts";
 import { extentAlong, splitBase, splitNote, tiltRings, type SplitPlan, type Vec3 as PlaneVec } from "../model-plane.ts";
 import { localPoint, type Workplane } from "../workplane.ts";
@@ -151,11 +150,6 @@ export function labelBox(tree: ModelTree, solidBounds: Box | null, label: string
     if (own) box = unionBox(box, movedBox(own, toTyped));
   }
   return box;
-}
-
-/** A solid-frame point as the part's ops are typed: model space under `pose`, then the typed plane's own frame. */
-export function typedFrom(pose: Affine, toPlane: (p: [number, number, number]) => [number, number, number]): (p: [number, number, number]) => [number, number, number] {
-  return (p) => toPlane(applyPose(pose, p));
 }
 
 /** A split as the history stores it. */

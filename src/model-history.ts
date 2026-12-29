@@ -7,7 +7,7 @@ import { sheetAt } from "./model-sheet.ts";
 import { formatMm } from "./model-plane.ts";
 import type { PlaceFields } from "./model-space.ts";
 import type { ToolLink } from "./model-edit.ts";
-import { ROOT, historyCaption, makesParts, pathTo, redoTarget, subtree, toolUser, undoTarget, type JoinOp, type ModelNode, type ModelTree, type NodeId, type PluginStamp, type PluginValue, type RunMark } from "./model-tree.ts";
+import { ROOT, historyCaption, stepEffect, type StepEffect, makesParts, pathTo, redoTarget, subtree, toolUser, undoTarget, type JoinOp, type ModelNode, type ModelTree, type NodeId, type PluginStamp, type PluginValue, type RunMark } from "./model-tree.ts";
 import { RECIPE_API, runEndingAt, runRedoFrom } from "./plugin-step.ts";
 import { apiVerdict } from "./recipe/api-level.ts";
 import type { CheckedCopy, PluginFileInfo, PluginParamInfo } from "./plugin-file.ts";
@@ -72,6 +72,8 @@ export interface HistoryRow {
   label: string;
   /** The op, when the user named the step. */
   opLabel: string | null;
+  /** What the step does to the material: the colour of its dot. */
+  effect?: StepEffect;
   broken: string | null;
   /** It rebuilt with another result than the file had: what changed. */
   changed?: string;
@@ -254,7 +256,8 @@ export function historyLayout(tree: ModelTree, keep?: ReadonlyMap<NodeId, NodeId
   const state = (key: RowKey, redoStep: boolean): RowState => (key === shownKey ? "current" : hot.has(key) ? "past" : redoStep ? "redo" : "other");
   const text = (node: ModelNode) => {
     const feature = node.op ?? (node.id === ROOT && tree.root.kind === "feature" ? tree.root.op : null);
-    return { label: node.name?.trim() || historyCaption(feature, node.label), opLabel: node.name?.trim() ? node.label : null, broken: node.broken ?? null, ...(node.changed ? { changed: node.changed } : {}) };
+    const effect = stepEffect(feature) ?? (node.id === ROOT ? "add" : null);
+    return { label: node.name?.trim() || historyCaption(feature, node.label), opLabel: node.name?.trim() ? node.label : null, broken: node.broken ?? null, ...(effect ? { effect } : {}), ...(node.changed ? { changed: node.changed } : {}) };
   };
   // The one rule (src/model-sheet.ts) on the verdict the node keeps from its last kernel reply: no badge on a
   // surfaces-only STEP's root, as on v7.1.2.

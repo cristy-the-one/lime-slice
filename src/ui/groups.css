@@ -58,6 +58,8 @@
   .find-box input { padding-right: var(--space-2); }
 }
 @container left (max-width: 278px) {
+  .find-row { flex-wrap: wrap; }
+  .find-box, .level-pick { flex: 1 1 100%; width: auto; }
   .profile-row { flex-wrap: wrap; }
   .profile-row select { flex: 1 1 100%; }
   .profile-row > .btn, .profile-row > .profile-more { flex: 1 1 0; }
@@ -200,6 +202,7 @@ input.switch:checked::after { transform: translateX(13px); background: var(--on-
 
 /* Strategy: five tiles in a row, each under the colour the preview and the legend give it. What it does is in its tip. */
 .strat-list { display: grid; grid-template-columns: repeat(5, auto); gap: 3px; padding-top: var(--space-2); }
+@container left (max-width: 278px) { .strat-list { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); } }
 .strat { display: grid; gap: 6px; padding: 0 0 6px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-dim); font: inherit; font-size: 10px; text-align: center; }
 .strat:hover { background: var(--surface-3); color: var(--text); }
 .strat[aria-pressed="true"] { border-color: var(--accent); background: var(--selection); color: var(--text); font-weight: 600; }

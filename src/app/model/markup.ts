@@ -53,25 +53,26 @@ const RAIL = `
               <button class="model-tool" id="modelToolFeatures" type="button" data-tool="pocket" aria-pressed="false" data-tip="Cut a rect, circle, or arch into the picked face" data-cap="Pocket">Pocket</button>
               <button class="model-feature-more" id="modelFeatureMore" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelFeatureMenu" aria-label="Features" data-tip="Pocket, boss, texture, array, ribs, text, patch, blend, NURBS, parameters, plugins, stress, split to print, print transition"></button>
               <div class="model-feature-menu" id="modelFeatureMenu" role="menu" aria-label="Features" hidden>
+                <p class="menu-head" role="presentation">Shape</p>
                 <button class="model-tool" type="button" role="menuitem" data-tool="pocket">Pocket</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="boss">Boss</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="texture">Texture</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="array">Array</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="ribs">Ribs</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="text">Text</button>
+                <p class="menu-head" role="presentation">Surface</p>
                 <button class="model-tool" type="button" role="menuitem" data-tool="patch">Patch</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="blend">Blend</button>
                 <button class="model-tool" type="button" role="menuitem" data-tool="sculpt">NURBS</button>
-                <!-- --- A6. Parameters live in the Model dock; this goes to them. --- -->
+                <!-- Each of these opens a card of its own. -->
+                <p class="menu-head" role="presentation">Reuse</p>
                 <button id="modelMenuParameters" type="button" role="menuitem" data-tip="Open Parameters. Ctrl+Alt+P also opens them when the dock is closed.">Parameters</button>
-                <!-- --- Plugins (docs/plan-recipe-plugins.md D13): the library's card, beside Parameters. No rail button. --- -->
                 <button id="modelMenuPlugins" type="button" role="menuitem" data-tip="Run a plugin from your library on this part or as a new one. Ctrl+Alt+L">Plugins…</button>
-                <!-- --- Auto ribs (docs/plan-auto-ribs.md 7.1): a card like Print transition's, next to Stress. --- -->
+                <p class="menu-head" role="presentation">Strength</p>
                 <button id="modelMenuAutoRibs" type="button" role="menuitem" data-tip="Click a wall, Run, Apply: ribs where the wall bends, and no more than it needs. One History step.">Auto ribs…</button>
                 <button id="modelMenuStress" type="button" role="menuitem" data-tip="Hold, load, and solve for stress. The solid is not edited.">Stress…</button>
-                <!-- --- Split to print (D10): a card of its own, not a rail tool. The rail's Split stays one plane. --- -->
+                <p class="menu-head" role="presentation">For printing</p>
                 <button id="modelMenuSplitPrint" type="button" role="menuitem" data-tip="Cut a part too large for the printer into pieces that fit, each an object on the plate.">Split to print…</button>
-                <!-- --- Print transitions (docs/plan-belt-transitions.md, step 3): a card like Split to print's, no rail button. --- -->
                 <button id="modelMenuTransition" type="button" role="menuitem" data-tip="Add a flat wedge in a concave corner, or a gusset under a lip, so each row of it stands on the row before on this printer.">Print transition…</button>
               </div>
             </div>
