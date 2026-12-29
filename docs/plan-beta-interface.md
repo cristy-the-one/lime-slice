@@ -170,7 +170,7 @@ The PR has the table of specs with their verdicts. A test that once caught a rea
 
 The work goes ahead with the first choice of each. All can be turned round later without redoing the rest.
 
-1. **The beta's identity.** The repo can already build a beta that installs beside the release, with its own data and port (`src-tauri/tauri.tandem-beta.json`, tags `-tandem-beta.N`). *Use it as it is*, or make a second one with a new name?
+1. **The beta's identity.** The repo can already build a beta that installs beside the release, with its own data and port (`src-tauri/tauri.tandem-beta.json`, tags `-tandem-beta.N`). *Use it as it is*, or make a second one with a new name? **Decided 2026-12-29: neither.** The owner likes it as it stands and it ships as a normal release: `feature/beta` goes into `main` and takes the next version number. No separate beta build is made. Merging and tagging wait for the owner's word.
 2. **Preview's left panel.** *Settings without the part list*, or the results there and the settings one key away?
 3. **Raytrace in the top bar.** *Move it to File and Pose*, or keep it in the bar?
 4. **Colours of parts.** *A hue per part by default, a colour the user set always wins*, or grey until set, as today?

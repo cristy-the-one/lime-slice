@@ -9,7 +9,7 @@ import { hueOf, numbers, rgbAt, type TestObject } from "./kit";
 
 interface TestDocument { objects: TestObject[]; assemblies: { id: string; name: string; members: Member[] }[]; plugins?: Record<string, string>; [key: string]: unknown }
 
-const shotDir = path.join("docs", "screenshots", "l1-slides");
+const shotDir = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "l1-slides");
 
 /** The scripted recipe runner, keying the assembly's slide from 0 to 20 mm. */
 async function scriptSlide(page: Page): Promise<void> {

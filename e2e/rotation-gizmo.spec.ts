@@ -701,6 +701,8 @@ test.describe("Prepare Turn", () => {
     await expect(page.locator("#prepareBody .ring-badge")).toHaveText(["X", "Y", "Z"]);
     await expect(layer(page)).toHaveAttribute("data-frame", "bed");
     await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
+    // The dot of a ball's cone has no place here, and sat in the view's corner.
+    await expect(page.locator("#prepareBody .gizmo-arm")).toBeHidden();
     await glyphReadable(page, "#prepareBody");
     const onPart = async () => {
       const hub = numbers(await prepare(page).getAttribute("data-ring-hub"));

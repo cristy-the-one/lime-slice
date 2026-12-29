@@ -125,6 +125,8 @@ test("split to print", async ({ page }) => {
   await page.locator("#modelMenuSplitPrint").click();
   await expect(page.locator("#modelPanelTitle")).toHaveText("Split to print");
   await expect(page.locator("#modelPartPieces li").first()).toBeVisible({ timeout: 30_000 });
+  // The steps show the first three times the card opens; the picture is of the cut.
+  await page.locator("#modelPartHowOpen").click();
   const box = (await page.locator("#model").boundingBox())!;
   await page.mouse.move(box.x + box.width - 40, box.y + box.height - 40);
   await page.waitForTimeout(1500);

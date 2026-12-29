@@ -48,7 +48,7 @@ test("part card with the six groups", async ({ page }) => {
     if (label instanceof HTMLElement) label.style.gridColumn = "1 / -1";
     select.style.setProperty("width", "100%", "important");
     select.style.setProperty("max-width", "none", "important");
-    select.style.setProperty("height", `${rows * 20}px`, "important");
+    select.style.setProperty("height", `${rows * 16 + 10}px`, "important");
     select.style.setProperty("max-height", "none", "important");
   });
   await page.locator("#modelPartKind").scrollIntoViewIfNeeded();

@@ -121,7 +121,8 @@
 
 /* The slot takes what the bar can spare; the estimate drops price, then mass, to stay whole in it. */
 /* The time and results icon alone need 120px, even after mass and price drop away. */
-.estimate-slot { flex: 0 100 252px; min-width: 120px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
+/* It gives way alone until it is at its smallest: a quarter pixel off the printer chip already cuts "0.4 mm" to "0.4 …". */
+.estimate-slot { flex: 0 9999 252px; min-width: 120px; container: estimate / inline-size; display: flex; justify-content: flex-end; }
 /* Before a slice the estimate is only its dock icon, so results stay one click away. */
 .estimate-slot:has(.estimate:empty) { flex: 0 0 var(--control-h); min-width: var(--control-h); }
 /*

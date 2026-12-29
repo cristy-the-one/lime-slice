@@ -45,7 +45,7 @@ interface SavedObject { id: string; name: string; fileName?: string; mesh?: { na
 interface SavedDocument { objects: SavedObject[]; assemblies: unknown[]; [key: string]: unknown }
 
 const fixture = JSON.parse(fs.readFileSync(path.join("e2e", "fixtures", "can-press", "press.json"), "utf8")) as PressFixture;
-const shots = path.join("docs", "screenshots", "l3b-loop-picks");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "l3b-loop-picks");
 
 function floats(encoded: string): number[] {
   const bytes = Buffer.from(encoded, "base64");
