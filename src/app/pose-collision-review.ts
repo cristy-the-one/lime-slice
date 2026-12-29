@@ -4,7 +4,7 @@ import { FIT_LABEL, FIT_TITLES } from "../fits.ts";
 import { prefs } from "../prefs.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { assemblyClashes, measureClashes, type Clash, type ClashReport } from "./pose-clashes.ts";
-import { reviewButton as button, reviewCard } from "./pose-review-card.ts";
+import { checkRow, reviewButton as button, reviewCard } from "./pose-review-card.ts";
 import { state } from "./state.ts";
 import { make } from "../ui/dom.ts";
 
@@ -130,14 +130,8 @@ export function createCollisionReview(syncPose: () => void, outline: (parts: rea
   }
 
   function controls(panel: HTMLElement, playing: boolean) {
-    const group = make("div", { className: "pose-collisions", role: "group", "aria-label": "Collisions" });
     const count = playing || !report ? undefined : unsaid(report).length;
     const listed = count !== undefined && count + fits.length > 0;
-    const summary = make("span", {
-      textContent: count === undefined ? "Collisions" : `${count} ${count === 1 ? "collision" : "collisions"}${fits.length ? `, ${fits.length} meant to be tight` : ""}`,
-      role: "status",
-    });
-    if (count) summary.className = "warn-text";
     const action = button(listed ? "Review" : "Check");
     action.dataset.poseCollisions = "";
     action.disabled = playing;
@@ -164,8 +158,8 @@ export function createCollisionReview(syncPose: () => void, outline: (parts: rea
       panel.querySelector<HTMLInputElement>(".pose-collisions input")?.focus({ preventScroll: true });
     };
     label.append(input, "Auto");
-    group.append(summary, action, label);
-    panel.append(group);
+    const says = count === undefined ? "Collisions" : `${count} ${count === 1 ? "collision" : "collisions"}${fits.length ? `, ${fits.length} meant to be tight` : ""}`;
+    checkRow(panel, "Collisions", says, count === undefined ? null : count ? { mark: "warn", word: String(count) } : { mark: "ok", word: "none" }, "pose-collisions", action, label);
   }
 
   /** Why no pair can be marked now; null when one can. */

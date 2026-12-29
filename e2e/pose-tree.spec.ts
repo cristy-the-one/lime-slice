@@ -167,7 +167,7 @@ test("a part is found by name, with what it stands on", async ({ page }) => {
   await page.locator("[data-pose-tool='link']").click();
   await field.press("Enter");
   await expect(canvas).toHaveAttribute("data-selected", id("Handle"));
-  await expect(page.locator("#posePanel")).toContainText("Parent: Crank");
+  await expect(page.locator("#posePanel [data-pose-part]")).toContainText("on Crank");
   await expect(page.locator("#posePanel")).not.toContainText("Now choose the child.");
 });
 

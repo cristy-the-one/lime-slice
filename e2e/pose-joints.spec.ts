@@ -56,11 +56,11 @@ test("Link, type a hinge, turn its ring, undo and save the assembled pose", asyn
   await page.locator("[data-pose-tool='link']").click();
   await panel.locator(`[data-object='${knee}']`).click();
   await panel.locator(`[data-object='${tip}']`).click();
-  await expect(panel).toContainText("Parent: overhang_ledge");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on overhang_ledge");
   await panel.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(panel).toContainText("Parent: calibration_cube");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on calibration_cube");
   await panel.getByRole("button", { name: "Redo", exact: true }).click();
-  await expect(panel).toContainText("Parent: overhang_ledge");
+  await expect(panel.locator("[data-pose-part]")).toContainText("on overhang_ledge");
   await panel.locator(`[data-object='${tip}']`).click();
   await panel.locator(`[data-object='${knee}']`).click();
   await expect(panel).toContainText("loop");

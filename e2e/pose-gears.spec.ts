@@ -180,7 +180,7 @@ test("Three free gears at mesh, no hinges and no frame: Couple gears makes the t
   await expect(gears).toContainText("wheel drives third, ×−1.333.");
   await expect(gears, "nothing was refused and nothing is locked").not.toContainText("not coupled");
   await expect(gears).not.toContainText("locked");
-  await expect(panel).toContainText("Assembly root (turns on the plate)");
+  await expect(panel.locator("[data-pose-part]")).toContainText("root, turns");
   fs.mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, "free-coupled.png") });
 
@@ -218,7 +218,7 @@ test("Three free gears at mesh, no hinges and no frame: Couple gears makes the t
   await openFree(page, { name: "pose-gears-free.lime", mimeType: "application/json", buffer: Buffer.from(fromEnd.text) }, ids);
   await panel.locator(`[data-object='${ids.pinion}']`).click();
   await expect(gears, "reopened, the couplings are read from the file").toContainText("pinion drives wheel, ×−0.5.");
-  await expect(panel).toContainText("Assembly root (turns on the plate)");
+  await expect(panel.locator("[data-pose-part]")).toContainText("root, turns");
   await panel.getByLabel("Angle °").fill("0");
   await panel.getByLabel("Angle °").press("Tab");
   await dragRing(page);

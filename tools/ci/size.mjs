@@ -53,7 +53,9 @@ export function countLines(file, text) {
 }
 
 export function measure() {
-  const files = execFileSync("git", ["ls-files"], { cwd: root, maxBuffer: 1 << 28 }).toString().split("\n").filter((f) => CODE.test(f) && !SKIP.test(f));
+  const list = (...args) => execFileSync("git", ["ls-files", ...args], { cwd: root, maxBuffer: 1 << 28 }).toString().split("\n");
+  // A file written but not yet added counts too, or a change looks smaller than it is until it is committed.
+  const files = [...list(), ...list("--others", "--exclude-standard", "--", "src", "mcp", "crates", "e2e", "tools")].filter((f) => CODE.test(f) && !SKIP.test(f));
   const areas = {};
   for (const file of files) {
     let text;

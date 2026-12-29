@@ -8,7 +8,7 @@ import { NO_STEPS } from "../take-apart-words.ts";
 import { html, setHtml } from "../ui/html.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import type { createTogetherCheck } from "./pose-together.ts";
-import { reviewButton } from "./pose-review-card.ts";
+import { checkRow, reviewButton } from "./pose-review-card.ts";
 import { make } from "../ui/dom.ts";
 
 export interface Build { steps: BuildStep[]; show: BuildShow }
@@ -42,12 +42,9 @@ export function createBuildSteps(hooks: {
 
   /** `playing`: what the view plays now, these steps or an animation. `on`: the assembly the row is about. */
   function controls(panel: HTMLElement, playing: "steps" | "animation" | null, on: Assembly, assemblies: readonly Assembly[], overrides: () => ReadonlyMap<string, MeshOverride>): HTMLElement {
-    const group = make("div", { className: "pose-collisions pose-build", role: "group", "aria-label": "Build steps" });
-    const status = make("span", { role: "status" });
     const known = hooks.together.known(on.id);
     const none = known && !known.answer.steps.length;
-    status.textContent = asked ? "Working out the order…" : failed ?? (assemblies.length > 1 ? `Build steps of ${on.name}` : "Build steps");
-    if (failed) status.className = "warn-text";
+    const name = assemblies.length > 1 ? `Build steps of ${on.name}` : "Build steps";
     trigger = reviewButton(playing === "steps" ? "Stop" : "Show");
     trigger.dataset.poseBuild = "";
     const why = playing === "animation" ? "Stop the animation to see the build steps." : none ? NO_STEPS : asked ? "The check above is working out the order." : null;
@@ -57,9 +54,7 @@ export function createBuildSteps(hooks: {
       if (playing === "steps") hooks.stop();
       else void show(on, assemblies, overrides());
     };
-    group.append(status, trigger);
-    panel.append(group);
-    return group;
+    return checkRow(panel, name, asked ? "Working out the order…" : failed ?? name, asked ? { mark: "busy", word: "ordering" } : failed ? { mark: "bad", word: "none" } : null, "pose-build", trigger);
   }
 
   /** The assembly changed: what was said about it is over. */

@@ -230,8 +230,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     held.delete(color);
     return [material];
   });
-  /** A part's own colour in a look: plain, or tinted toward the selection or the chain so the look still reads. */
-  const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
+  /** A part's own colour in a look: plain, lit up in its own colour when selected (the outline says the rest), or tinted toward the chain. */
+  const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0, emissive: 0.26 }, chain: { mix: 0.18, emissive: 0.06 } };
   const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }>();
   const paintOwn = (entry: { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }) => {
     const toward = entry.look === "selected" ? colors.pose : entry.look === "chain" ? colors.poseChain : entry.color;

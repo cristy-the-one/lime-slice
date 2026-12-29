@@ -11,17 +11,18 @@
     "interface": 66538
   },
   "budget": {
-    "tools and CI": 6631,
+    "tools and CI": 6632,
     "engine": 117954,
     "tests: Rust": 101766,
     "tests: browser": 53241,
-    "tests: TypeScript": 82244,
+    "tests: TypeScript": 82279,
     "MCP server": 31185,
-    "modelling and plate logic": 107528,
-    "interface": 64169
+    "modelling and plate logic": 107594,
+    "interface": 64691
   },
   "raised": {
     "tools and CI": "S0: the ledger; S7: tools/ci/specs.mjs, which says where each browser spec runs",
-    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part"
+    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part",
+    "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards"
   }
 }

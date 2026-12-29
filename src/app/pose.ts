@@ -60,7 +60,10 @@ import type { MotionReport, MotionSpec } from "../motion.ts";
 import type { ContactAnswer, KernelVerdict } from "../contact.ts";
 import { memberNamesOf, membersMatching, missingMember } from "../anim-members.ts";
 import { clickFits, freeWayOf, ratchetFromStamps, ratchetStamp, readRatchet, RATCHET_CLICK, RATCHET_WHEEL, type CouplingPart } from "../plugins/clock-parts.ts";
-import { make } from "../ui/dom.ts";
+import { Redo2, Undo2 } from "lucide";
+import { keyOf, tipWithShortcut } from "../ui/commands.ts";
+import { icon, make } from "../ui/dom.ts";
+import { setHtml } from "../ui/html.ts";
 
 /** One turn of a train's first gear, in steps that are no whole number of teeth for any likely gear (as the MCP checks). */
 const CHECK_ANGLES = Array.from({ length: 24 }, (_, i) => (i * 360) / 23);
@@ -1649,6 +1652,10 @@ export function syncPose(): void {
 }
 export function setPoseTheme(): void { view?.setTheme(); }
 
+/** "none" beside a heading with nothing under it yet; the sentence is its tip and what a screen reader says. */
+function noneYet(sentence: string): HTMLElement {
+  return make("span", { className: "pose-chip", "data-tip": sentence }, make("span", { textContent: "none yet", "aria-hidden": "true" }), make("span", { className: "sr-only", textContent: sentence }));
+}
 function addText(parent: HTMLElement, tag: string, text: string, className?: string): HTMLElement {
   const node = document.createElement(tag); node.textContent = text; if (className) node.className = className; parent.append(node); return node;
 }
@@ -1793,7 +1800,7 @@ function fillPanel(panel: HTMLElement): void {
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep the build as an animation script in your plugin library: a row a step, so the order can be corrected by hand.";
     }
   }
-  addText(panel, "h3", "Animations");
+  const animations = addText(panel, "h3", "Animations");
   if (animationFiles.length) {
     const select = make("select", { "data-pose-animation": "choice", "aria-label": "Animation" });
     for (const file of animationFiles) { const option = make("option", { value: file.plugin, textContent: file.title }); select.append(option); }
@@ -1833,7 +1840,7 @@ function fillPanel(panel: HTMLElement): void {
       // Code the library does not hold yet (a project's animation, an edited one): keep it there, for any assembly.
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep this animation in your plugin library, so it plays on any assembly, its member names chosen there.";
     }
-  } else addText(panel, "p", "No animation plugins in this project or library.");
+  } else animations.append(noneYet("No animation plugins in this project or library."));
   // Turn stays on when a part is picked that it cannot turn: said here, or a drag that only turns the view says nothing.
   const still = !message && tool === "turn" && state.plate.selectedId ? turnCommandReason() : null;
   if (message || still) {
@@ -1856,9 +1863,15 @@ function fillPanel(panel: HTMLElement): void {
     }
     return;
   }
-  addText(panel, "h3", state.plate.objects.find((item) => item.id === row.member.object)?.name ?? row.member.object);
-  const parentName = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
-  addText(panel, "p", parentName ? `Parent: ${parentName}` : turnsOnPlate(row.member) ? "Assembly root (turns on the plate)" : "Assembly root (fixed)");
+  const title = addText(panel, "h3", loopNames(row.member.object));
+  title.dataset.posePart = "";
+  // What the part hangs on, beside its name: its parent, or that it is the assembly's root.
+  const parent = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
+  const turns = turnsOnPlate(row.member);
+  title.append(make("span", {
+    className: "pose-chip", textContent: parent ? `on ${parent}` : turns ? "root, turns" : "root",
+    "data-tip": parent ? `Parent: ${parent}. It rides that part.` : turns ? "The assembly's root. It turns on the plate." : "The assembly's root. It stays where it is; the other parts move from it.",
+  }));
   if (springOf(row.member.object)) springStatusSection(panel, row.assembly, row.member.object);
   if (bearingOf(row.member.object)) bearingStatusSection(panel, row.assembly, row.member.object);
   gearSection(panel, row.assembly);
@@ -1905,7 +1918,14 @@ function fillPanel(panel: HTMLElement): void {
   contactSection(panel, row.assembly, row.member);
   fitSection(panel, row.assembly, row.member.object);
   const actions = make("div", { className: "pose-buttons" }); panel.append(actions);
-  button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest"); button(actions, "Undo", "undo"); button(actions, "Redo", "redo");
+  button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest");
+  for (const [name, action, node] of [["Undo", "undo", Undo2], ["Redo", "redo", Redo2]] as const) {
+    const step = button(actions, "", action);
+    step.classList.add("pose-step-back");
+    step.setAttribute("aria-label", name);
+    step.dataset.tip = tipWithShortcut(name, keyOf(action));
+    setHtml(step, icon(node, 14));
+  }
   massSection(panel, row.assembly, row.member.object);
   motionSection(panel, row.assembly);
 }
@@ -2588,7 +2608,7 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   const maxBlock = joint && drives(joint) ? slideSideBlock(joint, 1) : null;
   if (block) {
     control.setAttribute("aria-disabled", "true");
-    if (seatedReason) control.classList.add("is-disabled");
+    control.classList.add("is-disabled");
     control.dataset.tip = `From contact.\n${block}`;
     control.title = block;
   } else {
@@ -2599,7 +2619,7 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   control.setAttribute("aria-pressed", String(fromContactRunning));
   const said = fromContactNote?.object === member.object ? fromContactNote.text : "";
   const waiting = !said && !block ? [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean).join(" ") : "";
-  const line = said || (seatedReason ? "" : block) || waiting;
+  const line = said || waiting;
   if (line) { const note = addText(panel, "p", line); note.dataset.poseFromContactNote = ""; note.setAttribute("role", "status"); }
 }
 /** "Until contact", one button for each way, and what the last press found. */
