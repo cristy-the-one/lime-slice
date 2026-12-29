@@ -5,8 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { placeText } from "./place";
 import { openApp } from "./auto-slice";
-import { settled } from "./settle";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -170,37 +168,4 @@ test("the object tools stay one row, and tips name the shortcuts", async ({ page
   await expect(page.locator(".obj-check").first()).toHaveText("Check");
   await expect(page.locator(".obj-frame").first()).toHaveText("Frame");
   if (process.env.LIME_SHOTS) await page.locator("#objTools").screenshot({ path: `${process.env.LIME_SHOTS}/ux11-after-tools.png` });
-});
-
-test.describe("compact plate list", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the object list stays in the sheet and the peek canvas stays at least 70%", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await loadCube(page);
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#compactSheet #plateAdd")).toBeVisible();
-    await expect(page.locator("#compactSheet #plateDuplicate")).toBeVisible();
-    await expect(page.locator("#compactSheet #objectList")).toBeVisible();
-    await page.locator("#plateDuplicate").click();
-    await expect(page.locator("#compactSheet [data-plate-id]")).toHaveCount(2);
-    await expect(page.locator("#compactSheet #plateOverlap")).toBeVisible();
-
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

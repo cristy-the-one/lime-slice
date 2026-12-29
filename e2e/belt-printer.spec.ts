@@ -4,7 +4,6 @@ import path from "node:path";
 import { idleEngine, openApp } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
 import { settled } from "./settle";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 // The engine's reply for the same cube on a 45° belt: layer z is the belt
@@ -354,30 +353,6 @@ test("a belt edit is one undo step", async ({ page }) => {
   await expect(page.locator("#beltAngle")).toHaveValue("45");
   await page.keyboard.press("Control+Shift+Z");
   await expect(page.locator("#beltAngle")).toHaveValue("35");
-});
-
-test.describe("belt fields stay in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("a belt printer keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const before = await share(page, "#prepare");
-    expect(before).toBeGreaterThanOrEqual(0.7);
-
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.locator("#machineKind").selectOption("belt");
-    await expect(page.locator("#beltFields")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "1");
-    await expect(page.locator("#prepare")).toHaveAttribute("data-belt-plane", "1");
-    const after = await share(page, "#prepare");
-    expect(after, `prepare share ${after}`).toBeGreaterThanOrEqual(0.7);
-  });
 });
 
 // overhang_ledge on a 45° belt with floor supports. The skeleton is in the reply frame and

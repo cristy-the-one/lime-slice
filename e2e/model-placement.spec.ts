@@ -313,27 +313,6 @@ test("holding Alt turns the snap off for that drag", async ({ page }) => {
   expect(sawSnap).toBe(false);
 });
 
-test("dragging the part itself snaps it flush along X", async ({ page }) => {
-  await openSmall(page);
-  await armPose(page);
-  const id = await selectedId(page);
-  const canvas = page.locator("#pose");
-  const solid = await poseRect(page, id);
-  await page.mouse.move(solid.cx, solid.cy);
-  await page.mouse.down();
-  let x = solid.cx;
-  let snapped = false;
-  for (let i = 0; i < 240 && !snapped; i += 1) {
-    x += 3;
-    await page.mouse.move(x, solid.cy);
-    snapped = ((await canvas.getAttribute("data-snap")) ?? "").includes("Touching");
-  }
-  expect(snapped, "the drag reached a snap").toBe(true);
-  expect(Math.abs((await field(page, "#poseMoveX")) - 40)).toBeLessThan(0.06);
-  await page.mouse.up();
-  await expect(canvas).toHaveAttribute("data-snap-target", "");
-});
-
 test("Align to... in the Move card lines the part up with another, names it, and one Undo puts it back", async ({ page }) => {
   const grey = await openSmall(page);
   await page.locator("#tabPose").click();

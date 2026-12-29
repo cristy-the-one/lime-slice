@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { settled } from "./settle";
 import { openApp } from "./auto-slice";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -160,35 +158,6 @@ test("one advance control follows the printer's firmware, and only that advance 
   await page.reload();
   await expect(page.locator("#machineFirmware")).toHaveValue("marlin");
   await expect(page.locator("#machineAdvance")).toHaveValue("0.8");
-});
-
-test.describe("compact machine library", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays in front at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=device]").click();
-    await expect(page.locator("#compactDevice #machinePrinter")).toBeVisible();
-    await expect(page.locator("#compactDevice #machineFilament")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#machineAdvance")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });
 
 test("New printer… makes a printer from the chip, selects it, and opens Edit printer", async ({ page }) => {

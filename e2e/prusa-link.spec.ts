@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { autoSliceOff, openApp } from "./auto-slice";
-import { settled } from "./settle";
-import { share } from "./kit";
+import { openApp } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -150,44 +148,4 @@ test("Moonraker printer.cfg import updates Klipper limits and offers to update b
   await expect(page.locator("#bedy")).toHaveValue("300");
   await expect(page.locator("#bedz")).toHaveValue("280");
   await expect(page.locator("#machineNozzle")).toHaveValue("0.6");
-});
-
-test.describe("compact Prusa Link", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas stays in front at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await autoSliceOff(page);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.evaluate(() => {
-      const menu = document.querySelector<HTMLDetailsElement>("#machineMore");
-      if (menu) menu.open = true;
-    });
-    await expect(page.locator("#machineHost")).toBeVisible();
-    await expect(page.locator("#prusaTest")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=device]").click();
-    await expect(page.locator("#compactSend")).toBeHidden();
-    await expect(page.locator("#compactShare")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const afterDevice = await share(page, "#prepare");
-    expect(afterDevice, `prepare viewport share after device ${afterDevice}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

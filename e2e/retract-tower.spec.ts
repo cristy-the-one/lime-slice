@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { idleEngine, openApp } from "./auto-slice";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -65,16 +64,4 @@ test("custom retraction is omitted until it is set", async ({ page }) => {
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   expect(bodies[2].retractLength).toBe(0.8);
-});
-
-test.describe("retraction stays in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("a retraction group keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const shareOf = await share(page, "#prepare");
-    expect(shareOf, `prepare share ${shareOf}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

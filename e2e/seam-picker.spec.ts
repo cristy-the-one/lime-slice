@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasShare } from "../src/ui/compact/viewport-share.ts";
-import { autoSliceOff, openApp } from "./auto-slice";
-import { settled } from "./settle";
+import { openApp } from "./auto-slice";
 import { loadCube } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -166,44 +164,4 @@ test("ironing is sent only while on, without a toast, and undone", async ({ page
   expect(await sliceClick(page, bodies)).toHaveProperty("ironing", {});
   await page.keyboard.press("Control+z");
   await expect(page.locator("#ironing")).not.toBeChecked();
-});
-
-test.describe("compact seam position", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the prepare canvas keeps at least 70% at the peek", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await autoSliceOff(page);
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const box = await page.evaluate(() => {
-      const rect = document.querySelector("#prepare")!.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-    });
-    const share = canvasShare({ width: box.width, height: box.height }, { width: box.viewW, height: box.viewH });
-    expect(share, `prepare viewport share ${share}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.locator("#seam").scrollIntoViewIfNeeded();
-    await expect(page.locator("#seam")).toBeVisible();
-    await page.locator("#ironing").scrollIntoViewIfNeeded();
-    await expect(page.locator("#ironing")).toBeVisible();
-    await page.locator("#ironing").check();
-    await expect(page.locator("#ironflow")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const after = await page.evaluate(() => {
-      const rect = document.querySelector("#prepare")!.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };
-    });
-    const peeked = canvasShare({ width: after.width, height: after.height }, { width: after.viewW, height: after.viewH });
-    expect(peeked, `prepare viewport share after ironing ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

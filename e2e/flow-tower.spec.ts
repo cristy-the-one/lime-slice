@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { idleEngine, openApp } from "./auto-slice";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -34,16 +33,4 @@ test("flow 1 is omitted and a saved multiplier is sent", async ({ page }) => {
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].flow).toBe(1.05);
   expect(bodies[1].printer).not.toHaveProperty("flow");
-});
-
-test.describe("flow stays in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("a flow field keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const shareOf = await share(page, "#prepare");
-    expect(shareOf, `prepare share ${shareOf}`).toBeGreaterThanOrEqual(0.7);
-  });
 });

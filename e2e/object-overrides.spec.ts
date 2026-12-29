@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { idleEngine, openApp } from "./auto-slice";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -74,15 +73,3 @@ for (const { id, key, typed, want } of [
     expect(bodies[2]?.objects?.[0]?.settings?.[key]).toBe(want);
   });
 }
-
-test.describe("object overrides stay in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("object override fields keep the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    const shareOf = await share(page, "#prepare");
-    expect(shareOf, `prepare share ${shareOf}`).toBeGreaterThanOrEqual(0.7);
-  });
-});

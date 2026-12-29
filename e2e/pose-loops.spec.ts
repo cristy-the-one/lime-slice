@@ -103,16 +103,6 @@ test("dragging the crank's ring moves the ram, and Ctrl+Z restores both", async 
   expect(Math.abs(angleAfter - angleBefore)).toBeGreaterThan(2);
 });
 
-// A drag is solved from where it began, however far the hand has come. With a loop on the crank one solve went 30 to 40
-// degrees, so a push of the handle stopped there, with the links said to be at their dead point (8.11.0).
-test("a push on the handle turns a crank with a loop on it well past a quarter turn", async ({ page }) => {
-  const around = await holdHandle(page);
-  for (let deg = 5; deg <= 160; deg += 5) await page.mouse.move(...around(deg));
-  const crank = await letGo(page);
-  // On screen a turn to the right is a negative angle about Z: 140 - 160.
-  expect(Math.abs(crank + 20), "the crank went with the hand").toBeLessThan(2);
-});
-
 // Found 2026-12-24 on the owner's crane: half a turn from where the push began, the handle went round the other way to
 // the same place, and all that is geared to it snapped. The angle counts the turns, so it shows which way it went.
 test("a push goes on past half a turn, and a hand that trembles there snaps nothing", async ({ page }) => {

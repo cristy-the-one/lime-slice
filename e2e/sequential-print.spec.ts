@@ -2,8 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { idleEngine, openApp } from "./auto-slice";
-import { settled } from "./settle";
-import { share } from "./kit";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -89,25 +87,3 @@ for (const { id, field, typed } of [
     expect(bodies[1]?.[field]).toBe(typed);
   });
 }
-
-test.describe("sequential controls stay in the sheet", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-  test("one-at-a-time keeps the prepare canvas", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#objectList .obj").first()).toBeVisible();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.locator("#plateDuplicate").click();
-    await page.locator("#printOrder").selectOption("sequential");
-    await expect(page.locator("#seqclear")).toBeVisible();
-    await page.locator("#compactTabs [data-tab=prepare]").click();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const peeked = await share(page, "#prepare");
-    expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
-  });
-});

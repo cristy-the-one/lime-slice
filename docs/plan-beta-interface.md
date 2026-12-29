@@ -1,6 +1,6 @@
 # Plan: the beta, a calmer interface on less code
 
-Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. S0 to S4, S6 and the first part of S7 are built (section 9). Section 7 has the decisions that are the owner's.
+Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. S0 to S7 are built (section 9) and ship as 10.0.0. S8 is not started. Section 7 has the decisions that are the owner's.
 
 The owner on 2026-12-29: "do a review of how the interface is arranged. see how you can make it more efficient. Think: 'show, don't tell', 'compactable elements, organized hierarchically', 'colour/shades coded elements', 'less intrusive messages', 'coherent interface', 'what can be offered simply by the app should not require finicky messing with controls that are hard to use'... don't forget 'eye candy' ... less is more, so aim to simplify, target is to remove at least 25% of the codebase, without loosing features. this shall be a 'beta' of the main app. don't neglect the CI."
 
@@ -191,18 +191,18 @@ The work goes ahead with the first choice of each. All can be turned round later
 
 ## 9. Where it stands
 
-### 2026-12-29: S0 to S4, S6, and the first part of S7
+### 2026-12-29: S0 to S7
 
 | Id | Built | Left |
 |---|---|---|
 | S0 | The size ledger, the feature inventory, CI on `feature/**` | |
 | S1 | One File menu under the project's name, one printer menu, the issues pill, toasts at the foot of the view, a hue per stage. Escape closes a top bar menu, which nothing did before | Draw the overhangs and islands where they are, in Preview |
-| S2 | Rows of 28 px in Prepare and Model's Inspect, actions under the selected part, assemblies that fold, one colour per part in every list and view. Pose's tree keeps its own code, with the same dot | One tree for Prepare and Pose |
+| S2 | Rows of 28 px in Prepare and Model's Inspect, actions under the selected part, assemblies that fold, one colour per part in every list and view. Pose's tree keeps its own code, with the same dot. A selected part lights up in its own colour | One tree for Prepare and Pose |
 | S3 | A two-row head, the strategy as five tiles, detail groups folded to their summaries, no part list in Preview and G-code | |
-| S4 | Fillet and Chamfer open without an edge and pick edges. The tools menu in groups with pictures. History steps coloured by what they do. The sketch planes in one row | Pose's Undo and Redo buttons, which repeat the keys |
-| S5 | | All of it |
+| S4 | Fillet and Chamfer open without an edge and pick edges. The tools menu in groups with pictures. History steps coloured by what they do. The sketch planes in one row. Pose's checks keep their names and answer with a mark and a word; its Undo and Redo are icons in their row | |
+| S5 | Every field of a tool card is a row of `src/ui/model-cards.ts`; `src/model-fields.ts` says which field holds which number of a primitive, a gear or a part, for opening, reading and editing alike. `src/ui/dom.ts` has the small helpers all panels use | The card sheets of Split to print, Auto ribs and Stress still write their own markup, through those helpers |
 | S6 | A cool light from behind, a pool of light under each part in its colour, darker corners | Motion between stages |
-| S7 | One test harness for 420 files, shared helpers, the smoke list found by rule, and `e2e/` type-checked for the first time | The audit by coverage |
+| S7 | One test harness for 420 files, shared helpers, the smoke list found by rule, and `e2e/` type-checked for the first time. The audit, below | |
 | S8 | | All of it |
 
 Pose's Turn stays shut on a part with no joint, as `docs/plan-rotation-gizmo.md` R6 decided; an earlier draft of section 1 said otherwise.
@@ -221,22 +221,37 @@ A row counts as a control. Prepare showed 4 of its 17 parts before and shows 15 
 
 ### What the 25 % looks like from here
 
-| Area | 9.10.0 | Now | Change |
+| Area | 9.10.0 | 10.0.0 | Change |
 |---|---:|---:|---:|
-| tools and CI | 6538 | 6631 | +1.4 % |
+| tools and CI | 6538 | 6635 | +1.5 % |
 | engine | 117954 | 117954 | 0.0 % |
 | tests: Rust | 101766 | 101766 | 0.0 % |
-| tests: browser | 55763 | 53234 | -4.5 % |
-| tests: TypeScript | 87081 | 82245 | -5.6 % |
+| tests: browser | 55763 | 52896 | -5.1 % |
+| tests: TypeScript | 87081 | 82279 | -5.5 % |
 | MCP server | 31189 | 31185 | -0.0 % |
-| modelling and plate logic | 107675 | 107716 | +0.0 % |
-| interface | 66538 | 66539 | +0.0 % |
-| **total** | 574504 | 567270 | -1.3 % |
+| modelling and plate logic | 107675 | 107595 | -0.1 % |
+| interface | 66538 | 64691 | -2.8 % |
+| **total** | 574504 | 565001 | -1.7 % |
 
-Merging what was copied took out about 7 000 lines and touched no assertion. That is most of what merging can give: what repeats in the Rust code is 5.7 %, and it is spread thin. So the table in section 5 can only be reached by one of these, and they are different in kind:
+### S5: how it was proven
 
-1. **S5**, the tool cards from a table. It is the largest honest cut left in the interface, perhaps 5 000 lines.
-2. **Fewer tests.** The audit of S7 can say which tests repeat each other. Reaching 25 % would mean removing roughly every third test line in the repo. That is possible, and it is a choice about how much is checked, not a clean-up.
-3. **Fewer features.** Section 6 rules it out.
+127 cards (every tool, primitive, gear and part kind, with its choices) were recorded on the build before and the build after: every control with its words, limits, value and whether it shows; the same after each number was moved; what Apply sent to the modeler; and the card as History opens it again. The view's 65 readings of the ghost and its handles were compared as well. The one difference is an id on the Fuse, Cut, Common group.
 
-The recommendation is to do S5 and the audit, keep the ledger going down, and let the number be what the audit supports.
+### S7: what the audit found
+
+A test runs code; that does not make it a repeat of another that runs the same code. So the audit had three steps, on the 1 177 browser tests:
+
+1. **What each test runs**, byte by byte, by V8's own count. 472 of 1 154 recorded tests run nothing that no other test runs; for 272 one single other test runs all but 1 % of it. Those 272 were the suspects.
+2. **What each suspect catches.** Fourteen faults were planted in the code each one runs (a turned condition, a number off by one, a call left out), one at a time, and each fault it caught was put to its nearest neighbours. 47 caught something their neighbours did not. 168 caught fewer than three faults, which proves nothing, so they stay. 54 were matched.
+3. **Reading the 54** beside their neighbours. Nearly all check something of their own after all: a move against a tilt, another axis, a switch that must be off by default. Random faults do not find that out; reading does.
+
+| Result | Tests | |
+|---|---:|---|
+| Went, every line checked by a longer neighbour | 2 | `model-placement`, `pose-loops` |
+| Became one | 17 to 1 | the phone tests that each measured the canvas with one more setting open: `e2e/compact-canvas.spec.ts` visits them all. It catches 50 of the 54 faults the seventeen caught; the other four were not caught again on a quiet machine, by the old tests either |
+| Unit tests | 0 | 428 of 455 files run code no other file runs; the rest check recipes, footprints, skill texts and golden files |
+| Rust tests | 0 | no two of about 1 800 are over 85 % alike in their text. They were not put through the faults |
+
+### What became of the 25 %
+
+It was not reached, and the reason is now measured rather than guessed: there is very little that repeats. The code went down by 1.7 %. What is left to try is S8, the second ways of doing one thing in the engine, the server and the modelling code. A larger cut would have to come from tests that do catch something, or from features.

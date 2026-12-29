@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_PRESET } from "../src/presets.ts";
 import { askSheet } from "./ask-sheet";
-import { share } from "./kit";
 
 async function quiet(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
@@ -75,29 +74,6 @@ test("a bad profile file toasts Retry and a valid file applies", async ({ page }
   await expect(page.locator("#profilePick option", { hasText: "Imported" })).toHaveCount(1);
   await page.keyboard.press("Control+z");
   await expect(page.locator("#lh")).toHaveValue("0.2");
-});
-
-test.describe("compact profile picker", () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    hasTouch: true,
-    isMobile: true,
-  });
-
-  test("the picker sits in the sheet and the prepare canvas stays in front", async ({ page }) => {
-    await quiet(page);
-    await page.goto("/?layout=compact");
-    await expect(page.locator("html")).toHaveClass(/layout-compact/);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const prepare = await share(page, "#prepare");
-    expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
-    await page.locator("#compactTabs [data-tab=settings]").click();
-    await expect(page.locator("#profilePick")).toBeVisible();
-    await expect(page.locator("#profilePick")).toHaveAttribute("aria-label", "Settings profile");
-    await expect(page.locator("#profileSave")).toBeVisible();
-  });
 });
 
 test("Rename asks for the name in the app's sheet, refuses another profile's name as it is typed, and a name with markup stays text", async ({ page }) => {

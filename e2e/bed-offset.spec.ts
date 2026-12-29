@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { encodePaths } from "../src/preview-wire";
-import { canvasShare } from "../src/ui/compact/viewport-share";
 import { placeText } from "./place";
 import { idleEngine, openApp } from "./auto-slice";
-import { settled } from "./settle";
 import { commitX } from "./kit";
 
 test("an X/Y move slides the preview, flags stale G-code and re-emits on request with Auto-slice off", async ({ page }) => {
@@ -208,25 +206,6 @@ test("a Move drag sends one refresh after entering idle Preview", async ({ page 
   await page.waitForTimeout(2300);
   expect(calls).toHaveLength(2);
   expect(calls[1]!.previewBase).toBe("bed-1");
-});
-
-test.describe("compact prepare still gives the canvas the peek", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
-
-  test("peek canvas stays at least 70%", async ({ page }) => {
-    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-    await page.goto("/?layout=compact");
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await settled(page);
-    const box = await page.locator("#prepare").boundingBox();
-    expect(box).toBeTruthy();
-    const share = canvasShare(
-      { width: box!.width, height: box!.height },
-      { width: 390, height: 844 },
-    );
-    expect(share).toBeGreaterThanOrEqual(0.7);
-  });
 });
 
 function square(min: number[], max: number[]) {
