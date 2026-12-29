@@ -523,6 +523,8 @@ function enter() {
   };
   body.append(left);
   workspace.append(slice, cancel);
+  // The desktop bar is hidden here, and what needs a look must not be.
+  document.querySelector("#compactTop > .compact-icon")!.before(document.querySelector("#issues")!);
   const host = document.querySelector("#compactConnection");
   if (connection && host) host.append(connection);
   const printerHost = document.querySelector("#compactPrinter");
@@ -541,8 +543,9 @@ function leave() {
   const exportButton = home.action.querySelector("#export");
   if (exportButton) home.action.insertBefore(home.slice, exportButton);
   else home.action.append(home.slice);
+  document.querySelector(".estimate-slot")!.before(document.querySelector("#issues")!);
   if (home.connection && home.gear) home.gear.append(home.connection);
-  if (home.printerPick && home.chip) home.chip.append(home.printerPick);
+  if (home.printerPick && home.chip) home.chip.prepend(home.printerPick);
   leaveModel();
   home = null;
   document.documentElement.classList.remove("chrome-hidden");

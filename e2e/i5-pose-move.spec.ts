@@ -12,7 +12,7 @@ import { boxFaces, field, type V } from "./kit";
  * member, snapping, one undo each. Shift+P does nothing in Model. Prepare has no assembly view chip.
  */
 
-const shots = path.join("docs/screenshots/i5-pose-move");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "i5-pose-move");
 
 function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
   const [sx, sy, sz] = size;

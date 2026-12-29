@@ -207,6 +207,18 @@ The work goes ahead with the first choice of each. All can be turned round later
 
 Pose's Turn stays shut on a part with no joint, as `docs/plan-rotation-gizmo.md` R6 decided; an earlier draft of section 1 said otherwise.
 
+The counts of section 1 again, the same project on the same screen:
+
+| Stage | Controls before | Now | Aim | Height of the left panel |
+|---|---:|---:|---:|---|
+| Prepare | 87 | 74 | 45 | 3036 px, now 1703 px |
+| Preview | 88 | 59 | 45 | 3036 px, now 900 px: it fits |
+| G-code | 76 | 47 | | 3036 px, now 900 px: it fits |
+| Pose | 63 | 68 | 40 | fits |
+| Model | 49 | 46 | 40 | fits |
+
+A row counts as a control. Prepare showed 4 of its 17 parts before and shows 15 now, and Pose shows more of its tree, so those two numbers hold more of the project than they did. The aims stand for S5.
+
 ### What the 25 % looks like from here
 
 | Area | 9.10.0 | Now | Change |

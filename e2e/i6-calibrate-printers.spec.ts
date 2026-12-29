@@ -9,7 +9,7 @@ import { idleEngine } from "./auto-slice";
  * keeps it, disabled, with the reason. The printer chip is the one printer menu.
  */
 
-const shots = path.join("docs/screenshots/i6-calibrate-printers");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "i6-calibrate-printers");
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));

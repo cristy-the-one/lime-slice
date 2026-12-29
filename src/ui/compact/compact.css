@@ -52,6 +52,7 @@ html.layout-compact .layer-step {
 html.layout-compact #vslider { grid-template-rows: auto minmax(0, 1fr) auto; }
 html.layout-compact .slice-rail { grid-row: 2; grid-column: 1; }
 html.layout-compact .issues > .btn, html.layout-compact .banner-action { min-height: 44px; }
+html.layout-compact .issues-list { position: fixed; top: var(--compact-top); right: var(--space-2); left: var(--space-2); width: auto; }
 html.layout-compact .workspace {
   grid-row: 3;
   grid-column: 1;

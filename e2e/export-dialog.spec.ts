@@ -11,7 +11,7 @@ import { unzipSync } from "fflate";
 import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
-const shots = path.join("docs", "screenshots", "x1-export");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "x1-export");
 const FAKE_STEP = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
 test("one Export dialog covers scope, format, the old entries and the key", async ({ page }) => {

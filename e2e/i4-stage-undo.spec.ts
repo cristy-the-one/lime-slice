@@ -11,7 +11,7 @@ import { blur, boxSolid } from "./kit";
  * Ctrl+Shift+Z redoes that same change. Another stage's change stays.
  */
 
-const shots = path.join("docs/screenshots/i4-stage-undo");
+const shots = path.join(process.env.UPDATE_SCREENSHOTS === "1" ? "docs/screenshots" : "test-results", "i4-stage-undo");
 
 const ROOT = boxSolid([20, 20, 10]);
 

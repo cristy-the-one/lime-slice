@@ -131,6 +131,14 @@ test.describe("compact support editing", () => {
 
     await page.locator("#compactSupportChipAction").click();
     await expect(page.locator("#banner")).toContainText("unheld");
+    // The desktop bar is hidden on a phone: the pill has to be in the phone's own header, and its list within the screen.
+    await page.locator("#compactTop #issues > summary").click();
+    const list = (await page.locator("#banner").boundingBox())!;
+    expect(list.x).toBeGreaterThanOrEqual(0);
+    expect(list.x + list.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await expect(page.locator("#banner .banner").first()).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#banner")).toBeHidden();
     await expect.poll(() => requests.at(-1)?.length ?? 0).toBe(1);
     expect(requests.at(-1)?.[0].kind).toBe("prune");
     await dismissToasts(page);

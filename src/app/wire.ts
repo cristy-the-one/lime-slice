@@ -2,6 +2,7 @@ import { type ColorMode } from "../colors";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { layFlatMatrix } from "../bed-rest";
 import { setSettleOn } from "../bed-rest-pref";
+import { runCommand } from "../ui/palette";
 import { openMaterialMenu } from "./part-material-menu.ts";
 import { alignSelectedTo, arrangePlate, clearPlateSelection, duplicatePlateObject, editAssemblyInPose, framePlateObject, layOutAssembly, linkPlateObject, notePivotTriple, removePlateObject, selectChain, selectPlateObject, setObjectPivot, showAllPlateObjects, toggleDontPrint, togglePlateHidden, unlinkPlateObject } from "./plate-actions";
 import { fx } from "./fx";
@@ -500,16 +501,10 @@ export function wireApp() {
     else if (button.id === "exportModel") {
       if (button.getAttribute("aria-disabled") === "true") return;
       void import("./export-dialog.ts").then(({ openExportCommand }) => openExportCommand("export-model"));
-    } else if (button.id === "raytraceModel") {
-      void import("./raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
-    }
+    } else if (button.id === "raytraceModel") runCommand("raytrace-render");
   });
-  document.querySelector("#raytraceBtn")?.addEventListener("click", () => {
-    void import("./raytrace-dialog.ts").then(({ openRaytraceDialog }) => openRaytraceDialog());
-  });
-  document.querySelector("#liveRaytraceBtn")?.addEventListener("click", () => {
-    void import("./raytrace-live.ts").then(({ toggleLiveRaytrace }) => toggleLiveRaytrace());
-  });
+  document.querySelector("#raytraceBtn")!.addEventListener("click", () => runCommand("raytrace-render"));
+  document.querySelector("#liveRaytraceBtn")!.addEventListener("click", () => runCommand("raytrace-live"));
   const printerMenu = document.querySelector<HTMLDetailsElement>("#printerChip")!;
   printerMenu.addEventListener("click", (ev) => {
     if (!(ev.target as HTMLElement).closest("#machineOpen")) return;
@@ -566,12 +561,13 @@ export function wireApp() {
   document.querySelector("#timing")!.addEventListener("click", () => toggleDock("right"));
   // A menu stays open until a click lands outside it, as its own summary toggles it, or until Escape. Escape then does
   // nothing else: the tool under the menu keeps its state.
-  document.addEventListener("keydown", (ev) => {
+  // On the window and first, as the brushes and the support editor listen there too.
+  window.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    const open = [...document.querySelectorAll<HTMLDetailsElement>(".top details.menu[open]")].pop();
+    const open = [...document.querySelectorAll<HTMLDetailsElement>(":is(.top, #compactTop) details.menu[open]")].pop();
     if (!open) return;
     ev.preventDefault();
-    ev.stopPropagation();
+    ev.stopImmediatePropagation();
     open.open = false;
     open.querySelector("summary")?.focus();
   }, true);
