@@ -59,5 +59,15 @@ record("every step", compileMaterial(all) as Program);
 // `crates/lime-raytrace/src/tests.rs` runs the same places through the Rust renderer. LIME_WRITE=1 writes the file again.
 const file = new URL("../crates/lime-raytrace/src/pattern-samples.json", import.meta.url), text = `${JSON.stringify(samples)}\n`;
 if (process.env.LIME_WRITE) writeFileSync(file, text);
-assert.equal(readFileSync(file, "utf8").replaceAll("\r\n", "\n"), text, "the renderers' samples are what the nodes say now: run with LIME_WRITE=1, then look at pattern.rs and raytrace_cuda.cu");
+/** Where two of them differ, or null. The last digits of a power are not the same on every machine, so numbers are compared as numbers. */
+const differs = (a: unknown, b: unknown, at = "samples"): string | null => {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)) ? null : `${at}: ${a}, not ${b}`;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return a === b ? null : `${at}: ${String(a)}, not ${String(b)}`;
+  const keys = Object.keys(b);
+  if (Object.keys(a).length !== keys.length) return `${at}: ${Object.keys(a).length} entries, not ${keys.length}`;
+  for (const key of keys) { const found = differs(Reflect.get(a, key), Reflect.get(b, key), `${at}.${key}`); if (found) return found; }
+  return null;
+};
+assert.ok(differs([1, 2], [1, 2.001]) && !differs([1, 2], [1, 2 + 1e-12]) && differs([1], [1, 2]) && differs([null], [[1]]));
+assert.equal(differs(samples, JSON.parse(readFileSync(file, "utf8"))), null, "the renderers' samples are what the nodes say now: run with LIME_WRITE=1, then look at pattern.rs and raytrace_cuda.cu");
 console.log("material-nodes: ok");
