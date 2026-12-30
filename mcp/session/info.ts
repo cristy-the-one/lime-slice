@@ -20,7 +20,8 @@ import { fitOf, withFit, type FitKind } from "../../src/assembly.ts";
 import { readFitKind } from "../../src/fits.ts";
 import { cleanObjectName } from "../../src/object-name.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
-import { readPartMaterial, type PartMaterial } from "../../src/part-material.ts";
+import { materialWord, readWord, type Choice } from "../../src/looks.ts";
+import { setChoice } from "./plate.ts";
 
 /** Why the desktop holds parts back and what clears each, or "" when none is. Older desktops send only `conflict`. */
 function heldParts(human: Record<string, unknown>): string {
@@ -42,7 +43,7 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
   if (this.inflight !== 1) return refuse("tandem-busy", "Another MCP operation is still running. Wait for it before pulling.");
   if (human.gesture !== false || human.editing !== false) return refuse("tandem-busy", "Finish the active desktop edit before pulling its placements.");
   if (human.humanChangesTruncated !== false || !Array.isArray(human.humanChanges)) return refuse("tandem-unavailable", "The desktop change summary is unavailable or incomplete.");
-  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string; dontPrint?: boolean; material?: PartMaterial | null }> = [];
+  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string; dontPrint?: boolean; material?: Choice }> = [];
   const ids = new Set<string>();
   for (const raw of human.humanChanges) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return refuse("bad-argument", "The desktop change summary is invalid.");
@@ -63,10 +64,10 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     if (switched && (obj.dontPrint === true) !== base.dontPrint) return refuse("tandem-conflict", `Don't print on ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
     // The material the same way: "" is the filament.
     const weighed = row.material !== undefined;
-    const material = row.material === "" ? null : readPartMaterial(row.material);
-    if (weighed && material === null && row.material !== "") return refuse("bad-argument", "The desktop change summary is invalid.");
-    if (weighed && (obj.material ?? "") !== base.material) return refuse("tandem-conflict", `The material of ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
-    updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), ...(weighed ? { material } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
+    const material = readWord(row.material);
+    if (weighed && material === undefined) return refuse("bad-argument", "The desktop change summary is invalid.");
+    if (weighed && materialWord(obj) !== base.material) return refuse("tandem-conflict", `The material of ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
+    updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), ...(weighed ? { material: material ?? null } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
   }
   // The pairs a person marked as meant to be tight, or took back (docs/plan-build-wins.md, W4). An older window sends none.
   const said: { assembly: string; a: string; b: string; kind: FitKind | null }[] = [];
@@ -85,8 +86,7 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
   for (const { assembly, a, b, kind } of said) this.assemblies = this.assemblies.map((row) => (row.id === assembly ? withFit(row, a, b, kind) : row));
   for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered, name: update.name });
   for (const { obj, dontPrint, material } of updates) {
-    if (material === null) delete obj.material;
-    else if (material !== undefined) obj.material = material;
+    if (material !== undefined) setChoice(obj, material);
     if (dontPrint === true) obj.dontPrint = true;
     else if (dontPrint === false) delete obj.dontPrint;
   }

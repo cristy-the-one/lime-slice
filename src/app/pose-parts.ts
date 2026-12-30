@@ -4,7 +4,7 @@
  * this list stays in place through that, so it keeps its scroll, what is typed in the field, and the focus.
  */
 import { Download, Ungroup, createElement } from "lucide";
-import { plateColours } from "../part-colour.ts";
+import { plateColours } from "../looks.ts";
 import { nextFound, partRows, partsAbove, type PartRow } from "../pose-tree.ts";
 import { openDock } from "../ui/dock-reveal.ts";
 import { liveAssemblies } from "./assemblies.ts";

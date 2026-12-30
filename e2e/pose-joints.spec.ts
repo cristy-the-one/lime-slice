@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { partAction } from "./plate-rows";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff, idleEngine, openApp } from "./auto-slice";
 import { exportAssemblyFromPose, linkInPose } from "./link-in-pose";
@@ -8,7 +7,7 @@ import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { memberPose, type Member } from "../src/assembly.ts";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { settled } from "./settle";
-import { numbers, type TestObject } from "./kit";
+import { numbers, type TestObject, setMaterial } from "./kit";
 
 interface TestDocument { objects: TestObject[]; assemblies: { members: Member[] }[]; [key: string]: unknown }
 
@@ -543,10 +542,7 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   // A part of steel weighs as steel, and Mass says which part that is (docs/plan-build-wins.md, W3).
   const grams = async () => Number(/([\d.,]+) g, /.exec((await mass.textContent()) ?? "")?.[1]?.replace(",", ""));
   const printed = await grams();
-  await page.locator("#tabPrepare").click();
-  await (await partAction(page, "part", "material")).click();
-  await page.locator("#partMaterialMenu [data-material='steel']").click();
-  await page.locator("#tabPose").click();
+  await setMaterial(page, "steel");
   await expect(mass).toContainText("solid: calibration_cube_20mm.stl of steel (7.85 g/cm³); the rest of the filament (1.24 g/cm³). What is printed with infill weighs less.");
   // The 20 mm cube is 8 cm³, less its marks.
   expect((await grams()) - printed).toBeCloseTo(8 * (7.85 - 1.24), 0);
@@ -588,9 +584,9 @@ test("a number being typed in the panel stays through a redraw, and only what is
   await expect(travel).toHaveValue("0");
   const redraw = async () => {
     expect(await page.evaluate(() => {
-      const before = document.querySelector("#posePanel [data-pose-action='rest']"), glass = document.querySelector<HTMLInputElement>("[data-pose-glass]")!;
-      glass.checked = !glass.checked;
-      glass.dispatchEvent(new Event("change", { bubbles: true }));
+      const before = document.querySelector("#posePanel [data-pose-action='rest']"), glow = document.querySelector<HTMLInputElement>("[data-pose-glow]")!;
+      glow.value = glow.value === "0" ? "1" : "0";
+      glow.dispatchEvent(new Event("change", { bubbles: true }));
       return before !== document.querySelector("#posePanel [data-pose-action='rest']");
     }), "the panel was built again").toBe(true);
   };

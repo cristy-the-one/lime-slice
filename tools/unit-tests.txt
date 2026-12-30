@@ -461,6 +461,9 @@ src/model-part.test.ts
 src/dont-print.test.ts
 mcp/dont-print.test.ts # os
 src/part-material.test.ts
+src/material-nodes.test.ts # os
+src/shadow.test.ts
+src/reveal-view.test.ts
 mcp/part-material.test.ts # os
 mcp/fits.test.ts # os
 tools/ci/what-changed.test.mjs

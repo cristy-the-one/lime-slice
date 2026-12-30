@@ -334,6 +334,14 @@ export async function openPose(page: Page) {
   await expect(page.locator("#pose")).toHaveAttribute("data-opaque", /true|false/);
 }
 
+/** Makes the part selected in Pose of a material, through its card. */
+export async function setMaterial(page: Page, material: string) {
+  await page.locator("#posePanel [data-pose-material]").click();
+  await page.locator(`#partMaterialMenu [data-material="${material}"]`).click();
+  await page.locator("#partMaterialMenu [data-material-close]").click();
+  await expect(page.locator("#partMaterialMenu")).toHaveCount(0);
+}
+
 export async function openText(page: Page) {
   await page.locator("#modelFeatureMore").click();
   await page.locator("#modelFeatureMenu [data-tool=text]").click();

@@ -38,7 +38,7 @@ import { builtText, onlySays, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { callsNear, DEFAULT_LIMITS, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT, looksOf, type Looks } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT, looksOf, sameLook, type Looks } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -1430,7 +1430,7 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   else delete made.dontPrint;
   // A colour, glow or material the run set is the recipe's and stands. One it does not set is kept when a person set it
   // (docs/plan-kicad-parts.md, section 3), and goes when it is what the run before had said.
-  for (const [key, value] of Object.entries(looksOf(old))) if (!(key in looksOf(made)) && value !== said[key as keyof Looks]) Object.assign(made, { [key]: value });
+  for (const [key, value] of Object.entries(looksOf(old))) if (!(key in looksOf(made)) && !(key === "material" && made.look !== undefined) && !(key === "look" && made.material !== undefined) && !sameLook(value, said[key as keyof Looks])) Object.assign(made, { [key]: value });
   if (keepPlace) {
     made.orient = [...old.orient] as Mat3;
     made.scale = old.scale;
@@ -1455,7 +1455,7 @@ async function keepOwn(this: Session, oldId: string, newId: string, place: boole
   const now = made?.tree ? runsOnPath(made.tree).at(-1) : undefined;
   if (!old?.tree || !made || !ran || !now) return;
   old.tree = markedRun(old.tree, ran.ids, now.id, now.stamp ?? null);
-  for (const key of ["color", "glow", "material"] as const) if (said[key] !== undefined && old[key] === said[key]) delete old[key];
+  for (const key of ["color", "glow", "material", "look"] as const) if (said[key] !== undefined && sameLook(old[key], said[key])) delete old[key];
   Object.assign(old, looksOf(made));
   if (place) {
     old.orient = [...made.orient] as Mat3;

@@ -5,7 +5,9 @@ import { MAX_PLAN_STEPS, PLAN_HELP } from "./plan.ts";
 import { organicFirstProblem, organicProblem } from "./organic-checks.ts";
 import { nurbsSurfaceProblem } from "./nurbs-surface-checks.ts";
 import { ALIGN_RELATIONS } from "../src/place-snap.ts";
-import { DENSITY_RANGE, FILAMENT, MATERIAL_NAMES } from "../src/part-material.ts";
+import { LOOK_NAMES } from "../src/looks.ts";
+import { MAX_NODES, NODE_KINDS, SURFACE_INPUTS } from "../src/material-nodes.ts";
+import { DENSITY_RANGE, FILAMENT } from "../src/part-material.ts";
 import { MAX_GLOW } from "../src/part-colour.ts";
 
 const ONE_PART = new WeakSet<object>();
@@ -1772,8 +1774,19 @@ export const TOOLS: ToolSpec[] = [
         z: { type: "number", description: "Lift, mm." },
         dontPrint: { type: "boolean", description: "true: leave the part out of the plate's slice, print-layout files, Arrange and bed checks. It stays in Model and its assembly. false: print it." },
         material: {
-          oneOf: [{ enum: [FILAMENT, ...MATERIAL_NAMES] }, { type: "number", minimum: DENSITY_RANGE.min, maximum: DENSITY_RANGE.max }],
-          description: "What the part is made of, or its density in g/cm³: its weight in model_mass and motion_run. filament (default): the selected one. nothing: a part for show (a beam of light, a hand), which weighs nothing and which crossing checks, model_check {assembly} and the build steps leave out. The slice never reads it.",
+          oneOf: [
+            { type: "string", description: `${FILAMENT}, ${LOOK_NAMES.join(", ")}, or the name of one a part here is made of.` },
+            { type: "number", minimum: DENSITY_RANGE.min, maximum: DENSITY_RANGE.max },
+            {
+              type: "object", additionalProperties: false, required: ["name", "graph"], description: "One of your own. guide {topic: \"materials\"} has the nodes and an example.",
+              properties: {
+                name: { type: "string", minLength: 1, maxLength: 60 }, density: { type: "number", minimum: DENSITY_RANGE.min, maximum: DENSITY_RANGE.max, description: "g/cm³. Default: the filament's." },
+                colour: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "Its colour in lists and files." }, roughness: { type: "number", minimum: 0.02, maximum: 1, description: "Where the graph gives none. 0.05 mirrors, 0.9 is matt." }, metal: { type: "number", minimum: 0, maximum: 1, description: "1 is metal." }, coat: { type: "number", minimum: 0, maximum: 1, description: "A clear layer on top." }, coatRoughness: { type: "number", minimum: 0.02, maximum: 1, description: "How matt that layer is." }, clear: { type: "number", minimum: 0, maximum: 1, description: "How much light goes through; glass is 0.92." }, ior: { type: "number", minimum: 1, maximum: 3, description: "Index of refraction, default 1.5." },
+                graph: { type: "object", additionalProperties: false, required: ["nodes", "surface"], description: "The nodes and what they give the surface.", properties: { nodes: { type: "array", maxItems: MAX_NODES, description: "In any order, joined by id.", items: { type: "object", description: `{id, kind, in, axis?, op?, stops?}. kind: ${NODE_KINDS.join(", ")}.` } }, surface: { type: "object", description: `What the nodes give the surface: ${SURFACE_INPUTS.join(", ")}. Each a value or {node: id}.` } } },
+              },
+            },
+          ],
+          description: "What the part is made of: how it looks in Pose and raytraced, and what it weighs in model_mass and motion_run. filament (default): the selected one. nothing: a part for show (a beam of light, a hand), which weighs nothing and which crossing checks, model_check {assembly} and the build steps leave out. The slice never reads it.",
         },
         align: {
           type: "object",
@@ -2461,6 +2474,16 @@ export const TOOLS: ToolSpec[] = [
         interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the nearest gap given as gapMm (as measure {object, to} gives it), or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
         exact: { type: "boolean", description: "With interference: each pair the mesh pass did not clear, touches included, measured by the kernel's common volume; under 0.01 mm³ is a touch." },
         crossingsOnly: { type: "boolean", description: "With interference: omit touches; unmeasured pairs stay." },
+        shadow: {
+          type: "object", additionalProperties: false, required: ["from", "onto"],
+          description: "Instead: what a lamp sees of the part, where Pose has it: its shadow on a plane, as loops [u, v] in mm with its size, area and holes, and a picture. The lamp is a point.",
+          properties: {
+            from: onePart({ oneOf: [{ type: "array", minItems: 3, maxItems: 3, items: { type: "number" } }, { type: "string" }], description: "The lamp: a place, or a part by id or unique name, whose middle it is." }),
+            onto: { type: "object", additionalProperties: false, required: ["point", "normal"], properties: { point: { type: "array", minItems: 3, maxItems: 3, items: { type: "number" }, description: "A place on it." }, normal: { type: "array", minItems: 3, maxItems: 3, items: { type: "number" }, description: "Toward the lamp." } }, description: "The wall or floor. point is the zero of u and v; v is up." },
+            drawing: { type: "array", description: "Loops of [u, v] the shadow should fill: how much is covered, missing and spilled.", items: { type: "array", items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } } } },
+            inline: { type: "boolean", description: "false leaves the picture out." },
+          },
+        },
         assembly: { type: "boolean", description: "Instead: can the part's assembly be put together? It is taken apart one straight pull at a time: together, an order to build in, a sentence a step (steps), and the parts that hold each other with their play (locked). Nothing moves." },
         sweep: { type: "object", additionalProperties: false, description: "Instead: first hinge angle that crosses a fixed part. A coupled hinge turns its gear train with it (train in the reply); limits are left out. At most 1000 angles, then bisection to tolerance. Pairs that already cross where the hinge stands (a press or friction fit) are left out and listed in ignored. A long sweep answers with a job: slice_wait returns its result, slice_cancel stops it with the poses as they were.", properties: { from: { type: "number", description: "Degrees." }, to: { type: "number", description: "Degrees." }, step: { type: "number", minimum: 0.01, description: "Degrees, default 5, from 0.01." }, tolerance: { type: "number", minimum: 0.001, maximum: 45, description: "Degrees the crossing is pinned to. Default 0.5. The reply's sweep.tolerance is the precision reached: the step when it is already finer." }, ignore: { type: "array", items: { type: "array", minItems: 2, maxItems: 2, items: { type: "string" } }, description: "Pairs of parts to leave out, [[a, b], ...], in either order: fits meant to cross that the start pose does not show." } } },
       },

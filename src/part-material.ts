@@ -1,7 +1,8 @@
 /**
  * What a part is made of (docs/plan-build-wins.md, W3), for its weight: a named material, a typed density, or, when the
  * part has none, the selected filament. Weight, balance and a run in time read it through `densityOf`; the slice never
- * does. The words are the same in Prepare, over MCP (`object_place {material}`) and in recipes (`s.material`).
+ * does. The words are the same in Pose, over MCP (`object_place {material}`) and in recipes (`s.material`).
+ * What it looks like is `src/looks.ts`.
  *
  * "nothing" is a part for show: a beam of light, a flame, the hand that turns a crank. It weighs nothing and is in
  * nobody's way, so the crossing checks, "Can it go together?", the build steps and their parts list leave it out
@@ -33,18 +34,10 @@ export const FILAMENT = "filament";
 /** A typed density, g/cm³: from foam to the heaviest metals. */
 export const DENSITY_RANGE = { min: 0.01, max: 25 } as const;
 
-export const MATERIAL_REFUSAL = `material is ${FILAMENT}, ${MATERIAL_NAMES.join(", ")}, or a density in g/cm³ from ${DENSITY_RANGE.min} to ${DENSITY_RANGE.max}.`;
-
 /** A material as a file, a call or a field gives it, or null when it is none: the filament, or not a material. */
 export function readPartMaterial(value: unknown): PartMaterial | null {
   if (typeof value === "number") return value >= DENSITY_RANGE.min && value <= DENSITY_RANGE.max ? value : null;
   return typeof value === "string" && Object.hasOwn(MATERIALS, value) ? (value as MaterialName) : null;
-}
-
-/** The same for a call, which says so when the value is no material: `null` is the filament. */
-export function askedMaterial(value: unknown): PartMaterial | null | { reason: string } {
-  if (value === FILAMENT || value === null) return null;
-  return readPartMaterial(value) ?? { reason: MATERIAL_REFUSAL };
 }
 
 /** What a part weighs per cm³: its own material's density, else the filament's. */
@@ -61,21 +54,11 @@ const AIR = 0.0012;
 /** `densityOf` for a body that has to move. */
 export const movingDensityOf = (part: { material?: PartMaterial } | null | undefined, filamentGCm3: number): number => Math.max(AIR, densityOf(part, filamentGCm3));
 
-/** A part with its material set. The field is absent for the filament, so such a part saves as it always did. */
-export function withMaterial<T extends { material?: PartMaterial }>(obj: T, material: PartMaterial | null): T {
-  if (material !== null) return { ...obj, material };
-  const { material: _was, ...rest } = obj;
-  return rest as T;
-}
-
-/** "Steel", "Density 7.2": the material's name as a field or a row shows it. */
-export function materialName(material: PartMaterial): string {
-  return typeof material === "number" ? `Density ${material}` : material[0]!.toUpperCase() + material.slice(1);
-}
-
 /** What bodies of these parts are made of, in one phrase: "steel (7.85 g/cm³)", or each part that is not of the filament. */
-export function materialPhrase(parts: readonly { name: string; material?: PartMaterial }[], filament: { name?: string; densityGCm3: number }): string {
-  const own = (material: PartMaterial) => (material === "nothing" ? "nothing, for show" : typeof material === "number" ? `${material} g/cm³ as typed` : `${material} (${MATERIALS[material]} g/cm³)`);
+export function materialPhrase(parts: readonly { name: string; material?: PartMaterial; look?: string | { name: string } }[], filament: { name?: string; densityGCm3: number }): string {
+  // A look with a weight of its own is that material, under its name.
+  const named = new Map(parts.flatMap((part) => (typeof part.material === "number" && part.look ? [[part.material, typeof part.look === "string" ? part.look : part.look.name] as const] : [])));
+  const own = (material: PartMaterial) => (material === "nothing" ? "nothing, for show" : typeof material !== "number" ? `${material} (${MATERIALS[material]} g/cm³)` : named.has(material) ? `${named.get(material)} (${material} g/cm³)` : `${material} g/cm³ as typed`);
   const printed = `the filament${filament.name ? ` ${filament.name}` : ""} (${filament.densityGCm3} g/cm³)`;
   const groups = new Map<PartMaterial | null, string[]>();
   for (const part of parts) {
@@ -84,6 +67,6 @@ export function materialPhrase(parts: readonly { name: string; material?: PartMa
   }
   const say = (key: PartMaterial | null) => (key === null ? printed : own(key));
   if (groups.size <= 1) return say([...groups.keys()][0] ?? null);
-  const named = [...groups].filter(([key]) => key !== null).map(([key, names]) => `${names.join(", ")} of ${say(key)}`);
-  return `${named.join("; ")}${groups.has(null) ? `; the rest of ${printed}` : ""}`;
+  const said = [...groups].filter(([key]) => key !== null).map(([key, names]) => `${names.join(", ")} of ${say(key)}`);
+  return `${said.join("; ")}${groups.has(null) ? `; the rest of ${printed}` : ""}`;
 }

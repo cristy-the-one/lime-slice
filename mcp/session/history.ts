@@ -35,6 +35,7 @@ import { resolveWrite } from "../workspace.ts";
 import { CHORD, ModelRunaway, type PlateObject, joined, modelSteps, numberNotes, numbered, shownName, stlFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason } from "../refusals.ts";
+import { ownColour } from "../../src/looks.ts";
 import { partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import { exportFacts, flatTreeOf, stepTreeOf } from "../../src/export-facts.ts";
 import { stepColourVerdict, stepLengthUnit, stepSolidStyles } from "../../src/step-text.ts";
@@ -711,7 +712,7 @@ async function writeAssemblyStep(
   const colours = held.map((row) => {
     const given = overrides?.colors?.get(row.part.id);
     if (given) return { colour: given, from: overrides?.colourFrom?.get(row.part.id) ?? ("call" as ColourFrom) };
-    return partColourOf({ part: row.part.color, index: memberAt.get(row.part.id) ?? 0 });
+    return partColourOf({ part: ownColour(row.part), index: memberAt.get(row.part.id) ?? 0 });
   });
   const tree = stepAssembly(assembly, held.map((row, at) => ({ object: row.part.id, name: row.name, partKey: row.partKey, color: colours[at]!.colour })));
   const distinctParts = flat ? held.length : tree.partNames.length;

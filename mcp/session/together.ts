@@ -9,6 +9,7 @@ import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { buildPage } from "../../src/build-page.ts";
 import { alikeOf, assemblyBox, assemblySize, buildParts, buildScript, buildSteps, type BuildPart, type BuildStep } from "../../src/build-steps.ts";
 import { apartFits } from "../../src/fits.ts";
+import { ownColour, seeThrough } from "../../src/looks.ts";
 import { colourRgb, partColourOf } from "../../src/part-colour.ts";
 import { forShow } from "../../src/part-material.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
@@ -112,10 +113,11 @@ export async function exportBuildSteps(s: Session, assembly: Assembly, path: str
   const run = buildPage({
     assembly,
     parts: taken.members.map(({ part, positions, pose }) => ({
-      id: part.id, name: taken.nameOf(part.id), positions, pose, rgb: colourRgb(partColourOf({ part: part.color, index: place.get(part.id)! }).colour),
+      id: part.id, name: taken.nameOf(part.id), positions, pose, rgb: colourRgb(partColourOf({ part: ownColour(part), index: place.get(part.id)! }).colour),
       ...(part.material !== undefined ? { material: part.material } : {}),
       ...(part.dontPrint ? { bought: true } : {}),
-      ...(part.glass ? { glass: true as const } : {}),
+      ...(part.look !== undefined ? { look: part.look } : {}),
+      ...(seeThrough(part) ? { glass: true as const } : {}),
     })),
     filament: { name: filament.name, densityGCm3: filament.densityGCm3 },
   }, taken.answer, taken.built);

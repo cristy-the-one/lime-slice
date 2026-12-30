@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 /** What can be done to a part, under its row in Prepare's list or Model's Inspect. Only the selected part shows it. */
-const ACTIONS = { check: "data-plate-check", frame: "data-plate-frame", remove: "data-plate-remove", material: "data-part-material" } as const;
+const ACTIONS = { check: "data-plate-check", frame: "data-plate-frame", remove: "data-plate-remove" } as const;
 type PartAction = keyof typeof ACTIONS;
 
 /** The ids of the parts in the list, top first. */

@@ -1,7 +1,7 @@
 /** The native raytracer uses the same posed meshes, camera directions and colour precedence as MCP's raster views. */
 import { encodeStl, type Bounds } from "../src/mesh-place.ts";
 import { rgbColour } from "../src/part-colour.ts";
-import { anyLamp, raytraceAppearance, visibleInRender } from "../src/raytrace-part.ts";
+import { anyLamp, poseBetween, raytraceAppearance, visibleInRender } from "../src/raytrace-part.ts";
 import { eventLoopTurn } from "./animation-run.ts";
 import { type Engine, NO_RAYTRACER } from "./engine.ts";
 import { encodeFrame, frameBackground, framePieces, isAnimated, type FrameBytes, type FramePixels } from "./frame-draw.ts";
@@ -33,7 +33,8 @@ export function raytraceParts(rows: readonly PlateObject[], meshes: readonly Flo
     const mesh = meshes[i]!;
     if (mesh.length < 9 || !visibleInRender(row)) return [];
     const override = overrides?.get(row.id);
-    const appearance = raytraceAppearance(row, i, "auto", colors?.get(row.id), override && rgbColour(override));
+    const pose = poseBetween(row.solid?.positions.length === mesh.length ? row.solid.positions : row.source, mesh) ?? undefined;
+    const appearance = raytraceAppearance(row, i, { pose, animation: colors?.get(row.id), ...(override ? { call: rgbColour(override) } : {}) });
     return [{ stlB64: Buffer.from(encodeStl(mesh, row.name)).toString("base64"), ...appearance }];
   });
 }

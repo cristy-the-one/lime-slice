@@ -525,5 +525,7 @@
   "texture",
   "workplane"
  ],
- "moved": {}
+ "moved": {
+  "commands: pose-glass": "10.4.0: glass is a material (part-material)"
+ }
 }

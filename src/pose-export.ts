@@ -45,7 +45,11 @@ export interface PoseExportMember {
   color?: string;
   /** See-through, at the opacity Pose draws. Absent is opaque. */
   glass?: true;
+  /** How metal and how rough its material is. Absent is printed plastic. */
+  finish?: Finish;
 }
+
+export interface Finish { metal: number; roughness: number }
 
 export interface OrderedPoseExport {
   assemblyName: string;
@@ -98,6 +102,7 @@ export function orderExportMembers(
   poseOf: (object: string) => Affine | undefined,
   colorOf?: (object: string) => string | undefined,
   glassOf?: (object: string) => boolean,
+  finishOf?: (object: string) => Finish | undefined,
 ): OrderedPoseExport {
   const ordered = exportParts(assembly, (id) => partStem(nameOf(id)));
   const memberById = new Map(assembly.members.map((m) => [m.object, m] as const));
@@ -117,7 +122,7 @@ export function orderExportMembers(
     }
     const parentIndex = member.parent !== null ? (indexById.get(member.parent) ?? -1) : -1;
     const color = normalizeHex(colorOf?.(row.object));
-    const glass = glassOf?.(row.object) === true;
+    const glass = glassOf?.(row.object) === true, finish = finishOf?.(row.object);
     members.push({
       object: row.object,
       name: row.name,
@@ -130,6 +135,7 @@ export function orderExportMembers(
       pose: poseOf(row.object) ?? IDENTITY_POSE,
       ...(color ? { color } : {}),
       ...(glass ? { glass: true as const } : {}),
+      ...(finish ? { finish } : {}),
     });
   }
   return { assemblyName: assembly.name, parts, members };
@@ -606,12 +612,12 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
     return { pos, norm };
   });
 
-  // One material per distinct (colour, glass). Opaque materials stay alpha 1 with no alphaMode.
+  // One material per distinct (colour, glass, finish). Opaque materials stay alpha 1 with no alphaMode.
   const materialByKey = new Map<string, number>();
   const materials: Record<string, unknown>[] = [];
-  const materialFor = (hex: string | undefined, glass: boolean): number => {
+  const materialFor = (hex: string | undefined, glass: boolean, finish?: Finish): number => {
     const key = hex ?? DEFAULT_COLOR;
-    const mapKey = glass ? `${key}|glass` : key;
+    const mapKey = `${glass ? `${key}|glass` : key}${finish ? `|${finish.metal}|${finish.roughness}` : ""}`;
     const existing = materialByKey.get(mapKey);
     if (existing !== undefined) return existing;
     const [r, g, b] = hexToSrgb(key);
@@ -621,8 +627,8 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
       name: glass ? `color_${key.slice(1)}_glass` : `color_${key.slice(1)}`,
       pbrMetallicRoughness: {
         baseColorFactor: [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b), glass ? GLASS_ALPHA : 1],
-        metallicFactor: 0.05,
-        roughnessFactor: 0.55,
+        metallicFactor: finish?.metal ?? 0.05,
+        roughnessFactor: finish?.roughness ?? 0.55,
       },
     };
     if (glass) material.alphaMode = "BLEND";
@@ -633,10 +639,10 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
   // One glTF mesh per distinct (partIndex, materialIndex).
   const meshByKey = new Map<string, number>();
   const meshes: Record<string, unknown>[] = [];
-  const meshFor = (partIndex: number, color: string | undefined, glass: boolean): number | undefined => {
+  const meshFor = (partIndex: number, color: string | undefined, glass: boolean, finish?: Finish): number | undefined => {
     const acc = partAccessors[partIndex];
     if (!acc) return undefined;
-    const matIdx = materialFor(color, glass);
+    const matIdx = materialFor(color, glass, finish);
     const key = `${partIndex}:${matIdx}`;
     const existing = meshByKey.get(key);
     if (existing !== undefined) return existing;
@@ -671,7 +677,7 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
     const row = ordered.members[i]!;
     const localPose = row.parentIndex >= 0 ? relativePose(ordered.members[row.parentIndex]!.pose, row.pose) : row.pose;
     const trs = affineToTrs(localPose);
-    const meshIdx = meshFor(row.partIndex, row.color, row.glass === true);
+    const meshIdx = meshFor(row.partIndex, row.color, row.glass === true, row.finish);
     const kids = childrenOf[i]!;
     const node: Record<string, unknown> = {
       name: row.name,

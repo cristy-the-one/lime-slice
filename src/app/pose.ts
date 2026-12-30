@@ -1,3 +1,4 @@
+import { controlInUse, fieldTakes } from "../ui/key-focus.ts";
 import * as THREE from "three";
 /** Pose stage: select, link and edit joints without changing the print layout. */
 import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFit, withFound, withMember, type Assembly, type Coupling, type DeclaredKind, type Joint, type Member, type FitKind } from "../assembly.ts";
@@ -9,10 +10,12 @@ import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
 import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turnDir, type Affine } from "../model-space.ts";
 import { meshSeat, meshToModel, modelPoseOf, withColor, withGlow, type PlateObject } from "../plate.ts";
-import { GLOW_REFUSAL, isGlow, MAX_GLOW, plateColours, readPartColour } from "../part-colour.ts";
+import { GLOW_REFUSAL, isGlow, MAX_GLOW, readPartColour } from "../part-colour.ts";
+import { lookOf, plateColours, seeThrough } from "../looks.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { densityOf, forShow, materialPhrase } from "../part-material.ts";
+import { materialField, openMaterialMenu } from "./part-material-menu.ts";
 import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
 import { createPoseView, type MoveEvent, type PoseCamera, type PoseCameraState, type PoseScene, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
@@ -220,9 +223,9 @@ export function currentBearingUnwrap(): ReadonlyMap<string, number> { return bea
 
 // The camera and meshes share Pose's display coordinates, including its initial move onto the bed.
 // Only hold references to the meshes the viewport already draws, never a second copy of the plate.
-type RenderScene = Pick<PoseScene, "parts" | "colors" | "partColors" | "glass">;
+type RenderScene = Pick<PoseScene, "parts" | "colors" | "partColors" | "glass" | "surfaces">;
 let shownScene: RenderScene | undefined;
-let shownFinishes: Pick<PlateObject, "id" | "material" | "glow">[] = [];
+let shownFinishes: Pick<PlateObject, "id" | "material" | "look" | "glow">[] = [];
 
 export function currentPoseScene(): RenderScene {
   if (state.stage === "pose" && shownScene) return shownScene;
@@ -244,9 +247,9 @@ function showScene(next: PoseScene) {
   const objects = state.plate.objects;
   const finishesChanged = shownFinishes.length !== objects.length || objects.some((part, at) => {
     const old = shownFinishes[at]!;
-    return old.id !== part.id || old.material !== part.material || old.glow !== part.glow;
+    return old.id !== part.id || old.material !== part.material || old.look !== part.look || old.glow !== part.glow;
   });
-  if (finishesChanged) shownFinishes = objects.map(({ id, material, glow }) => ({ id, material, glow }));
+  if (finishesChanged) shownFinishes = objects.map(({ id, material, look, glow }) => ({ id, material, look, glow }));
   shownScene = next;
   view!.setScene(next);
   // A change of selection or tool redraws Pose but doesn't change the render.
@@ -1451,12 +1454,13 @@ function mount(): PoseView | null {
     else if (event.key === "Escape" && animation) { stopAnimation(); message = ""; syncPose(); }
     else if (event.key === "Escape") setTool("select");
     else if (event.code === "Space" && animation && !event.repeat && !event.defaultPrevented &&
-      !(event.target instanceof Element && event.target.closest("button, input, select, textarea, [contenteditable=true]"))) {
+      !controlInUse(event.target) && !fieldTakes(event.target, " ")) {
       event.preventDefault();
       togglePlayback();
     }
   });
   fx.syncPose = syncPose;
+  fx.revealPose = revealInPose;
   return view;
 }
 /**
@@ -1608,7 +1612,9 @@ export function syncPose(): void {
     const seated = thenPose(seatLift(meshSeat(object.bytes) ?? 0), pose);
     return { ...part, matrix: thenPose(seated, sceneShift!) };
   }) : placed.parts;
-  const glass = new Set(state.plate.objects.filter((item) => item.glass).map((item) => item.id));
+  const glass = new Set(state.plate.objects.filter(seeThrough).map((item) => item.id));
+  // A part with a material looks like it. One with the old glass switch alone keeps the look it had.
+  const surfaces = new Map(state.plate.objects.flatMap((item) => { const { name, look } = lookOf(item); return name !== null && !(item.glass && item.look === undefined) ? [[item.id, look] as const] : []; }));
   // Each part's own colour (docs/plan-kicad-parts.md D4): drawn here, under an animation frame's colours.
   const partColors = new Map(state.plate.objects.filter((item) => item.color).map((item) => [item.id, item.color!] as const));
   const poseBearings: PoseBearingDraw[] = [];
@@ -1643,7 +1649,7 @@ export function syncPose(): void {
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
   const background = frame ? animation?.background ?? frame.background : undefined;
-  showScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  showScene({ parts: shown, ...(dragging || frame ? { moving: true } : {}), ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(surfaces.size ? { surfaces } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1651,6 +1657,11 @@ export function syncPose(): void {
     const nudge = document.querySelector<HTMLElement>("#gizmoNudge");
     if (nudge) nudge.hidden = !state.plate.selectedId;
   }
+}
+/** Shows all of a part, right of a card that ends at `right` on the page. */
+export function revealInPose(id: string, right: number): void {
+  const box = document.querySelector("#pose")?.getBoundingClientRect();
+  if (box?.width) view?.reveal(id, Math.max(0, (right - box.left) / box.width));
 }
 export function setPoseTheme(): void { view?.setTheme(); }
 
@@ -1810,6 +1821,7 @@ function fillPanel(panel: HTMLElement): void {
   if (list.parentElement !== panel) panel.prepend(list);
   const assemblies = liveAssemblies();
   const look = make("div", { className: "pose-look" }); panel.append(look);
+  look.append(materialField());
   colourCard(look);
   glassCard(look);
   glowCard(look);
@@ -3138,8 +3150,13 @@ function coupleGears(start: string): void {
 /** The part the last click in the list selected, or null when it was selected already. */
 let listPicked: string | null = null;
 function panelClick(event: Event): void {
+  if ((event.target as Element).closest("[data-pose-material]")) { openMaterialMenu(); return; }
   const target = (event.target as Element).closest<HTMLButtonElement>("[data-pose-action]");
   if (!target) return;
+  if (target.dataset.poseAction === "lamp-view") {
+    if (state.plate.selectedId) view?.lookFrom(state.plate.selectedId);
+    return;
+  }
   if (target.dataset.poseAction === "colour-clear") {
     if (target.dataset.poseColourOf) setColour(target.dataset.poseColourOf, null);
     return;
@@ -3377,7 +3394,8 @@ function panelClick(event: Event): void {
 /** The selected part's look: a part of glass is drawn see-through, here and in renders. Drawing only; the slice never reads it. */
 function glassCard(panel: HTMLElement): void {
   const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
-  if (!part) return;
+  // The material glass says it now. The switch stays for a part that has it, from an older file or a recipe.
+  if (!part?.glass) return;
   const label = make("label", { className: "pose-field pose-glass" });
   addText(label, "span", "Glass");
   const input = make("input", { type: "checkbox", "data-pose-glass": part.id, checked: part.glass === true, "aria-label": `Glass: ${part.name}` });
@@ -3420,6 +3438,9 @@ function glowCard(panel: HTMLElement): void {
     : "Select a part.";
   row.append(input);
   panel.append(row);
+  if (!part?.glow || state.plate.objects.length < 2) return;
+  const look = button(panel, "Look from this lamp", "lamp-view");
+  look.dataset.tip = "Move the camera to the lamp. What you see from there is what it lights; the rest is in shadow.";
 }
 
 /** One Undo step: the part's colour, `#rrggbb`, or none. */

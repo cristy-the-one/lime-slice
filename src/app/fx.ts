@@ -66,6 +66,8 @@ export interface Fx {
   resetBridgeMirror?: () => void;
   // pose.ts: redraw the Pose stage when the plate or the assemblies change. Set once Pose has been opened.
   syncPose?: () => void;
+  /** Show all of a part in Pose, right of a card that ends at `right` on the page. */
+  revealPose?: (id: string, right: number) => void;
   poseReady?: Promise<void>;
   // Live RT is loaded on demand, so switching stages never needs to load the renderer.
   stopLiveRaytrace?: () => void;

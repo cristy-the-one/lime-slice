@@ -38,3 +38,21 @@ test("gear train in Pose", async ({ page }) => {
   await clip.frame(6);
   console.log(`clip-gear-train.gif ${clip.save("clip-gear-train.gif")} bytes, ${clip.frames} frames`);
 });
+
+test("materials in Pose, and the designer", async ({ page }) => {
+  await openApp(page);
+  await page.locator("#projectFile").setInputFiles(join(ROOT, "artifacts/readme-media/materials.lime"));
+  await expect(page.locator("[data-plate-select]")).toHaveCount(10, { timeout: 60_000 });
+  await page.locator("#tabPose").click();
+  const panel = page.locator("#posePanel");
+  await panel.getByText("Walnut", { exact: true }).click();
+  await panel.locator("[data-pose-material]").click();
+  await expect(page.locator("#partMaterialMenu")).toBeVisible();
+  await page.mouse.move(900, 900);
+  await page.waitForTimeout(1500);
+  await still(page, "pose-materials.png");
+  await page.locator("#partMaterialMenu").getByRole("button", { name: "Material designer" }).click();
+  await expect(page.locator("#materialDesigner")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await still(page, "material-designer.png");
+});

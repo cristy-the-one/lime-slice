@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
 use crate::denoise::Pixel;
+use crate::SceneData;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -32,7 +33,7 @@ pub struct GpuTriangle {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct GpuMaterial {
     pub base_r: f32, pub base_g: f32, pub base_b: f32,
     pub metallic: f32,
@@ -43,6 +44,12 @@ pub struct GpuMaterial {
     pub clearcoat_roughness: f32,
     pub emit_r: f32, pub emit_g: f32, pub emit_b: f32,
     pub is_bed_grid: u32,
+    // A pattern: its steps, how far apart its bump is read, the part's own colour, and the way into the part's frame.
+    pub first_step: u32,
+    pub steps: u32,
+    pub reach: f32,
+    pub own_r: f32, pub own_g: f32, pub own_b: f32,
+    pub frame: [f32; 12],
 }
 
 #[repr(C)]
@@ -94,6 +101,7 @@ type FnSceneCreate = unsafe extern "C" fn(
     *const GpuMaterial, u64,
     *const GpuLight, u64,
     *const GpuEmitterFace, u64,
+    *const f32, u64,
 ) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
 type FnSceneLinear = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut Pixel) -> i32;
@@ -150,8 +158,8 @@ fn api() -> Option<&'static CudaApi> {
         unsafe {
             let module = win_dl::load()?;
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
-            // Both the scene inputs and per-frame parameters changed in v2.
-            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v2")?);
+            // v3 takes the patterns of the materials.
+            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v3")?);
             let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v2")?);
             let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
@@ -197,13 +205,8 @@ fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
 }
 
 impl ResidentGpuScene {
-    pub(crate) fn upload(
-        nodes: &[GpuBvhNode],
-        tris: &[GpuTriangle],
-        mats: &[GpuMaterial],
-        lights: &[GpuLight],
-        faces: &[GpuEmitterFace],
-    ) -> Option<Self> {
+    pub(crate) fn upload(scene: &SceneData) -> Option<Self> {
+        let SceneData { nodes, tris, mats, lights, faces, steps, .. } = scene;
         let a = api()?;
         if unsafe { (a.available)() == 0 } {
             return None;
@@ -220,6 +223,8 @@ impl ResidentGpuScene {
                 lights.len() as u64,
                 faces.as_ptr(),
                 faces.len() as u64,
+                steps.as_ptr(),
+                steps.len() as u64,
             )
         };
         if handle.is_null() {

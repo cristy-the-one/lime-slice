@@ -1,4 +1,4 @@
-import { partAction } from "./plate-rows";
+import { openPose, setMaterial } from "./kit";
 import { expect, test } from "@playwright/test";
 import { idleEngine } from "./auto-slice";
 
@@ -68,30 +68,31 @@ test("reopening Studio previews the composition without repeating an expensive G
   await expect(page.locator("#rtSave")).toBeEnabled();
 });
 
-test("a show-only part stays out of Pose and bed renders even with a material override", async ({ page }) => {
+test("a show-only part stays out of Pose and bed renders, and Clay greys the others", async ({ page }) => {
   await page.locator("#plateAddFile").setInputFiles("samples/overhang_ledge.stl");
   await expect(page.locator("#objectList .obj-row")).toHaveCount(2);
-  await (await partAction(page, "part", "material")).click();
-  await page.locator('#partMaterialMenu [data-material="nothing"]').click();
+  await openPose(page);
+  await page.locator("#posePanel [data-pose-action='select'][data-object='part']").click();
+  await setMaterial(page, "nothing");
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
   await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
     ok: true, device: "rust-cpu", width: 1, height: 1, engine: "cycles",
     pngB64,
   } }));
   await page.keyboard.press("Control+Shift+r");
-  await page.locator("#rtMaterial").selectOption("glass");
+  await page.locator("#rtClay").check();
   for (const scene of ["pose", "bed"]) {
     await page.locator("#rtScene").selectOption(scene);
     const request = page.waitForRequest("**/api/raytrace/render");
     await page.locator("#rtRun").click();
-    expect((await request).postDataJSON().parts.map((p: { material: string }) => p.material)).toEqual(["glass"]);
+    expect((await request).postDataJSON().parts.map((p: { color: string }) => p.color)).toEqual(["#c9c5bd"]);
   }
 });
 
 test("Live RT uploads geometry changes and releases each scene when done", async ({ page }) => {
   const materials: string[] = [], released: string[] = [];
   await page.route("**/api/raytrace/scene", (route) => {
-    materials.push(route.request().postDataJSON().parts[0].material);
+    materials.push(route.request().postDataJSON().parts[0].look.clear > 0.5 ? "glass" : "filament");
     return route.fulfill({ json: { ok: true, sceneId: String(materials.length) } });
   });
   await page.route("**/api/raytrace/frame", (route) => route.fulfill({
@@ -104,7 +105,7 @@ test("Live RT uploads geometry changes and releases each scene when done", async
   await page.locator("#tabPose").click();
   await page.locator("#liveRaytraceBtn").click();
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
-  await page.locator("[data-pose-glass]").check();
+  await setMaterial(page, "glass");
   await expect.poll(() => materials).toEqual(["filament", "glass"]);
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
   await page.locator("#tabPrepare").click();

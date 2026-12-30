@@ -90,7 +90,7 @@ async function post(path: string, body: string): Promise<Response> {
 
 async function uploadScene(): Promise<string> {
   const saved = loadRaytracePrefs();
-  const parts = collectPlateParts(saved.material, "pose");
+  const parts = collectPlateParts(saved.clay, "pose");
   if (parts.length === 0) throw new Error("No parts on the plate to raytrace.");
   const payload = JSON.stringify({ parts, floor: saved.floor, device: saved.device, crease: 38 });
   let reply: { ok: boolean; sceneId?: string; error?: string };

@@ -1,3 +1,4 @@
+import { partWatch } from "./reveal-view";
 import * as THREE from "three";
 import { treeRaycast } from "./model-view/solid-ray.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -2488,6 +2489,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     requestRender();
   }
 
+  const watchParts = partWatch(camera, controls, (x, y, z) => frame.toScene(x, y, z));
+
   function framePart() {
     if (!meshBounds) return;
     frameBox(meshBounds.min, meshBounds.max);
@@ -2750,6 +2753,12 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       syncContext();
       if (belt) layoutBed();
       syncPlateBounds();
+      // A part added, arranged or moved by its numbers is seen whole; one being dragged is under the pointer.
+      if (watchParts(new Map(entries.map((entry) => [entry.id, entry])), !!(drag || ringDrag || rotateGrab || scrubAxis || grabPointer !== null))) {
+        turnPoint.clear();
+        stampCamera();
+        requestRender();
+      }
     },
     setAssembled(parts, selectedId, clashing) {
       assembled = parts;

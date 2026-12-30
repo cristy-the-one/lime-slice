@@ -46,6 +46,11 @@ struct GpuMaterial {
     float clearcoat_roughness;
     float emit_r, emit_g, emit_b;
     uint32_t is_bed_grid;
+    // A pattern: its steps, how far apart its bump is read, the part's own colour, and the way into the part's frame.
+    uint32_t first_step, steps;
+    float reach;
+    float own_r, own_g, own_b;
+    float frame[12];
 };
 
 struct GpuLight {
@@ -65,6 +70,8 @@ struct LightSet {
     const GpuLight* lights;
     uint32_t count;
     const GpuEmitterFace* faces;
+    // The patterns' steps, which the same places need.
+    const float* steps;
 };
 
 struct GpuRenderParams {
@@ -400,6 +407,177 @@ __device__ f3 surface_albedo(const GpuMaterial& m, f3 pt) {
     return base;
 }
 
+// ---------------- Patterns: `pattern.rs`, step for step ----------------
+
+#define STEP_SIZE 9
+#define MAX_SLOTS 96
+
+__device__ __forceinline__ uint32_t pattern_hash(int32_t x, int32_t y, int32_t z) {
+    uint32_t h = (uint32_t)x * 0x8da6b343u ^ (uint32_t)y * 0xd8163841u ^ (uint32_t)z * 0xcb1ab31fu;
+    h = (h ^ (h >> 13)) * 0x5bd1e995u;
+    return h ^ (h >> 15);
+}
+
+__device__ __forceinline__ float pattern_corner(int32_t x, int32_t y, int32_t z, float gx, float gy, float gz) {
+    uint32_t h = pattern_hash(x, y, z) & 15u;
+    float u = h < 8u ? gx : gy;
+    float v = h < 4u ? gy : (h == 12u || h == 14u) ? gx : gz;
+    return ((h & 1u) ? -u : u) + ((h & 2u) ? -v : v);
+}
+
+__device__ float pattern_noise(f3 p) {
+    float fx = floorf(p.x), fy = floorf(p.y), fz = floorf(p.z);
+    int32_t ix = (int32_t)fx, iy = (int32_t)fy, iz = (int32_t)fz;
+    float x = p.x - fx, y = p.y - fy, z = p.z - fz;
+    float u = x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
+    float v = y * y * y * (y * (y * 6.0f - 15.0f) + 10.0f);
+    float w = z * z * z * (z * (z * 6.0f - 15.0f) + 10.0f);
+    float r[4];
+    for (int n = 0; n < 4; ++n) {
+        int j = n & 1, k = n >> 1;
+        float a = pattern_corner(ix, iy + j, iz + k, x, y - j, z - k);
+        float b = pattern_corner(ix + 1, iy + j, iz + k, x - 1.0f, y - j, z - k);
+        r[n] = a + (b - a) * u;
+    }
+    float lo = r[0] + (r[1] - r[0]) * v, hi = r[2] + (r[3] - r[2]) * v;
+    return lo + (hi - lo) * w;
+}
+
+__device__ __forceinline__ float pattern_wave(float v) { return 1.0f - fabsf(2.0f * (v - floorf(v)) - 1.0f); }
+
+__device__ float pattern_cell(f3 p) {
+    int32_t bx = (int32_t)floorf(p.x), by = (int32_t)floorf(p.y), bz = (int32_t)floorf(p.z);
+    float best = 1e30f, value = 0.0f;
+    for (int k = -1; k <= 1; ++k) for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
+        int32_t x = bx + i, y = by + j, z = bz + k;
+        uint32_t h = pattern_hash(x, y, z);
+        f3 at = mk3(x + (h & 1023u) / 1023.0f, y + ((h >> 10) & 1023u) / 1023.0f, z + ((h >> 20) & 1023u) / 1023.0f);
+        float d = len_sq3(sub3(at, p));
+        if (d < best) {
+            best = d;
+            value = (pattern_hash(z, x, y) & 65535u) / 65535.0f;
+        }
+    }
+    return value;
+}
+
+struct Said {
+    f3 value[6];
+    uint32_t has;
+};
+
+__device__ Said pattern_run(const float* code, uint32_t steps, f3 at, f3 own) {
+    f3 held[MAX_SLOTS];
+    held[0] = splat3(0.0f);
+    Said said;
+    said.has = 0;
+    for (uint32_t i = 0; i < steps; ++i, code += STEP_SIZE) {
+        f3 a = held[(int)code[2]], b = held[(int)code[3]], c = held[(int)code[4]];
+        const float* k = code + 5;
+        f3 r = at;
+        switch ((int)code[0]) {
+            case 0: r = mk3(k[0], k[1], k[2]); break;
+            case 1: break;
+            case 2: r = own; break;
+            case 3: r = mk3(a.x / k[0], a.y / k[1], a.z / k[2]); break;
+            case 4: {
+                f3 p = scale3(a, 1.0f / fmaxf(b.x, 1e-4f));
+                r = add3(a, scale3(mk3(pattern_noise(p), pattern_noise(add3(p, mk3(17.3f, 0.0f, 0.0f))), pattern_noise(add3(p, mk3(0.0f, 31.7f, 0.0f)))), c.x));
+                break;
+            }
+            case 5: {
+                f3 p = scale3(a, 1.0f / fmaxf(b.x, 1e-4f));
+                float sum = 0.0f, weight = 1.0f, total = 0.0f;
+                int rounds = (int)clampf(roundf(c.x), 0.0f, 6.0f);
+                for (int n = 0; n < rounds; ++n) {
+                    sum += weight * pattern_noise(p);
+                    total += weight;
+                    weight *= 0.5f;
+                    p = add3(scale3(p, 2.0f), mk3(5.1f, 1.7f, 9.2f));
+                }
+                r = splat3(clampf(0.5f + 0.8f * sum / fmaxf(total, 1e-4f), 0.0f, 1.0f));
+                break;
+            }
+            case 6: {
+                float u = k[0] == 0.0f ? a.y : a.x, v = k[0] == 2.0f ? a.y : a.z;
+                r = splat3(pattern_wave(sqrtf(u * u + v * v) / fmaxf(b.x, 1e-4f)));
+                break;
+            }
+            case 7: r = splat3(pattern_wave((k[0] == 0.0f ? a.x : k[0] == 1.0f ? a.y : a.z) / fmaxf(b.x, 1e-4f))); break;
+            case 8: {
+                f3 p = scale3(a, 1.0f / fmaxf(b.x, 1e-4f));
+                r = splat3((float)(((int32_t)floorf(p.x) + (int32_t)floorf(p.y) + (int32_t)floorf(p.z)) & 1));
+                break;
+            }
+            case 9: {
+                float row = floorf(a.z / k[1]);
+                float along = (a.x + a.y) / k[0] + 0.5f * (float)((int32_t)row & 1);
+                bool gap = (along - floorf(along)) * k[0] < k[2] || (a.z / k[1] - row) * k[1] < k[2];
+                r = splat3(gap ? 0.0f : 1.0f);
+                break;
+            }
+            case 10: r = splat3(pattern_cell(scale3(a, 1.0f / fmaxf(b.x, 1e-4f)))); break;
+            case 11: r = lerp3(b, c, clampf((a.x - k[0]) / fmaxf(k[1] - k[0], 1e-5f), 0.0f, 1.0f)); break;
+            case 12: r = lerp3(a, b, clampf(c.x, 0.0f, 1.0f)); break;
+            case 13: {
+                float v = 0.0f;
+                switch ((int)k[0]) {
+                    case 0: v = a.x + b.x; break;
+                    case 1: v = a.x - b.x; break;
+                    case 2: v = a.x * b.x; break;
+                    case 3: v = a.x / (fabsf(b.x) < 1e-6f ? 1e-6f : b.x); break;
+                    case 4: v = fminf(a.x, b.x); break;
+                    case 5: v = fmaxf(a.x, b.x); break;
+                    default: v = powf(fmaxf(a.x, 0.0f), b.x); break;
+                }
+                r = splat3(v);
+                break;
+            }
+            case 14: r = splat3(b.x + (c.x - b.x) * clampf(a.x, 0.0f, 1.0f)); break;
+            default:
+                said.value[(int)k[0]] = a;
+                said.has |= 1u << (int)k[0];
+                continue;
+        }
+        held[(int)code[1]] = r;
+    }
+    return said;
+}
+
+__device__ f3 in_part(const GpuMaterial& m, f3 p) {
+    const float* f = m.frame;
+    return mk3(f[0] * p.x + f[1] * p.y + f[2] * p.z + f[3], f[4] * p.x + f[5] * p.y + f[6] * p.z + f[7], f[8] * p.x + f[9] * p.y + f[10] * p.z + f[11]);
+}
+
+// The material at a hit, with what its pattern says there, and the hit turned by its bump.
+__device__ GpuMaterial surface_at(const GpuMaterial* mats, const float* steps, Hit& hit) {
+    GpuMaterial m = mats[hit.mat_id];
+    if (m.steps == 0) return m;
+    const float* code = steps + m.first_step * STEP_SIZE;
+    f3 own = mk3(m.own_r, m.own_g, m.own_b), at = in_part(m, hit.point);
+    Said said = pattern_run(code, m.steps, at, own);
+    if (said.has & 1u) {
+        m.base_r = clampf(said.value[0].x, 0.0f, 1.0f);
+        m.base_g = clampf(said.value[0].y, 0.0f, 1.0f);
+        m.base_b = clampf(said.value[0].z, 0.0f, 1.0f);
+    }
+    if (said.has & 2u) m.roughness = clampf(said.value[1].x, 0.02f, 1.0f);
+    if (said.has & 4u) m.metallic = clampf(said.value[2].x, 0.0f, 1.0f);
+    if (said.has & 8u) m.clearcoat = clampf(said.value[3].x, 0.0f, 1.0f);
+    if (said.has & 16u) m.transmission = clampf(said.value[4].x, 0.0f, 1.0f);
+    if ((said.has & 32u) && m.reach > 0.0f) {
+        float here = said.value[5].x;
+        float gx = (pattern_run(code, m.steps, add3(at, mk3(m.reach, 0.0f, 0.0f)), own).value[5].x - here) / m.reach;
+        float gy = (pattern_run(code, m.steps, add3(at, mk3(0.0f, m.reach, 0.0f)), own).value[5].x - here) / m.reach;
+        float gz = (pattern_run(code, m.steps, add3(at, mk3(0.0f, 0.0f, m.reach)), own).value[5].x - here) / m.reach;
+        const float* f = m.frame;
+        f3 g = mk3(f[0] * gx + f[4] * gy + f[8] * gz, f[1] * gx + f[5] * gy + f[9] * gz, f[2] * gx + f[6] * gy + f[10] * gz);
+        f3 turned = norm3(sub3(hit.normal, sub3(g, scale3(hit.normal, dot3(g, hit.normal)))));
+        if (dot3(turned, hit.geo_normal) > 0.05f) hit.normal = turned;
+    }
+    return m;
+}
+
 __device__ __forceinline__ f3 fresnel_schlick(float cos_theta, f3 f0) {
     float m = clampf(1.0f - cos_theta, 0.0f, 1.0f);
     float m2 = m * m;
@@ -658,7 +836,7 @@ __device__ f3 trace_cycles(
             radiance = add3(radiance, mul3(throughput, sample_env(ray.dir, p, bounce == 0)));
             break;
         }
-        const GpuMaterial& mat = mats[hit.mat_id];
+        const GpuMaterial mat = surface_at(mats, set.steps, hit);
         f3 albedo = surface_albedo(mat, hit.point);
         f3 v = neg3(ray.dir);
         f3 emit = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
@@ -743,7 +921,7 @@ __device__ f3 trace_eevee(
     if (!bvh_intersect(nodes, node_count, tris, mats, primary, 1e-3f, 1e18f, hit)) {
         return sample_env(primary.dir, p, true);
     }
-    const GpuMaterial& mat = mats[hit.mat_id];
+    const GpuMaterial mat = surface_at(mats, set.steps, hit);
     f3 albedo = surface_albedo(mat, hit.point);
     f3 v = neg3(primary.dir);
     f3 orig = add3(hit.point, scale3(hit.geo_normal, 1e-3f));
@@ -772,7 +950,7 @@ __device__ f3 trace_eevee(
         Hit rh;
         f3 rcol;
         if (bvh_intersect(nodes, node_count, tris, mats, rray, 1e-3f, 1e18f, rh)) {
-            const GpuMaterial& rmat = mats[rh.mat_id];
+            const GpuMaterial rmat = surface_at(mats, set.steps, rh);
             f3 ralb = surface_albedo(rmat, rh.point);
             f3 rd = direct_lighting(nodes, node_count, tris, mats, set, p, rh, rmat, ralb, neg3(rray.dir), nullptr, rng);
             f3 ra = scale3(mul3(ralb, sample_env(rh.normal, p)), 0.35f);
@@ -795,7 +973,7 @@ __device__ f3 trace_eevee(
         Hit th;
         f3 behind;
         if (bvh_intersect(nodes, node_count, tris, mats, tray, 1e-3f, 1e18f, th)) {
-            const GpuMaterial& tmat = mats[th.mat_id];
+            const GpuMaterial tmat = surface_at(mats, set.steps, th);
             f3 talb = surface_albedo(tmat, th.point);
             f3 td = direct_lighting(nodes, node_count, tris, mats, set, p, th, tmat, talb, neg3(tray.dir), nullptr, rng);
             f3 ta = scale3(mul3(talb, sample_env(th.normal, p)), 0.45f);
@@ -911,16 +1089,18 @@ struct ResidentCudaScene {
     GpuLight* d_lights;
     uint32_t light_count;
     GpuEmitterFace* d_faces;
+    float* d_steps;
     void* d_out;
     size_t out_cap;
 };
 
-LIME_EXPORT void* lime_cuda_scene_create_v2(
+LIME_EXPORT void* lime_cuda_scene_create_v3(
     const GpuBvhNode* nodes, uint64_t node_count,
     const GpuTriangle* tris, uint64_t tri_count,
     const GpuMaterial* mats, uint64_t mat_count,
     const GpuLight* lights, uint64_t light_count,
-    const GpuEmitterFace* faces, uint64_t face_count
+    const GpuEmitterFace* faces, uint64_t face_count,
+    const float* steps, uint64_t step_floats
 ) {
     if (lime_cuda_available() == 0) return nullptr;
     ResidentCudaScene* s = new ResidentCudaScene();
@@ -933,6 +1113,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
     s->d_lights = nullptr;
     s->light_count = (uint32_t)light_count;
     s->d_faces = nullptr;
+    s->d_steps = nullptr;
     s->d_out = nullptr;
     s->out_cap = 0;
 
@@ -941,6 +1122,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
     size_t mats_sz = (size_t)mat_count * sizeof(GpuMaterial);
     size_t lights_sz = (size_t)light_count * sizeof(GpuLight);
     size_t faces_sz = (size_t)face_count * sizeof(GpuEmitterFace);
+    size_t steps_sz = (size_t)step_floats * sizeof(float);
 
     bool ok = true;
     if (nodes_sz > 0) ok = ok && (cudaMalloc(&s->d_nodes, nodes_sz) == cudaSuccess) && (cudaMemcpy(s->d_nodes, nodes, nodes_sz, cudaMemcpyHostToDevice) == cudaSuccess);
@@ -948,6 +1130,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
     if (mats_sz > 0) ok = ok && (cudaMalloc(&s->d_mats, mats_sz) == cudaSuccess) && (cudaMemcpy(s->d_mats, mats, mats_sz, cudaMemcpyHostToDevice) == cudaSuccess);
     if (lights_sz > 0) ok = ok && (cudaMalloc(&s->d_lights, lights_sz) == cudaSuccess) && (cudaMemcpy(s->d_lights, lights, lights_sz, cudaMemcpyHostToDevice) == cudaSuccess);
     if (faces_sz > 0) ok = ok && (cudaMalloc(&s->d_faces, faces_sz) == cudaSuccess) && (cudaMemcpy(s->d_faces, faces, faces_sz, cudaMemcpyHostToDevice) == cudaSuccess);
+    if (steps_sz > 0) ok = ok && (cudaMalloc(&s->d_steps, steps_sz) == cudaSuccess) && (cudaMemcpy(s->d_steps, steps, steps_sz, cudaMemcpyHostToDevice) == cudaSuccess);
 
     if (!ok) {
         if (s->d_nodes) cudaFree(s->d_nodes);
@@ -955,6 +1138,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
         if (s->d_mats) cudaFree(s->d_mats);
         if (s->d_lights) cudaFree(s->d_lights);
         if (s->d_faces) cudaFree(s->d_faces);
+        if (s->d_steps) cudaFree(s->d_steps);
         delete s;
         return nullptr;
     }
@@ -976,7 +1160,7 @@ static int32_t render_scene(void* handle, const GpuRenderParams* params, void* o
     dim3 grid((params->width + block.x - 1) / block.x, (params->height + block.y - 1) / block.y);
     render_kernel<<<grid, block>>>(
         *params, s->d_nodes, s->node_count, s->d_tris, s->d_mats,
-        LightSet{s->d_lights, s->light_count, s->d_faces},
+        LightSet{s->d_lights, s->light_count, s->d_faces, s->d_steps},
         linear ? nullptr : (uint8_t*)s->d_out, linear ? (float*)s->d_out : nullptr
     );
     if (cudaGetLastError() != cudaSuccess) return -12;
@@ -1002,6 +1186,7 @@ LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
     if (s->d_mats) cudaFree(s->d_mats);
     if (s->d_lights) cudaFree(s->d_lights);
     if (s->d_faces) cudaFree(s->d_faces);
+    if (s->d_steps) cudaFree(s->d_steps);
     if (s->d_out) cudaFree(s->d_out);
     delete s;
 }

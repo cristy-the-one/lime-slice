@@ -105,6 +105,15 @@ fn one_shot_respects_camera_roll_in_the_encoded_png() {
     assert!(inverted[left] == 0 && inverted[right] > 0);
 }
 
+/// Three of the surfaces in `src/looks.ts`.
+fn look(name: &str) -> Value {
+    match name {
+        "glass" => json!({ "roughness": 0.04, "metal": 0, "coat": 0.15, "coatRoughness": 0.04, "clear": 0.92, "ior": 1.52 }),
+        "stainless steel" => json!({ "roughness": 0.18, "metal": 0.96, "coat": 0, "coatRoughness": 0.1, "ior": 1.5 }),
+        _ => json!({}),
+    }
+}
+
 fn raw_frame(payload: &Value) -> Vec<u8> {
     let reply: Value =
         serde_json::from_str(&render_oneshot_json(&payload.to_string()).unwrap()).unwrap();
@@ -147,7 +156,7 @@ fn check_glow(device: &str) {
 /// A 5 mm lamp, bright, over a wide plate of `material`; the camera sees the plate alone, or with `mirror` the lamp in it.
 fn small_lamp(device: &str, material: &str, mirror: bool, samples: u32) -> Vec<u8> {
     let part = |vertices: &str, material: &str, glow: f32| {
-        json!({ "stlB64": STANDARD.encode(vertices), "color": "#ffffff", "material": material, "glow": glow })
+        json!({ "stlB64": STANDARD.encode(vertices), "color": "#ffffff", "look": look(material), "glow": glow })
     };
     let plate = part("vertex -400 -400 0\nvertex 400 -400 0\nvertex 0 400 0", material, 0.0);
     let lamp = part("vertex -2.5 57.5 60\nvertex 2.5 57.5 60\nvertex 0 62.5 60", "filament", 100.0);
@@ -269,6 +278,74 @@ fn hidden_film_frames_keep_the_sky_and_floor() {
 }
 
 #[test]
+fn patterns_say_what_the_app_says() {
+    // Written by src/material-nodes.test.ts: every step, and every built-in material with a pattern.
+    let samples: Vec<Value> = serde_json::from_str(include_str!("pattern-samples.json")).unwrap();
+    assert!(samples.len() > 8);
+    for sample in &samples {
+        let floats = |v: &Value| v.as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect::<Vec<_>>();
+        let code = floats(&sample["code"]);
+        assert_eq!(pattern::refusal(&code), None, "{}", sample["name"]);
+        for place in sample["places"].as_array().unwrap() {
+            let at = floats(&place["at"]);
+            let said = pattern::run_for_test(&code, [at[0], at[1], at[2]], [0.1, 0.4, 0.2]);
+            for (is, wanted) in said.iter().zip(place["out"].as_array().unwrap()) {
+                match is {
+                    None => assert!(wanted.is_null(), "{} at {at:?}", sample["name"]),
+                    Some(is) => for (is, wanted) in [is.x, is.y, is.z].iter().zip(floats(wanted)) {
+                        assert!((is - wanted).abs() < 2e-3, "{} at {at:?}: {is}, not {wanted}", sample["name"]);
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// A wall of a pattern: `mine` is where the part's own millimetres lie, a quarter turn about Z and a move.
+fn patterned(device: &str, samples: u32, denoise: u8, turned: bool) -> Vec<u8> {
+    let all: Vec<Value> = serde_json::from_str(include_str!("pattern-samples.json")).unwrap();
+    let walnut = all.iter().find(|s| s["name"] == "walnut").unwrap();
+    let wall = "vertex -20 -20 0\nvertex 20 -20 0\nvertex 20 20 0\nvertex -20 -20 0\nvertex 20 20 0\nvertex -20 20 0";
+    let frame = if turned { json!([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0]) } else { json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]) };
+    raw_frame(&json!({
+        "parts": [{ "stlB64": STANDARD.encode(wall), "color": "#806040", "look": { "roughness": 0.6, "coat": 0, "code": walnut["code"], "reach": walnut["reach"], "frame": frame } }],
+        "engine": "cycles", "floor": "none", "device": device, "width": 128, "height": 128, "samples": samples, "bounces": 2, "returnRgb": true, "denoise": denoise,
+        "eye": [0, 0, 60], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 34
+    }))
+}
+
+fn apart(a: &[u8], b: &[u8]) -> f64 { a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64 }
+
+#[test]
+fn a_pattern_turns_with_its_part_and_denoise_keeps_it() {
+    let clean = patterned("cpu", 512, 0, false);
+    let red = |x: usize, y: usize| i32::from(clean[(y * 128 + x) * 3]);
+    let across = (20..108).map(|x| red(x, 64)).max().unwrap() - (20..108).map(|x| red(x, 64)).min().unwrap();
+    assert!(across > 40, "the rings show: {across}");
+    // A quarter turn of the part is a quarter turn of the picture's pattern.
+    let turned = patterned("cpu", 512, 0, true);
+    let back: Vec<u8> = (0..128 * 128).flat_map(|i| { let (x, y) = (i % 128, i / 128); let at = ((127 - x) * 128 + y) * 3; turned[at..at + 3].to_vec() }).collect();
+    let other: Vec<u8> = (0..128 * 128).flat_map(|i| { let (x, y) = (i % 128, i / 128); let at = (x * 128 + 127 - y) * 3; turned[at..at + 3].to_vec() }).collect();
+    assert!(apart(&back, &clean).min(apart(&other, &clean)) < 6.0 && apart(&turned, &clean) > 8.0, "{} {} {}", apart(&back, &clean), apart(&other, &clean), apart(&turned, &clean));
+    let [noisy, smooth] = [0, 50].map(|strength| apart(&patterned("cpu", 8, strength, false), &clean));
+    assert!(smooth < noisy * 0.45, "off by {noisy:.2} before, {smooth:.2} after");
+}
+
+#[test]
+#[ignore = "requires a CUDA GPU and matching LIME_RAYTRACE_CUDA_DLL"]
+fn gpu_draws_the_same_pattern_as_the_cpu() {
+    let off = apart(&patterned("gpu", 16, 0, true), &patterned("cpu", 16, 0, true));
+    assert!(off < 0.5, "the two differ by {off:.2}");
+}
+
+#[test]
+fn damaged_steps_are_refused() {
+    for code in [vec![0.0; 8], vec![0.0, 200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], vec![15.0, 0.0, 0.0, 0.0, 0.0, 9.0, 0.0, 0.0, 0.0], vec![7.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0], vec![0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]] {
+        assert!(pattern::refusal(&code).is_some(), "{code:?}");
+    }
+}
+
+#[test]
 fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
     let frame = |value| serde_json::from_value::<FrameRequest>(json!({ "sceneId": "s1", "denoise": value }));
     for (value, strength) in [(json!(false), 0), (json!(true), 50), (json!(0), 0), (json!(39), 39), (json!(100), 100)] {
@@ -286,7 +363,7 @@ fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
 /// the side lights them.
 fn boards(device: &str, samples: u32, denoise: u8, glass: bool) -> Vec<u8> {
     let part = |vertices: &str, color: &str, material: &str, glow: f32| {
-        json!({ "stlB64": STANDARD.encode(vertices), "color": color, "material": material, "glow": glow })
+        json!({ "stlB64": STANDARD.encode(vertices), "color": color, "look": look(material), "glow": glow })
     };
     let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
         [a, b, c, a, c, d].map(|[x, y, z]| format!("vertex {x} {y} {z}")).join("\n")

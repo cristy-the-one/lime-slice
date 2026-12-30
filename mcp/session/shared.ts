@@ -322,8 +322,10 @@ export interface TypedWorkplane {
 
 /** A recipe_run's source as it built, the parameters of its last apply, and the objects that apply made. */
 /** What a recipe may say of a part, and a person may set by hand. */
-export type Looks = Pick<PartMarks, "color" | "glow" | "material">;
-export const looksOf = ({ color, glow, material }: Looks): Looks => ({ ...(color ? { color } : {}), ...(glow !== undefined ? { glow } : {}), ...(material !== undefined ? { material } : {}) });
+export type Looks = Pick<PartMarks, "color" | "glow" | "material" | "look">;
+export const looksOf = ({ color, glow, material, look }: Looks): Looks => ({ ...(color ? { color } : {}), ...(glow !== undefined ? { glow } : {}), ...(material !== undefined ? { material } : {}), ...(look !== undefined ? { look } : {}) });
+/** Whether two runs said the same of a part. A designed material is the same when it says the same. */
+export const sameLook = (a: unknown, b: unknown): boolean => a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
 
 export interface RustRecipe {
   source: string;

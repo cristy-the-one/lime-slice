@@ -17,7 +17,7 @@ import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
 import { solveAssembly, type Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
 import { bearingKinematics, resolveBearing } from "../src/model-bearing.ts";
-import { dragRing, attributeSettled } from "./kit";
+import { dragRing, attributeSettled, setMaterial } from "./kit";
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
 interface TestDocument {
@@ -271,9 +271,9 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
 
   // 6. Glass, picking, selection look/outline, and crossing check on the seated bearing
   await panel.locator(`[data-object='${b1Obj.id}']`).click();
-  await panel.locator(`[data-pose-glass='${b1Obj.id}']`).check();
+  await setMaterial(page, "glass");
   await expect(canvas).toHaveAttribute("data-glass", new RegExp(b1Obj.id));
-  await panel.locator(`[data-pose-glass='${b1Obj.id}']`).uncheck();
+  await setMaterial(page, "filament");
 
   // Pick Bearing 608 in the 3D viewport (verifying raycast + selection look on the bearing rig)
   await page.locator("[data-pose-tool='select']").click();

@@ -5,7 +5,7 @@ import { answerSheet } from "./ask-sheet";
 import { idleEngine, openApp } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import type { Affine } from "../src/model-space.ts";
-import { shots } from "./kit";
+import { shots, setMaterial } from "./kit";
 
 /**
  * Pose's list of parts as a tree: a + or − before each parent, a field that finds a part by name, and the list going to
@@ -103,7 +103,7 @@ test("a parent folds with − and opens with +, and stays as it was left", async
 
   // Picking another part, and an edit, draw the panel again. The folds hold.
   await row(page, "Wing left").click();
-  await page.locator("[data-pose-glass]").click();
+  await setMaterial(page, "glass");
   await expect(fold(page, "Crank")).toHaveAttribute("aria-expanded", "false");
   // A parent can be folded over the part that is selected, and shows that it holds it.
   await row(page, "Feather 1 left").click();

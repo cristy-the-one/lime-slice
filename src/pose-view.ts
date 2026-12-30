@@ -1,8 +1,8 @@
 /**
  * The Pose stage's viewport (`docs/plan-pose.md`, section 4). Every object stands at its assembled pose, drawn the way
  * Model draws its open solid: one shaded, opaque material with outline edges. Unlike Model's grey context, no part here
- * turns transparent unless it is glass (`PlateObject.glass`): a glass part is drawn see-through, faint and cool, with its
- * outline kept, so a design of many parts stays readable. The selected part is drawn in the pose colour, the rest
+ * turns transparent unless it is of glass: that is drawn see-through, with its outline kept, so a design of many parts
+ * stays readable. A part with a material looks like it (`src/pose-surface.ts`). The selected part is drawn in the pose colour, the rest
  * of its chain in the quieter chain colour. Collision review outlines just the inspected pair.
  *
  * The view draws and picks. It changes nothing: what a click selects is the app's call (`src/app/pose.ts`).
@@ -25,9 +25,12 @@ import { GLASS } from "./part-colour";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
 import { orbitGlide } from "./orbit-glide";
+import { cornersOf, partWatch, revealPart } from "./reveal-view";
 import { mountTurnPoint } from "./turn-point";
 import { IDLE_EDGE } from "./model-view/constants";
 import { lookOf, type PoseLook, type PoseLooks } from "./pose-look";
+import type { Look } from "./looks";
+import { poseSurfaces } from "./pose-surface";
 import { grabDegrees } from "./viewport-grab";
 import { isCreased, isShaded, onShading, plateGeometry, shadeGeometry } from "./plate-shading-carry";
 import type { Screen } from "./place-snap";
@@ -40,6 +43,8 @@ export interface PoseScene extends PoseLooks {
   parts: ContextPart[];
   /** Parts of glass: drawn see-through, after the opaque ones, and still picked. */
   glass?: ReadonlySet<string>;
+  /** How each part with a material looks. The others are drawn as filament. */
+  surfaces?: ReadonlyMap<string, Look>;
   /** Per-part colours for animation frames; no selection tint while playing. */
   colors?: ReadonlyMap<string, string>;
   /**
@@ -49,6 +54,8 @@ export interface PoseScene extends PoseLooks {
   partColors?: ReadonlyMap<string, string>;
   /** The colour of each part that has none of its own (`plateColours`), so the list, this view, renders and files agree. */
   palette?: ReadonlyMap<string, string>;
+  /** Something is being dragged or played: the camera keeps still until it ends. */
+  moving?: boolean;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: PoseGizmo;
@@ -126,6 +133,10 @@ export interface PoseView {
   setBed(x: number, y: number, z: number): void;
   setTheme(): void;
   setCamera(preset: PoseCamera): void;
+  /** Look from a part at the middle of the others: what a lamp there sees. */
+  lookFrom(id: string): void;
+  /** Show all of a part, right of what covers the view's left side, 0 to 1 of its width. */
+  reveal(id: string, left: number): void;
   getCameraState(): PoseCameraState;
   onCameraChange(cb: ((cam: PoseCameraState) => void) | null): void;
   /** Frame every part, from the front right and above, as Model frames its solid. */
@@ -175,6 +186,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       return raycaster.intersectObjects(group.children, false).find((row) => row.object.visible && hitObjectId(row) !== null)?.point.clone() ?? null;
     },
   });
+  const watch = partWatch(camera, controls);
   mountStudioLights(scene, "z-up");
   const viewHelper = mountViewHelper(camera, canvas);
   const bedRef = mountBedReference(scene, "z-up");
@@ -254,6 +266,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     return entry.material;
   };
+  const surfaces = poseSurfaces(renderer);
   const edgeMaterial = new THREE.LineBasicMaterial({ color: IDLE_EDGE });
 
   const group = new THREE.Group();
@@ -312,6 +325,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     springHeld.delete(positions);
   }
   let box: Bounds | null = null;
+  /** Every part's box as it is drawn. */
+  let boxes = new Map<string, Bounds>();
   let framed = false;
   /** The meshes of the scene last shown: a scene that shares none of them is another plate, and is framed anew. */
   let shown = new Set<Float32Array>();
@@ -461,6 +476,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     const drawnOwn: string[] = [];
     const glassIds: string[] = [];
     const published: string[] = [];
+    boxes = new Map();
     const looks: string[] = [];
     const pooled: PooledPart[] = [];
     let union: Bounds | null = null;
@@ -483,9 +499,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       partMatrixWorld.set(part.id, matrix);
       const color = next.colors?.get(part.id);
       const glass = next.glass?.has(part.id) === true;
-      let material = glass ? glassMaterials[look] : materials[look];
+      let material: THREE.MeshStandardMaterial = glass ? glassMaterials[look] : materials[look];
       const own = color ? undefined : next.partColors?.get(part.id);
-      if (color) {
+      const surface = next.surfaces?.get(part.id);
+      if (surface) {
+        material = surfaces.of(surface, color ?? own ?? next.palette?.get(part.id) ?? colors.context, color ? "part" : look);
+        if (own) drawnOwn.push(`${part.id}:${own}`);
+      } else if (color) {
         const held = glass ? animationGlass : animationMaterials;
         let custom = held.get(color);
         if (!custom) {
@@ -561,6 +581,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
       const one = posedBounds(part.positions, part.matrix);
       if (one) {
+        boxes.set(part.id, one);
         published.push(`${part.id}:${[...one.min, ...one.max].map((value) => value.toFixed(2)).join(",")}`);
         union = union
           ? { min: [Math.min(union.min[0], one.min[0]), Math.min(union.min[1], one.min[1]), Math.min(union.min[2], one.min[2])], max: [Math.max(union.max[0], one.max[0]), Math.max(union.max[1], one.max[1]), Math.max(union.max[2], one.max[2])] }
@@ -574,6 +595,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     // A playing animation brings its own colours, and a background that is the whole backdrop.
     pools.set(next.colors || next.background ? [] : pooled, (union as Bounds | null)?.min[2] ?? 0);
     for (const material of [...idleSolid, ...idleGlass]) material.dispose();
+    surfaces.sweep();
     // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
     for (const [k, oldInst] of bearingInstanced) {
       if (!elemBuckets.has(k)) { oldInst.dispose(); bearingInstanced.delete(k); }
@@ -715,6 +737,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (drawnOwn.length) canvas.dataset.partColors = drawnOwn.join(" ");
     else delete canvas.dataset.partColors;
     canvas.dataset.opaque = String(glassIds.length === 0 && Object.values(materials).every((material) => !material.transparent && material.opacity === 1 && material.depthWrite));
+    // What a test reads: which parts are drawn as which material.
+    if (next.surfaces?.size) canvas.dataset.surfaces = [...next.surfaces].map(([id, surface]) => `${id}:${surface.group}:${surface.roughness}:${surface.metal}`).join(" ");
+    else delete canvas.dataset.surfaces;
     if (glassIds.length) canvas.dataset.glass = glassIds.join(" ");
     else delete canvas.dataset.glass;
     sceneSelected = next.selectedId;
@@ -726,13 +751,39 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (!framed && box && canvas.clientWidth > 0) {
       framed = true;
       frameAll();
-    }
+      watch(boxes);
+    } else if (watch(boxes, next.moving === true)) shifted();
+    kick();
+  }
+
+  /** The camera moved by itself. */
+  function shifted() {
+    turnPoint.clear();
+    delete canvas.dataset.cameraPreset;
+    emitCameraChange();
+  }
+
+  function reveal(id: string, left: number) {
+    const one = boxes.get(id);
+    if (!one || !revealPart(camera, controls, cornersOf(one), undefined, { left })) return;
+    shifted();
     kick();
   }
 
   function frameAll() {
     if (!box) return;
     aim(box, new THREE.Vector3(1, -1.15, 0.72));
+  }
+
+  function lookFrom(id: string) {
+    const lamp = boxes.get(id), rest = [...boxes].filter(([part]) => part !== id).map(([, one]) => one);
+    if (!lamp || !rest.length) return;
+    const middle = (b: Bounds) => new THREE.Vector3(...b.min).add(new THREE.Vector3(...b.max)).multiplyScalar(0.5);
+    const all = rest.reduce((a, b) => ({ min: a.min.map((v, k) => Math.min(v, b.min[k]!)), max: a.max.map((v, k) => Math.max(v, b.max[k]!)) }) as Bounds);
+    const from = middle(lamp).sub(middle(all));
+    // From just outside the lamp, so its own skin is not in the way.
+    const skin = Math.hypot(...lamp.max.map((v, k) => v - lamp.min[k]!)) / 2, dist = Math.max(1, from.length() - skin * 1.05);
+    placeCamera(middle(all), from, dist);
   }
 
   function setCamera(preset: PoseCamera) {
@@ -1399,6 +1450,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     },
     setTheme,
     setCamera,
+    lookFrom,
+    reveal,
     frameAll,
     resize,
     beginCapture(size, preset) {

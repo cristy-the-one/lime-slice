@@ -12,6 +12,7 @@ The pictures and clips in `README.md` are made by `tools/readme-media`, so they 
 | `clip-support-paint.gif` | `slice.media.ts` | Block, Enforce, local Erase and Undo on the Overhang sample |
 | `kicad-right.png`, `kicad-turned.png` | `e2e/kicad-check.spec.ts` | Four-lead switch checked against its footprint in two orientations |
 | `pose-selection.png`, `clip-gear-train.gif` | `pose.media.ts` | three gears built by `mcp-media.ts`, coupled in Pose and turned |
+| `pose-materials.png`, `material-designer.png` | `pose.media.ts` | ten parts of ten materials built by `mcp-media.ts`, the Material card open on one, then the designer on it |
 | `clip-escapement.gif` | `mcp-media.ts` | a Graham escapement run by `motion_run` and drawn by the MCP server |
 | `clip-valve-spring.gif` | `mcp-media.ts` (`LIME_MEDIA_ONLY=valve-spring`, needs `LIME_LUST`) | a valve spring seated between a block and a retainer on a sliding valve, keyed 8 mm open and shut by `pose_animate`, the spring drawn at each frame's length; shown in `docs/plan-spring.md` and in the README |
 | `stress-cantilever.png` | `stress.media.ts` | the Stress worked example, with the engine's recorded reply (`e2e/fixtures/sim-cantilever.json`) |

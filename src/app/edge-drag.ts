@@ -10,6 +10,7 @@
  * an open box away. The fillet and chamfer panels are unchanged.
  */
 
+import { fieldTakes } from "../ui/key-focus.ts";
 import { mountHud, type HudMount, type Params } from "../interact/hud";
 import { isPlainNumber } from "../modeling/params.ts";
 import {
@@ -556,8 +557,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
 
   function onKey(ev: KeyboardEvent) {
     if (ev.defaultPrevented || document.documentElement.dataset.overlay || host.stage() !== "model") return;
-    const target = ev.target instanceof HTMLElement ? ev.target : null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (fieldTakes(ev.target, ev.key)) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey || busy()) return;
     if (tab && tab.node !== host.current()) tab = null;
     if (ev.key === "Tab" && !ev.shiftKey && tab && tabStillOpen(tab.at, performance.now())) {

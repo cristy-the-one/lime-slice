@@ -2,6 +2,8 @@
  * Worked sequences. The prompts quote these, and a test checks the order,
  * so a tool rename cannot leave the prompt naming a field that is gone.
  */
+import { LOOKS } from "../src/looks.ts";
+import { MATH_OPS, NODES, SURFACE_INPUTS } from "../src/material-nodes.ts";
 import { isHersheyFont, PEN_FONTS, TEXT_FONTS } from "../src/modeling/text-fonts.ts";
 import { recipeApiSection } from "./recipe-api.ts";
 
@@ -327,7 +329,7 @@ GUIDES.push(
       "Recipes: a build keeps its base, ops, and the params the project does not have. model_build {object} reruns it at the project's values, reusing every op before the first that changed; a base that moved starts a new root. params for a project name are for that call only (oneOff). project_save keeps recipes and parts.",
       "Linked steps: every number typed as an expression is stored linked to it, as the app's Parameters panel links a field, so the app's Rebuild follows. model_params {set:{w:70}, rebuild:true} does the same rebuild here, commits, and returns each part's bounds, volume, and model_check. notLinked lists any expression a step cannot follow (a count, a turn off a tilted plane).",
       "Looking: render_view {highlight:\"roof\", colours:{fish:\"#a0703a\"}, section:{normal:[0, -1, 0]}, turntable:4}. model_check also measures walls thinner than two nozzle widths, with where.",
-      'For a raytraced still try render_view {view:"assembly", raytrace:{engine:"cycles", lighting:"evening", samples:64, denoise:50}}. Denoise takes out the grain and keeps edges and engraving; more samples bring out finer shadows. Set a lamp with model_place {object, colour:"#ffe9a6", glow:3.5} or s.glow(&lamp, 3.5) in a recipe (API 1.33). A part made of "nothing" stays hidden until it emits light.',
+      'For a raytraced still try render_view {view:"assembly", raytrace:{engine:"cycles", lighting:"evening", samples:64, denoise:50}}. Denoise takes out the grain and keeps edges and engraving; more samples bring out finer shadows. Each part shows its material: object_place {object, material:"walnut"} (guide {topic:"materials"}). Set a lamp with model_place {object, colour:"#ffe9a6", glow:3.5} or s.glow(&lamp, 3.5) in a recipe (API 1.33). A part made of "nothing" stays hidden until it emits light.',
       "Dimensions: render_view {camera:\"top\", dims:true} draws the box extents seen from that camera with their numbers (0.01 mm) and a scale bar; dims:[{from, to, label}] adds measured point pairs (from measure, in the frame ops are typed in) as dimension lines, so a datasheet's drawing is compared by reading numbers. The reply's dims lists what was drawn. One view only.",
     ].join("\n"),
   },
@@ -589,6 +591,22 @@ GUIDES.push({
     "Read the real part instead of guessing it: s.face_outline(&part, face, inset_mm) (face an index or Json::obj().set(\"normal\", n).set(\"nearPoint\", p)) and s.section(&part, origin, normal) give a Section: frame {origin, u, v, w}, region (a geom2d Region in [u, v]), loops (arcs kept), area, and sec.extrude(\"cut\", -depth, loops), the extrude that draws in that frame. s.sections(&part, Json::obj().set(\"levels\", ...)) takes section's planes, fan, or levels. faces_find gives each flat face's frame and turn too.",
     "Many holes or pockets: one extrude takes up to 1000 loops (a loop inside another is its hole); s.apply_many(&part, \"cut\", ops) is model_apply_batch {combine}: one boolean, one step, and .failures lists ops left out by index; array {cell: {loops, cornerRadius, draftDeg, minArea}} clips any cell to the face's real outline.",
     "Measured sections, of a mesh say, stay out of the chat: section {object, levels, saveAs:\"horn/levels\"} writes the answer to the workspace as recipe data and replies with counts only; in the recipe, lime_recipe::Section::all(&s.data(\"horn/levels\").unwrap()) reads them back.",
+  ].join("\n"),
+});
+
+GUIDES.push({
+  uri: "lime://guide/materials",
+  name: "Materials and shadows",
+  tools: ["object_place", "render_view"],
+  text: [
+    "object_place {object, material} (s.material(&part, ...) in a recipe) sets what a part looks like in Pose and in raytraced pictures, and what it weighs. The slice never reads it. model_place {colour} still wins over a material's colour, except on one with a pattern.",
+    ...[...new Set([...LOOKS.values()].map((look) => look.group))].map((group) => `${group}: ${[...LOOKS].filter(([, look]) => look.group === group).map(([name, look]) => `${name}${look.graph ? "*" : ""}`).join(", ")}.`),
+    "* has a pattern. It lies in the part's own millimetres: rings and grain run along its Z, so a board cut along Z shows long grain on its sides and rings on its ends. print lines follow Z, 0.2 mm apart.",
+    "One of your own: material:{name:\"striped\", density:1.1, graph:{nodes:[{id:\"lines\", kind:\"stripes\", axis:\"z\", in:{size:2}}, {id:\"two\", kind:\"ramp\", in:{value:{node:\"lines\"}}, stops:[[0, \"#202020\"], [1, \"#e0e0e0\"]]}], surface:{colour:{node:\"two\"}, roughness:0.4}}}. Once a part is made of it, its name will do for the next one. The app's Material designer opens and changes it.",
+    `Nodes, with what they take (default) and give. ${Object.entries(NODES).map(([kind, node]) => `${kind}{${Object.entries(node.in as Record<string, { value?: unknown }>).map(([key, slot]) => `${key}${slot.value === undefined ? "" : ` ${String(slot.value)}`}`).join(", ")}}${"axis" in node ? " axis" : ""}${"op" in node ? ` op ${MATH_OPS.join("|")}` : ""}${"stops" in node ? " stops [[place, colour], ...]" : ""} -> ${node.gives}`).join("; ")}. Without a place a node reads the place in the part. Numbers from 0 to 1 unless they are lengths, in mm. An input is a value or {node: id}.`,
+    `surface takes ${SURFACE_INPUTS.join(", ")}. bump is a height in mm: 0.02 to 0.2 for a fine relief. It shades, and does not change the shape.`,
+    "Wood is rings in a bent place, with noise in a stretched one for the grain; marble is noise folded about its middle; print lines are stripes as a bump.",
+    "A lamp's shadow: model_check {object:\"Stone\", shadow:{from:\"Lamp\", onto:{point:[0, 80, 0], normal:[0, -1, 0]}, drawing:[[[u, v], ...]]}} gives the outline on the wall in mm, with its size, area and holes, and against a drawing what is covered, missing and spilled.",
   ].join("\n"),
 });
 

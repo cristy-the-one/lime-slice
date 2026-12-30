@@ -278,16 +278,13 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "prepare") return "Don't print is in Prepare.";
       return state.plate.selectedId ? null : "Select a part first.";
     case "part-material":
-      if (state.stage !== "prepare") return "Material is in Prepare.";
+    case "material-designer":
+      if (state.stage !== "pose") return "Material is in Pose.";
       return state.plate.selectedId ? null : "Select a part first.";
     case "slice":
     case "force-slice":
     case "export":
       return nothingPrints(state.plate.objects) ? NOTHING_PRINTS : null;
-    case "pose-glass":
-      if (state.stage !== "pose") return "Glass is in Pose.";
-      if (!state.plate.selectedId) return "Select a part.";
-      return null;
     case "pose-glow":
       if (state.stage !== "pose") return "Glow is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";

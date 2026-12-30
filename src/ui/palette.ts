@@ -494,6 +494,9 @@ export function runCommand(id: string) {
     case "part-material":
       openMaterialMenu();
       return;
+    case "material-designer":
+      void import("../app/material-designer.ts").then(({ openMaterialDesigner }) => openMaterialDesigner());
+      return;
     case "plate-remove":
       if (state.plate.selectedId) removePlateObject(state.plate.selectedId);
       return;

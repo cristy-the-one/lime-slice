@@ -2,6 +2,7 @@
  * One stdio connection is one plate. The engine is behind `Engine`.
  * Feasibility refusals are `{ok:false, reason}` and are decided before apply.
  */
+import { materialWord } from "../src/looks.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -964,7 +965,7 @@ export class Session {
         glow: row.glow ?? 0,
         color: row.color ?? "",
         dontPrint: row.dontPrint === true,
-        material: row.material ?? "",
+        material: materialWord(row),
         ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
         ...(byDefault(row) ? { placedByDefault: true } : {}),
       };
