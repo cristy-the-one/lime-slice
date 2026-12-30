@@ -8,9 +8,10 @@ import { boxCandidates, type RayTree } from "../model-view/ray-tree.ts";
 import type { Ray } from "./drag-axis.ts";
 import type { Vec3 } from "../model-blend.ts";
 import type { BlendSide } from "./ghosts.ts";
-import { edgeAnchor, normalize, scale } from "../model-drag.ts";
+import { edgeAnchor, normalize } from "../model-drag.ts";
 import { faceBoundarySegments } from "../model-select.ts";
 import { formatMm } from "../model-plane.ts";
+import { dot, scale, sub } from "../vec.ts";
 
 export type { Ray, Vec3 };
 
@@ -199,15 +200,15 @@ export function edgeSides(positions: ArrayLike<number>, triangles: ArrayLike<num
     const first = near[0];
     if (!first) return;
     let other = first;
-    for (const item of near) if (dot3(item.normal, first.normal) < dot3(other.normal, first.normal)) other = item;
-    if (dot3(other.normal, first.normal) >= EDGE_SMOOTH_COS) return;
+    for (const item of near) if (dot(item.normal, first.normal) < dot(other.normal, first.normal)) other = item;
+    if (dot(other.normal, first.normal) >= EDGE_SMOOTH_COS) return;
     const prev = samples[Math.max(0, index - 1)]!;
     const next = samples[Math.min(samples.length - 1, index + 1)]!;
     const along = normalize([next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]]);
     const into = (centre: Vec3, normal: Vec3): Vec3 => {
       let v: Vec3 = [centre[0] - at[0], centre[1] - at[1], centre[2] - at[2]];
-      v = sub3(v, scale(along, dot3(v, along)));
-      v = sub3(v, scale(normal, dot3(v, normal)));
+      v = sub(v, scale(along, dot(v, along)));
+      v = sub(v, scale(normal, dot(v, normal)));
       return normalize(v);
     };
     out.push({
@@ -217,19 +218,11 @@ export function edgeSides(positions: ArrayLike<number>, triangles: ArrayLike<num
       w1: into(first.centre, first.normal),
       w2: into(other.centre, other.normal),
       // Convex when the second face runs below the first face's plane.
-      convex: dot3(first.normal, sub3(other.centre, at)) < 0,
+      convex: dot(first.normal, sub(other.centre, at)) < 0,
       step: index,
     });
   });
   return out;
-}
-
-function dot3(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function sub3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
 /** A typed size a fillet or a chamfer can be: a refusal sentence for 0, a negative number, or a size too small. */

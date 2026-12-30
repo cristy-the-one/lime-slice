@@ -14,6 +14,7 @@
  * data is another version. The host builds only the code above the fence. `sha256` and `bytes` are the workspace file's
  * as the run read it (a CSV keeps its own hash; the line holds the parsed value). Browser-safe: no file system.
  */
+import { lfOnly } from "../values.ts";
 import type { AppRunEnv } from "./app-calls.ts";
 
 /** The fence line between a plugin's code and the data it carries. */
@@ -40,10 +41,6 @@ export interface CarriedDataRow {
   bytes: number;
 }
 
-function lf(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
 /** Where the data block starts: the index of the last fence line's first character, or -1. */
 function fenceAt(text: string): number {
   const at = text.lastIndexOf(`\n${DATA_FENCE}\n`);
@@ -57,7 +54,7 @@ function fenceAt(text: string): number {
  * line that does not read (hand-edited) is a `problem` sentence, and its name is left out.
  */
 export function splitPluginData(body: string): { code: string; data: Record<string, CarriedData>; problem?: string } {
-  const text = lf(body);
+  const text = lfOnly(body);
   const at = fenceAt(text);
   if (at < 0) return { code: text, data: {} };
   const code = text.slice(0, at).replace(/\n+$/, "\n");
@@ -83,7 +80,7 @@ export function splitPluginData(body: string): { code: string; data: Record<stri
 
 /** The names a body carries, with size and hash, read without parsing the values (a cheap listing). */
 export function carriedData(body: string): CarriedDataRow[] {
-  const text = lf(body);
+  const text = lfOnly(body);
   const at = fenceAt(text);
   if (at < 0) return [];
   const out: CarriedDataRow[] = [];
@@ -135,7 +132,7 @@ export function withPluginData(body: string, data: Record<string, CarriedData>):
 
 /** The text to show a person: each carried value replaced by its size, so a source view stays readable. */
 export function elideData(text: string): string {
-  const lfText = lf(text);
+  const lfText = lfOnly(text);
   const at = fenceAt(lfText);
   if (at < 0) return lfText;
   const rest = lfText.slice(at + DATA_FENCE.length).replace(/^(\/\/ data: \S+ sha256:[0-9a-f]{64} bytes:(\d+)) .*$/gm, (_all, head: string) => `${head} (value not shown)`);

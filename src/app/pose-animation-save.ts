@@ -7,6 +7,7 @@ import type { AnimationFrame } from "../pose-anim.ts";
 import { themeColors } from "../theme.ts";
 import type { PoseAnimationState } from "./pose.ts";
 import { make } from "../ui/dom.ts";
+import { isPoint } from "../values.ts";
 
 interface SaveContext {
   current: PoseAnimationState;
@@ -80,10 +81,9 @@ export function showAnimationSave(context: SaveContext): void {
         current.result = sampled; current.clock = new PosePlayback(sampled.frames.length, sampled.fps);
         current.swatches = swatchesOn.checked ? new Map([...swatches].map(([id, input]) => [id, input.value])) : undefined;
         const raw = current.camera as { direction?: unknown; up?: unknown } | undefined;
-        const vector = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
         let preset: Parameters<PoseView["beginCapture"]>[1];
         if (camera.value === "script") {
-          if (!sampled.bounds || !vector(raw?.direction) || (raw.up !== undefined && !vector(raw.up))) throw new Error("The animation camera is invalid.");
+          if (!sampled.bounds || !isPoint(raw?.direction) || (raw.up !== undefined && !isPoint(raw.up))) throw new Error("The animation camera is invalid.");
           preset = { bounds: { min: applyPose(sceneShift, sampled.bounds.min), max: applyPose(sceneShift, sampled.bounds.max) }, direction: raw.direction, ...(raw.up ? { up: raw.up as [number, number, number] } : {}) };
         }
         capture = view.beginCapture(px, preset);

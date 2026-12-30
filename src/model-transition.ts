@@ -8,6 +8,8 @@ import { formatMm } from "./model-plane.ts";
 import type { TransitionOp, Vec3 } from "./model-tree.ts";
 // One patch of the slice's `partHold`, and its reader: in ./hold-patches.ts, so a slice reply reads without this module.
 import type { HoldPatch } from "./hold-patches.ts";
+import { type Point3, cross, direction, dot, sub } from "./vec.ts";
+import { roundTo } from "./values.ts";
 export type { HoldPatch } from "./hold-patches.ts";
 export { readHoldPatches } from "./hold-patches.ts";
 
@@ -246,8 +248,6 @@ function plateUpOf(orient: readonly number[]): Vec3 {
   return length > 1e-12 ? [up[0] / length, up[1] / length, up[2] / length] : [0, 0, 1];
 }
 
-const tenth = (value: number) => Math.round(value * 10) / 10 + 0;
-
 /** A probe's `transition` rows, read; null when it has none. `orient` is the plate orientation the angle to the plate is read at. */
 export function readTransitionRows(raw: unknown, orient: readonly number[]): TransitionRow[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
@@ -258,7 +258,7 @@ export function readTransitionRows(raw: unknown, orient: readonly number[]): Tra
     const one = row as Record<string, unknown>;
     const normal = Array.isArray(one.normal) && one.normal.length === 3 && one.normal.every((v) => typeof v === "number") ? (one.normal as Vec3) : null;
     if (!normal) return [];
-    const toPlate = tenth((Math.acos(Math.min(1, Math.abs(normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2]))) * 180) / Math.PI);
+    const toPlate = roundTo((Math.acos(Math.min(1, Math.abs(normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2]))) * 180) / Math.PI, 1);
     const soup = Array.isArray(one.soup) && one.soup.length >= 9 && one.soup.every((v) => typeof v === "number") ? (one.soup as number[]) : null;
     const maybe = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
     return [{
@@ -288,21 +288,21 @@ export function readTransitionRows(raw: unknown, orient: readonly number[]): Tra
 
 /** One row in words, as the MCP's probe reason says it. */
 export function transitionSentence(row: TransitionRow, belt: boolean): string {
-  const face = `${tenth(row.angleToLayersDeg)}° to the layers and ${row.angleToPlateDeg}° to ${belt ? "the belt" : "the bed"}`;
+  const face = `${roundTo(row.angleToLayersDeg, 1)}° to the layers and ${row.angleToPlateDeg}° to ${belt ? "the belt" : "the bed"}`;
   const mm3 = formatMm(Math.round(row.volumeMm3 * 10) / 10);
   if (row.case === "lip") {
-    const head = `Edge ${row.edge}: a lip ${formatMm(row.depthMm)} mm deep, its underside at ${tenth(row.farDeg)}° to the layers.`;
+    const head = `Edge ${row.edge}: a lip ${formatMm(row.depthMm)} mm deep, its underside at ${roundTo(row.farDeg, 1)}° to the layers.`;
     if (row.material === "cut") return `${head} The ramp runs from its root to its first edge, at ${face}, leaving ${formatMm(row.leftMm ?? 0)} mm there and removing ${mm3} mm³.`;
     return `${head} The gusset runs back into the part at ${face}, ${formatMm(row.heightMm)} mm down the build, landing ${formatMm(row.landingMm ?? 0)} mm from the edge and adding ${mm3} mm³.`;
   }
   const reach = row.path === "prism" ? `to the flatter face's end, ${formatMm(row.reachMm)} mm` : row.path === "sweep" ? `${formatMm(row.reachMm)} mm along the flatter face, following the curve` : `${formatMm(row.reachMm)} mm along the flatter face`;
-  return `Edge ${row.edge}: a corner, its flatter face at ${tenth(row.farDeg)}° to the layers. The wedge runs ${reach}, its face at ${face}, adding ${formatMm(row.volumeMm3)} mm³.`;
+  return `Edge ${row.edge}: a corner, its flatter face at ${roundTo(row.farDeg, 1)}° to the layers. The wedge runs ${reach}, its face at ${face}, adding ${formatMm(row.volumeMm3)} mm³.`;
 }
 
 /** "45°", or "44.9–45.1°" when the edges differ. */
 export function degreeSpan(values: readonly number[]): string {
-  const lo = tenth(Math.min(...values));
-  const hi = tenth(Math.max(...values));
+  const lo = roundTo(Math.min(...values), 1);
+  const hi = roundTo(Math.max(...values), 1);
   return lo === hi ? `${lo}°` : `${lo}–${hi}°`;
 }
 
@@ -310,15 +310,8 @@ export function degreeSpan(values: readonly number[]): string {
 // The ghost.
 // ---------------------------------------------------------------------------
 
-type V = readonly number[];
-const sub = (a: V, b: V): Vec3 => [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!];
+type V = Point3;
 const addTo = (a: V, b: V, k: number): Vec3 => [a[0]! + b[0]! * k, a[1]! + b[1]! * k, a[2]! + b[2]! * k];
-const crossOf = (a: V, b: V): Vec3 => [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
-const dotOf = (a: V, b: V) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
-function unitOf(a: V): Vec3 | null {
-  const length = Math.hypot(a[0]!, a[1]!, a[2]!);
-  return length > 1e-9 ? [a[0]! / length, a[1]! / length, a[2]! / length] : null;
-}
 
 /**
  * The wedge one row adds, as triangles in the solid's frame: its section is the edge, `reach` into the far face and
@@ -326,11 +319,11 @@ function unitOf(a: V): Vec3 | null {
  * to the edge, in the face, toward the air side of the other face.
  */
 export function wedgeSoup(start: V, end: V, farNormal: V, nearNormal: V, reach: number, nearReach: number): number[] {
-  const e = unitOf(sub(end, start));
+  const e = direction(sub(end, start));
   if (!e || !(reach > 0) || !(nearReach > 0)) return [];
   const into = (n: V, other: V) => {
-    const u = crossOf(e, n);
-    return unitOf(dotOf(u, other) >= 0 ? u : [-u[0], -u[1], -u[2]]);
+    const u = cross(e, n);
+    return direction(dot(u, other) >= 0 ? u : [-u[0], -u[1], -u[2]]);
   };
   const uFar = into(farNormal, nearNormal);
   const uNear = into(nearNormal, farNormal);
@@ -591,8 +584,8 @@ function nearestOn(p: V, points: ArrayLike<number>): Vec3 | null {
   for (let i = 1; i < count; i += 1) {
     const a = at(i - 1);
     const d = sub(at(i), a);
-    const len2 = dotOf(d, d);
-    const t = len2 > 1e-18 ? Math.min(1, Math.max(0, dotOf(sub(p, a), d) / len2)) : 0;
+    const len2 = dot(d, d);
+    const t = len2 > 1e-18 ? Math.min(1, Math.max(0, dot(sub(p, a), d) / len2)) : 0;
     const q = addTo(a, d, t);
     const mm = Math.hypot(...sub(p, q));
     if (mm < bestMm) {
@@ -610,7 +603,7 @@ function bornDistance(born: readonly Vec3[], points: ArrayLike<number>, build: V
     const q = nearestOn(p, points);
     if (!q) continue;
     const d = sub(p, q);
-    if (dotOf(d, build) < -SEEN_BEFORE_MM) continue;
+    if (dot(d, build) < -SEEN_BEFORE_MM) continue;
     best = Math.min(best, Math.hypot(...d));
   }
   return best;
@@ -624,8 +617,8 @@ function bornDistance(born: readonly Vec3[], points: ArrayLike<number>, build: V
  * listed. A patch born at an edge Find does not list is a row of its own; one born at no edge is counted. Patches outside
  * the solid's box, grown by `SEEN_NEAR_MM`, are another object's.
  */
-export function crossCheck(finding: Finding, patches: readonly HoldPatch[], toSolid: (p: readonly number[]) => Vec3, edges: readonly SolidEdgeLine[], box: { min: readonly number[]; max: readonly number[] }, build: readonly number[]): Finding {
-  const b = unitOf(build) ?? [0, 0, 1];
+export function crossCheck(finding: Finding, patches: readonly HoldPatch[], toSolid: (p: readonly number[]) => Vec3, edges: readonly SolidEdgeLine[], box: { min: readonly number[]; max: readonly number[] }, build: Point3): Finding {
+  const b = direction(build) ?? [0, 0, 1];
   const listed = new Set(finding.rows.map((row) => row.edge));
   const seen = new Map<number, SeenInSlice>();
   const only: SliceOnlyRow[] = [];
@@ -663,13 +656,13 @@ export function crossCheck(finding: Finding, patches: readonly HoldPatch[], toSo
       faces += 1;
       continue;
     }
-    only.push({ edge: nearest, distMm: Math.round(nearestMm * 100) / 100 + 0, at: at.map((v) => Math.round(v * 1000) / 1000 + 0) as Vec3, unheldMm: tenth(patch.mm), longestSpanMm: tenth(patch.longestSpanMm), layers: [patch.layers[0], patch.layers[1]] });
+    only.push({ edge: nearest, distMm: Math.round(nearestMm * 100) / 100 + 0, at: at.map((v) => Math.round(v * 1000) / 1000 + 0) as Vec3, unheldMm: roundTo(patch.mm, 1), longestSpanMm: roundTo(patch.longestSpanMm, 1), layers: [patch.layers[0], patch.layers[1]] });
   }
   only.sort((a, c) => c.unheldMm - a.unheldMm || a.edge - c.edge);
   const rows = finding.rows.map((row): FoundRow => {
     const { seen: _old, ...rest } = row;
     const hit = seen.get(row.edge);
-    return hit ? { ...rest, seen: { ...hit, unheldMm: tenth(hit.unheldMm), longestSpanMm: tenth(hit.longestSpanMm) } } : rest;
+    return hit ? { ...rest, seen: { ...hit, unheldMm: roundTo(hit.unheldMm, 1), longestSpanMm: roundTo(hit.longestSpanMm, 1) } } : rest;
   });
   return { ...finding, rows, slice: { patches: count, only, faces } };
 }
@@ -719,7 +712,7 @@ export interface SliceHold {
 }
 
 /** `finding` checked against `hold` for object `pose.id`, whose solid has `edges` within `box`, built along `build`. */
-export function checkAgainstSlice(finding: Finding, hold: SliceHold, pose: SlicedPose, edges: readonly SolidEdgeLine[], box: { min: readonly number[]; max: readonly number[] }, build: readonly number[]): Finding {
+export function checkAgainstSlice(finding: Finding, hold: SliceHold, pose: SlicedPose, edges: readonly SolidEdgeLine[], box: { min: readonly number[]; max: readonly number[] }, build: Point3): Finding {
   return crossCheck(finding, hold.patches, plateToSolid(pose.pose, pose.scale, pose.seatMm), edges, box, build);
 }
 

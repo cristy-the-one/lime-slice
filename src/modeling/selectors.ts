@@ -2,9 +2,11 @@
  * Face and edge filters. Centres and edge mids are in the part frame, millimetres.
  * A direction matches either way along the edge.
  */
-import { pointTriangleDistance } from "./frames.ts";
+import { pointTriangleDistance } from "./box-tree.ts";
+import { faceGaps } from "./frames.ts";
 
 import type { EdgeRow, FaceRow } from "./solid-geometry.ts";
+import { cross, dot, scale, sub } from "../vec.ts";
 
 type Vec3 = [number, number, number];
 
@@ -19,18 +21,6 @@ function unit(value: Vec3): Vec3 | null {
   const len = Math.hypot(value[0], value[1], value[2]);
   if (len < 1e-12) return null;
   return [value[0] / len, value[1] / len, value[2] / len];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function scale(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
 }
 
 /** Degrees between two directions. Faces use the signed angle; edges match either way. */
@@ -77,10 +67,6 @@ function boxDistance(point: Vec3, face: FaceRow): number {
     sum += gap * gap;
   }
   return Math.sqrt(sum);
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 type FaceMesh = { positions: ArrayLike<number>; triangles: ArrayLike<number> };
@@ -162,21 +148,6 @@ function convexEdge(edge: EdgeRow, faces: readonly FaceRow[], mesh?: FaceMesh): 
   return verdict;
 }
 
-/** The nearest distance from `point` to each face's triangles, in mm. */
-function faceDistances(point: Vec3, mesh: { positions: ArrayLike<number>; triangles: ArrayLike<number> }, wanted: ReadonlySet<number>): Map<number, number> {
-  const gap = new Map<number, number>();
-  const count = Math.min(mesh.triangles.length, Math.floor(mesh.positions.length / 9));
-  for (let tri = 0; tri < count; tri += 1) {
-    const face = mesh.triangles[tri]!;
-    if (!wanted.has(face)) continue;
-    const at = tri * 9;
-    const p = mesh.positions;
-    const d = pointTriangleDistance(point, [p[at]!, p[at + 1]!, p[at + 2]!], [p[at + 3]!, p[at + 4]!, p[at + 5]!], [p[at + 6]!, p[at + 7]!, p[at + 8]!]);
-    if (d < (gap.get(face) ?? Infinity)) gap.set(face, d);
-  }
-  return gap;
-}
-
 /**
  * The faces that match `input`. --- 3.1 F13. With `nearPoint` every match is kept, nearest first by the distance from
  * the point to the face itself (`distanceMm`), larger faces first on a tie: a box around a curved or slanted face held
@@ -207,7 +178,7 @@ export function facesMatching(faces: readonly FaceRow[], input: Record<string, u
     return true;
   });
   if (!near) return matched;
-  const gap = mesh ? faceDistances(near, mesh, new Set(matched.map((face) => face.index))) : null;
+  const gap = mesh ? faceGaps(near, mesh, new Set(matched.map((face) => face.index))) : null;
   const distance = (face: FaceRow) => gap?.get(face.index) ?? boxDistance(near, face);
   return matched
     .map((face) => ({ ...face, distanceMm: Math.round(distance(face) * 1000) / 1000 }))

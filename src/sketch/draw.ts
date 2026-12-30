@@ -4,11 +4,12 @@
  */
 import { curvatureComb2D } from "../modeling/nurbs-eval.ts";
 import { trimPieces } from "./edit.ts";
-import { curveOf, dist, pointOn } from "./geom.ts";
+import { curveOf, pointOn } from "./geom.ts";
 import { toWorld, type SketchFrame } from "./frame.ts";
 import type { Pt, Vec3 } from "./model.ts";
 import { refChain } from "./refs.ts";
 import { activeSketch, ghosts, rubber, trimHover, type SketchEditor } from "./session.ts";
+import { dist2 } from "../vec.ts";
 
 /** `refHot` is a reference edge Copy edge would copy, brightened under the pointer (U1). */
 export type StrokeRole = "grid" | "ref" | "refHot" | "entity" | "selected" | "construction" | "rubber" | "hint" | "axis" | "refuse";
@@ -148,7 +149,7 @@ function hotReferences(editor: SketchEditor): Set<number> {
 function inset(samples: readonly Pt[], cut: readonly [boolean, boolean], gap: number): Pt[] {
   if (gap <= 0 || samples.length < 2) return [...samples];
   let length = 0;
-  for (let i = 0; i + 1 < samples.length; i += 1) length += dist(samples[i]!, samples[i + 1]!);
+  for (let i = 0; i + 1 < samples.length; i += 1) length += dist2(samples[i]!, samples[i + 1]!);
   const trim = Math.min(gap, length / 4);
   let out = [...samples];
   if (cut[0]) out = cutFront(out, trim);
@@ -161,7 +162,7 @@ function cutFront(points: Pt[], amount: number): Pt[] {
   for (let i = 0; i + 1 < points.length; i += 1) {
     const a = points[i]!;
     const b = points[i + 1]!;
-    const step = dist(a, b);
+    const step = dist2(a, b);
     if (step >= left && step > 0) {
       const t = left / step;
       return [[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ...points.slice(i + 1)];

@@ -2,6 +2,7 @@
  * The plate: objects, selection, placement, duplicate, split shells, arrange, print order, mesh import, and plate undo.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { copyMarks, putMarks } from "../../src/part-marks.ts";
 import { readFile } from "node:fs/promises";
 import { stepNames } from "./step-name.ts";
 import { base64ToBytes, bytesToBase64 } from "../../src/base64.ts";
@@ -9,17 +10,14 @@ import { readPartColour } from "../../src/part-colour.ts";
 import { stepImportColour } from "../../src/step-text.ts";
 import { foreign3mfMessage, foreignSlicer3mf } from "../../src/foreign-3mf.ts";
 import { ID_MATRIX, offBed, placeMesh, type Bounds, type Mat3 } from "../../src/mesh-place.ts";
-import type { Vec3 } from "../../src/pivot.ts";
 import { refreshLinks, removedMember, saneChains, type ChainObject } from "../../src/chain.ts";
 import { page } from "../../src/modeling/model-calls.ts";
 import { placeOnPlate, placedBounds } from "../../src/modeling/placing.ts";
-import { IDENTITY_POSE, type Affine } from "../../src/model-space.ts";
+import { copyPose, IDENTITY_POSE } from "../../src/model-space.ts";
 import { pathTo, toolKeys } from "../../src/model-tree.ts";
-import type { PaintDisk } from "../../src/support-paint.ts";
 import { ARRANGE_GAP_MM, arrangedObjects, printedObjects, prints, type PlateObject as SliceObject } from "../../src/plate.ts";
-import { cloneStudy } from "../../src/sim/study.ts";
 import { sequentialClearance } from "../../src/settings-rules.ts";
-import { GLOBAL_WORKPLANE, type Workplane } from "../../src/workplane.ts";
+import { copyWorkplane, GLOBAL_WORKPLANE } from "../../src/workplane.ts";
 import type { FilamentRecord, PrinterRecord } from "../../src/ui/machine-library.ts";
 import { ProtocolError } from "../engine.ts";
 import { stlBytes } from "../request.ts";
@@ -35,7 +33,7 @@ import { BOUGHT_NOT_PRINTED } from "../../src/bought-part.ts";
 import { askedMaterial, densityOf, FILAMENT, type PartMaterial } from "../../src/part-material.ts";
 import { alignedHinge } from "../../src/pose.ts";
 import { resolveReadAsync } from "../workspace.ts";
-import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, positionsFrom, shownName, xyGap } from "./shared.ts";
+import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, noPaint, copyStand, copyPaint, positionsFrom, shownName, xyGap } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 
@@ -54,10 +52,7 @@ function addObject(this: Session, partial: Omit<PlateObject, "id" | "modelPose" 
     tree: null,
     solid: null,
     probes: new Map(),
-    supportEdits: [],
-    supportPaint: [],
-    seamPaint: [],
-    reinforcement: [],
+    ...noPaint(),
     objectSettings: {},
     platedNode: null,
     stepTolerance: STEP,
@@ -107,32 +102,17 @@ function snapObject(this: Session, obj: PlateObject): SnapObject {
     bytes: obj.bytes,
     source: obj.source,
     triangles: obj.triangles,
-    orient: [...obj.orient] as Mat3,
+    ...copyStand(obj),
     scale: obj.scale,
     centered: obj.centered,
-    offset: { ...obj.offset },
     seatMm: obj.seatMm,
     stepTolerance: obj.stepTolerance,
     ...(obj.note ? { note: obj.note } : {}),
     ...(obj.frame ? { frame: obj.frame } : {}),
-    ...(obj.glass ? { glass: true as const } : {}),
-    ...(obj.glow ? { glow: obj.glow } : {}),
-    ...(obj.color ? { color: obj.color } : {}),
-    ...(obj.dontPrint ? { dontPrint: true as const } : {}),
-    ...(obj.material !== undefined ? { material: obj.material } : {}),
-    modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
-    workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
-    supportEdits: obj.supportEdits.map((entry) => structuredClone(entry)),
-    supportPaint: obj.supportPaint.map((disk) => ({ ...disk, p: [...disk.p] as PaintDisk["p"], n: [...disk.n] as PaintDisk["n"] })),
-    seamPaint: obj.seamPaint.map((disk) => structuredClone(disk)),
-    reinforcement: obj.reinforcement.map((region) => structuredClone(region)),
-    objectSettings: { ...obj.objectSettings },
+    ...copyPaint(obj),
     platedNode: obj.platedNode,
     ...(obj.brep ? { brep: obj.brep } : {}),
-    ...(obj.sim ? { sim: cloneStudy(obj.sim) } : {}),
-    ...(obj.pivot ? { pivot: [...obj.pivot] as Vec3 } : {}),
-    ...(obj.chain ? { chain: { parent: obj.chain.parent, offset: [...obj.chain.offset] as Vec3, turn: [...obj.chain.turn] as Mat3 } } : {}),
-    ...(obj.jointLimits ? { jointLimits: structuredClone(obj.jointLimits) } : {}),
+    ...copyMarks(obj),
   };
 }
 
@@ -156,12 +136,12 @@ function revive(this: Session, row: SnapObject): PlateObject {
   return {
     ...row,
     orient: [...row.orient] as Mat3,
-    modelPose: { m: [...row.modelPose.m] as Affine["m"], t: [...row.modelPose.t] as Affine["t"] },
-    workplane: { source: row.workplane.source, origin: [...row.workplane.origin] as Workplane["origin"], turn: [...row.workplane.turn] as Workplane["turn"] },
+    modelPose: copyPose(row.modelPose),
+    workplane: copyWorkplane(row.workplane),
     tree: null,
     solid: null,
     probes: new Map(),
-    ...(row.sim ? { sim: cloneStudy(row.sim) } : {}),
+    ...copyMarks(row),
   };
 }
 
@@ -172,43 +152,13 @@ function install(this: Session, snap: PlateSnap): void {
   for (const row of snap.objects) {
     const kept = live.get(row.id);
     if (kept) {
-      kept.name = row.name;
-      kept.fileName = row.fileName;
-      kept.bytes = row.bytes;
-      kept.source = row.source;
-      kept.triangles = row.triangles;
-      kept.orient = [...row.orient] as Mat3;
-      kept.modelPose = structuredClone(row.modelPose);
-      kept.frame = row.frame;
-      if (row.glass) kept.glass = true;
-      else delete kept.glass;
-      if (row.glow) kept.glow = row.glow;
-      else delete kept.glow;
-      if (row.color) kept.color = row.color;
-      else delete kept.color;
-      if (row.dontPrint) kept.dontPrint = true;
-      else delete kept.dontPrint;
-      if (row.material !== undefined) kept.material = row.material;
-      else delete kept.material;
-      kept.scale = row.scale;
-      kept.centered = row.centered;
-      kept.offset = { ...row.offset };
-      kept.seatMm = row.seatMm;
-      kept.stepTolerance = row.stepTolerance;
-      kept.note = row.note;
-      kept.supportEdits = row.supportEdits.map((entry) => structuredClone(entry));
-      kept.supportPaint = row.supportPaint.map((disk) => ({ ...disk, p: [...disk.p] as PaintDisk["p"], n: [...disk.n] as PaintDisk["n"] }));
-      kept.seamPaint = row.seamPaint.map((disk) => structuredClone(disk));
-      kept.reinforcement = row.reinforcement.map((region) => structuredClone(region));
-      kept.objectSettings = { ...row.objectSettings };
-      kept.platedNode = row.platedNode;
-      kept.brep = row.brep;
+      Object.assign(kept, row, { note: row.note, frame: row.frame, brep: row.brep }, copyStand(row), copyPaint(row));
+      putMarks(kept, row);
       // Open in Model gave this mesh part its solid; a step from before that has none, so its history goes too.
       if (kept.sewnFromMesh && !row.brep && kept.tree) {
         void this.closeTree(kept);
         kept.solid = null;
       }
-      kept.sim = row.sim ? cloneStudy(row.sim) : undefined;
       next.push(kept);
     } else {
       next.push(this.revive(row));
@@ -360,18 +310,15 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean, f
     orient: [...obj.orient] as Mat3,
     centered: false,
     offset: offsetInPlace(posed, piece.source, piece.seatMm - obj.seatMm, printer.bedX, printer.bedY),
-    modelPose: { m: [...obj.modelPose.m] as PlateObject["modelPose"]["m"], t: [...obj.modelPose.t] as PlateObject["modelPose"]["t"] },
-    workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
+    modelPose: copyPose(obj.modelPose),
+    workplane: copyWorkplane(obj.workplane),
     tree: null,
     solid: null,
     probes: new Map(),
     platedNode: null,
     brep: undefined,
     note: undefined,
-    supportEdits: [],
-    supportPaint: [],
-    seamPaint: [],
-    reinforcement: [],
+    ...noPaint(),
     objectSettings: { ...obj.objectSettings },
     // On import each piece takes its solid's colour from the file (D10); Separate keeps the part's own (milestone 1).
     ...(fileColours && readPartColour(rows[index]!.colour) ? { color: readPartColour(rows[index]!.colour)! } : {}),
@@ -787,25 +734,11 @@ function objectDuplicate(this: Session, input: Record<string, unknown>): Record<
       name: `${source.name} ${i + 2}`,
       bytes: source.bytes,
       source: source.source,
-      orient: [...source.orient] as Mat3,
-      offset: { ...source.offset },
-      modelPose: { m: [...source.modelPose.m] as PlateObject["modelPose"]["m"], t: [...source.modelPose.t] as PlateObject["modelPose"]["t"] },
-      workplane: { source: source.workplane.source, origin: [...source.workplane.origin] as Workplane["origin"], turn: [...source.workplane.turn] as Workplane["turn"] },
+      ...copyStand(source),
       ...copiedModel(source, id),
       probes: new Map(),
-      supportEdits: source.supportEdits.map((entry) => structuredClone(entry)),
-      supportPaint: source.supportPaint.map((disk) => ({ ...disk, p: [...disk.p] as typeof disk.p, n: [...disk.n] as typeof disk.n })),
-      seamPaint: source.seamPaint.map((disk) => structuredClone(disk)),
-      reinforcement: source.reinforcement.map((region) => structuredClone(region)),
-      objectSettings: { ...source.objectSettings },
-      ...(source.sim ? { sim: cloneStudy(source.sim) } : {}),
-      ...(source.pivot ? { pivot: [...source.pivot] as Vec3 } : {}),
-      ...(source.glass ? { glass: true as const } : {}),
-      ...(source.glow ? { glow: source.glow } : {}),
-      ...(source.color ? { color: source.color } : {}),
-      ...(source.dontPrint ? { dontPrint: true as const } : {}),
-      ...(source.material !== undefined ? { material: source.material } : {}),
-      ...(source.jointLimits ? { jointLimits: structuredClone(source.jointLimits) } : {}),
+      ...copyPaint(source),
+      ...copyMarks(source),
     };
     delete copy.chain;
     if (linked) copy.linkedTo = source.linkedTo ?? source.id;
@@ -903,19 +836,13 @@ async function splitShells(this: Session, id: string): Promise<Record<string, un
       source,
       bytes,
       triangles: source.length / 9,
-      orient: [...obj.orient] as Mat3,
-      offset: { ...obj.offset },
-      modelPose: { m: [...obj.modelPose.m] as PlateObject["modelPose"]["m"], t: [...obj.modelPose.t] as PlateObject["modelPose"]["t"] },
-      workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
+      ...copyStand(obj),
       tree: null,
       solid: null,
       probes: new Map(),
       platedNode: null,
       ...(splitModel ? { brep: splitModel[index]?.bytes } : {}),
-      supportEdits: [],
-      supportPaint: [],
-      seamPaint: [],
-      reinforcement: [],
+      ...noPaint(),
       objectSettings: { ...obj.objectSettings },
     });
     made.push(copyId);

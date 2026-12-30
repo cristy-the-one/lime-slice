@@ -9,13 +9,10 @@
  * free past the notch: the least turn that keeps the nose and the underside out of every tooth. So the nose rides each
  * tooth's back up to the tip and drops into the next notch, from the geometry alone, with no contact search.
  */
+import { add2, cross2, dot2, polar, scale2, sub2 } from "./vec.ts";
+
 
 type P = [number, number];
-const polar = (r: number, a: number): P => [r * Math.cos(a), r * Math.sin(a)];
-const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1]];
-const add = (a: P, b: P): P => [a[0] + b[0], a[1] + b[1]];
-const mul = (a: P, k: number): P => [a[0] * k, a[1] * k];
-const dot = (a: P, b: P) => a[0] * b[0] + a[1] * b[1];
 const len = (a: P) => Math.hypot(a[0], a[1]);
 const ang = (a: P) => Math.atan2(a[1], a[0]);
 const rot = (p: P, a: number): P => [p[0] * Math.cos(a) - p[1] * Math.sin(a), p[0] * Math.sin(a) + p[1] * Math.cos(a)];
@@ -64,17 +61,17 @@ export function clickGeometry(shape: ClickShape): ClickGeometry {
   const pitch = (2 * Math.PI) / teeth;
   const nose = polar(small + gap, 0);
   const mid = polar(0.5 * (small + gap + big), 0);
-  const pivot = add(mid, mul([0, 1], arm));
-  const back = sub(polar(big, pitch), polar(small, 0));
-  const v = mul(back, 1 / len(back));
+  const pivot = add2(mid, scale2([0, 1], arm));
+  const back = sub2(polar(big, pitch), polar(small, 0));
+  const v = scale2(back, 1 / len(back));
   const rhoU = big + 0.5 * rise;
-  const kv = dot(nose, v);
-  const under = add(nose, mul(v, -kv + Math.sqrt(kv * kv - dot(nose, nose) + rhoU * rhoU)));
-  const k = sub(nose, pivot);
+  const kv = dot2(nose, v);
+  const under = add2(nose, scale2(v, -kv + Math.sqrt(kv * kv - dot2(nose, nose) + rhoU * rhoU)));
+  const k = sub2(nose, pivot);
   const kl = len(k), cl = len(pivot);
   const cosD = Math.max(-1, Math.min(1, (cl * cl + kl * kl - big * big) / (2 * cl * kl)));
-  const toward = ang(mul(pivot, -1)), ak = ang(k);
-  const outward = dot(nose, [-k[1], k[0]]) > 0;
+  const toward = ang(scale2(pivot, -1)), ak = ang(k);
+  const outward = dot2(nose, [-k[1], k[0]]) > 0;
   let lift = 4 * Math.PI;
   for (const a of [toward + Math.acos(cosD), toward - Math.acos(cosD)]) {
     let turn = outward ? a - ak : ak - a;
@@ -111,24 +108,23 @@ export function clickOutline(shape: ClickShape, arcSteps = 24): P[] | null {
   const { pivot, nose, under } = geometry;
   const top = polar(big + rise, 0);
   if (len(pivot) - hub <= big + gap || teeth < 6) return null;
-  const cross = (a: P, b: P) => a[0] * b[1] - a[1] * b[0];
   const tangent = (from: P, toHub: boolean): P | null => {
-    const d = len(sub(from, pivot));
+    const d = len(sub2(from, pivot));
     if (d <= hub) return null;
-    const base = ang(sub(from, pivot)), o = Math.acos(hub / d);
+    const base = ang(sub2(from, pivot)), o = Math.acos(hub / d);
     for (const a of [base + o, base - o]) {
-      const t = add(pivot, polar(hub, a));
-      const left = toHub ? cross(sub(t, from), sub(pivot, from)) : cross(sub(from, t), sub(pivot, t));
+      const t = add2(pivot, polar(hub, a));
+      const left = toHub ? cross2(sub2(t, from), sub2(pivot, from)) : cross2(sub2(from, t), sub2(pivot, t));
       if (left > 0) return t;
     }
     return null;
   };
   const up = tangent(top, true), low = tangent(under, false);
   if (!up || !low || arm < 0.5 * h) return null;
-  const a0 = ang(sub(up, pivot));
-  let a1 = ang(sub(low, pivot));
+  const a0 = ang(sub2(up, pivot));
+  let a1 = ang(sub2(low, pivot));
   while (a1 <= a0) a1 += 2 * Math.PI;
-  const arc = Array.from({ length: arcSteps - 1 }, (_, i) => add(pivot, polar(hub, a0 + ((a1 - a0) * (i + 1)) / arcSteps)));
+  const arc = Array.from({ length: arcSteps - 1 }, (_, i) => add2(pivot, polar(hub, a0 + ((a1 - a0) * (i + 1)) / arcSteps)));
   return [nose, top, up, ...arc, low, under];
 }
 
@@ -144,34 +140,34 @@ export function toothDepth(shape: Pick<ClickShape, "teeth" | "tip" | "root">, p:
 
 /** The click's points that meet the teeth: the nose and the underside out to its far end. */
 function bearing(geometry: ClickGeometry): P[] {
-  return [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((f) => add(geometry.nose, mul(sub(geometry.under, geometry.nose), f)));
+  return [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((f) => add2(geometry.nose, scale2(sub2(geometry.under, geometry.nose), f)));
 }
 
 /** The deepest of the click's points inside the teeth with the click turned `liftDeg` and the wheel run `phaseDeg` free. */
 export function clickDepth(shape: ClickShape, geometry: ClickGeometry, phaseDeg: number, liftDeg: number): number {
   let worst = -Infinity;
   for (const point of bearing(geometry)) {
-    const turned = add(geometry.pivot, rot(sub(point, geometry.pivot), liftDeg * DEG));
+    const turned = add2(geometry.pivot, rot(sub2(point, geometry.pivot), liftDeg * DEG));
     // The wheel has turned clockwise by the phase: read the point in its frame.
     worst = Math.max(worst, toothDepth(shape, rot(turned, phaseDeg * DEG)));
   }
   // A tooth's tip corner can reach into the click between those points: inside the wedge at its nose, past the underside
   // (toward the click's body) and on the body's side of its face (the radial face that bears on the tooth).
-  const turn = (p: P) => add(geometry.pivot, rot(sub(p, geometry.pivot), liftDeg * DEG));
+  const turn = (p: P) => add2(geometry.pivot, rot(sub2(p, geometry.pivot), liftDeg * DEG));
   const a = turn(geometry.nose), b = turn(geometry.under);
-  const run = sub(b, a), length = len(run);
+  const run = sub2(b, a), length = len(run);
   const face = rot([1, 0], liftDeg * DEG);
   // The body lies past the underside on the face's side, and past the face on the underside's side.
   let across: P = [-run[1] / length, run[0] / length];
-  if (dot(across, face) < 0) across = mul(across, -1);
+  if (dot2(across, face) < 0) across = scale2(across, -1);
   let beside: P = [-face[1], face[0]];
-  if (dot(beside, run) < 0) beside = mul(beside, -1);
+  if (dot2(beside, run) < 0) beside = scale2(beside, -1);
   const pitch = (2 * Math.PI) / shape.teeth;
   for (let k = 0; k < shape.teeth; k += 1) {
     const corner = rot(polar(shape.tip, k * pitch), -phaseDeg * DEG);
-    const t = dot(sub(corner, a), run) / (length * length);
+    const t = dot2(sub2(corner, a), run) / (length * length);
     if (t <= 0 || t >= 1) continue;
-    worst = Math.max(worst, Math.min(dot(sub(corner, a), across), dot(sub(corner, a), beside)));
+    worst = Math.max(worst, Math.min(dot2(sub2(corner, a), across), dot2(sub2(corner, a), beside)));
   }
   return worst;
 }

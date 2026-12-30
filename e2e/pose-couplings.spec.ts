@@ -136,6 +136,14 @@ test("Couple a ratio, a clutch, a winch and a ratchet with its click in Pose, an
   await openOnPose(page, { name: "pose-couplings.lime", mimeType: "application/json", buffer: Buffer.from(text) }, 9, ids.click);
   await panel.locator(`[data-object='${ids.centre}']`).click();
   await expect(couplings.locator(".pose-coupling")).toHaveCount(4);
+  // A short list stands open. Folded by hand, it stays folded when another part is selected.
+  const first = couplings.locator(".pose-coupling").first();
+  await expect(first).toBeVisible();
+  await couplings.locator("summary").click();
+  await panel.locator(`[data-object='${ids.hand}']`).click();
+  await expect(couplings.locator("summary")).toContainText("4");
+  await expect(first).toBeHidden();
+  await panel.locator(`[data-object='${ids.centre}']`).click();
   await panel.getByLabel("Angle °").fill("12");
   await panel.getByLabel("Angle °").press("Tab");
   doc = await downloadProject(page);

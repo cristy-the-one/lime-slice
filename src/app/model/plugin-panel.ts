@@ -1,4 +1,5 @@
 /** The Plugins panel: Preview, Apply, Use vN, and Save as plugin. */
+import { oneLine, DESCRIPTION_MAX, TITLE_MAX } from "../../plugin-file.ts";
 import { checkMember, pluginCheck, snapshotText } from "../../kicad-project";
 import { boundsOf, encodeStl, settleBy } from "../../mesh-place";
 import { IDENTITY_POSE, inversePose, thenPose, typedPoseOf, type Affine } from "../../model-space";
@@ -9,7 +10,7 @@ import { markProjectDirty } from "../../project-dirty";
 import { decodeSolid, type ParsedSolid } from "../../model-reply";
 import { jumped, withNode, type ModelTree, type NodeId, type PlateMesh } from "../../model-tree";
 import { gotoRequest } from "../../model-request";
-import { bodySha256, pluginFileText, type PluginParamInfo, type PluginTarget } from "../../plugin-file";
+import { bodySha256, pluginFileText, type PluginParam, type PluginTarget } from "../../plugin-file";
 import { RECIPE_API, runsOnPath } from "../../plugin-step";
 import { freshRunId } from "../../recipe/rebuild";
 import type { RunPart } from "../../recipe/app-calls";
@@ -29,10 +30,7 @@ import {
   carriedValues,
   droppedSentence,
   libraryIo,
-  oneLine,
   savePlan,
-  DESCRIPTION_MAX,
-  TITLE_MAX,
   type FormValue,
   type PanelPlugin,
 } from "../../plugins/library";
@@ -70,6 +68,7 @@ import { cancelPluginFacePick, plateSketches, startPluginFacePick } from "./pick
 import { appPluginSources, keepUsedPlugins, projectPluginFiles, syncPluginEnv } from "./plugins";
 import { viewed } from "./view";
 import { markSheet, meshSheet } from "./sheet-gate";
+import { lfOnly } from "../../values.ts";
 
 /** D9's Use vN: rebuild the row's plugin step with the library's current version of the plugin. Never automatic. */
 export async function useLibraryVersion(row: RowKey): Promise<RowKey | null> {
@@ -335,7 +334,7 @@ export async function savePluginRow(row: RowKey, words: { title: string; descrip
   if (!title) return { reason: "A plugin needs a title. Type one line, at most 60 characters." };
   // --- I11. A plugin stays one file: the ingredients the draft built with go inside it, as the MCP's keep puts them.
   const kept = keptIngredients(stamp.sha256);
-  const lf = source.replace(/\r\n?/g, "\n").replace(/^\n+/, "");
+  const lf = lfOnly(source).replace(/^\n+/, "");
   const inlined = inlineIngredients(lf, (ref, key) => kept[key] ?? { reason: `This recipe imports the ingredient ${ref.module}, and this project keeps no copy of it. Keep it over MCP: nugget {action: "save", kind: "plugin", from}.` });
   if ("reason" in inlined) return { reason: inlined.reason };
   const body = builtText(lf, inlined.suffix);
@@ -356,7 +355,7 @@ export async function savePluginRow(row: RowKey, words: { title: string; descrip
   if (!described.ok || !described.described) return { reason: `This plugin does not describe its values: ${sentence(described.reason ?? "the run ended early.")} Change the code, then keep it.` };
   const params = described.described.params.map((p) => {
     const { line: _line, ...param } = p as Record<string, unknown> & { line?: number };
-    return param as unknown as PluginParamInfo;
+    return param as unknown as PluginParam;
   });
   const target: PluginTarget = !described.described.readObject ? "new" : described.described.ended ? "either" : "object";
   // D3, part two: a run with the defaults, taken back: on the part as it stood before the draft's run, or with no part

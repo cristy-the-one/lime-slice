@@ -8,9 +8,10 @@
 import { dragAxis, type AxisDrag, type FaceLevel, type Ray } from "./interact/drag-axis.ts";
 import { facePrism, radialShift } from "./interact/ghosts.ts";
 import { formatNumber, type HudField } from "./interact/hud.ts";
-import { cross, dot, scale, sub, type Vec3 } from "./model-drag.ts";
+import { type Vec3 } from "./model-drag.ts";
 import { faceExtrudeOp, moveFacesOp } from "./model-request.ts";
 import type { FaceExtrudeOp, ModelOp, MoveFacesOp } from "./model-tree.ts";
+import { cross, dot, scale, sub, turn2 } from "./vec.ts";
 
 /** How long after a pull Tab still reopens the distance. */
 export const TAB_EDIT_MS = 3000;
@@ -142,7 +143,7 @@ export function faceCoversPart(positions: ArrayLike<number>, triangles: ArrayLik
   for (let tri = 0; tri < count; tri += 1) {
     if (triangles[tri] !== face) continue;
     const corners = [flat(tri * 9), flat(tri * 9 + 3), flat(tri * 9 + 6)];
-    const turn = cross2(corners[0]!, corners[1]!, corners[2]!);
+    const turn = turn2(corners[0]!, corners[1]!, corners[2]!);
     if (Math.abs(turn) < 1e-12) continue;
     outline.push(turn > 0 ? corners : [corners[0]!, corners[2]!, corners[1]!]);
     for (const [x, y] of corners) {
@@ -166,14 +167,9 @@ export function faceCoversPart(positions: ArrayLike<number>, triangles: ArrayLik
   const inside = (spot: [number, number], tri: [number, number][]) =>
     tri.every((from, i) => {
       const to = tri[(i + 1) % 3]!;
-      return cross2(from, to, spot) >= -SLIVER_MM * Math.hypot(to[0] - from[0], to[1] - from[1]);
+      return turn2(from, to, spot) >= -SLIVER_MM * Math.hypot(to[0] - from[0], to[1] - from[1]);
     });
   return spots.every((spot) => outline.some((tri) => inside(spot, tri)));
-}
-
-/** Twice the signed area of a, b, c: positive when c is left of a to b. */
-function cross2(a: readonly [number, number], b: readonly [number, number], c: readonly [number, number]): number {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 }
 
 /** Two unit directions across the unit direction `n`, and across each other. */

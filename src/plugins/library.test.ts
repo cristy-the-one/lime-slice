@@ -3,44 +3,13 @@
  * older versions, presets and the author setting; the panel's sections, search and order; the form's values; the
  * version a save takes; Use vN's carried values; and the project's copies. The file text the app writes is the MCP's.
  */
+import { readLessons } from "../plugin-file.ts";
 import { createHash } from "node:crypto";
 
 import { pluginFileText, readPluginFile } from "../plugin-file.ts";
 import type { PluginStamp } from "../model-tree.ts";
 import { DEMO_BODY, DEMO_PLUGIN, DEMO_TRY } from "./demo.ts";
-import {
-  carriedValues,
-  droppedSentence,
-  ingredientUse,
-  ingredientUsers,
-  lessonsAbout,
-  lessonsWithout,
-  pluginIngredients,
-  presetParams,
-  presetProblem,
-  presetsWithout,
-  publicItems,
-  readLessons,
-  searchedIngredients,
-  searchedLessons,
-  searchedPresets,
-  toolLessonKinds,
-  formParams,
-  formProblem,
-  newerInLibrary,
-  panelPlugins,
-  presetsText,
-  presetValues,
-  projectCopies,
-  readAuthor,
-  readLibrary,
-  shippedLibrary,
-  savePlan,
-  searched,
-  settingsText,
-  stampedShas,
-  type LibraryListing,
-} from "./library.ts";
+import { carriedValues, droppedSentence, ingredientUse, ingredientUsers, lessonsAbout, lessonsWithout, pluginIngredients, presetParams, presetProblem, presetsWithout, publicItems, searchedIngredients, searchedLessons, searchedPresets, toolLessonKinds, formParams, formProblem, newerInLibrary, panelPlugins, presetsText, presetValues, projectCopies, readAuthor, readLibrary, shippedLibrary, savePlan, searched, settingsText, stampedShas, type LibraryListing } from "./library.ts";
 import { KIND_PURPOSE, PURPOSE, REASON } from "../ui/plugins-panel-text.ts";
 import { done, eq } from "../test-kit.ts";
 

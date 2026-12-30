@@ -4,10 +4,11 @@
  * runner; the text parameters the run used as member names become its member parameters, as the MCP's keep records
  * them. The id and version follow the MCP's rule (`savePlan`). Loaded only when the dialog opens.
  */
+import { DESCRIPTION_MAX, TITLE_MAX, oneLine } from "../plugin-file.ts";
 import { membersOfRun } from "../anim-members.ts";
-import { pluginFileText, type PluginFileInfo, type PluginParamInfo } from "../plugin-file.ts";
+import { pluginFileText, type PluginFileInfo, type PluginParam } from "../plugin-file.ts";
 import { RECIPE_API } from "../plugin-step.ts";
-import { DESCRIPTION_MAX, LIBRARY_NEEDS_APP, TITLE_MAX, libraryIo, oneLine, savePlan } from "../plugins/library.ts";
+import { LIBRARY_NEEDS_APP, libraryIo, savePlan } from "../plugins/library.ts";
 import { DEFAULT_LIMITS } from "../recipe/host.ts";
 import { inlineIngredients } from "../recipe/ingredients.ts";
 import { splitPluginData } from "../recipe/plugin-data.ts";
@@ -15,6 +16,7 @@ import { markProjectDirty } from "../project-dirty.ts";
 import type { PoseAnimationState } from "./pose.ts";
 import { session, state } from "./state.ts";
 import { make } from "../ui/dom.ts";
+import { lfOnly } from "../values.ts";
 
 interface KeepContext {
   current: PoseAnimationState;
@@ -25,7 +27,7 @@ interface KeepContext {
 }
 
 /** The parameters the script declares, from a describe run; null when it could not be described here. */
-async function describedParams(name: string, body: string): Promise<PluginParamInfo[] | null> {
+async function describedParams(name: string, body: string): Promise<PluginParam[] | null> {
   const { recipeRuntime } = await import("../recipe/runtime.ts");
   const recipes = await recipeRuntime();
   if (!recipes) return null;
@@ -40,7 +42,7 @@ async function describedParams(name: string, body: string): Promise<PluginParamI
   if (!out.ok || !out.described) return null;
   return out.described.params.map((row) => {
     const { line: _line, ...param } = row as Record<string, unknown> & { line?: number };
-    return param as unknown as PluginParamInfo;
+    return param as unknown as PluginParam;
   });
 }
 
@@ -49,7 +51,7 @@ async function keep(context: KeepContext, title: string, description: string): P
   const { current, file } = context;
   const io = await libraryIo();
   if (!io) return { reason: LIBRARY_NEEDS_APP.replace("Here the panel lists the plugins this project carries.", "Keep animations there.") };
-  const body = current.plugin.source.replace(/\r\n?/g, "\n").replace(/^\n+/, "");
+  const body = lfOnly(current.plugin.source).replace(/^\n+/, "");
   const params = (await describedParams("pose_animation_keep", body)) ?? file?.params ?? [];
   const members = membersOfRun(params, current.plugin.params, current.used ?? [], current.colourOnly ?? []);
   const { loadLibrary, pluginAuthor } = await import("../ui/plugins-panel.ts");

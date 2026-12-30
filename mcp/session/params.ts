@@ -27,6 +27,7 @@ import { ExprError, PARAM_NAME, evaluate, resolveNumbers } from "../../src/model
 import { CHORD, type PlateObject, type Recipe, type RustRecipe, type TypedWorkplane, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { refuse } from "../refusals.ts";
+import { isPoint } from "../../src/values.ts";
 
 /** model_anchors: every label on the path to the current step with its box, or one label's. */
 function anchorsTool(this: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
@@ -139,8 +140,7 @@ function adoptMcpModel(this: Session, value: Record<string, unknown> | undefined
     for (const [id, saved] of Object.entries(workplanes)) {
       const obj = this.find(id);
       const row = saved as Partial<TypedWorkplane> | null;
-      const vec = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
-      if (!obj || !row || !vec(row.origin) || !vec(row.turn) || !row.text || (row.source !== "global" && row.source !== "bed" && row.source !== "face")) continue;
+      if (!obj || !row || !isPoint(row.origin) || !isPoint(row.turn) || !row.text || (row.source !== "global" && row.source !== "bed" && row.source !== "face")) continue;
       obj.workplaneTyped = { source: row.source, origin: row.origin as TypedWorkplane["origin"], turn: row.turn as TypedWorkplane["turn"], text: row.text };
     }
   }

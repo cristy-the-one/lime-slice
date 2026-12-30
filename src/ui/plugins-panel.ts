@@ -23,7 +23,7 @@ import { KICAD_SOURCES, optionalFootprint } from "../plugins/kicad-parts";
 import { pushToast } from "./toasts";
 import { askSheet, confirmSheet } from "./ask-sheet";
 import { blockedTip } from "../sketch/reasons";
-import type { PluginFileInfo, PluginParamInfo } from "../plugin-file";
+import type { PluginFileInfo, PluginParam } from "../plugin-file";
 import { dataSize, elideData } from "../recipe/plugin-data";
 import { provenanceOf, provenanceTip } from "../recipe/provenance";
 import {
@@ -75,6 +75,7 @@ import type { PickedFaceValue } from "../recipe/picks";
 import { approveFirstRun, exportPluginFile, importPluginText, mountPluginShare, needsFirstRun, pickPluginFiles } from "./plugin-import";
 import { prefs } from "../prefs.ts";
 import { put, setText, make } from "./dom.ts";
+import { lfOnly } from "../values.ts";
 
 const CARD_ID = "plugins";
 const KIND_NOUN: Readonly<Record<Exclude<NuggetKind, "all">, string>> = { plugin: "plugin", ingredient: "ingredient", preset: "preset", lesson: "lesson" };
@@ -673,7 +674,7 @@ function runnable(plugin: PanelPlugin): string | null {
   return null;
 }
 
-function field(param: PluginParamInfo, editable: boolean): HTMLElement {
+function field(param: PluginParam, editable: boolean): HTMLElement {
   if (param.kind === "face" || param.kind === "outline") {
     const ro = !editable || readOnlyNote(current()!) !== null;
     return pickField({
@@ -739,7 +740,7 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
           pushToast(parsed.reason, "error");
           return;
         }
-        setPicked("footprint", EMBEDDED_FOOTPRINT + text.replace(/\r\n?/g, "\n"));
+        setPicked("footprint", EMBEDDED_FOOTPRINT + lfOnly(text));
       } catch {
         pushToast("Could not read the selected footprint.", "error");
       } finally {

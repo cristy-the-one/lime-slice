@@ -3,6 +3,8 @@
  * it and the results dock at the right edge. Together they take at most `floor(width * 0.30)`, so the stage keeps at
  * least 70% of the window.
  */
+import { clamp } from "../values.ts";
+
 
 export type DockSide = "left" | "right";
 
@@ -64,10 +66,6 @@ export function resultsOpenByDefault(width: number): boolean {
 export function dockBudget(width: number): number | null {
   if (width <= DESKTOP_MIN_PX) return null;
   return Math.floor(width * 0.3) - RAIL_PX;
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
 }
 
 /**

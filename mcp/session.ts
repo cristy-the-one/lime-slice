@@ -84,6 +84,7 @@ import { ribsMethods, ribsHandlers } from "./session/ribs.ts";
 import { callersReason, NEXT, refuse, withCode } from "./refusals.ts";
 import { patchStep, patchSteps } from "./edit-patch.ts";
 import type { RecipeCheckpoint } from "./recipe-checkpoint.ts";
+import { copyPose } from "../src/model-space.ts";
 
 export { typedExprs, STALE_FACES, meshHash } from "./session/shared.ts";
 export type { CallMeta, PlateObject, RustRecipe, Recipe } from "./session/shared.ts";
@@ -955,7 +956,7 @@ export class Session {
         orient: [...row.orient],
         // The part's place in Model's shared space, for every part: the window takes it with a new part, a new shape,
         // and when MCP changed it (src/bridge.ts `BridgePlateRow.modelPose`, `bridgeModelPoseChanges`).
-        modelPose: { m: [...row.modelPose.m], t: [...row.modelPose.t] },
+        modelPose: copyPose(row.modelPose),
         ...(row.frame === "part" ? { frame: row.frame } : {}),
         glass: row.glass === true,
         glow: row.glow ?? 0,

@@ -332,21 +332,26 @@ extern "C" {
         error: *mut *mut c_char,
     ) -> *mut RawShape;
     pub(super) fn lime_tree_unify(from: *const RawShape, error: *mut *mut c_char) -> *mut RawShape;
+    // Steps that make their own tool. `from` is null when the step starts a solid. `flags` is K3's: bit 0 depth2,
+    // bit 1 draft, bit 2 up to `face`; 0 is a plain extrude. `loop_at` is null when no section has loops.
     pub(super) fn lime_tree_extrude(
         from: *const RawShape,
         op: *const c_char,
         p: *const f64,
         points: *const f64,
         count: c_int,
+        depth2: f64,
+        draft_deg: f64,
+        face: c_int,
+        flags: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
-    // K3. `flags` bit 0 depth2, bit 1 draft, bit 2 up to `face`.
-    pub(super) fn lime_tree_extrude_extent(
+    pub(super) fn lime_tree_extrude_loops(
         from: *const RawShape,
         op: *const c_char,
         p: *const f64,
-        points: *const f64,
-        count: c_int,
+        loops: *const f64,
+        loops_len: c_int,
         depth2: f64,
         draft_deg: f64,
         face: c_int,
@@ -361,37 +366,6 @@ extern "C" {
         count: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
-    pub(super) fn lime_tree_loft(
-        from: *const RawShape,
-        op: *const c_char,
-        head: *const f64,
-        count: c_int,
-        data: *const f64,
-        ruled: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // K1 profile v2. The three functions above stay for a point profile.
-    pub(super) fn lime_tree_extrude_loops(
-        from: *const RawShape,
-        op: *const c_char,
-        p: *const f64,
-        loops: *const f64,
-        loops_len: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // K3 on K1 loops. `flags` matches lime_tree_extrude_extent.
-    pub(super) fn lime_tree_extrude_loops_extent(
-        from: *const RawShape,
-        op: *const c_char,
-        p: *const f64,
-        loops: *const f64,
-        loops_len: c_int,
-        depth2: f64,
-        draft_deg: f64,
-        face: c_int,
-        flags: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
     pub(super) fn lime_tree_revolve_loops(
         from: *const RawShape,
         op: *const c_char,
@@ -400,79 +374,8 @@ extern "C" {
         loops_len: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
-    pub(super) fn lime_tree_loft_loops(
+    pub(super) fn lime_tree_loft(
         from: *const RawShape,
-        op: *const c_char,
-        head: *const f64,
-        count: c_int,
-        data: *const f64,
-        ruled: c_int,
-        loop_at: *const c_int,
-        loops: *const f64,
-        loops_len: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // --- K2 feature root. The same ops, built against no solid. ---
-    pub(super) fn lime_tree_feature_extrude(
-        op: *const c_char,
-        p: *const f64,
-        points: *const f64,
-        count: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // K3 on a feature root. `flags` matches lime_tree_extrude_extent. There is no face to stop at.
-    pub(super) fn lime_tree_feature_extrude_extent(
-        op: *const c_char,
-        p: *const f64,
-        points: *const f64,
-        count: c_int,
-        depth2: f64,
-        draft_deg: f64,
-        flags: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    pub(super) fn lime_tree_feature_revolve(
-        op: *const c_char,
-        p: *const f64,
-        points: *const f64,
-        count: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    pub(super) fn lime_tree_feature_loft(
-        op: *const c_char,
-        head: *const f64,
-        count: c_int,
-        data: *const f64,
-        ruled: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // K1 loops on a K2 feature root. The point-profile feature functions above stay as they are.
-    pub(super) fn lime_tree_feature_extrude_loops(
-        op: *const c_char,
-        p: *const f64,
-        loops: *const f64,
-        loops_len: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    // K3 on K1 loops as a feature root. There is no face to stop at.
-    pub(super) fn lime_tree_feature_extrude_loops_extent(
-        op: *const c_char,
-        p: *const f64,
-        loops: *const f64,
-        loops_len: c_int,
-        depth2: f64,
-        draft_deg: f64,
-        flags: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    pub(super) fn lime_tree_feature_revolve_loops(
-        op: *const c_char,
-        p: *const f64,
-        loops: *const f64,
-        loops_len: c_int,
-        error: *mut *mut c_char,
-    ) -> *mut RawShape;
-    pub(super) fn lime_tree_feature_loft_loops(
         op: *const c_char,
         head: *const f64,
         count: c_int,
@@ -642,6 +545,7 @@ extern "C" {
     pub(super) fn lime_tree_test_nurbs(shape: *const RawShape, error: *mut *mut c_char) -> *mut RawShape;
     #[cfg(lime_occt_test_hooks)]
     pub(super) fn lime_tree_test_mesh(shape: *mut RawShape, chord: f64, error: *mut *mut c_char) -> *mut c_char;
+    #[cfg(lime_occt_test_hooks)]
     pub(super) fn lime_tree_test_seams(shape: *const RawShape) -> *mut c_char;
     #[cfg(lime_occt_test_hooks)]
     pub(super) fn lime_tree_test_text(

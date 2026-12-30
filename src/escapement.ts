@@ -12,6 +12,7 @@ import { meshDistance } from "./contact.ts";
 import { layout, pivotDistance, wheelRoots, type Graham, type Layout, type P2 } from "./graham.ts";
 import { BAND, driveSense, type Element, type Row, type Stepper, type System, type Vec3 } from "./dynamics.ts";
 import type { Affine } from "./model-space.ts";
+import { cross2 } from "./vec.ts";
 
 const DEG = Math.PI / 180;
 /** How far from a face a tip is looked at for a speculative contact, mm: more than a step's travel at any clock speed. */
@@ -98,9 +99,8 @@ export function palletGap(f: Face, p: P2): Touch {
     // Past the let-off corner the pallet's back arc follows, which no tip reaches: the corner is a contact only for
     // directions between the impulse face's normal and the back's. A tip sliding off the face leaves it.
     if (c === f.b) {
-      const cr = (u: P2, w: P2) => u[0] * w[1] - u[1] * w[0];
-      const span = cr(f.normal, f.backNormal);
-      if (cr(f.normal, n) * span < 0 || cr(n, f.backNormal) * span < 0) continue;
+      const span = cross2(f.normal, f.backNormal);
+      if (cross2(f.normal, n) * span < 0 || cross2(n, f.backNormal) * span < 0) continue;
     }
     offer({ gap: d, normal: n, point: c, face: "corner" });
   }

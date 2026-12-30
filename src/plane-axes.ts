@@ -2,6 +2,8 @@
  * A plane's in-plane axes from its normal, shared by Split's planes (./model-plane.ts, which re-exports it) and the
  * workplane (./workplane.ts), which loads with the app. Kept apart so the app does not load Split's plane math at start.
  */
+import { cross, dot, scale, sub } from "./vec.ts";
+
 
 type Vec3 = [number, number, number];
 
@@ -22,22 +24,6 @@ export function inPlaneAxes(normal: Vec3): [Vec3, Vec3] {
 function dominant(v: Vec3): number {
   const abs = v.map(Math.abs);
   return abs[0]! >= abs[1]! && abs[0]! >= abs[2]! ? 0 : abs[1]! >= abs[2]! ? 1 : 2;
-}
-
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function scale(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 function unit(a: Vec3): Vec3 {

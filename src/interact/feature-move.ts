@@ -5,13 +5,15 @@
  */
 
 import type { Vec3 } from "../model-drag.ts";
-import { add, dot, lineParam, normalize, scale, sub } from "../model-drag.ts";
+import { lineParam, normalize } from "../model-drag.ts";
 import { formatMm } from "../model-plane.ts";
 import { moveFeatureOp } from "../model-request.ts";
 import { facesOnEdge } from "./edge-drag.ts";
 import type { MoverSolid } from "./edge-move.ts";
 import { acrossAxes, cornersOf } from "./edge-move.ts";
 import { axisNames, type Placeable, snapOne, vec3 } from "./placeable.ts";
+import { add, dot, scale, sub } from "../vec.ts";
+import { roundTo } from "../values.ts";
 
 /** What the kernel says a face is part of. `along` is one or two directions, square to each other. */
 export interface FeatureRead {
@@ -30,8 +32,6 @@ export function readFeature(body: unknown): FeatureRead | { reason: string } {
   }
   return { what: row.what, faces, along: along as Vec3[] };
 }
-
-const round4 = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
 
 /** Its middle along `axes`: a round one's axis, else halfway between its ends. */
 function middleOf(solid: MoverSolid, faces: readonly number[], axes: readonly Vec3[]): Vec3 {
@@ -59,7 +59,7 @@ function levelsOf(solid: MoverSolid, faces: readonly number[], axes: readonly Ve
       low = Math.min(low, on);
       high = Math.max(high, on);
     }
-    const levels = [0, round4((low + high) / 2 - dot(middle, axis)), ...spots.map((at) => round4(dot(sub(at, middle), axis)))];
+    const levels = [0, roundTo((low + high) / 2 - dot(middle, axis), 4), ...spots.map((at) => roundTo(dot(sub(at, middle), axis), 4))];
     return [...new Set(levels)];
   });
 }

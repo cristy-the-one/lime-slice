@@ -10,7 +10,7 @@ import type { ToolLink } from "./model-edit.ts";
 import { ROOT, historyCaption, stepEffect, type StepEffect, makesParts, pathTo, redoTarget, subtree, toolUser, undoTarget, type JoinOp, type ModelNode, type ModelTree, type NodeId, type PluginStamp, type PluginValue, type RunMark } from "./model-tree.ts";
 import { RECIPE_API, runEndingAt, runRedoFrom } from "./plugin-step.ts";
 import { apiVerdict } from "./recipe/api-level.ts";
-import type { CheckedCopy, PluginFileInfo, PluginParamInfo } from "./plugin-file.ts";
+import type { CheckedCopy, PluginFileInfo, PluginParam } from "./plugin-file.ts";
 
 /** Where a row sits against the shown step: before it in its history, it, after it on the branch Redo follows, or elsewhere. */
 export type RowState = "past" | "current" | "redo" | "other";
@@ -789,7 +789,7 @@ export function recipeNote(mcpModel: unknown, objectId: string): RecipeNote | nu
 export interface PluginField {
   name: string;
   label: string;
-  kind: PluginParamInfo["kind"];
+  kind: PluginParam["kind"];
   value: PluginValue;
   unit?: string;
   options?: string[];

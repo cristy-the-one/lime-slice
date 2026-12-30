@@ -710,19 +710,25 @@ fn run() -> Result<(), String> {
 }
 
 fn calibrate(kind: CalibrateCmd) -> Result<(), String> {
+    /// The tower's file, then what it holds, a line for each band.
+    fn wrote(output: &Path, gcode: &str, summary: String, bands: Vec<String>) -> Result<(), String> {
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(output, gcode).map_err(|e| e.to_string())?;
+        println!("{summary}");
+        for band in bands {
+            println!("  band {band}");
+        }
+        println!("wrote {}", output.display());
+        Ok(())
+    }
+    /// The first and the last band's value.
+    fn ends<B>(bands: &[B], value: impl Fn(&B) -> f64) -> [f64; 2] {
+        [bands.first(), bands.last()].map(|band| band.map_or(0.0, &value))
+    }
     match kind {
-        CalibrateCmd::Pa {
-            firmware,
-            start,
-            end,
-            step,
-            layer_height,
-            band_height,
-            slow,
-            fast,
-            accel,
-            output,
-        } => {
+        CalibrateCmd::Pa { firmware, start, end, step, layer_height, band_height, slow, fast, accel, output } => {
             let tower = lime_slice_core::pressure_advance_tower(&lime_slice_core::PaCalib {
                 firmware: lime_slice_core::PaFirmware::parse(&firmware)?,
                 start,
@@ -733,151 +739,45 @@ fn calibrate(kind: CalibrateCmd) -> Result<(), String> {
                 slow_mm_s: slow,
                 fast_mm_s: fast,
                 accel,
-                ..lime_slice_core::PaCalib::default()
+                ..Default::default()
             })?;
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&output, &tower.gcode).map_err(|e| e.to_string())?;
-            println!(
-                "PA {}  bands {}  K {:.4}..{:.4} step {:.4}  slow {:.1} fast {:.1} mm/s  E {:.1} mm",
-                firmware,
+            let [first, last] = ends(&tower.bands, |b| b.k);
+            let summary = format!(
+                "PA {firmware}  bands {}  K {first:.4}..{last:.4} step {step:.4}  slow {:.1} fast {:.1} mm/s  E {:.1} mm",
                 tower.bands.len(),
-                tower.bands.first().map(|b| b.k).unwrap_or(0.0),
-                tower.bands.last().map(|b| b.k).unwrap_or(0.0),
-                step,
                 tower.slow_mm_s,
                 tower.fast_mm_s,
                 tower.final_e
             );
-            for band in &tower.bands {
-                println!(
-                    "  band {}  K {:.4}  Z {:.3}..{:.3}",
-                    band.index, band.k, band.z0, band.z1
-                );
-            }
-            println!("wrote {}", output.display());
-            Ok(())
+            let bands = tower.bands.iter().map(|b| format!("{}  K {:.4}  Z {:.3}..{:.3}", b.index, b.k, b.z0, b.z1)).collect();
+            wrote(&output, &tower.gcode, summary, bands)
         }
-        CalibrateCmd::Flow {
-            start,
-            end,
-            step,
-            layer_height,
-            band_height,
-            speed,
-            output,
-        } => {
-            let tower = lime_slice_core::flow_tower(&lime_slice_core::FlowCalib {
-                start,
-                end,
-                step,
-                layer_height,
-                band_height,
-                speed_mm_s: speed,
-                ..lime_slice_core::FlowCalib::default()
-            })?;
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&output, &tower.gcode).map_err(|e| e.to_string())?;
-            println!(
-                "flow  bands {}  {:.3}..{:.3} step {:.3}  {:.1} mm/s  E {:.1} mm",
-                tower.bands.len(),
-                tower.bands.first().map(|b| b.flow).unwrap_or(1.0),
-                tower.bands.last().map(|b| b.flow).unwrap_or(1.0),
-                step,
-                tower.speed_mm_s,
-                tower.final_e
-            );
-            for band in &tower.bands {
-                println!(
-                    "  band {}  flow {:.3}  Z {:.3}..{:.3}",
-                    band.index, band.flow, band.z0, band.z1
-                );
-            }
-            println!("wrote {}", output.display());
-            Ok(())
+        CalibrateCmd::Flow { start, end, step, layer_height, band_height, speed, output } => {
+            let opts = lime_slice_core::FlowCalib { start, end, step, layer_height, band_height, speed_mm_s: speed, ..Default::default() };
+            let tower = lime_slice_core::flow_tower(&opts)?;
+            let [first, last] = ends(&tower.bands, |b| b.flow);
+            let (count, speed, e) = (tower.bands.len(), tower.speed_mm_s, tower.final_e);
+            let summary = format!("flow  bands {count}  {first:.3}..{last:.3} step {step:.3}  {speed:.1} mm/s  E {e:.1} mm");
+            let bands = tower.bands.iter().map(|b| format!("{}  flow {:.3}  Z {:.3}..{:.3}", b.index, b.flow, b.z0, b.z1)).collect();
+            wrote(&output, &tower.gcode, summary, bands)
         }
-        CalibrateCmd::Temp {
-            start,
-            end,
-            step,
-            layer_height,
-            band_height,
-            speed,
-            output,
-        } => {
-            let tower = lime_slice_core::temperature_tower(&lime_slice_core::TempCalib {
-                start,
-                end,
-                step,
-                layer_height,
-                band_height,
-                speed_mm_s: speed,
-                ..lime_slice_core::TempCalib::default()
-            })?;
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&output, &tower.gcode).map_err(|e| e.to_string())?;
-            println!(
-                "temp  bands {}  {:.0}..{:.0} °C step {:.0}  {:.1} mm/s  E {:.1} mm",
-                tower.bands.len(),
-                tower.bands.first().map(|b| b.temp).unwrap_or(0.0),
-                tower.bands.last().map(|b| b.temp).unwrap_or(0.0),
-                step,
-                tower.speed_mm_s,
-                tower.final_e
-            );
-            for band in &tower.bands {
-                println!(
-                    "  band {}  {:.0} °C  Z {:.3}..{:.3}",
-                    band.index, band.temp, band.z0, band.z1
-                );
-            }
-            println!("wrote {}", output.display());
-            Ok(())
+        CalibrateCmd::Temp { start, end, step, layer_height, band_height, speed, output } => {
+            let opts = lime_slice_core::TempCalib { start, end, step, layer_height, band_height, speed_mm_s: speed, ..Default::default() };
+            let tower = lime_slice_core::temperature_tower(&opts)?;
+            let [first, last] = ends(&tower.bands, |b| b.temp);
+            let (count, speed, e) = (tower.bands.len(), tower.speed_mm_s, tower.final_e);
+            let summary = format!("temp  bands {count}  {first:.0}..{last:.0} °C step {step:.0}  {speed:.1} mm/s  E {e:.1} mm");
+            let bands = tower.bands.iter().map(|b| format!("{}  {:.0} °C  Z {:.3}..{:.3}", b.index, b.temp, b.z0, b.z1)).collect();
+            wrote(&output, &tower.gcode, summary, bands)
         }
-        CalibrateCmd::Retract {
-            start,
-            end,
-            step,
-            layer_height,
-            band_height,
-            speed,
-            output,
-        } => {
-            let tower = lime_slice_core::retract_tower(&lime_slice_core::RetractCalib {
-                start,
-                end,
-                step,
-                layer_height,
-                band_height,
-                speed_mm_s: speed,
-                ..lime_slice_core::RetractCalib::default()
-            })?;
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&output, &tower.gcode).map_err(|e| e.to_string())?;
-            println!(
-                "retract  bands {}  {:.3}..{:.3} mm step {:.3}  {:.0} mm/s  E {:.1} mm",
-                tower.bands.len(),
-                tower.bands.first().map(|b| b.length).unwrap_or(0.0),
-                tower.bands.last().map(|b| b.length).unwrap_or(0.0),
-                step,
-                tower.speed_mm_s,
-                tower.final_e
-            );
-            for band in &tower.bands {
-                println!(
-                    "  band {}  {:.3} mm  Z {:.3}..{:.3}",
-                    band.index, band.length, band.z0, band.z1
-                );
-            }
-            println!("wrote {}", output.display());
-            Ok(())
+        CalibrateCmd::Retract { start, end, step, layer_height, band_height, speed, output } => {
+            let opts = lime_slice_core::RetractCalib { start, end, step, layer_height, band_height, speed_mm_s: speed, ..Default::default() };
+            let tower = lime_slice_core::retract_tower(&opts)?;
+            let [first, last] = ends(&tower.bands, |b| b.length);
+            let (count, speed, e) = (tower.bands.len(), tower.speed_mm_s, tower.final_e);
+            let summary = format!("retract  bands {count}  {first:.3}..{last:.3} mm step {step:.3}  {speed:.0} mm/s  E {e:.1} mm");
+            let bands = tower.bands.iter().map(|b| format!("{}  {:.3} mm  Z {:.3}..{:.3}", b.index, b.length, b.z0, b.z1)).collect();
+            wrote(&output, &tower.gcode, summary, bands)
         }
     }
 }
@@ -1612,49 +1512,11 @@ fn handle(mut request: tiny_http::Request, token: Option<&str>) {
             (200, r#"{"ok":true}"#.into())
         } else if method == "GET" && path.starts_with("/api/health") {
             (200, r#"{"ok":true}"#.into())
-        } else if method == "POST" && path.starts_with("/api/calibrate/retract") {
-            match serde_json::from_str::<lime_slice_core::RetractCalibRequest>(&body) {
-                Ok(req) => match lime_slice_core::retract_from_request(&req) {
-                    Ok(res) => (
-                        200,
-                        serde_json::to_string(&res).unwrap_or_else(|e| err_json(&e.to_string())),
-                    ),
-                    Err(err) => (400, err_json(&err)),
-                },
-                Err(err) => (400, err_json(&err.to_string())),
-            }
-        } else if method == "POST" && path.starts_with("/api/calibrate/temp") {
-            match serde_json::from_str::<lime_slice_core::TempCalibRequest>(&body) {
-                Ok(req) => match lime_slice_core::temperature_from_request(&req) {
-                    Ok(res) => (
-                        200,
-                        serde_json::to_string(&res).unwrap_or_else(|e| err_json(&e.to_string())),
-                    ),
-                    Err(err) => (400, err_json(&err)),
-                },
-                Err(err) => (400, err_json(&err.to_string())),
-            }
-        } else if method == "POST" && path.starts_with("/api/calibrate/flow") {
-            match serde_json::from_str::<lime_slice_core::FlowCalibRequest>(&body) {
-                Ok(req) => match lime_slice_core::flow_from_request(&req) {
-                    Ok(res) => (
-                        200,
-                        serde_json::to_string(&res).unwrap_or_else(|e| err_json(&e.to_string())),
-                    ),
-                    Err(err) => (400, err_json(&err)),
-                },
-                Err(err) => (400, err_json(&err.to_string())),
-            }
-        } else if method == "POST" && path.starts_with("/api/calibrate/pa") {
-            match serde_json::from_str::<lime_slice_core::PaCalibRequest>(&body) {
-                Ok(req) => match lime_slice_core::pressure_advance_from_request(&req) {
-                    Ok(res) => (
-                        200,
-                        serde_json::to_string(&res).unwrap_or_else(|e| err_json(&e.to_string())),
-                    ),
-                    Err(err) => (400, err_json(&err)),
-                },
-                Err(err) => (400, err_json(&err.to_string())),
+        } else if method == "POST" && path.starts_with("/api/calibrate/") {
+            let kind = path["/api/calibrate/".len()..].split(['?', '/']).next().unwrap_or("");
+            match lime_slice_core::calibration_json(kind, &body) {
+                Ok(tower) => (200, tower),
+                Err(err) => (400, err_json(&err)),
             }
         } else if method == "GET" && path.starts_with("/api/gcode/") {
             let gcode_id = path.trim_start_matches("/api/gcode/").trim();

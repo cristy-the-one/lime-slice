@@ -9,10 +9,12 @@
  * their numbers. A source that already has `mod ingredients { ... }` carries its own (a kept plugin, I11) and is built
  * as it stands.
  */
+import { lfOnly } from "../src/values.ts";
+import { isSlug } from "../src/plugin-file.ts";
 import { join } from "node:path";
 
-import { bodyHash, isSlug, listLibrary, olderVersions, pluginsDir, readExtra, readPlugin, type PluginFile } from "./plugins.ts";
-import { lfOnly } from "./recipe.ts";
+import { bodyHash, listLibrary, olderVersions, pluginsDir, readExtra, readPlugin, type PluginFile } from "./plugins.ts";
+
 import { bodyProblem, idOf, inlineIngredients, moduleOf, type IngredientRef, type KeptIngredient, type Resolved } from "../src/recipe/ingredients.ts";
 
 // The parts with no file system are shared with the app (src/recipe/ingredients.ts).

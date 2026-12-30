@@ -8,6 +8,7 @@ import { applyPose, inversePose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
 import { fitCircle, type Circle } from "./measure-snap.ts";
 import { cylinderJoint } from "./pose-cylinder.ts";
+import { add, cross, dot, len, scale, sub } from "./vec.ts";
 
 export interface AxisPick { at: Vec3; axis: Vec3 }
 export interface LoopFacePick { at: Vec3; axis: Vec3; kind: "hole" | "pin"; diameterMm: number }
@@ -22,12 +23,6 @@ const BOUND_MM = 0.5;
 const PLANE_MM = 0.35;
 
 type V = readonly [number, number, number];
-const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const sub = (a: V, b: V): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V, b: V): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a: V, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-const cross = (a: V, b: V): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V): Vec3 | null => {
   const l = len(a);
   return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : null;

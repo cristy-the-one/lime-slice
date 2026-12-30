@@ -7,6 +7,8 @@
  * The anchor stands about its pivot at the origin in its middle position, the wheel's centre at (0, −pivot distance); the
  * wheel turns clockwise. Angles are radians inside, degrees where a field says so.
  */
+import { add2, cross2, dot2, polar, scale2, sub2 } from "./vec.ts";
+
 
 export type P2 = [number, number];
 type Piece = { line: P2 } | { arc: [P2, P2] };
@@ -15,25 +17,19 @@ export interface Outline { start: P2; pieces: Piece[] }
 const PI = Math.PI;
 const DEG = PI / 180;
 const sinCos = (a: number): [number, number] => [Math.sin(a), Math.cos(a)];
-const polar = (rho: number, a: number): P2 => [rho * Math.cos(a), rho * Math.sin(a)];
 const rot = (p: P2, a: number): P2 => { const [s, c] = sinCos(a); return [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; };
-const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
-const add = (a: P2, b: P2): P2 => [a[0] + b[0], a[1] + b[1]];
-const mul = (a: P2, k: number): P2 => [a[0] * k, a[1] * k];
-const dot = (a: P2, b: P2) => a[0] * b[0] + a[1] * b[1];
-const cross = (a: P2, b: P2) => a[0] * b[1] - a[1] * b[0];
 const len = (a: P2) => Math.sqrt(a[0] * a[0] + a[1] * a[1]);
 const angle = (p: P2) => Math.atan2(p[1], p[0]);
 const asin = (x: number) => Math.atan2(x, Math.sqrt(Math.max(0, 1 - x * x)));
 const ok = (v: number, lo: number, hi: number) => Number.isFinite(v) && v >= lo && v <= hi;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 function segDist(p: P2, a: P2, b: P2): number {
-  const d = sub(b, a), l2 = dot(d, d);
-  const t = l2 > 0 ? clamp(dot(sub(p, a), d) / l2, 0, 1) : 0;
-  return len(sub(p, add(a, mul(d, t))));
+  const d = sub2(b, a), l2 = dot2(d, d);
+  const t = l2 > 0 ? clamp(dot2(sub2(p, a), d) / l2, 0, 1) : 0;
+  return len(sub2(p, add2(a, scale2(d, t))));
 }
 function crosses(a: P2, b: P2, c: P2, d: P2): boolean {
-  const d1 = cross(sub(b, a), sub(c, a)), d2 = cross(sub(b, a), sub(d, a)), d3 = cross(sub(d, c), sub(a, c)), d4 = cross(sub(d, c), sub(b, c));
+  const d1 = cross2(sub2(b, a), sub2(c, a)), d2 = cross2(sub2(b, a), sub2(d, a)), d3 = cross2(sub2(d, c), sub2(a, c)), d4 = cross2(sub2(d, c), sub2(b, c));
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
@@ -54,16 +50,16 @@ export function outlinePoints(outline: Outline, arcStepDeg: number): P2[] {
 function arcPoints(pts: P2[], a: P2, b: P2, c: P2, step: number): void {
   const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
   if (Math.abs(d) < 1e-18) { pts.push(c); return; }
-  const [a2, b2, c2] = [dot(a, a), dot(b, b), dot(c, c)];
+  const [a2, b2, c2] = [dot2(a, a), dot2(b, b), dot2(c, c)];
   const o: P2 = [(a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d, (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d];
-  const rho = len(sub(a, o));
-  const ccw = cross(sub(b, a), sub(c, b)) > 0;
-  const a0 = angle(sub(a, o));
-  let a1 = angle(sub(c, o));
+  const rho = len(sub2(a, o));
+  const ccw = cross2(sub2(b, a), sub2(c, b)) > 0;
+  const a0 = angle(sub2(a, o));
+  let a1 = angle(sub2(c, o));
   if (ccw) while (a1 <= a0) a1 += 2 * PI;
   else while (a1 >= a0) a1 -= 2 * PI;
   const n = Math.max(Math.ceil(Math.abs(a1 - a0) / step), 1);
-  for (let i = 1; i < n; i += 1) pts.push(add(o, polar(rho, a0 + ((a1 - a0) * i) / n)));
+  for (let i = 1; i < n; i += 1) pts.push(add2(o, polar(rho, a0 + ((a1 - a0) * i) / n)));
   pts.push(c);
 }
 
@@ -187,9 +183,9 @@ export function layout(g: Graham): Layout | { reason: string } {
   const xLo = rot(tip(-1, thetaHi), -alphaX);
   const xLk = rot(tip(-1, thetaLo), -(alphaX - imp));
   for (const [corner, end] of [[eLk, eLo], [xLk, xLo]] as [P2, P2][]) {
-    const u = sub(end, corner);
+    const u = sub2(end, corner);
     const t: P2 = [-corner[1], corner[0]];
-    if (Math.abs(cross(u, t)) <= g.friction * Math.abs(dot(u, t))) return { reason: "The impulse faces lie within the friction angle of the locking faces, so a tooth would stick at the corner: use less impulse or less drop." };
+    if (Math.abs(cross2(u, t)) <= g.friction * Math.abs(dot2(u, t))) return { reason: "The impulse faces lie within the friction angle of the locking faces, so a tooth would stick at the corner: use less impulse or less drop." };
   }
   const w = g.armWidth, h = g.hubRadius;
   const off = (rho: number) => asin(w / (2 * rho));
@@ -248,13 +244,13 @@ function clash(g: Graham, l: Layout, anchor: Outline): boolean {
   const pull = 0.02 * DEG;
   const up = PI / 2;
   const faceTip = (corner: P2, end: P2, alpha: number): number | null => {
-    const a = add(rot(corner, alpha), [0, l.d]);
-    const b = add(rot(end, alpha), [0, l.d]);
-    const v = sub(b, a);
-    const [qa, qb, qc] = [dot(v, v), 2 * dot(a, v), dot(a, a) - r * r];
+    const a = add2(rot(corner, alpha), [0, l.d]);
+    const b = add2(rot(end, alpha), [0, l.d]);
+    const v = sub2(b, a);
+    const [qa, qb, qc] = [dot2(v, v), 2 * dot2(a, v), dot2(a, a) - r * r];
     const disc = qb * qb - 4 * qa * qc;
     if (qa <= 0 || disc < 0) return null;
-    for (const s of [(-qb - Math.sqrt(disc)) / (2 * qa), (-qb + Math.sqrt(disc)) / (2 * qa)]) if (Math.abs(s - 0.5) <= 0.5 + 1e-9) return angle(add(a, mul(v, s)));
+    for (const s of [(-qb - Math.sqrt(disc)) / (2 * qa), (-qb + Math.sqrt(disc)) / (2 * qa)]) if (Math.abs(s - 0.5) <= 0.5 + 1e-9) return angle(add2(a, scale2(v, s)));
     return null;
   };
   const poses: [number, number][] = [];
@@ -270,7 +266,7 @@ function clash(g: Graham, l: Layout, anchor: Outline): boolean {
     const outline = wheelOutline(g.wheel, (phi + pull) / DEG);
     if ("reason" in outline) return true;
     const wheel = outlinePoints(outline, 2);
-    const placed = aPts.map((q) => add(rot(q, alpha), [0, l.d]));
+    const placed = aPts.map((q) => add2(rot(q, alpha), [0, l.d]));
     let lo = placed[0]!, hi = placed[0]!;
     for (const q of placed) { lo = [Math.min(lo[0], q[0]), Math.min(lo[1], q[1])]; hi = [Math.max(hi[0], q[0]), Math.max(hi[1], q[1])]; }
     const [n, m] = [wheel.length, placed.length];

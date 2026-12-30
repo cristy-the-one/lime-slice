@@ -2,6 +2,9 @@
  * Cuts a triangle mesh with planes. Each plane gives closed loops (the part's outline there, with holes and islands
  * told apart by nesting depth) and open chains where the mesh has a hole, all in the plane's own 2D frame.
  */
+import { cross, dot } from "../vec.ts";
+import { roundTo } from "../values.ts";
+
 
 export type V3 = [number, number, number];
 
@@ -75,11 +78,11 @@ export function sectionMesh(triangles: ArrayLike<number>, frame: SectionFrame, o
       pts = rotateToArc(pts, start);
     }
     out.push({
-      points: pts.map(([a, b]): P2 => [round4(a), round4(b)]),
+      points: pts.map(([a, b]): P2 => [roundTo(a, 4), roundTo(b, 4)]),
       closed,
       depth: closed ? loop.depth : -1,
-      areaMm2: round4(area),
-      lengthMm: round4(length),
+      areaMm2: roundTo(area, 4),
+      lengthMm: roundTo(length, 4),
     });
   }
   out.sort((a, b) => {
@@ -494,18 +497,6 @@ function rotateToArc(pts: P2[], arc: number): P2[] {
     }
   }
   return best === 0 ? pts : pts.slice(best).concat(pts.slice(0, best));
-}
-
-function round4(x: number): number {
-  return Math.round(x * 1e4) / 1e4 + 0;
-}
-
-function dot(a: V3, b: V3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross(a: V3, b: V3): V3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 function unit(a: V3): V3 {

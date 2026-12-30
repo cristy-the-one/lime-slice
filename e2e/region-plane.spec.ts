@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { boundsOf, ID_MATRIX, parseStl, transformPositions } from "../src/mesh-place";
 import { encodePaths } from "../src/preview-wire";
-import { nextSplitAt, roundSplit, splitMidpoint } from "../src/split-at";
+import { nextSplitAt, splitMidpoint } from "../src/split-at";
+import { roundTo } from "../src/values";
 import { settled } from "./settle";
 import { idleEngine } from "./auto-slice";
 
@@ -15,8 +16,7 @@ const bridgePos = parseStl(bridgeFile.buffer.slice(bridgeFile.byteOffset, bridge
 if (!bridgePos) throw new Error("bridge_span.stl did not parse");
 const placed = transformPositions(bridgePos, ID_MATRIX, 1, 220, 220, true);
 const placedBounds = boundsOf(placed);
-const midX = roundSplit(splitMidpoint(placedBounds, "x"));
-const midY = roundSplit(splitMidpoint(placedBounds, "y"));
+const midX = roundTo(splitMidpoint(placedBounds, "x"), 1), midY = roundTo(splitMidpoint(placedBounds, "y"), 1);
 
 test("split defaults to the mesh midpoint", () => {
   const bounds = { min: [95, 102, 0] as [number, number, number], max: [125, 118, 10] as [number, number, number] };

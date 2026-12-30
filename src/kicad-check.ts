@@ -24,6 +24,8 @@ import type { FootprintKind, KicadFootprint, KicadModelEntry, KicadPad, XY } fro
 import { eulerOrient, matMul, orientEuler, rotZ, type Mat3 } from "./mesh-place.ts";
 import { IDENTITY_POSE, posedBounds, posedPositions, thenPose, type Affine } from "./model-space.ts";
 import type { ColourFrom } from "./part-colour.ts";
+import { turn2 } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 /** Within this of z = 0 a point is on the board's top (R7). */
 export const SEAT_TOLERANCE_MM = 0.01;
@@ -78,9 +80,7 @@ type Foot = {
   centre: XY;
 };
 
-const r2 = (value: number) => Math.round(value * 100) / 100 + 0;
-const r3 = (value: number) => Math.round(value * 1000) / 1000 + 0;
-const mmSaid = (value: number) => String(r2(value)).replace("-", "−");
+const mmSaid = (value: number) => String(roundTo(value, 2)).replace("-", "−");
 const xySaid = (p: XY) => `(${mmSaid(p[0])}, ${mmSaid(p[1])})`;
 /** A model point said in the footprint's own numbers (R8 backwards, for the sentence only). */
 const fpSaid = (p: XY) => xySaid([p[0], -p[1]]);
@@ -201,11 +201,10 @@ function boundaryDistance(p: XY, poly: readonly XY[]): number {
 }
 
 function segmentsCross(a: XY, b: XY, c: XY, d: XY): boolean {
-  const cross = (o: XY, p: XY, q: XY) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-  const d1 = cross(c, d, a);
-  const d2 = cross(c, d, b);
-  const d3 = cross(a, b, c);
-  const d4 = cross(a, b, d);
+  const d1 = turn2(c, d, a);
+  const d2 = turn2(c, d, b);
+  const d3 = turn2(a, b, c);
+  const d4 = turn2(a, b, d);
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
 
@@ -445,7 +444,7 @@ function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean,
         const m = matchPads(turned.map((foot) => moveFoot(foot, 0, at)), pads, tht);
         at = [at[0] + m.shift[0], at[1] + m.shift[1]];
       }
-      const rounded: XY = [r3(at[0]), r3(at[1])];
+      const rounded: XY = [roundTo(at[0], 3), roundTo(at[1], 3)];
       const m = matchPads(turned.map((foot) => moveFoot(foot, 0, rounded)), pads, tht);
       if (matchPasses(m, pads, required) && pinMatches(m)) found.push({ turnDeg, move: rounded });
     }
@@ -467,7 +466,7 @@ export function placeCall(target: { name: string; pose: Affine }, turnDeg: numbe
   const then = orientEuler(next.m as Mat3);
   const args: Record<string, unknown> = { object: target.name };
   const add = (key: string, before: number, after: number) => {
-    if (Math.abs(after - before) > 1e-6) args[key] = r3(after);
+    if (Math.abs(after - before) > 1e-6) args[key] = roundTo(after, 3);
   };
   add("turnX", now.rx, then.rx);
   add("turnY", now.ry, then.ry);
@@ -640,7 +639,7 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
       ? `${[...new Set(underBoard.map((row) => name(row.m)))].join(", ")} ${underBoard.length === 1 ? "goes" : "go"} below the board's top away from every hole, at ${underBoard.map((row) => fpSaid(row.at)).join(", ")} in the footprint's numbers.`
       : `The leads go below the board's top to z = ${mmSaid(Math.min(...below.map((m) => boxes[m]!.min[2])))} mm, and nothing else does (R7).`;
   }
-  const seating = { ok: seatingOk, leadsFrom: byName ? "name" : "height", ...(notByName ? { leadsFromWhy: notByName } : {}), minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: r2(leadMinZ) } : {}), text: seatingText };
+  const seating = { ok: seatingOk, leadsFrom: byName ? "name" : "height", ...(notByName ? { leadsFromWhy: notByName } : {}), minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: roundTo(leadMinZ, 2) } : {}), text: seatingText };
   rows.push({ check: "b", ok: seatingOk, text: seatingText });
 
   // --- (c) a lead on every pad.
@@ -672,15 +671,15 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
         pad: pad.number,
         at: pad.fp,
         lead: on.length ? [...new Set(on.map((f) => name(feet[f]!.member)))].join(", ") : null,
-        ...(overhang !== null ? { overhangMm: r2(overhang) } : {}),
+        ...(overhang !== null ? { overhangMm: roundTo(overhang, 2) } : {}),
       };
     });
     const required = requiredLands(pads, tht);
     const hasFoot = (p: number) => (namedOn ? namedOn[p]!.length : match.byPad[p]!.length) > 0;
     const noFoot = required.filter((p) => !hasFoot(p)).map((p) => pads[p]!.number);
     const bridges = match.byFoot.flatMap((list, f) => (isBridge(list, pads) ? [{ part: name(feet[f]!.member), pads: padNumbersSaid(list, pads) }] : []));
-    const offPad = match.byFoot.flatMap((list, f) => (list.length === 0 ? [{ part: name(feet[f]!.member), at: [r2(feet[f]!.centre[0]), r2(-feet[f]!.centre[1])] }] : []));
-    const shiftMm = r2(Math.hypot(match.shift[0], match.shift[1]));
+    const offPad = match.byFoot.flatMap((list, f) => (list.length === 0 ? [{ part: name(feet[f]!.member), at: [roundTo(feet[f]!.centre[0], 2), roundTo(-feet[f]!.centre[1], 2)] }] : []));
+    const shiftMm = roundTo(Math.hypot(match.shift[0], match.shift[1]), 2);
     padsOk = matchPasses(match, pads, required);
     if (byName && (another.count > 0 || noFoot.length > 0)) padsOk = false;
     for (const row of padRows) {
@@ -749,7 +748,7 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
       if (fix) {
         // The fix turns the model by turnDeg, so the model stands turned by −turnDeg from where the pads want it.
         const turnedDeg = fix.turnDeg === 0 ? 0 : fix.turnDeg === 180 ? 180 : -fix.turnDeg;
-        const movedMm = r2(Math.hypot(fix.move[0], fix.move[1]));
+        const movedMm = roundTo(Math.hypot(fix.move[0], fix.move[1]), 2);
         const call = input.placeTarget ? placeCall(input.placeTarget, fix.turnDeg, fix.move, !tht && !seatingOk ? -lift : 0) : null;
         const how = [turnedDeg ? `turned ${Math.abs(turnedDeg)}° about Z` : "", movedMm > 0 ? `moved ${mmSaid(movedMm)} mm off the anchor` : ""].filter(Boolean).join(" and ");
         const on = input.placeTarget ? (members.length > 1 ? " on the assembly's root" : " on the part") : "";
@@ -762,7 +761,7 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
     }
   } else {
     const box = facts.bboxMm;
-    const centre: XY = box ? [r2((box.min[0] + box.max[0]) / 2), r2((box.min[1] + box.max[1]) / 2)] : [0, 0];
+    const centre: XY = box ? [roundTo((box.min[0] + box.max[0]) / 2, 2), roundTo((box.min[1] + box.max[1]) / 2, 2)] : [0, 0];
     const off = Math.hypot(centre[0], centre[1]);
     originReply = { ok: null, hint: true, centreMm: centre, text: tht ? "Without pads the origin is not checked: a THT model's origin is pin 1's hole (KLC F7.2)." : off <= SHIFT_TOLERANCE_MM ? "The model's X/Y box is centred on 0, 0, as an SMD body usually is (KLC F6.2; a hint only, the datasheet may say otherwise)." : `The model's X/Y box is centred at ${xySaid(centre)}, not 0, 0. An SMD body's anchor is usually its centroid (KLC F6.2); a hint only, the datasheet may say otherwise.` };
   }
@@ -794,8 +793,8 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
       });
       const past = out as { mm: number; at: XY; part: string } | null;
       courtyardReply = past
-        ? { ok: false, outMm: r2(past.mm), part: past.part, atMm: [r2(past.at[0]), r2(past.at[1])], footprintAt: [r2(past.at[0]), r2(-past.at[1])], text: `${past.part} reaches ${mmSaid(past.mm)} mm past the F.CrtYd courtyard, at ${fpSaid(past.at)} in the footprint's numbers.` }
-        : { ok: true, insideByMm: r2(Number.isFinite(margin) ? margin : 0), text: `The model is inside the F.CrtYd courtyard by ${mmSaid(Number.isFinite(margin) ? margin : 0)} mm.` };
+        ? { ok: false, outMm: roundTo(past.mm, 2), part: past.part, atMm: [roundTo(past.at[0], 2), roundTo(past.at[1], 2)], footprintAt: [roundTo(past.at[0], 2), roundTo(-past.at[1], 2)], text: `${past.part} reaches ${mmSaid(past.mm)} mm past the F.CrtYd courtyard, at ${fpSaid(past.at)} in the footprint's numbers.` }
+        : { ok: true, insideByMm: roundTo(Number.isFinite(margin) ? margin : 0, 2), text: `The model is inside the F.CrtYd courtyard by ${mmSaid(Number.isFinite(margin) ? margin : 0)} mm.` };
       rows.push({ check: "f", ok: courtyardReply.ok === true, text: String(courtyardReply.text) });
     }
   }
@@ -828,9 +827,9 @@ function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicad
   // --- The standoff: the gap from z = 0 to the lowest point of every part that is not a lead. Reported, never judged.
   const nonLeads = members.map((_, m) => m).filter((m) => !leadSet.has(m) && boxes[m]);
   // A body that is one part with its leads cannot be told from them: the standoff is then not measured, not 0.
-  const standoffMm = nonLeads.length ? r2(Math.min(...nonLeads.map((m) => boxes[m]!.min[2]))) : null;
+  const standoffMm = nonLeads.length ? roundTo(Math.min(...nonLeads.map((m) => boxes[m]!.min[2])), 2) : null;
   const standoffText = standoffMm !== null
-    ? `Standoff ${mmSaid(standoffMm)} mm: the lowest body (${nonLeads.filter((m) => r2(boxes[m]!.min[2]) === standoffMm).map(name).join(", ")}) above z = 0. Reported, not judged: the datasheet decides it.`
+    ? `Standoff ${mmSaid(standoffMm)} mm: the lowest body (${nonLeads.filter((m) => roundTo(boxes[m]!.min[2], 2) === standoffMm).map(name).join(", ")}) above z = 0. Reported, not judged: the datasheet decides it.`
     : tht
     ? "Standoff not measured: every part reaches below the board, so there is no body to measure."
     : "Standoff not measured: the body and its leads are one part. With the leads as parts of their own, it is the body's height above z = 0.";

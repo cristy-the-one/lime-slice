@@ -13,6 +13,7 @@ import { trainTurn, type Turned } from "./gear-train.ts";
 import { inside, interference, treeOf, type Triangle } from "./interference.ts";
 import { boundsOf } from "./mesh-place.ts";
 import { applyPose, inversePose, poseScale, thenPose, type Affine } from "./model-space.ts";
+import { cross, dot, sub } from "./vec.ts";
 
 type V = [number, number, number];
 
@@ -121,9 +122,6 @@ export function chordOffsets(part: ContactPart): Float64Array | null {
 
 // --- Distances between triangles (after Ericson, Real-Time Collision Detection, 5.1).
 
-const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const along = (a: V, d: V, s: number): V => [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s];
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 

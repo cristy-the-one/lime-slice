@@ -7,7 +7,8 @@
  * `invoke` and `listen` are passed in, so tests drive this module with a scripted runner and the browser build never
  * loads Tauri.
  */
-import { buildRecipe, DEFAULT_LIMITS, lfOnly, runRecipe, type BuildResult, type CompileResult, type RecipeCall, type RecipeLimits, type RecipeSpawn, type RunOutcome } from "./host.ts";
+import { buildRecipe, DEFAULT_LIMITS, runRecipe, type BuildResult, type CompileResult, type RecipeCall, type RecipeLimits, type RecipeSpawn, type RunOutcome } from "./host.ts";
+import { lfOnly } from "../values.ts";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type Listen = <T>(event: string, handler: (event: { payload: T }) => void) => Promise<() => void>;

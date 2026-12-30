@@ -516,7 +516,7 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   const mass = panel.locator("[data-pose-mass]");
   await panel.locator("[data-object='part']").click();
   // The root and both parts seated on it without a joint are one body: one mass, no hinge.
-  await expect(mass).toContainText(/Body: calibration_cube_20mm\.stl, overhang_ledge[^,]*, tip\.stl/);
+  await expect(mass).toContainText(/Body: calibration_cube_20mm\.stl, overhang_ledge[^,]* and tip\.stl/);
   await expect(mass).toContainText("solid at 1.24 g/cm³. A print with infill weighs less.");
   await expect(mass).toContainText("Centre of gravity (model):");
   await expect(mass).not.toContainText("Period");
@@ -538,7 +538,7 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   await panel.getByLabel("Axis X").press("Tab");
   await expect(mass).toContainText("The axis is vertical, so gravity does not swing the part about it: there is no period.");
   await panel.locator("[data-object='part']").click();
-  await expect(mass).toContainText("Body: calibration_cube_20mm.stl, tip.stl");
+  await expect(mass).toContainText("Body: calibration_cube_20mm.stl and tip.stl");
   await panel.screenshot({ path: path.join(shots, "pose-mass.png") });
   // A part of steel weighs as steel, and Mass says which part that is (docs/plan-build-wins.md, W3).
   const grams = async () => Number(/([\d.,]+) g, /.exec((await mass.textContent()) ?? "")?.[1]?.replace(",", ""));

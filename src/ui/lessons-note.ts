@@ -4,7 +4,8 @@
  * reads "aim nearPoint at material" where they set a fillet. The list is the library's, read by the Plugins panel;
  * Remove is there (Lessons).
  */
-import { lessonsAbout, toolLessonKinds, type Lesson } from "../plugins/library";
+import { type Lesson } from "../plugin-file.ts";
+import { lessonsAbout, toolLessonKinds } from "../plugins/library";
 
 let lessons: readonly Lesson[] = [];
 let shown: string | null = null;

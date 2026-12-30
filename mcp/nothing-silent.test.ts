@@ -3,13 +3,14 @@
  * Items 1–5 and 8 need lust. Items 6 and 7 run on the stand-in engine either way.
  * Skips the lust items without lust; LIME_RECIPE_REQUIRED=1 makes that a failure.
  */
+import { type PluginParam } from "../src/plugin-file.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
 import { findLust, lustFeatures } from "./recipe.ts";
-import { bodyHash, readPlugin, writePlugin, type PluginHeader, type PluginParam } from "./plugins.ts";
+import { bodyHash, readPlugin, writePlugin, type PluginHeader } from "./plugins.ts";
 import { writePreset } from "./nuggets.ts";
 import { Session } from "./session.ts";
 import { type R } from "./test-kit.ts";

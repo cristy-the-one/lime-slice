@@ -4,6 +4,7 @@
  * (hinges along +Y, the anchor's pivot above the wheel), with every part's triangles in model space.
  */
 import { anchorOutline, outlinePoints, pivotDistance, wheelOutline, type Graham, type P2 } from "./graham.ts";
+import { turn2 } from "./vec.ts";
 
 /** Ear clipping of a simple polygon: index triples, counter-clockwise. */
 function triangulate(points: readonly P2[]): [number, number, number][] {
@@ -12,8 +13,7 @@ function triangulate(points: readonly P2[]): [number, number, number][] {
   const idx = points.map((_, i) => i);
   if (area < 0) idx.reverse();
   const out: [number, number, number][] = [];
-  const cross = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const inside = (p: P2, a: P2, b: P2, c: P2) => cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
+  const inside = (p: P2, a: P2, b: P2, c: P2) => turn2(a, b, p) >= 0 && turn2(b, c, p) >= 0 && turn2(c, a, p) >= 0;
   let guard = 0;
   while (idx.length > 3 && guard < 100000) {
     guard += 1;
@@ -21,7 +21,7 @@ function triangulate(points: readonly P2[]): [number, number, number][] {
     for (let i = 0; i < idx.length; i += 1) {
       const ia = idx[(i + idx.length - 1) % idx.length]!, ib = idx[i]!, ic = idx[(i + 1) % idx.length]!;
       const a = points[ia]!, b = points[ib]!, c = points[ic]!;
-      if (cross(a, b, c) <= 1e-12) continue;
+      if (turn2(a, b, c) <= 1e-12) continue;
       let blocked = false;
       for (const j of idx) {
         if (j === ia || j === ib || j === ic) continue;

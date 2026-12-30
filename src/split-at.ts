@@ -1,4 +1,6 @@
 /** Where the By region plane sits, in print millimetres. */
+import { roundTo } from "./values.ts";
+
 
 export interface AxisBounds {
   min: [number, number, number];
@@ -15,10 +17,6 @@ export function splitIndex(axis: SplitAxis): 0 | 1 {
 export function splitMidpoint(bounds: AxisBounds, axis: SplitAxis): number {
   const i = splitIndex(axis);
   return (bounds.min[i] + bounds.max[i]) / 2;
-}
-
-export function roundSplit(at: number): number {
-  return Math.round(at * 10) / 10;
 }
 
 export function splitOutside(at: number, bounds: AxisBounds, axis: SplitAxis): boolean {
@@ -43,9 +41,9 @@ export function nextSplitAt(
   axis: SplitAxis,
   custom: boolean,
 ): number {
-  if (!bounds) return roundSplit(at);
-  const mid = roundSplit(splitMidpoint(bounds, axis));
+  if (!bounds) return roundTo(at, 1);
+  const mid = roundTo(splitMidpoint(bounds, axis), 1);
   if (reason === "load" || reason === "axis") return mid;
   if (!custom || splitOutside(at, bounds, axis)) return mid;
-  return roundSplit(at);
+  return roundTo(at, 1);
 }

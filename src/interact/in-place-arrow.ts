@@ -5,7 +5,8 @@
  * view's arrow already leaves (a cylinder of length 0.55 centred 0.4 handle-units out).
  */
 
-import { normalize, scale, type DragHandle, type Vec3 } from "../model-drag.ts";
+import { normalize, type DragHandle, type Vec3 } from "../model-drag.ts";
+import { scale } from "../vec.ts";
 
 export type { Vec3 };
 

@@ -4,7 +4,7 @@
  * The MCP host (mcp/ingredients.ts) reads them from the library; the app reads the copies a project keeps. Both append
  * the same text, so lust and rustc build the same recipe either way.
  */
-import { lfOnly } from "./host.ts";
+import { lfOnly } from "../values.ts";
 
 /** An ingredient's body as a run used it, kept with the run so a rerun or a plugin builds the same later. */
 export interface KeptIngredient {

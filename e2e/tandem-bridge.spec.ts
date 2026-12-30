@@ -699,7 +699,7 @@ test("a saved layout MCP opens, and a duplicate, keep MCP's places over the pers
   // A new part from an older server, which does not mark its default spot, is not moved either.
   await emit(page, { tool: "solid_new", session: "s1", seq: 4, ok: true, objectId: "obj_7", plate: [base, armRow(0), saved, { ...saved, object: "obj_6", name: "Saved lid 2" }, { ...row("obj_7", "Old post", 0), centered: true, modelPose: ident }], meshes });
   expect(((await receipt(page, 4)) as typeof opened).parked).toBeUndefined();
-  await expect(page.locator("#plateOverlap")).toContainText("Box 1 overlaps Saved lid");
+  await expect(page.locator("#plateOverlap")).toContainText("4 parts overlap");
   expect(warnings).toEqual([]);
 });
 

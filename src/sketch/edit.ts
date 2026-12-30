@@ -9,17 +9,13 @@
  */
 import {
   EPS,
-  add,
   arcFrom3,
   arcPoint,
   arcTangent,
   cornerFillet,
-  cross,
   curveIntersect,
   curveOf,
   curveProject,
-  dist,
-  dot,
   leftNormal,
   lineCircleHits,
   lineLineHit,
@@ -29,15 +25,15 @@ import {
   rayHits,
   rotatePoint,
   samePt,
-  scale,
-  sub,
-  translatePoint,
   unit,
   type Curve,
   type Pt,
   SPLINE_THROUGH_MAX,
   projectToSpline,
   sampleSpline,
+  wrap01,
+  paramSpans,
+  clamp01,
 } from "./geom.ts";
 import {
   addArc,
@@ -53,6 +49,7 @@ import {
   type SketchData,
   type SketchEntity,
 } from "./model.ts";
+import { add2, cross2, dist2, dot2, mid2, scale2, sub2 } from "../vec.ts";
 
 export interface EditResult {
   sketch: SketchData;
@@ -162,7 +159,7 @@ export function trimPieces(sketch: SketchData, entityId: number): { pieces: Trim
     if (other.id === entity.id) continue;
     const otherCurve = curveOf(sketch, other);
     if (!otherCurve) continue;
-    for (const crossing of curveIntersect(curve, otherCurve)) params.push(closed ? wrap(crossing.t0) : clamp(crossing.t0));
+    for (const crossing of curveIntersect(curve, otherCurve)) params.push(closed ? wrap01(crossing.t0) : clamp01(crossing.t0));
   }
   const spans = spansOf(params, closed);
   const isCut = (t: number) => (closed ? params.length > 0 : false) || params.some((value) => Math.abs(value - (t > 1 ? t - 1 : t)) < 1e-7);
@@ -211,10 +208,10 @@ export function cornerLines(sketch: SketchData, pointId: number): [number, numbe
   const fa = far(a);
   const fb = far(b);
   if (!at || !fa || !fb) return null;
-  const u = unit(sub(fa, at));
-  const v = unit(sub(fb, at));
+  const u = unit(sub2(fa, at));
+  const v = unit(sub2(fb, at));
   // Two lines in one straight run have no corner to round.
-  if (!u || !v || Math.abs(cross(u, v)) < 1e-6) return null;
+  if (!u || !v || Math.abs(cross2(u, v)) < 1e-6) return null;
   return [a.id, b.id];
 }
 
@@ -319,7 +316,7 @@ function endOf(sketch: SketchData, before: ReadonlySet<number>, end: Pt, distanc
   let best: Pt | null = null;
   let bestGap = 1e-4;
   for (const at of freeEnds(sketch, added)) {
-    const gap = Math.abs(dist(at, end) - distance);
+    const gap = Math.abs(dist2(at, end) - distance);
     if (gap < bestGap) {
       best = at;
       bestGap = gap;
@@ -371,7 +368,7 @@ export function linearCopy(sketch: SketchData, entityIds: readonly number[], del
   }
   let next = sketch;
   for (let i = 1; i <= count; i++) {
-    const copied = copyWith(next, entityIds, (pt) => translatePoint(pt, [delta[0] * i, delta[1] * i]));
+    const copied = copyWith(next, entityIds, (pt) => add2(pt, [delta[0] * i, delta[1] * i]));
     if (copied.error) return { sketch, error: copied.error };
     next = copied.sketch;
   }
@@ -479,22 +476,22 @@ function weld(sketch: SketchData, ends: EndRef[], distance: number, corners: Off
     if (group.length !== 2) continue;
     const [p, q] = group as [EndRef, EndRef];
     // An outside corner: each raw end lies behind the other curve's start, so the two offset pieces leave a gap.
-    const opens = !samePt(p.at, q.at) && dot(sub(p.at, p.joint), q.away) < -1e-9 && dot(sub(q.at, q.joint), p.away) < -1e-9;
+    const opens = !samePt(p.at, q.at) && dot2(sub2(p.at, p.joint), q.away) < -1e-9 && dot2(sub2(q.at, q.joint), p.away) < -1e-9;
     if (corners === "round" && opens && (p.support.kind !== "line" || q.support.kind !== "line")) {
       // A corner with an arc on one side is joined round at once: an arc of the offset distance about the corner.
-      const bend = unit(add(sub(p.at, p.joint), sub(q.at, q.joint)));
+      const bend = unit(add2(sub2(p.at, p.joint), sub2(q.at, q.joint)));
       if (bend) {
         const pa = place(next, p.at);
         const qa = place(pa.sketch, q.at);
         next = pointEntity(qa.sketch, p.entityId, p.which, pa.id);
         next = pointEntity(next, q.entityId, q.which, qa.id);
-        next = addArc(next, pa.id, qa.id, add(p.joint, scale(bend, Math.abs(distance)))).sketch;
+        next = addArc(next, pa.id, qa.id, add2(p.joint, scale2(bend, Math.abs(distance)))).sketch;
         continue;
       }
     }
-    const hit = supportHit(p.support, q.support, midpoint(p.at, q.at));
+    const hit = supportHit(p.support, q.support, mid2(p.at, q.at));
     if (!hit) continue;
-    if (dist(hit, p.joint) > Math.max(50, Math.abs(distance) * 20)) continue;
+    if (dist2(hit, p.joint) > Math.max(50, Math.abs(distance) * 20)) continue;
     const moved = place(next, hit);
     next = moved.sketch;
     next = pointEntity(next, p.entityId, p.which, moved.id);
@@ -539,7 +536,7 @@ function roundOutside(sketch: SketchData, outside: readonly OutsideCorner[], rad
     if (!entity || entity.kind !== "line") return 0;
     const a = sketchPoint(sketch, entity.a);
     const b = sketchPoint(sketch, entity.b);
-    return a && b ? dist(a.at, b.at) : 0;
+    return a && b ? dist2(a.at, b.at) : 0;
   };
   const plans: Plan[] = [];
   for (const corner of outside) {
@@ -551,11 +548,11 @@ function roundOutside(sketch: SketchData, outside: readonly OutsideCorner[], rad
       return other == null ? null : sketchPoint(sketch, other)?.at ?? null;
     });
     if (!at || !far[0] || !far[1]) continue;
-    const u1 = unit(sub(far[0], at));
-    const u2 = unit(sub(far[1], at));
+    const u1 = unit(sub2(far[0], at));
+    const u2 = unit(sub2(far[1], at));
     if (!u1 || !u2) continue;
-    const c = Math.max(-1, Math.min(1, dot(u1, u2)));
-    const s = Math.abs(cross(u1, u2));
+    const c = Math.max(-1, Math.min(1, dot2(u1, u2)));
+    const s = Math.abs(cross2(u1, u2));
     if (s < 1e-9) continue;
     const tanHalf = c >= 0 ? s / (1 + c) : (1 - c) / s;
     const room = Math.min(lineLength(corner.lines[0]), lineLength(corner.lines[1]));
@@ -582,13 +579,13 @@ function roundOutside(sketch: SketchData, outside: readonly OutsideCorner[], rad
     const r = plan.radius * fit[index]!;
     if (r < 1e-6) return;
     const reach = r / plan.tanHalf;
-    const tangentA = add(plan.at, scale(plan.dirs[0], reach));
-    const tangentB = add(plan.at, scale(plan.dirs[1], reach));
-    const bisector = unit(add(plan.dirs[0], plan.dirs[1]));
+    const tangentA = add2(plan.at, scale2(plan.dirs[0], reach));
+    const tangentB = add2(plan.at, scale2(plan.dirs[1], reach));
+    const bisector = unit(add2(plan.dirs[0], plan.dirs[1]));
     if (!bisector) return;
     const sinHalf = plan.tanHalf / Math.sqrt(1 + plan.tanHalf * plan.tanHalf);
-    const centre = add(plan.at, scale(bisector, r / sinHalf));
-    const through = sub(centre, scale(bisector, r));
+    const centre = add2(plan.at, scale2(bisector, r / sinHalf));
+    const through = sub2(centre, scale2(bisector, r));
     const pa = place(next, tangentA);
     const pb = place(pa.sketch, tangentB);
     next = pb.sketch;
@@ -658,7 +655,7 @@ function closest(points: Pt[], hint: Pt): Pt | null {
   let best: Pt | null = null;
   let bestDist = Infinity;
   for (const point of points) {
-    const gap = dist(point, hint);
+    const gap = dist2(point, hint);
     if (gap < bestDist) {
       best = point;
       bestDist = gap;
@@ -771,7 +768,7 @@ function nearestHit(sketch: SketchData, entityId: number, curve: Curve, atStart:
       for (const hit of rayHits(origin, direction, otherCurve)) {
         // Keep the hit on the same circle: extend along the arc, not along a straight tangent,
         // when the other curve meets this circle further along.
-        const onCircle = Math.abs(dist(hit.pt, curve.arc.centre) - curve.arc.radius) <= Math.max(EPS, curve.arc.radius * 1e-6);
+        const onCircle = Math.abs(dist2(hit.pt, curve.arc.centre) - curve.arc.radius) <= Math.max(EPS, curve.arc.radius * 1e-6);
         if (!onCircle) continue;
         if (hit.distance < bestDist) {
           best = hit.pt;
@@ -901,7 +898,7 @@ function keptSpline(curve: Extract<Curve, { kind: "spline" }>, t0: number, t1: n
     if (!(t > t0 + 1e-6 && t < t1 - 1e-6)) continue;
     let nearest = 0;
     span.forEach((point, index) => {
-      if (dist(point, control) < dist(span[nearest]!, control)) nearest = index;
+      if (dist2(point, control) < dist2(span[nearest]!, control)) nearest = index;
     });
     picked.add(nearest);
   }
@@ -941,7 +938,7 @@ function sampledSpan(samples: readonly Pt[], t0: number, t1: number): Pt[] {
   const lengths: number[] = [];
   let total = 0;
   for (let i = 0; i < samples.length - 1; i++) {
-    const length = dist(samples[i]!, samples[i + 1]!);
+    const length = dist2(samples[i]!, samples[i + 1]!);
     lengths.push(length);
     total += length;
   }
@@ -976,27 +973,10 @@ function pointAlong(samples: readonly Pt[], lengths: number[], total: number, t:
 function spansOf(params: number[], closed: boolean): [number, number][] {
   const values: number[] = [];
   for (const param of params) {
-    const value = closed ? wrap(param) : clamp(param);
+    const value = closed ? wrap01(param) : clamp01(param);
     if (!values.some((kept) => Math.abs(kept - value) < 1e-8)) values.push(value);
   }
-  values.sort((a, b) => a - b);
-  if (!closed) {
-    if (!values.some((value) => value <= 1e-8)) values.unshift(0);
-    if (!values.some((value) => value >= 1 - 1e-8)) values.push(1);
-    const spans: [number, number][] = [];
-    for (let i = 0; i < values.length - 1; i++) {
-      if (values[i + 1]! - values[i]! > 1e-8) spans.push([values[i]!, values[i + 1]!]);
-    }
-    return spans;
-  }
-  if (!values.length) return [[0, 1]];
-  const spans: [number, number][] = [];
-  for (let i = 0; i < values.length; i++) {
-    const t0 = values[i]!;
-    const t1 = i + 1 < values.length ? values[i + 1]! : values[0]! + 1;
-    if (t1 - t0 > 1e-8) spans.push([t0, t1]);
-  }
-  return spans;
+  return paramSpans(values.sort((a, b) => a - b), closed);
 }
 
 function inSpan(t: number, t0: number, t1: number): boolean {
@@ -1006,10 +986,10 @@ function inSpan(t: number, t0: number, t1: number): boolean {
 }
 
 function spanLength(curve: Curve, t0: number, t1: number): number {
-  if (curve.kind === "line") return dist(pointOn(curve, t0), pointOn(curve, t1));
+  if (curve.kind === "line") return dist2(pointOn(curve, t0), pointOn(curve, t1));
   if (curve.kind === "arc") return Math.abs((t1 - t0) * curve.arc.sweep) * curve.arc.radius;
   if (curve.kind === "circle") return (t1 - t0) * curve.radius * Math.PI * 2;
-  return dist(pointOn(curve, t0), pointOn(curve, Math.min(1, t1)));
+  return dist2(pointOn(curve, t0), pointOn(curve, Math.min(1, t1)));
 }
 
 function copyWith(sketch: SketchData, entityIds: readonly number[], xform: (pt: Pt) => Pt): EditResult {
@@ -1108,27 +1088,10 @@ function negate(a: Pt): Pt {
   return [-a[0], -a[1]];
 }
 
-function midpoint(a: Pt, b: Pt): Pt {
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-}
-
 function keyOf(pt: Pt): string {
   return `${Math.round(pt[0] / EPS)}:${Math.round(pt[1] / EPS)}`;
 }
 
 function isClosed(curve: Curve): boolean {
   return curve.kind === "circle" || (curve.kind === "spline" && curve.closed);
-}
-
-function wrap(t: number): number {
-  let value = t % 1;
-  if (value < 0) value += 1;
-  if (value > 1 - 1e-9) return 0;
-  return value;
-}
-
-function clamp(t: number): number {
-  if (t < 0) return 0;
-  if (t > 1) return 1;
-  return t;
 }

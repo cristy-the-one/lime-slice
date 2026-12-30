@@ -15,7 +15,7 @@ import { beltLayerNormal, cloneStudy, namesFaces, placeRegion, readPlace, readRe
 import { LABEL } from "../../src/sim/label.ts";
 import { combineStudyBodies, studyCaseNumbers } from "../../src/sim/study-cases.ts";
 import { readBeadSection, withBeads } from "../../src/sim/cards.ts";
-import { BEAM_SIZE, OPEN_MESH, SLICED_FIELD, SLICED_SWEEP, RESLICE_BEAM, RESLICE_PARAMETERS, RESLICE_PATTERN_KEEP, SWEEP_CAP, SWEEP_REFUSAL, ZERO_AXIS, axisLength, boxPositions, constraintVerdict, elementRefusal, pageCursor, pageLimit, readLimits, readPatch, representationOf, runSolver, scaleLoads, setupSentence, solverJob, vec3Of, type ConstraintLimits, type SweepPatch } from "../sim.ts";
+import { BEAM_SIZE, OPEN_MESH, SLICED_FIELD, SLICED_SWEEP, RESLICE_BEAM, RESLICE_PARAMETERS, RESLICE_PATTERN_KEEP, SWEEP_CAP, SWEEP_REFUSAL, ZERO_AXIS, boxPositions, constraintVerdict, elementRefusal, pageCursor, pageLimit, readLimits, readPatch, representationOf, runSolver, scaleLoads, setupSentence, solverJob, vec3Of, type ConstraintLimits, type SweepPatch } from "../sim.ts";
 import { cardsOf, saveMaterialCard } from "../../src/ui/machine-library.ts";
 import { stlBytes } from "../request.ts";
 import { applyObjectSetting } from "../settings-rows.ts";
@@ -23,6 +23,7 @@ import { BAND_KINDS, BEADS_REFUSAL, PLACE_ON_SMEAR, type PlateObject, REGION_SHA
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { openSheetRefusal } from "./sheet.ts";
+import { len } from "../../src/vec.ts";
 
 /** The file Export writes, so the review sees the printer's start and end text. */
 function printerBuildAxis(this: Session): SimVec {
@@ -156,7 +157,7 @@ function simSetup(this: Session, input: Record<string, unknown>): Record<string,
     if (!axis) return refuse("bad-beam", ZERO_AXIS);
     buildAxis = axis;
   }
-  if (axisLength(buildAxis) <= 1e-12) return refuse("bad-beam", ZERO_AXIS);
+  if (len(buildAxis) <= 1e-12) return refuse("bad-beam", ZERO_AXIS);
   let edge = 5;
   if (input.hMm !== undefined) {
     if (typeof input.hMm !== "number" || !(input.hMm > 0)) return refuse("bad-beam", BEAM_SIZE);

@@ -3,6 +3,8 @@
 
 import { orientEuler } from "../mesh-place.ts";
 import type { LoftSection } from "../model-tree.ts";
+import { add, cross, dot, len, scale as mul, sub } from "../vec.ts";
+import { roundTo } from "../values.ts";
 
 type V3 = [number, number, number];
 
@@ -14,14 +16,7 @@ export const MAX_SECTIONS = 200;
  */
 const SPAN_SECTIONS = 6;
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const length = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
-const unit = (a: V3): V3 => mul(a, 1 / (length(a) || 1));
-const round = (n: number): number => Math.round(n * 1e6) / 1e6;
+const unit = (a: V3): V3 => mul(a, 1 / (len(a) || 1));
 
 export interface SweepSpec {
   path: V3[];
@@ -83,11 +78,11 @@ function perPoint(value: number | number[] | undefined, count: number, name: str
 export function pathBends(path: readonly V3[]): boolean {
   if (path.length < 3 || path.some((point) => point.length !== 3 || !point.every((n) => typeof n === "number" && Number.isFinite(n)))) return false;
   const a = sub(path[1]!, path[0]!);
-  const span = length(a);
+  const span = len(a);
   if (span < 1e-9) return false;
   for (let i = 2; i < path.length; i += 1) {
     const b = sub(path[i]!, path[0]!);
-    if (length(cross(a, b)) > 1e-4 * span * Math.max(length(b), 1e-9)) return true;
+    if (len(cross(a, b)) > 1e-4 * span * Math.max(len(b), 1e-9)) return true;
   }
   return false;
 }
@@ -100,7 +95,7 @@ export function pathBends(path: readonly V3[]): boolean {
 function setsOff(points: readonly V3[]): V3 {
   const near = points.slice(0, 4);
   const at = [0];
-  for (let i = 1; i < near.length; i += 1) at.push(at[i - 1]! + length(sub(near[i]!, near[i - 1]!)));
+  for (let i = 1; i < near.length; i += 1) at.push(at[i - 1]! + len(sub(near[i]!, near[i - 1]!)));
   let out: V3 = [0, 0, 0];
   for (let i = 1; i < near.length; i += 1) {
     // Each point's share of the slope at the first, once the first is taken off them all.
@@ -128,7 +123,7 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
   if (scale && "reason" in scale) return scale;
   if (scale!.some((value) => !(value > 0))) return { reason: "Each radius and scale is above 0." };
   for (let i = 1; i < path.length; i += 1) {
-    if (length(sub(path[i]!, path[i - 1]!)) < 1e-4) return { reason: `Path points ${i - 1} and ${i} are in the same place.` };
+    if (len(sub(path[i]!, path[i - 1]!)) < 1e-4) return { reason: `Path points ${i - 1} and ${i} are in the same place.` };
   }
   const tangent = setsOff(path);
   let up: V3 = spec.up ? unit(spec.up) : [0, 0, 1];
@@ -139,23 +134,23 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
   const constant = scale!.every((value) => value === scale![0]);
   const factor = constant ? scale![0]! : 1;
   const section: LoftSection = {
-    origin: path[0]!.map(round) as V3,
-    turn: [round(turn.rx), round(turn.ry), round(turn.rz)],
-    profile: profile.map(([pu, pv]) => [round(pu * factor), round(pv * factor)]),
+    origin: path[0]!.map((v: number) => roundTo(v, 6)) as V3,
+    turn: [roundTo(turn.rx, 6), roundTo(turn.ry, 6), roundTo(turn.rz, 6)],
+    profile: profile.map(([pu, pv]) => [roundTo(pu * factor, 6), roundTo(pv * factor, 6)]),
   };
   if (spec.smooth) section.smooth = true;
   if (spec.smooth && spec.corners?.length) section.corners = [...spec.corners];
   let stations: [number, number][] | undefined;
   if (!constant) {
     const cum = [0];
-    for (let i = 1; i < path.length; i += 1) cum.push(cum[i - 1]! + length(sub(path[i]!, path[i - 1]!)));
+    for (let i = 1; i < path.length; i += 1) cum.push(cum[i - 1]! + len(sub(path[i]!, path[i - 1]!)));
     const total = cum[cum.length - 1]! || 1;
     // One smooth curve goes through the stations, and swings past the sizes when they are only the path points' own.
     const count = Math.max(1, Math.min(SPAN_STATIONS, Math.floor((MAX_SECTIONS - 1) / (path.length - 1))));
     const far = spread(cum, count);
-    stations = spread(scale!, count).map((size, k) => [round(far[k]! / total), round(size)]);
+    stations = spread(scale!, count).map((size, k) => [roundTo(far[k]! / total, 6), roundTo(size, 6)]);
   }
-  return { sections: [section], spine: { kind: "spline", through: path.map((point) => point.map(round) as V3) }, ...(stations && stations.length >= 2 ? { scale: stations } : {}) };
+  return { sections: [section], spine: { kind: "spline", through: path.map((point) => point.map((v: number) => roundTo(v, 6)) as V3) }, ...(stations && stations.length >= 2 ? { scale: stations } : {}) };
 }
 
 /**
@@ -167,7 +162,7 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
 export function cappedPathSweep(spec: SweepSpec): { sections: LoftSection[]; spine: { kind: "spline"; through: V3[] }; scale?: [number, number][] } | { reason: string } {
   if (spec.profile !== undefined && spec.radius === undefined && Array.isArray(spec.path) && pathBends(spec.path)) return bendingPathSweep(spec);
   const sections = sweepSections(spec);
-  return "reason" in sections ? sections : { sections, spine: { kind: "spline", through: spec.path.map((point) => point.map(round) as V3) } };
+  return "reason" in sections ? sections : { sections, spine: { kind: "spline", through: spec.path.map((point) => point.map((v: number) => roundTo(v, 6)) as V3) } };
 }
 
 /** Centripetal Catmull-Rom through the points, `steps` samples a span: where each lies, and the way the curve goes there. */
@@ -176,7 +171,7 @@ function densify(points: V3[], steps: number): { points: V3[]; along: V3[] } {
   const at = (i: number): V3 => (i < 0 ? sub(mul(points[0]!, 2), points[1]!) : i >= n ? sub(mul(points[n - 1]!, 2), points[n - 2]!) : points[i]!);
   const spot = (i: number, f: number): V3 => {
     const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-    const knot = (a: V3, b: V3) => Math.sqrt(length(sub(b, a))) || 1e-9;
+    const knot = (a: V3, b: V3) => Math.sqrt(len(sub(b, a))) || 1e-9;
     const t1 = knot(p0, p1);
     const t2 = t1 + knot(p1, p2);
     const t3 = t2 + knot(p2, p3);
@@ -212,7 +207,7 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     return { reason: "Each path point is [x, y, z] in millimetres." };
   }
   for (let i = 1; i < path.length; i += 1) {
-    if (length(sub(path[i]!, path[i - 1]!)) < 1e-4) return { reason: `Path points ${i - 1} and ${i} are in the same place.` };
+    if (len(sub(path[i]!, path[i - 1]!)) < 1e-4) return { reason: `Path points ${i - 1} and ${i} are in the same place.` };
   }
   const circle = spec.profile === undefined;
   if (circle && spec.radius === undefined) return { reason: "A sweep needs a radius, or a profile." };
@@ -242,19 +237,19 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     const w = tangent(i);
     if (i > 0) {
       const squared = sub(u, mul(w, dot(u, w)));
-      if (length(squared) < 1e-6) return { reason: `The path doubles back on itself near point ${pts[i]!.map(round).join(", ")}.` };
+      if (len(squared) < 1e-6) return { reason: `The path doubles back on itself near point ${pts[i]!.map((v: number) => roundTo(v, 6)).join(", ")}.` };
       u = unit(squared);
     }
     const v = cross(w, u);
     const turn = orientEuler([u[0], v[0], w[0], u[1], v[1], w[1], u[2], v[2], w[2]]);
-    const origin = pts[i]!.map(round) as V3;
-    const section: LoftSection = { origin, turn: [round(turn.rx), round(turn.ry), round(turn.rz)] };
+    const origin = pts[i]!.map((v: number) => roundTo(v, 6)) as V3;
+    const section: LoftSection = { origin, turn: [roundTo(turn.rx, 6), roundTo(turn.ry, 6), roundTo(turn.rz, 6)] };
     if (circle) {
-      section.radius = round(sizes[0]![i]!);
-      if (radiusV) section.radiusV = round(sizes[1]![i]!);
+      section.radius = roundTo(sizes[0]![i]!, 6);
+      if (radiusV) section.radiusV = roundTo(sizes[1]![i]!, 6);
     } else {
       const k = sizes[2]![i]!;
-      section.profile = spec.profile!.map(([pu, pv]) => [round(pu * k), round(pv * k)]);
+      section.profile = spec.profile!.map(([pu, pv]) => [roundTo(pu * k, 6), roundTo(pv * k, 6)]);
       if (spec.smooth) section.smooth = true;
       if (spec.smooth && spec.corners?.length) section.corners = [...spec.corners];
     }
@@ -265,11 +260,11 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     const a = sub(pts[i]!, pts[i - 1]!);
     const b = sub(pts[i + 1]!, pts[i]!);
     const turnAngle = Math.acos(Math.max(-1, Math.min(1, dot(unit(a), unit(b)))));
-    const span = Math.min(length(a), length(b));
+    const span = Math.min(len(a), len(b));
     const bendRadius = turnAngle > 1e-6 ? span / (2 * Math.sin(turnAngle / 2)) : Infinity;
     const size = circle ? Math.max(sizes[0]![i]!, radiusV ? sizes[1]![i]! : 0) : sectionReach(spec.profile!) * sizes[2]![i]!;
     if (bendRadius < size * 0.98) {
-      return { reason: `The path bends too tightly near (${pts[i]!.map((x) => round(Math.round(x * 100) / 100)).join(", ")}) for a section ${round(size)} mm across its centre: add path points to round the bend, or make the section smaller there.` };
+      return { reason: `The path bends too tightly near (${pts[i]!.map((x) => roundTo(Math.round(x * 100) / 100, 6)).join(", ")}) for a section ${roundTo(size, 6)} mm across its centre: add path points to round the bend, or make the section smaller there.` };
     }
   }
   return sections;
@@ -286,7 +281,7 @@ export function pathSamples(points: V3[], count: number, closed = false): { poin
   const loop = closed ? [...points, points[0]!] : points;
   const dense = densify(loop, 16).points;
   const lengths = [0];
-  for (let i = 1; i < dense.length; i += 1) lengths.push(lengths[i - 1]! + length(sub(dense[i]!, dense[i - 1]!)));
+  for (let i = 1; i < dense.length; i += 1) lengths.push(lengths[i - 1]! + len(sub(dense[i]!, dense[i - 1]!)));
   const total = lengths[lengths.length - 1]!;
   if (!(total > 1e-6)) return { reason: "The path has no length." };
   const out: { point: V3; tangent: V3 }[] = [];
@@ -298,7 +293,7 @@ export function pathSamples(points: V3[], count: number, closed = false): { poin
     const f = Math.min(1, Math.max(0, (s - lengths[i - 1]!) / span));
     const a = dense[i - 1]!;
     const b = dense[i]!;
-    out.push({ point: add(a, mul(sub(b, a), f)).map(round) as V3, tangent: unit(sub(b, a)) });
+    out.push({ point: add(a, mul(sub(b, a), f)).map((v: number) => roundTo(v, 6)) as V3, tangent: unit(sub(b, a)) });
   }
   return out;
 }

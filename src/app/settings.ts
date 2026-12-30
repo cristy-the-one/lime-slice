@@ -27,7 +27,7 @@ import { shellCount } from "../mesh-shells";
 import { openEdgesOf } from "./hole-count";
 import { separateBy, stepSolidHint } from "../step-solids";
 import { formatDeg, offBed, orientEuler } from "../mesh-place";
-import { boundsSize, meshTokenOf, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame, withLivePose, type PlateObject } from "../plate";
+import { boundsSize, meshTokenOf, nothingPrints, NOTHING_PRINTS, objectMarks, overlapLine, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame, withLivePose, type PlateObject } from "../plate";
 import { componentIds } from "../chain.ts";
 import { centreOf, usingCustomPivot } from "../pivot.ts";
 import { hiddenCount, isHidden } from "../model-hidden";
@@ -72,6 +72,7 @@ import { chordGlyphs, COMMANDS, keyOf, shortcutOf, tipWithShortcut } from "../ui
 import { escapeHtml, html, insertHtml, raw, setHtml, type Html } from "../ui/html";
 import { eyeButton, partActions, partDot, profileOptionsHtml } from "../ui/name-lists";
 import { plateColours } from "../part-colour";
+import { partNames } from "../plugin-parts.ts";
 
 export function apiBase() {
   return currentApiTarget().base;
@@ -956,23 +957,25 @@ function objectListHtml(): Html | "" {
   if (!state.placed) return "";
   const { rows, limit } = plateRows();
   // --- Assemblies M5. In the assembly view the bed's XY overlap test does not apply: a lifted hook is not on the bed.
-  const pairs = assemblyView.on ? [] : overlapPairs(rows.filter(({ obj }) => prints(obj)).map(({ obj, part }) => ({ id: obj.id, name: obj.name, bounds: part.bounds })));
+  const pairs = assemblyView.on ? [] : overlapPairs(rows.filter(({ obj }) => prints(obj)).map(({ obj, part }) => ({ id: obj.id, bounds: part.bounds })));
   const many = rows.length > 1;
   const assemblies = liveAssemblies();
   const colours = plateColours(state.plate.objects, assemblies);
   const overlapping = new Set(pairs.flatMap((pair) => [pair.a, pair.b]));
-  const selectedName = rows.find(({ obj }) => obj.id === state.plate.selectedId)?.obj.name ?? "";
+  const nameOf = (id: string | null) => rows.find(({ obj }) => obj.id === id)?.obj.name ?? "";
+  const selectedName = nameOf(state.plate.selectedId);
   // Object names come from files and MCP: every value below goes in through `html`, escaped.
   const row = ({ obj, part }: (typeof rows)[number]) => {
     const printing = prints(obj);
-    const notes = printing ? limit(part.bounds) : [];
+    const selected = obj.id === state.plate.selectedId;
+    const met = selected ? pairs.filter((pair) => pair.a === obj.id || pair.b === obj.id).map((pair) => nameOf(pair.a === obj.id ? pair.b : pair.a)) : [];
+    const notes = [...(printing ? limit(part.bounds) : []), ...(met.length ? [`overlaps ${partNames(met)}`] : [])];
     const marks = objectMarks(obj);
     const splitNote: string | null = fx.exportSplitNote?.(obj.id) ?? null;
     const sheetNote = obj.sheet ? SHEET_OBJECT_NOTE : null;
     const boughtNote = usuallyBoughtTree(modelTrees.get(obj.modelTree ?? "")) ? (printing ? BOUGHT_PRINTED : BOUGHT_NOT_PRINTED) : null;
     // --- Print transitions (decision 5): steps made for another pose, with Re-aim and Keep.
     const stale: { text: string } | null = fx.transitionStaleNote?.(obj.id) ?? null;
-    const selected = obj.id === state.plate.selectedId;
     const group = assemblyOf(assemblies, obj.id);
     const chainIds = componentIds(state.plate.objects, obj.id);
     const chainHead = chainIds.length > 1 && chainIds[0] === obj.id;
@@ -1027,9 +1030,8 @@ function objectListHtml(): Html | "" {
         </div>
       </div>${foldedAssemblies.has(group.id) ? members.filter((member) => member.obj.id === state.plate.selectedId).map(row) : members.map(row)}`;
   });
-  const overlap = pairs.map((pair) => pair.line).join("; ");
   return html`
-    ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}
+    ${pairs.length ? html`<div class="meta warn-text" id="plateOverlap" data-tip="Each has an amber ring in the list and an amber box in the view.">${overlapLine(pairs, nameOf)} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}
     <div class="object-list" id="objectList"><div role="list">${rows.length ? list : html`<div class="obj" role="listitem"><b>${state.mesh?.name ?? "part"}</b><span>${boundsSize(state.placed.bounds)} mm</span></div>`}</div></div>
     ${many && hiddenCount() > 0 ? html`<div class="meta obj-hidden-note" id="plateHiddenNote"><span>${hiddenCount()} hidden in the 3D view. ${rows.some(({ obj }) => isHidden(obj.id) && prints(obj)) ? "Hidden parts are still sliced and printed." : ""}</span> <button class="btn" type="button" data-prep-showall>Show all</button></div>` : ""}
 `;

@@ -9,6 +9,7 @@ import type { PrimitiveKind } from "./model-primitive.ts";
 import { springMinClearLength, type SpringEnds } from "./model-spring.ts";
 import { turnDir } from "./model-space.ts";
 import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type Workplane } from "./workplane.ts";
+import { add, cross, dot, negate, scale, sub } from "./vec.ts";
 
 export type Vec3 = [number, number, number];
 
@@ -371,21 +372,20 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
       // diameters on the gear's axis (two millimetres a millimetre), each on its own diagonal so no two knobs meet.
       const teeth = Math.max(6, ctx.read("modelGearTeeth") || 20);
       const diag = (a: Vec3, b: Vec3) => normalize(add(a, b));
-      const back = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
       const module = knob("gear-module", "modelGearModule", axes[0], "accent", "Module", { rate: 1 / (teeth / 2 + 1), min: 0.05 });
       const count = knob("gear-teeth", "modelGearTeeth", axes[1], "accent", "Teeth", { rate: 0.5, min: 6, max: 150, whole: true, unit: "count" });
       // A ring's outside is its rim, a diameter: two millimetres a millimetre.
       if (ctx.ring) return [module, count, height, knob("gear-rim", "modelGearRim", diag(axes[0], axes[1]), "accent", "Rim ⌀", { rate: 2, min: 0 })];
       // A rack's bar grows down, away from its teeth.
-      if (ctx.rack) return [module, count, height, knob("gear-back", "modelGearBack", back(axes[1]), "accent", "Back", { min: 0 })];
+      if (ctx.rack) return [module, count, height, knob("gear-back", "modelGearBack", negate(axes[1]), "accent", "Back", { min: 0 })];
       return [
         module,
         count,
         height,
         knob("gear-bore", "modelGearBore", diag(axes[0], axes[1]), "accent", "Bore", { rate: 2, min: 0 }),
-        knob("gear-bore-flat", "modelGearBoreFlat", diag(axes[0], back(axes[1])), "accent", "Flat", { rate: 2, min: 0 }),
-        knob("gear-hub", "modelGearHub", diag(back(axes[0]), axes[1]), "accent", "Hub ⌀", { rate: 2, min: 0 }),
-        knob("gear-hub-height", "modelGearHubH", diag(axes[2], back(axes[0])), "z", "Hub height", { min: 0 }),
+        knob("gear-bore-flat", "modelGearBoreFlat", diag(axes[0], negate(axes[1])), "accent", "Flat", { rate: 2, min: 0 }),
+        knob("gear-hub", "modelGearHub", diag(negate(axes[0]), axes[1]), "accent", "Hub ⌀", { rate: 2, min: 0 }),
+        knob("gear-hub-height", "modelGearHubH", diag(axes[2], negate(axes[0])), "z", "Hub height", { min: 0 }),
       ];
     }
     case "part": {
@@ -443,7 +443,6 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
         ];
       }
       if (kind === "spring") {
-        const back = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
         const wire = Math.max(0.1, ctx.read("modelPartWire") || 1);
         const ends: SpringEnds = ctx.springEnds ?? "closed-ground";
         const minCoils = ends === "open" ? 1 : 3;
@@ -461,7 +460,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
         return [
           knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Mean ⌀", { rate: 2, min: minDia }),
           knob("part-wire", "modelPartWire", axes[1], "accent", "Wire ⌀", { rate: 2, min: 0.1 }),
-          knob("part-coils", "modelPartCoils", back(axes[1]), "accent", "Coils", { min: minCoils, max: 100 }),
+          knob("part-coils", "modelPartCoils", negate(axes[1]), "accent", "Coils", { min: minCoils, max: 100 }),
           lengthKnob,
         ];
       }
@@ -481,10 +480,9 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
         ];
       }
       if (kind === "plate" || kind === "bracket") {
-        const back = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
         const hole = ctx.holeFree
-          ? knob("part-bore", "modelPartBore", diag(axes[0], back(axes[1])), "accent", "Free ⌀", { rate: 2, min: 2, max: 30 })
-          : knob("part-allowance", "modelPartAllowance", diag(axes[0], back(axes[1])), "accent", "Allowance", { min: 0, max: 1 });
+          ? knob("part-bore", "modelPartBore", diag(axes[0], negate(axes[1])), "accent", "Free ⌀", { rate: 2, min: 2, max: 30 })
+          : knob("part-allowance", "modelPartAllowance", diag(axes[0], negate(axes[1])), "accent", "Allowance", { min: 0, max: 1 });
         const shared = [
           knob("part-width", "modelPartWidth", axes[0], "accent", kind === "bracket" ? "Leg" : "Width", { min: 0 }),
           knob("part-depth", "modelPartDepth", axes[1], "accent", kind === "bracket" ? "Width" : "Depth", { min: 0 }),
@@ -492,7 +490,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-holes", "modelPartHoles", diag(axes[0], axes[1]), "accent", kind === "bracket" ? "Holes per leg" : "Holes", { min: 0, whole: true, unit: "count" as const }),
           hole,
         ];
-        if (kind === "plate") shared.push(knob("part-pitch", "modelPartPitch", diag(back(axes[0]), axes[1]), "accent", "Pitch circle", { min: 0, max: 200 }));
+        if (kind === "plate") shared.push(knob("part-pitch", "modelPartPitch", diag(negate(axes[0]), axes[1]), "accent", "Pitch circle", { min: 0, max: 200 }));
         return shared;
       }
       // No kind: the two fields the checklist always sees, on different axes.
@@ -1050,26 +1048,6 @@ export function lineParam(o: Vec3, d: Vec3, ro: Vec3, rd: Vec3): number | null {
   const denom = 1 - b * b;
   if (denom < 1e-6) return null;
   return (b * dot(rd, w) - dot(d, w)) / denom;
-}
-
-export function add(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-
-export function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-export function scale(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
-}
-
-export function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-export function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 export function normalize(a: Vec3): Vec3 {

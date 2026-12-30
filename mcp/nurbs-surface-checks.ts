@@ -6,9 +6,9 @@
  * only as many more copies as bring it to the degree (full multiplicity, a crease).
  */
 import { resolveCurveKnots } from "../src/modeling/nurbs-eval.ts";
+import { isRecord } from "../src/values.ts";
 
 type Rec = Record<string, unknown>;
-const isRec = (value: unknown): value is Rec => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Knot pairs at most this far apart are the same knot (the evaluator's span test). */
 const SAME_KNOT = 1e-12;
@@ -54,7 +54,7 @@ function axisProblem(op: Rec, path: string, axis: "U" | "V"): string | null {
 
 /** The insertion checks of a nurbsSurface op, after the schema has passed. Null when there is nothing to refuse. */
 export function nurbsSurfaceProblem(value: unknown, path: string): string | null {
-  if (!isRec(value) || value.kind !== "nurbsSurface") return null;
+  if (!isRecord(value) || value.kind !== "nurbsSurface") return null;
   if ((value.elevateU !== undefined || value.elevateV !== undefined) && (value.periodicU === true || value.periodicV === true)) {
     return `${path}.elevate${value.elevateU !== undefined ? "U" : "V"}: degree elevation is for a clamped NURBS surface, not a closed one.`;
   }

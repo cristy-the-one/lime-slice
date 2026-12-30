@@ -12,7 +12,6 @@ import type { PlateFileObject } from "./plate.ts";
 import {
   assemblePlate,
   bytesPool,
-  finite,
   readMesh,
   readRootStep,
   recordId,
@@ -21,6 +20,7 @@ import {
   type ModelSectionReader,
   type ToolTree,
 } from "./project-envelope.ts";
+import { isNumber } from "./values.ts";
 
 /** The plate's trees: each object's tree set on it (`objects` changes), the kept tools' trees, and the names of damaged ones. */
 function readTrees(objects: PlateFileObject[], fileTrees: readonly unknown[], tools: unknown): { modelTools: ToolTree[]; unreadHistory: string[] } {
@@ -108,7 +108,7 @@ function readHeldPieces(value: unknown, objects: readonly PlateFileObject[]): He
     const id = `${row.object}#${node}#${index ?? "pins"}`;
     if (typeof mesh === "string" || typeof brep === "string" || seen.has(id)) continue;
     seen.add(id);
-    out.push({ object: row.object, node, ...(index === undefined ? { pins: true as const } : { index }), mesh, ...(brep ? { brep } : {}), ...(finite(row.meshSeatMm) ? { meshSeatMm: row.meshSeatMm as number } : {}) });
+    out.push({ object: row.object, node, ...(index === undefined ? { pins: true as const } : { index }), mesh, ...(brep ? { brep } : {}), ...(isNumber(row.meshSeatMm) ? { meshSeatMm: row.meshSeatMm as number } : {}) });
   }
   return out;
 }

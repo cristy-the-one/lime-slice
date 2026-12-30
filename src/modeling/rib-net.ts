@@ -29,8 +29,11 @@ import { orientEuler } from "../mesh-place.ts";
 import type { LoftSection } from "../model-tree.ts";
 import { framePose } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
+import { type BoxTree, boxTreeOf, closestOnTriangle, triDistSq } from "./box-tree.ts";
 import { MAX_SECTIONS } from "./sweep.ts";
 import { meshRays } from "./thin.ts";
+import { add, cross, dot, len, lerp, scale, sub } from "../vec.ts";
+import { readPoint, roundTo } from "../values.ts";
 
 type V3 = [number, number, number];
 
@@ -208,9 +211,9 @@ export function ribShape(profile: RibProfile, height: number, sink: number, tol:
   const plain = profile.kind === "straight" && !(r > 0);
   if (profile.kind === "drafted") {
     const top = profile.width - height * t;
-    if (top < 0.1) return { reason: `a ${r2(profile.draftDeg)}° draft closes a ${r2(profile.width)} mm rib to ${top > 0 ? `${r2(top)} mm` : "nothing"} at the top of its ${r2(height)} mm height (the width is the rib's at half its height). Give a smaller draftDeg, a wider rib, or a lower height.` };
+    if (top < 0.1) return { reason: `a ${roundTo(profile.draftDeg, 2)}° draft closes a ${roundTo(profile.width, 2)} mm rib to ${top > 0 ? `${roundTo(top, 2)} mm` : "nothing"} at the top of its ${roundTo(height, 2)} mm height (the width is the rib's at half its height). Give a smaller draftDeg, a wider rib, or a lower height.` };
   }
-  if (tee && !(f > a + 0.05)) return { reason: `a tee's flangeWidth (${r2(profile.flangeWidth)} mm) must be wider than its web (${r2(profile.width)} mm).` };
+  if (tee && !(f > a + 0.05)) return { reason: `a tee's flangeWidth (${roundTo(profile.flangeWidth, 2)} mm) must be wider than its web (${roundTo(profile.width, 2)} mm).` };
   // The root's arc: from its foot on the wall up to where it meets the web's side, `sweep` radians about its centre.
   const root = r > 0;
   const rootTop = root ? r * (1 - t / Math.sqrt(1 + t * t)) : 0;
@@ -218,8 +221,8 @@ export function ribShape(profile: RibProfile, height: number, sink: number, tol:
   const arcChords = root ? Math.max(ROOT_CHORDS[0], Math.min(ROOT_CHORDS[1], Math.ceil(sweep / (2 * Math.acos(Math.max(-1, 1 - Math.min(tol, r) / r))) - 1e-9))) : 0;
   const needs = rootTop + (tee ? c + ft : 0);
   if (!plain && height < needs + 0.1) {
-    const parts = [...(root ? [`a ${r2(r)} mm root`] : []), ...(tee ? [`a ${r2(ft)} mm flange`, ...(c > 0 ? [`its ${r2(c)} mm chamfer`] : [])] : [])];
-    return { reason: `${parts.join(", ")} need${parts.length === 1 && root ? "s" : ""} the rib to stand more than ${r2(needs + 0.1)} mm tall; it is ${r2(height)} mm. Give a smaller ${root ? "rootRadius" : "flange"}${tee ? ", a thinner flange or a smaller flangeChamferDeg" : ""}, or a taller rib.` };
+    const parts = [...(root ? [`a ${roundTo(r, 2)} mm root`] : []), ...(tee ? [`a ${roundTo(ft, 2)} mm flange`, ...(c > 0 ? [`its ${roundTo(c, 2)} mm chamfer`] : [])] : [])];
+    return { reason: `${parts.join(", ")} need${parts.length === 1 && root ? "s" : ""} the rib to stand more than ${roundTo(needs + 0.1, 2)} mm tall; it is ${roundTo(height, 2)} mm. Give a smaller ${root ? "rootRadius" : "flange"}${tee ? ", a thinner flange or a smaller flangeChamferDeg" : ""}, or a taller rib.` };
   }
   const hb = plain ? 0 : needs + Math.min(0.25 * profile.width, 0.5 * (height - needs));
   /** The right half at height hk ≥ hb (or any height for a plain rectangle), and the last point of its root. */
@@ -302,138 +305,9 @@ function isRect(poly: readonly P2[], width: number): boolean {
   return poly.length === 4 && poly.every((p, i) => Math.abs(p[0] - [-width / 2, width / 2, width / 2, -width / 2][i]!) < 1e-6);
 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
-const unit = (a: V3): V3 => mul(a, 1 / (len(a) || 1));
-const lerp = (a: V3, b: V3, f: number): V3 => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-const r6 = (n: number): number => {
-  const out = Math.round(n * 1e6) / 1e6;
-  return Object.is(out, -0) ? 0 : out;
-};
-const r2 = (n: number): number => Math.round(n * 100) / 100;
-const at2 = (p: V3): V3 => [r2(p[0]), r2(p[1]), r2(p[2])];
+const unit = (a: V3): V3 => scale(a, 1 / (len(a) || 1));
+const at2 = (p: V3): V3 => [roundTo(p[0], 2), roundTo(p[1], 2), roundTo(p[2], 2)];
 const angleDeg = (a: V3, b: V3): number => (Math.acos(Math.max(-1, Math.min(1, dot(unit(a), unit(b))))) * 180) / Math.PI;
-
-/** The closest point of triangle a, b, c to p, with its barycentric weights (Ericson, Real-Time Collision Detection 5.1.5). */
-function closestOnTriangle(p: V3, a: V3, b: V3, c: V3): { q: V3; w: V3 } {
-  const ab = sub(b, a);
-  const ac = sub(c, a);
-  const ap = sub(p, a);
-  const d1 = dot(ab, ap);
-  const d2 = dot(ac, ap);
-  if (d1 <= 0 && d2 <= 0) return { q: a, w: [1, 0, 0] };
-  const bp = sub(p, b);
-  const d3 = dot(ab, bp);
-  const d4 = dot(ac, bp);
-  if (d3 >= 0 && d4 <= d3) return { q: b, w: [0, 1, 0] };
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    return { q: add(a, mul(ab, v)), w: [1 - v, v, 0] };
-  }
-  const cp = sub(p, c);
-  const d5 = dot(ab, cp);
-  const d6 = dot(ac, cp);
-  if (d6 >= 0 && d5 <= d6) return { q: c, w: [0, 0, 1] };
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const w = d2 / (d2 - d6);
-    return { q: add(a, mul(ac, w)), w: [1 - w, 0, w] };
-  }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    return { q: add(b, mul(sub(c, b), w)), w: [0, 1 - w, w] };
-  }
-  const den = 1 / (va + vb + vc);
-  const v = vb * den;
-  const w = vc * den;
-  return { q: add(a, add(mul(ab, v), mul(ac, w))), w: [1 - v - w, v, w] };
-}
-
-/** Squared distance from (px, py, pz) to triangle at `pos[off..off+9]`, zero allocations. */
-function triDistSq(px: number, py: number, pz: number, pos: ArrayLike<number>, off: number): number {
-  const ax = pos[off]!, ay = pos[off + 1]!, az = pos[off + 2]!;
-  const bx = pos[off + 3]!, by = pos[off + 4]!, bz = pos[off + 5]!;
-  const cx = pos[off + 6]!, cy = pos[off + 7]!, cz = pos[off + 8]!;
-  const abx = bx - ax, aby = by - ay, abz = bz - az;
-  const acx = cx - ax, acy = cy - ay, acz = cz - az;
-  const apx = px - ax, apy = py - ay, apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz;
-  const d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;
-  const bpx = px - bx, bpy = py - by, bpz = pz - bz;
-  const d3 = abx * bpx + aby * bpy + abz * bpz;
-  const d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    const dx = ax + abx * v - px, dy = ay + aby * v - py, dz = az + abz * v - pz;
-    return dx * dx + dy * dy + dz * dz;
-  }
-  const cpx = px - cx, cpy = py - cy, cpz = pz - cz;
-  const d5 = abx * cpx + aby * cpy + abz * cpz;
-  const d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const w = d2 / (d2 - d6);
-    const dx = ax + acx * w - px, dy = ay + acy * w - py, dz = az + acz * w - pz;
-    return dx * dx + dy * dy + dz * dz;
-  }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    const dx = bx + (cx - bx) * w - px, dy = by + (cy - by) * w - py, dz = bz + (cz - bz) * w - pz;
-    return dx * dx + dy * dy + dz * dz;
-  }
-  const den = 1 / (va + vb + vc);
-  const v = vb * den;
-  const w = vc * den;
-  const dx = ax + abx * v + acx * w - px;
-  const dy = ay + aby * v + acy * w - py;
-  const dz = az + abz * v + acz * w - pz;
-  return dx * dx + dy * dy + dz * dz;
-}
-
-/** In-place median partition of `order[from..to)` around `target` by `(centre[id * 3 + axis], id)`. */
-function nthElement(order: Int32Array, centre: Float64Array, from: number, to: number, target: number, axis: number) {
-  let lo = from;
-  let hi = to - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const a = order[lo]!, b = order[mid]!, c = order[hi]!;
-    const ca = centre[a * 3 + axis]!, cb = centre[b * 3 + axis]!, cc = centre[c * 3 + axis]!;
-    const ab = ca < cb || (ca === cb && a < b);
-    const bc = cb < cc || (cb === cc && b < c);
-    const ac = ca < cc || (ca === cc && a < c);
-    const pivIdx = ab ? (bc ? mid : ac ? hi : lo) : (ac ? lo : bc ? hi : mid);
-    const piv = order[pivIdx]!;
-    const cpiv = centre[piv * 3 + axis]!;
-    order[pivIdx] = order[hi]!;
-    order[hi] = piv;
-    let store = lo;
-    for (let i = lo; i < hi; i += 1) {
-      const x = order[i]!;
-      const cx = centre[x * 3 + axis]!;
-      if (cx < cpiv || (cx === cpiv && x < piv)) {
-        order[i] = order[store]!;
-        order[store] = x;
-        store += 1;
-      }
-    }
-    order[hi] = order[store]!;
-    order[store] = piv;
-    if (store === target) return;
-    if (store < target) lo = store + 1;
-    else hi = store - 1;
-  }
-}
 
 /** A point on the surface: where, its outward normal there, and the face it lies on. */
 export interface SurfacePoint {
@@ -451,10 +325,7 @@ export class RibSurface {
   private readonly pos: ArrayLike<number>;
   private readonly faceOf: ArrayLike<number> | null;
   private readonly cornerNormal: Float64Array;
-  private readonly order: Int32Array;
-  private readonly box: Float64Array;
-  private readonly kids: Int32Array;
-  private readonly range: Int32Array;
+  private readonly tree: BoxTree;
   private readonly rays: ReturnType<typeof meshRays>;
   /** The triangles the rays run against. */
   private readonly rayPos: ArrayLike<number>;
@@ -504,146 +375,12 @@ export class RibSurface {
         this.cornerNormal.set(n, t * 9 + k * 3);
       }
     }
-    // --- A box tree: nodes split at the median of their longest side, four triangles to a leaf.
-    const order = new Int32Array(count);
-    for (let i = 0; i < count; i += 1) order[i] = i;
-    const centre = new Float64Array(count * 3);
-    const pos = this.pos;
-    for (let t = 0; t < count; t += 1) {
-      const o = t * 9;
-      const t3 = t * 3;
-      centre[t3] = (pos[o]! + pos[o + 3]! + pos[o + 6]!) / 3;
-      centre[t3 + 1] = (pos[o + 1]! + pos[o + 4]! + pos[o + 7]!) / 3;
-      centre[t3 + 2] = (pos[o + 2]! + pos[o + 5]! + pos[o + 8]!) / 3;
-    }
-    const cap = Math.max(1, count * 2);
-    const box = new Float64Array(cap * 6);
-    const kids = new Int32Array(cap * 2);
-    const range = new Int32Array(cap * 2);
-    let nodes = 0;
-    const build = (from: number, to: number): number => {
-      const id = nodes;
-      nodes += 1;
-      range[id * 2] = from;
-      range[id * 2 + 1] = to;
-      kids[id * 2] = -1;
-      kids[id * 2 + 1] = -1;
-      let lx = Infinity, ly = Infinity, lz = Infinity;
-      let hx = -Infinity, hy = -Infinity, hz = -Infinity;
-      for (let i = from; i < to; i += 1) {
-        const o = order[i]! * 9;
-        for (let k = 0; k < 9; k += 3) {
-          const x = pos[o + k]!, y = pos[o + k + 1]!, z = pos[o + k + 2]!;
-          if (x < lx) lx = x;
-          if (y < ly) ly = y;
-          if (z < lz) lz = z;
-          if (x > hx) hx = x;
-          if (y > hy) hy = y;
-          if (z > hz) hz = z;
-        }
-      }
-      const b6 = id * 6;
-      box[b6] = lx; box[b6 + 1] = ly; box[b6 + 2] = lz;
-      box[b6 + 3] = hx; box[b6 + 4] = hy; box[b6 + 5] = hz;
-      if (to - from <= 4) return id;
-      const sx = hx - lx, sy = hy - ly, sz = hz - lz;
-      const axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;
-      const mid = (from + to) >> 1;
-      nthElement(order, centre, from, to, mid, axis);
-      const left = build(from, mid);
-      const right = build(mid, to);
-      kids[id * 2] = left;
-      kids[id * 2 + 1] = right;
-      return id;
-    };
-    if (count > 0) build(0, count);
-    this.order = order;
-    this.box = box.subarray(0, nodes * 6);
-    this.kids = kids.subarray(0, nodes * 2);
-    this.range = range.subarray(0, nodes * 2);
+    this.tree = boxTreeOf(this.pos, 3);
   }
 
   private corner(t: number, k: number): V3 {
     const i = t * 9 + k * 3;
     return [this.pos[i]!, this.pos[i + 1]!, this.pos[i + 2]!];
-  }
-
-  private boxGapSq(node: number, px: number, py: number, pz: number): number {
-    const b = node * 6;
-    const box = this.box;
-    const lx = box[b]!, ly = box[b + 1]!, lz = box[b + 2]!;
-    const hx = box[b + 3]!, hy = box[b + 4]!, hz = box[b + 5]!;
-    const dx = px < lx ? lx - px : px > hx ? px - hx : 0;
-    const dy = py < ly ? ly - py : py > hy ? py - hy : 0;
-    const dz = pz < lz ? lz - pz : pz > hz ? pz - hz : 0;
-    return dx * dx + dy * dy + dz * dz;
-  }
-
-  /** Minimum squared distance to any triangle within `radius`, tightening as closer triangles are found. */
-  private nearestDistSq(px: number, py: number, pz: number, radius: number): number {
-    if (this.range.length === 0) return Infinity;
-    let bestSq = Number.isFinite(radius) ? radius * radius : Infinity;
-    const kids = this.kids;
-    const range = this.range;
-    const order = this.order;
-    const pos = this.pos;
-    const stack = [0];
-    while (stack.length) {
-      const node = stack.pop()!;
-      if (this.boxGapSq(node, px, py, pz) > bestSq) continue;
-      const left = kids[node * 2]!;
-      if (left >= 0) {
-        const right = kids[node * 2 + 1]!;
-        const gl = this.boxGapSq(left, px, py, pz);
-        const gr = this.boxGapSq(right, px, py, pz);
-        if (gl <= gr) {
-          if (gr <= bestSq) stack.push(right);
-          if (gl <= bestSq) stack.push(left);
-        } else {
-          if (gl <= bestSq) stack.push(left);
-          if (gr <= bestSq) stack.push(right);
-        }
-        continue;
-      }
-      const from = range[node * 2]!;
-      const to = range[node * 2 + 1]!;
-      for (let i = from; i < to; i += 1) {
-        const dSq = triDistSq(px, py, pz, pos, order[i]! * 9);
-        if (dSq < bestSq) bestSq = dSq;
-      }
-    }
-    return bestSq;
-  }
-
-  /** Every triangle within `radius` of p, with its closest point and the weights there. */
-  private near(p: V3, radius: number, visit: (t: number, q: V3, w: V3, d: number) => void) {
-    if (this.range.length === 0) return;
-    const px = p[0], py = p[1], pz = p[2];
-    const radiusSq = radius * radius;
-    const kids = this.kids;
-    const range = this.range;
-    const order = this.order;
-    const pos = this.pos;
-    const stack = [0];
-    while (stack.length) {
-      const node = stack.pop()!;
-      if (this.boxGapSq(node, px, py, pz) > radiusSq) continue;
-      const left = kids[node * 2]!;
-      if (left >= 0) {
-        stack.push(kids[node * 2 + 1]!, left);
-        continue;
-      }
-      const from = range[node * 2]!;
-      const to = range[node * 2 + 1]!;
-      for (let i = from; i < to; i += 1) {
-        const t = order[i]!;
-        const dSq = triDistSq(px, py, pz, pos, t * 9);
-        if (dSq > radiusSq) continue;
-        const { q, w } = closestOnTriangle(p, this.corner(t, 0), this.corner(t, 1), this.corner(t, 2));
-        const d = Math.sqrt(dSq);
-        if (d <= radius) visit(t, q, w, d);
-      }
-    }
   }
 
   private normalOf(t: number, w: V3): V3 {
@@ -662,13 +399,18 @@ export class RibSurface {
    * the one whose normal is nearest `prefer` wins, so a path keeps to the face it is on.
    */
   closest(p: V3, radius: number, prefer?: V3): SurfacePoint | null {
-    const bestSq = this.nearestDistSq(p[0], p[1], p[2], radius);
-    if (!Number.isFinite(bestSq) || bestSq > radius * radius) return null;
+    const bestSq = this.tree.nearestSq(p[0], p[1], p[2], radius * radius, (t) => triDistSq(p[0], p[1], p[2], this.pos, t * 9))?.dSq ?? radius * radius;
+    if (!Number.isFinite(bestSq)) return null;
     const best = Math.sqrt(bestSq);
+    const reach = (best + 1e-3) * (best + 1e-3);
     let out: SurfacePoint | null = null;
     let score = -Infinity;
     let chosen = -1;
-    this.near(p, best + 1e-3, (t, q, w, d) => {
+    this.tree.within(p, best + 1e-3, (t) => {
+      const dSq = triDistSq(p[0], p[1], p[2], this.pos, t * 9);
+      if (dSq > reach) return;
+      const { q, w } = closestOnTriangle(p, this.corner(t, 0), this.corner(t, 1), this.corner(t, 2));
+      const d = Math.sqrt(dSq);
       const normal = this.normalOf(t, w);
       // Closer first; within a thousandth of a millimetre, the normal nearest `prefer`; then the lower triangle.
       const s = prefer ? dot(normal, prefer) - (d - best) * 1e3 : -d;
@@ -705,7 +447,7 @@ export class RibSurface {
       const p = this.rayPos;
       const n = unit(cross([p[t + 3]! - p[t]!, p[t + 4]! - p[t + 1]!, p[t + 5]! - p[t + 2]!], [p[t + 6]! - p[t]!, p[t + 7]! - p[t + 1]!, p[t + 8]! - p[t + 2]!]));
       if (Math.abs(dot(n, d)) >= Math.sin((6 * Math.PI) / 180)) return { distance: travelled + hit.distance, leaving: hit.leaving };
-      o = add(o, mul(d, hit.distance + 1e-3));
+      o = add(o, scale(d, hit.distance + 1e-3));
       travelled += hit.distance + 1e-3;
     }
     return null;
@@ -719,7 +461,7 @@ function fanRay(rays: ReturnType<typeof meshRays>, from: V3, dir: V3, far: numbe
   const other = cross(d, side);
   let best: { distance: number; leaving: boolean; tri: number } | null = null;
   for (const tilt of [[0, 0], [3e-4, 1e-4], [-1e-4, 3e-4]] as const) {
-    const aim = unit(add(d, add(mul(side, tilt[0]), mul(other, tilt[1]))));
+    const aim = unit(add(d, add(scale(side, tilt[0]), scale(other, tilt[1]))));
     const hit = rays.first(from, aim, far);
     if (hit && (!best || hit.distance < best.distance)) best = hit;
   }
@@ -750,10 +492,6 @@ interface Run {
 }
 
 type End = { kind: "free" } | { kind: "square" } | { kind: "wall"; extend: number } | { kind: "joint"; extend: number };
-
-function readPoint(value: unknown): V3 | null {
-  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0], value[1], value[2]] : null;
-}
 
 /** A number field: absent gives `fallback`, a typed one must lie in [lo, hi]. */
 function field(raw: Record<string, unknown>, key: string, fallback: number | null, lo: number, hi: number, what: string, unit = " mm"): number | { reason: string } {
@@ -853,7 +591,7 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
     if (path.heights !== undefined) {
       const hs = path.heights;
       if (!Array.isArray(hs) || hs.length !== path.points.length - 1 || !hs.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0.1 && x <= h + 1e-9)) {
-        return { reason: `${name}: heights is one height per stretch between points (${path.points.length - 1} here), each from 0.1 mm to the path's height (${r2(h)} mm).` };
+        return { reason: `${name}: heights is one height per stretch between points (${path.points.length - 1} here), each from 0.1 mm to the path's height (${roundTo(h, 2)} mm).` };
       }
       stretchHeights = hs as number[];
     }
@@ -940,20 +678,20 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
         let room = Infinity;
         let wall = Infinity;
         for (const u of lateralAt) {
-          const lateral: SurfacePoint | null = u === 0 ? { point: s.p, normal: s.n, face: s.face } : surface.closest(add(s.p, mul(f.b, u)), Math.max(2 * Math.abs(u), 1), s.n);
+          const lateral: SurfacePoint | null = u === 0 ? { point: s.p, normal: s.n, face: s.face } : surface.closest(add(s.p, scale(f.b, u)), Math.max(2 * Math.abs(u), 1), s.n);
           if (!lateral || dot(lateral.normal, s.n) < Math.cos((30 * Math.PI) / 180)) continue;
           const lp = lateral.point;
           const ln = lateral.normal;
-          const up = surface.room(add(lp, mul(s.n, 1e-3)), s.n, h + clearance + 1);
+          const up = surface.room(add(lp, scale(s.n, 1e-3)), s.n, h + clearance + 1);
           if (up) room = Math.min(room, up.distance + 1e-3);
           if (Math.abs(u) > shape.foot + 1e-9) continue;
-          const down = surface.ray(sub(lp, mul(ln, 1e-3)), mul(ln, -1), 1000);
+          const down = surface.ray(sub(lp, scale(ln, 1e-3)), scale(ln, -1), 1000);
           if (down?.leaving) {
             wall = Math.min(wall, down.distance + 1e-3);
             // The footprint's edges are guarded from beyond the wall too.
             if (!plain && u !== 0) {
               const back = down.distance + 2;
-              const from = sub(lp, mul(ln, back));
+              const from = sub(lp, scale(ln, back));
               const before = surface.ray(from, ln, back + 1);
               guards.push({ from, dir: [...ln], far: back + 1, before: before ? before.distance : null });
             }
@@ -963,9 +701,9 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
         let hangs: V3 | null = null;
         if (shape.foot > w / 2 + 1e-9) {
           for (const u of [-shape.foot, shape.foot]) {
-            const q = add(s.p, mul(f.b, u));
+            const q = add(s.p, scale(f.b, u));
             // Inside the material (a wall beside the rib, a hollow wall) the ray leaves it: the foot is buried.
-            const hit = surface.ray(add(q, mul(s.n, 1e-3)), mul(s.n, -1), 1000);
+            const hit = surface.ray(add(q, scale(s.n, 1e-3)), scale(s.n, -1), 1000);
             if (!hit || (!hit.leaving && hit.distance > 0.8 * sink)) hangs = q;
           }
         }
@@ -976,7 +714,7 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
           if (wall < sink + MIN_SKIN && (!thinnest || wall < thinnest.wall)) thinnest = { at: s.p, wall, path: pi + 1 };
           // --- From beyond the far side of the wall back toward the rib: what this ray meets now must not come closer.
           const back = wall + 2;
-          const from = sub(s.p, mul(s.n, back));
+          const from = sub(s.p, scale(s.n, back));
           const before = surface.ray(from, s.n, back + 1);
           guards.push({ from, dir: [...s.n], far: back + 1, before: before ? before.distance : null });
         }
@@ -993,7 +731,7 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
           const heights = caps.slice(start, k).map((cap, j) => Math.min(cap, typedCaps[start + j]!));
           const hung = overhung.slice(start, k).find((q) => q !== null);
           if (hung && kept.length >= 2) {
-            return { reason: `${name} near (${at2(hung).join(", ")}): the rib's ${r2(2 * shape.foot)} mm footprint (its ${profile.rootRadius > 0 ? `${r2(profile.rootRadius)} mm root` : "drafted base"}) runs off the wall there, so its edge would stand in the air. Give a smaller rootRadius${profile.kind === "drafted" ? " or draftDeg" : ""}, or keep the path further from the wall's edge. Nothing was built.` };
+            return { reason: `${name} near (${at2(hung).join(", ")}): the rib's ${roundTo(2 * shape.foot, 2)} mm footprint (its ${profile.rootRadius > 0 ? `${roundTo(profile.rootRadius, 2)} mm root` : "drafted base"}) runs off the wall there, so its edge would stand in the air. Give a smaller rootRadius${profile.kind === "drafted" ? " or draftDeg" : ""}, or keep the path further from the wall's edge. Nothing was built.` };
           }
           // A tee's flange needs room beside the rib, away from the ends (an end that meets a wall runs into it).
           if (profile.kind === "tee" && kept.length >= 2) {
@@ -1002,11 +740,11 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
               const along = arc(kept, 0, m);
               if (along < 2 * shape.reach || total - along < 2 * shape.reach || heights[m]! < shape.hb) continue;
               const s = kept[m]!;
-              const mid = add(s.p, mul(s.n, heights[m]! - profile.flangeThickness / 2));
+              const mid = add(s.p, scale(s.n, heights[m]! - profile.flangeThickness / 2));
               for (const sign of [-1, 1]) {
-                const hit = surface.ray(mid, mul(across[start + m]!, sign), shape.reach + clearance);
+                const hit = surface.ray(mid, scale(across[start + m]!, sign), shape.reach + clearance);
                 if (hit && !hit.leaving) {
-                  return { reason: `${name} near (${at2(s.p).join(", ")}): a face stands ${r2(hit.distance)} mm beside the rib at its flange, inside the flange's ${r2(shape.reach)} mm half-width plus ${r2(clearance)} mm clearance. Give a narrower flangeWidth, or move the path. Nothing was built.` };
+                  return { reason: `${name} near (${at2(s.p).join(", ")}): a face stands ${roundTo(hit.distance, 2)} mm beside the rib at its flange, inside the flange's ${roundTo(shape.reach, 2)} mm half-width plus ${roundTo(clearance, 2)} mm clearance. Give a narrower flangeWidth, or move the path. Nothing was built.` };
                 }
               }
             }
@@ -1029,22 +767,22 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
               const from = c;
               let low = caps[c]!;
               while (c < k && caps[c]! < h - 1e-6) low = Math.min(low, caps[c++]!);
-              shortened.push({ path: pi + 1, lengthMm: r2(arc(piece, Math.max(start, from - 1), Math.min(k - 1, c))), at: at2(piece[from]!.p), heightMm: r2(low), why: `a face ${r2(low + clearance)} mm in front of the wall` });
+              shortened.push({ path: pi + 1, lengthMm: roundTo(arc(piece, Math.max(start, from - 1), Math.min(k - 1, c)), 2), at: at2(piece[from]!.p), heightMm: roundTo(low, 2), why: `a face ${roundTo(low + clearance, 2)} mm in front of the wall` });
             } else c += 1;
           }
         } else {
           const from = k;
           let room = caps[k]!;
           while (k < piece.length && caps[k]! < minHeight) room = Math.min(room, caps[k++]!);
-          const roomText = room + clearance > 0 ? `${r2(Math.max(0, room + clearance))} mm` : "no room";
-          skipped.push({ path: pi + 1, lengthMm: r2(arc(piece, Math.max(0, from - 1), Math.min(piece.length - 1, k))), at: at2(piece[from]!.p), why: `${roomText} in front of the wall, under the ${r2(minHeight)} mm a rib needs plus ${r2(clearance)} mm clearance` });
+          const roomText = room + clearance > 0 ? `${roundTo(Math.max(0, room + clearance), 2)} mm` : "no room";
+          skipped.push({ path: pi + 1, lengthMm: roundTo(arc(piece, Math.max(0, from - 1), Math.min(piece.length - 1, k)), 2), at: at2(piece[from]!.p), why: `${roomText} in front of the wall, under the ${roundTo(minHeight, 2)} mm a rib needs plus ${roundTo(clearance, 2)} mm clearance` });
         }
       }
     }
   }
   if (thinnest) {
     const t = thinnest as { at: V3; wall: number; path: number };
-    return { reason: `Path ${t.path} near (${t.at.join(", ")}): the wall is ${r2(t.wall)} mm thick there, so a rib sunk ${r2(sink)} mm into it would leave less than ${MIN_SKIN} mm of it and could break through the outside. Give a smaller sinkMm, or keep the path off that stretch. Nothing was built.` };
+    return { reason: `Path ${t.path} near (${t.at.join(", ")}): the wall is ${roundTo(t.wall, 2)} mm thick there, so a rib sunk ${roundTo(sink, 2)} mm into it would leave less than ${MIN_SKIN} mm of it and could break through the outside. Give a smaller sinkMm, or keep the path off that stretch. Nothing was built.` };
   }
   if (runs.length === 0) {
     const first = skipped[0];
@@ -1137,11 +875,11 @@ function planOf(raw: Record<string, unknown>, input: RibSurfaceInput | null): Ri
     // The end section itself moves out, so a straight run stays two sections.
     if ((e0.kind === "wall" || e0.kind === "joint") && e0.extend > 1e-3) {
       const dir = unit(sub(first.s.p, rows[1]!.s.p));
-      rows = [{ s: { ...first.s, p: add(first.s.p, mul(dir, e0.extend)) }, h: first.h }, ...rows.slice(1)];
+      rows = [{ s: { ...first.s, p: add(first.s.p, scale(dir, e0.extend)) }, h: first.h }, ...rows.slice(1)];
     }
     if ((e1.kind === "wall" || e1.kind === "joint") && e1.extend > 1e-3) {
       const dir = unit(sub(last.s.p, rows[rows.length - 2]!.s.p));
-      rows = [...rows.slice(0, -1), { s: { ...last.s, p: add(last.s.p, mul(dir, e1.extend)) }, h: last.h }];
+      rows = [...rows.slice(0, -1), { s: { ...last.s, p: add(last.s.p, scale(dir, e1.extend)) }, h: last.h }];
     }
     const sections = sectionsOf(rows, run.shape);
     if ("reason" in sections) return { reason: `Path ${run.path}: ${sections.reason}` };
@@ -1246,7 +984,7 @@ function networkVolume(runs: readonly MeasuredRun[]): number {
         }
       }
     }
-    return { s, t, d: len(sub(add(p1, mul(d1, s)), add(p2, mul(d2, t)))) };
+    return { s, t, d: len(sub(add(p1, scale(d1, s)), add(p2, scale(d2, t)))) };
   };
   const heightAt = (run: MeasuredRun, k: number, s: number) => run.hs[k]! + (run.hs[k + 1]! - run.hs[k]!) * s;
   for (let i = 0; i < runs.length; i += 1) {
@@ -1326,7 +1064,7 @@ function simplify(samples: readonly Sample[], heights: readonly number[], tol: n
       const b = samples[j]!;
       const span = len(sub(b.p, a.p));
       if (!(span > 1e-6)) break;
-      const t = mul(sub(b.p, a.p), 1 / span);
+      const t = scale(sub(b.p, a.p), 1 / span);
       let fits = true;
       for (let k = anchor + 1; k < j && fits; k += 1) {
         const s = samples[k]!;
@@ -1352,7 +1090,7 @@ function segFrame(a: Sample, b: Sample): { t: V3; n: V3; b: V3 } | null {
   if (!(len(d) > 1e-9)) return null;
   const t = unit(d);
   const avg = unit(add(a.n, b.n));
-  const sq = sub(avg, mul(t, dot(avg, t)));
+  const sq = sub(avg, scale(t, dot(avg, t)));
   if (len(sq) < 0.2) return null;
   const n = unit(sq);
   return { t, n, b: cross(n, t) };
@@ -1449,7 +1187,7 @@ function jointAt(runs: readonly Run[], self: number, side: 0 | 1, p: V3, out: V3
  * `WALL_SKIN` of the wall beyond. Null when the wall does not cover the rib's whole end (a low lip): that end tapers.
  */
 function wallAt(surface: RibSurface, s: Sample, out: V3, shape: RibShape, h: number): { extend: number; guards: RibGuard[] } | null {
-  const along = unit(sub(out, mul(s.n, dot(out, s.n))));
+  const along = unit(sub(out, scale(s.n, dot(out, s.n))));
   const across = cross(s.n, along);
   const reach = Math.max(1, 2 * shape.reach) + 0.05;
   let meet = 0;
@@ -1464,18 +1202,18 @@ function wallAt(surface: RibSurface, s: Sample, out: V3, shape: RibShape, h: num
     // square) has one corner already in the wall at its end, and a ray from there met nothing (the end tapered).
     const back = 0.05 + span;
     for (const u of [-span, 0, span]) {
-      const from = add(add(s.p, mul(s.n, v)), add(mul(across, u), mul(along, -back)));
+      const from = add(add(s.p, scale(s.n, v)), add(scale(across, u), scale(along, -back)));
       const hit = surface.ray(from, along, reach + span);
       if (!hit || hit.leaving) return null;
       meet = Math.max(meet, hit.distance - back);
-      const inside = add(from, mul(along, hit.distance + 1e-3));
+      const inside = add(from, scale(along, hit.distance + 1e-3));
       const through = surface.ray(inside, along, 1000);
       if (through?.leaving) {
         wall = Math.min(wall, through.distance);
         const back = through.distance + 2;
-        const start = add(inside, mul(along, back));
-        const before = surface.ray(start, mul(along, -1), back + 1);
-        guards.push({ from: start, dir: mul(along, -1), far: back + 1, before: before ? before.distance : null });
+        const start = add(inside, scale(along, back));
+        const before = surface.ray(start, scale(along, -1), back + 1);
+        guards.push({ from: start, dir: scale(along, -1), far: back + 1, before: before ? before.distance : null });
       }
     }
   }
@@ -1500,10 +1238,10 @@ function straightOf(rows: { s: Sample; h: number }[], sections: LoftSection[], w
   const W: V3 = [w[2], w[5], w[8]];
   if (!(length > 1e-3) || dot(unit(along), W) < 1 - 1e-9) return null;
   if (!isRect(a.profile as P2[], width)) {
-    return { kind: "extrude", op: "fuse", origin: [...a.origin] as V3, turn: [...a.turn] as V3, profile: a.profile!.map((p): P2 => [p[0], p[1]]), depth: r6(length) };
+    return { kind: "extrude", op: "fuse", origin: [...a.origin] as V3, turn: [...a.turn] as V3, profile: a.profile!.map((p): P2 => [p[0], p[1]]), depth: roundTo(length, 6) };
   }
   const spec = planePrimitive({ primitive: "box", origin: [-width / 2, -sink, 0], size: [width, rows[0]!.h + sink, length], radius: 0, height: 0, turn: [0, 0, 0] }, plane);
-  return { kind: "boolean", op: "fuse", primitive: "box", origin: spec.origin.map(r6) as V3, size: spec.size.map(r6) as V3, radius: 0, height: 0, turn: spec.turn.map(r6) as V3 };
+  return { kind: "boolean", op: "fuse", primitive: "box", origin: spec.origin.map((v: number) => roundTo(v, 6)) as V3, size: spec.size.map((v: number) => roundTo(v, 6)) as V3, radius: 0, height: 0, turn: spec.turn.map((v: number) => roundTo(v, 6)) as V3 };
 }
 
 /**
@@ -1522,10 +1260,10 @@ function sectionsOf(rows: { s: Sample; h: number }[], shape: RibShape): LoftSect
   for (let k = 0; k < rows.length; k += 1) {
     const f1 = frames[Math.max(0, k - 1)]!;
     const f2 = frames[Math.min(frames.length - 1, k)]!;
-    const across = mul(add(f1.b, f2.b), 1 / (1 + dot(f1.b, f2.b)));
-    const up = mul(add(f1.n, f2.n), 1 / (1 + dot(f1.n, f2.n)));
+    const across = scale(add(f1.b, f2.b), 1 / (1 + dot(f1.b, f2.b)));
+    const up = scale(add(f1.n, f2.n), 1 / (1 + dot(f1.n, f2.n)));
     const U = unit(across);
-    const vRaw = sub(up, mul(U, dot(up, U)));
+    const vRaw = sub(up, scale(U, dot(up, U)));
     if (len(vRaw) < 1e-6) return { reason: `it folds over itself near (${at2(rows[k]!.s.p).join(", ")}).` };
     const V = unit(vRaw);
     const W = cross(U, V);
@@ -1534,11 +1272,11 @@ function sectionsOf(rows: { s: Sample; h: number }[], shape: RibShape): LoftSect
     const nu = dot(up, U);
     const nv = dot(up, V);
     const h = rows[k]!.h;
-    const corner = (u: number, v: number): [number, number] => [r6(u * bu + v * nu), r6(v * nv)];
+    const corner = (u: number, v: number): [number, number] => [roundTo(u * bu + v * nu, 6), roundTo(v * nv, 6)];
     const turn = orientEuler([U[0], V[0], W[0], U[1], V[1], W[1], U[2], V[2], W[2]]);
     out.push({
-      origin: rows[k]!.s.p.map(r6) as V3,
-      turn: [r6(turn.rx), r6(turn.ry), r6(turn.rz)],
+      origin: rows[k]!.s.p.map((v: number) => roundTo(v, 6)) as V3,
+      turn: [roundTo(turn.rx, 6), roundTo(turn.ry, 6), roundTo(turn.rz, 6)],
       profile: shape.section(h).map(([u, v]) => corner(u, v)),
     });
   }
@@ -1558,8 +1296,8 @@ export function ribNetVerify(plan: RibNetPlan, after: ArrayLike<number>): string
     if (guard.before === null) continue;
     const now = fanRay(rays, guard.from, guard.dir, guard.far);
     if (now && now.distance < guard.before - TOL) {
-      const at = add(guard.from, mul(guard.dir, now.distance));
-      return `A rib broke through the outside of the part near (${at2(at).join(", ")}), by ${r2(guard.before - now.distance)} mm. The step was taken back. Move that path, or give a smaller sinkMm or width there.`;
+      const at = add(guard.from, scale(guard.dir, now.distance));
+      return `A rib broke through the outside of the part near (${at2(at).join(", ")}), by ${roundTo(guard.before - now.distance, 2)} mm. The step was taken back. Move that path, or give a smaller sinkMm or width there.`;
     }
   }
   const axes: [number, V3][] = [[0, [1, 0, 0]], [1, [0, 1, 0]], [2, [0, 0, 1]]];
@@ -1567,9 +1305,9 @@ export function ribNetVerify(plan: RibNetPlan, after: ArrayLike<number>): string
     for (const sign of [1, -1]) {
       const grew = sign > 0 ? surface.bounds.max[k]! - plan.bounds.max[k]! : plan.bounds.min[k]! - surface.bounds.min[k]!;
       if (!(grew > 0.02)) continue;
-      const toward = mul(dir, sign);
+      const toward = scale(dir, sign);
       if (plan.sides.some((n) => dot(n, toward) > 0.2)) continue;
-      return `The ribs made the part ${r2(grew)} mm bigger toward ${sign > 0 ? "+" : "-"}${"XYZ"[k]}, a side no rib stands toward, so they reach through the outside. The step was taken back. Check the paths lie on the side the ribs should stand on.`;
+      return `The ribs made the part ${roundTo(grew, 2)} mm bigger toward ${sign > 0 ? "+" : "-"}${"XYZ"[k]}, a side no rib stands toward, so they reach through the outside. The step was taken back. Check the paths lie on the side the ribs should stand on.`;
     }
   }
   return null;

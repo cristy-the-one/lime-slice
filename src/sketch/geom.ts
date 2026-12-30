@@ -10,6 +10,7 @@ import { sampleNurbsCurve2DChord } from "../modeling/nurbs-eval.ts";
 /** How far a drawn control-point curve may stray from the exact curve, mm. */
 export const CV_CHORD_MM = 0.005;
 import { impliedMults, sketchPoint, type Pt, type SketchData, type SketchEntity } from "./model.ts";
+import { add2, cross2, dist2, dot2, scale2, sub2 } from "../vec.ts";
 
 export type { Pt };
 
@@ -18,32 +19,8 @@ export const EPS = 1e-6;
 
 const TAU = Math.PI * 2;
 
-export function dist(a: Pt, b: Pt): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
-}
-
 export function samePt(a: Pt, b: Pt, eps = EPS): boolean {
-  return dist(a, b) <= eps;
-}
-
-export function sub(a: Pt, b: Pt): Pt {
-  return [a[0] - b[0], a[1] - b[1]];
-}
-
-export function add(a: Pt, b: Pt): Pt {
-  return [a[0] + b[0], a[1] + b[1]];
-}
-
-export function scale(a: Pt, k: number): Pt {
-  return [a[0] * k, a[1] * k];
-}
-
-export function dot(a: Pt, b: Pt): number {
-  return a[0] * b[0] + a[1] * b[1];
-}
-
-export function cross(a: Pt, b: Pt): number {
-  return a[0] * b[1] - a[1] * b[0];
+  return dist2(a, b) <= eps;
 }
 
 export function unit(a: Pt): Pt | null {
@@ -89,7 +66,7 @@ export function arcFrom3(a: Pt, through: Pt, b: Pt): ArcGeom | null {
     (a2 * (through[1] - b[1]) + t2 * (b[1] - a[1]) + b2 * (a[1] - through[1])) / det,
     (a2 * (b[0] - through[0]) + t2 * (a[0] - b[0]) + b2 * (through[0] - a[0])) / det,
   ];
-  const radius = dist(centre, a);
+  const radius = dist2(centre, a);
   if (!(radius > EPS) || radius > 1e8) return null;
   const a0 = Math.atan2(a[1] - centre[1], a[0] - centre[0]);
   const aT = Math.atan2(through[1] - centre[1], through[0] - centre[0]);
@@ -111,18 +88,18 @@ export function tangentArc(from: Pt, dir: Pt, to: Pt): ArcGeom | null {
   const direction = unit(dir);
   if (!direction || samePt(from, to)) return null;
   const normal = leftNormal(direction);
-  const toward = sub(to, from);
-  const denom = 2 * dot(toward, normal);
+  const toward = sub2(to, from);
+  const denom = 2 * dot2(toward, normal);
   if (Math.abs(denom) <= 1e-12) return null;
-  const s = dot(toward, toward) / denom;
-  const centre = add(from, scale(normal, s));
+  const s = dot2(toward, toward) / denom;
+  const centre = add2(from, scale2(normal, s));
   const radius = Math.abs(s);
   if (!(radius > EPS) || radius > 1e8) return null;
   const a0 = Math.atan2(from[1] - centre[1], from[0] - centre[0]);
   const a1 = Math.atan2(to[1] - centre[1], to[0] - centre[0]);
   // Travel with the requested tangent: counter-clockwise tangent is (−sin, cos).
   const ccwTangent: Pt = [-Math.sin(a0), Math.cos(a0)];
-  const sweep = dot(ccwTangent, direction) >= 0 ? ccwSweep(a0, a1) : ccwSweep(a0, a1) - TAU;
+  const sweep = dot2(ccwTangent, direction) >= 0 ? ccwSweep(a0, a1) : ccwSweep(a0, a1) - TAU;
   if (Math.abs(sweep) < 1e-9) return null;
   return { centre, radius, a0, sweep };
 }
@@ -141,7 +118,7 @@ export function arcTangent(arc: ArcGeom, t: number): Pt {
 
 /** Parameter of a point on the arc, or null when it is not on this sweep. */
 export function arcParam(arc: ArcGeom, pt: Pt, eps = EPS): number | null {
-  const radial = dist(pt, arc.centre);
+  const radial = dist2(pt, arc.centre);
   if (Math.abs(radial - arc.radius) > Math.max(eps, eps * arc.radius)) return null;
   const angle = Math.atan2(pt[1] - arc.centre[1], pt[0] - arc.centre[0]);
   if (arc.sweep > 0) {
@@ -189,8 +166,8 @@ export function lineLineHit(a0: Pt, a1: Pt, b0: Pt, b1: Pt): { pt: Pt; t: number
 export function segmentSegmentHits(a0: Pt, a1: Pt, b0: Pt, b1: Pt): { pt: Pt; t: number; u: number }[] {
   const hit = lineLineHit(a0, a1, b0, b1);
   if (hit) {
-    const slackT = EPS / Math.max(dist(a0, a1), EPS);
-    const slackU = EPS / Math.max(dist(b0, b1), EPS);
+    const slackT = EPS / Math.max(dist2(a0, a1), EPS);
+    const slackU = EPS / Math.max(dist2(b0, b1), EPS);
     if (hit.t >= -slackT && hit.t <= 1 + slackT && hit.u >= -slackU && hit.u <= 1 + slackU) {
       const t = clamp01(hit.t);
       const u = clamp01(hit.u);
@@ -213,12 +190,12 @@ export function segmentSegmentHits(a0: Pt, a1: Pt, b0: Pt, b1: Pt): { pt: Pt; t:
 
 /** Closest point on the infinite line, with `t` unclamped. */
 export function projectToLine(a0: Pt, a1: Pt, pt: Pt): Projection | null {
-  const delta = sub(a1, a0);
-  const length2 = dot(delta, delta);
+  const delta = sub2(a1, a0);
+  const length2 = dot2(delta, delta);
   if (length2 <= EPS * EPS) return null;
-  const t = dot(sub(pt, a0), delta) / length2;
+  const t = dot2(sub2(pt, a0), delta) / length2;
   const at: Pt = [a0[0] + t * delta[0], a0[1] + t * delta[1]];
-  return { pt: at, distance: dist(pt, at), t };
+  return { pt: at, distance: dist2(pt, at), t };
 }
 
 /** Closest point on the segment, clamped to the ends. */
@@ -227,7 +204,7 @@ export function projectToSegment(a0: Pt, a1: Pt, pt: Pt): Projection | null {
   if (!hit) return null;
   const t = clamp01(hit.t);
   const at: Pt = [a0[0] + t * (a1[0] - a0[0]), a0[1] + t * (a1[1] - a0[1])];
-  return { pt: at, distance: dist(pt, at), t };
+  return { pt: at, distance: dist2(pt, at), t };
 }
 
 export function lineCircleHits(a0: Pt, a1: Pt, centre: Pt, radius: number): { pt: Pt; t: number }[] {
@@ -265,23 +242,23 @@ export function circleCircleHits(c0: Pt, r0: number, c1: Pt, r1: number): Pt[] {
 
 export function projectToCircle(centre: Pt, radius: number, pt: Pt): Projection | null {
   if (!(radius > EPS)) return null;
-  const delta = sub(pt, centre);
+  const delta = sub2(pt, centre);
   const length = Math.hypot(delta[0], delta[1]);
   const angle = length <= EPS ? 0 : Math.atan2(delta[1], delta[0]);
   const at: Pt = [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)];
   let t = angle / TAU;
   if (t < 0) t += 1;
-  return { pt: at, distance: dist(pt, at), t };
+  return { pt: at, distance: dist2(pt, at), t };
 }
 
 export function projectToArc(arc: ArcGeom, pt: Pt): Projection {
   const radial = projectToCircle(arc.centre, arc.radius, pt)!;
   const param = arcParam(arc, radial.pt, Math.max(EPS, arc.radius * 1e-6));
-  if (param !== null) return { pt: radial.pt, distance: dist(pt, radial.pt), t: clamp01(param) };
+  if (param !== null) return { pt: radial.pt, distance: dist2(pt, radial.pt), t: clamp01(param) };
   const start = arcPoint(arc, 0);
   const end = arcPoint(arc, 1);
-  const ds = dist(pt, start);
-  const de = dist(pt, end);
+  const ds = dist2(pt, start);
+  const de = dist2(pt, end);
   return ds <= de ? { pt: start, distance: ds, t: 0 } : { pt: end, distance: de, t: 1 };
 }
 
@@ -305,7 +282,7 @@ export function sampleSpline(points: readonly Pt[], closed: boolean, stepMm = 0.
       : i + 2 >= controls.length
         ? reflect(p2, p1)
         : controls[i + 2]!;
-    const steps = Math.max(4, Math.ceil(dist(p1, p2) / Math.max(stepMm, 0.05)));
+    const steps = Math.max(4, Math.ceil(dist2(p1, p2) / Math.max(stepMm, 0.05)));
     const chunk = catmullSpan(p0, p1, p2, p3, steps);
     if (out.length) chunk.shift();
     out.push(...chunk);
@@ -346,7 +323,7 @@ export function throughPoints(samples: readonly Pt[], tolMm: number, max: number
     let farDist = tolMm;
     for (let i = from + 1; i < to; i++) {
       const hit = projectToSegment(points[from]!, points[to]!, points[i]!);
-      const gap = hit ? hit.distance : dist(points[i]!, points[from]!);
+      const gap = hit ? hit.distance : dist2(points[i]!, points[from]!);
       if (gap > farDist) {
         far = i;
         farDist = gap;
@@ -360,7 +337,7 @@ export function throughPoints(samples: readonly Pt[], tolMm: number, max: number
   const kept = points.filter((_, index) => keep[index]);
   if (kept.length <= max) return kept.map((point) => [point[0], point[1]] as Pt);
   const lengths = [0];
-  for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1]! + dist(points[i - 1]!, points[i]!));
+  for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1]! + dist2(points[i - 1]!, points[i]!));
   const total = lengths[lengths.length - 1]!;
   const out: Pt[] = [];
   let at = 0;
@@ -379,7 +356,7 @@ export function throughPoints(samples: readonly Pt[], tolMm: number, max: number
 
 export function projectToSpline(samples: readonly Pt[], pt: Pt, closed = false): Projection | null {
   if (samples.length === 0) return null;
-  if (samples.length === 1) return { pt: [samples[0][0], samples[0][1]], distance: dist(pt, samples[0]), t: 0 };
+  if (samples.length === 1) return { pt: [samples[0][0], samples[0][1]], distance: dist2(pt, samples[0]), t: 0 };
   const count = closed ? samples.length - 1 : samples.length - 1;
   let best: Projection | null = null;
   let lengthBefore = 0;
@@ -388,11 +365,11 @@ export function projectToSpline(samples: readonly Pt[], pt: Pt, closed = false):
   for (let i = 0; i < count; i++) {
     const a = samples[i]!;
     const b = samples[i + 1]!;
-    const length = dist(a, b);
+    const length = dist2(a, b);
     lengths.push(length);
     total += length;
   }
-  if (total <= EPS) return { pt: [samples[0][0], samples[0][1]], distance: dist(pt, samples[0]), t: 0 };
+  if (total <= EPS) return { pt: [samples[0][0], samples[0][1]], distance: dist2(pt, samples[0]), t: 0 };
   for (let i = 0; i < count; i++) {
     const hit = projectToSegment(samples[i]!, samples[i + 1]!, pt);
     if (!hit) continue;
@@ -540,13 +517,13 @@ export function curveIntersect(a: Curve, b: Curve): CurveHit[] {
 export function rayHits(origin: Pt, dir: Pt, curve: Curve): { pt: Pt; distance: number }[] {
   const direction = unit(dir);
   if (!direction) return [];
-  const far = add(origin, scale(direction, 1e6));
+  const far = add2(origin, scale2(direction, 1e6));
   const ray: Curve = { kind: "line", a: origin, b: far };
   const hits = curveIntersect(ray, curve);
   const out: { pt: Pt; distance: number }[] = [];
   for (const hit of hits) {
-    const distance = dist(origin, hit.pt);
-    const forward = dot(sub(hit.pt, origin), direction);
+    const distance = dist2(origin, hit.pt);
+    const forward = dot2(sub2(hit.pt, origin), direction);
     if (forward > EPS) out.push({ pt: hit.pt, distance });
   }
   out.sort((p, q) => p.distance - q.distance);
@@ -573,34 +550,34 @@ export function cornerFillet(
     }
     return { error: "These lines do not meet, so there is no corner to round. Pick two lines that share an end." };
   }
-  const dirA = unit(sub(corner.otherA, corner.at));
-  const dirB = unit(sub(corner.otherB, corner.at));
+  const dirA = unit(sub2(corner.otherA, corner.at));
+  const dirB = unit(sub2(corner.otherB, corner.at));
   if (!dirA || !dirB) return { error: "These lines do not meet, so there is no corner to round. Pick two lines that share an end." };
-  const alpha = Math.atan2(Math.abs(cross(dirA, dirB)), dot(dirA, dirB));
+  const alpha = Math.atan2(Math.abs(cross2(dirA, dirB)), dot2(dirA, dirB));
   if (alpha < 1e-4 || Math.PI - alpha < 1e-4) return { error: "These lines are straight, so there is no corner to round. Pick two lines at an angle." };
   const tangentLength = radius / Math.tan(alpha / 2);
-  if (dist(corner.at, corner.otherA) < tangentLength - 1e-6 || dist(corner.at, corner.otherB) < tangentLength - 1e-6) {
+  if (dist2(corner.at, corner.otherA) < tangentLength - 1e-6 || dist2(corner.at, corner.otherB) < tangentLength - 1e-6) {
     return { error: "That radius does not fit these two lines. Use a smaller one." };
   }
-  const bisector = unit(add(dirA, dirB));
+  const bisector = unit(add2(dirA, dirB));
   if (!bisector) return { error: "These lines are straight, so there is no corner to round. Pick two lines at an angle." };
-  const centre = add(corner.at, scale(bisector, radius / Math.sin(alpha / 2)));
+  const centre = add2(corner.at, scale2(bisector, radius / Math.sin(alpha / 2)));
   return {
-    tangentA: add(corner.at, scale(dirA, tangentLength)),
-    tangentB: add(corner.at, scale(dirB, tangentLength)),
-    through: sub(centre, scale(bisector, radius)),
+    tangentA: add2(corner.at, scale2(dirA, tangentLength)),
+    tangentB: add2(corner.at, scale2(dirB, tangentLength)),
+    through: sub2(centre, scale2(bisector, radius)),
     centre,
   };
 }
 
 /** `p` reflected through the line `a`–`b`. Null when the axis has no length. */
 export function mirrorPoint(p: Pt, a: Pt, b: Pt): Pt | null {
-  const axis = sub(b, a);
-  const length2 = dot(axis, axis);
+  const axis = sub2(b, a);
+  const length2 = dot2(axis, axis);
   if (length2 <= EPS * EPS) return null;
-  const t = dot(sub(p, a), axis) / length2;
-  const on = add(a, scale(axis, t));
-  return sub(scale(on, 2), p);
+  const t = dot2(sub2(p, a), axis) / length2;
+  const on = add2(a, scale2(axis, t));
+  return sub2(scale2(on, 2), p);
 }
 
 export function rotatePoint(p: Pt, centre: Pt, angleRad: number): Pt {
@@ -609,10 +586,6 @@ export function rotatePoint(p: Pt, centre: Pt, angleRad: number): Pt {
   const c = Math.cos(angleRad);
   const s = Math.sin(angleRad);
   return [centre[0] + dx * c - dy * s, centre[1] + dx * s + dy * c];
-}
-
-export function translatePoint(p: Pt, delta: Pt): Pt {
-  return [p[0] + delta[0], p[1] + delta[1]];
 }
 
 function sharedEnd(a0: Pt, a1: Pt, b0: Pt, b1: Pt): { at: Pt; otherA: Pt; otherB: Pt } | null {
@@ -761,7 +734,7 @@ function pointOnPolyline(samples: readonly Pt[], t: number): Pt {
   let total = 0;
   const lengths: number[] = [];
   for (let i = 0; i < count; i++) {
-    const length = dist(samples[i]!, samples[i + 1]!);
+    const length = dist2(samples[i]!, samples[i + 1]!);
     lengths.push(length);
     total += length;
   }
@@ -786,7 +759,7 @@ function pointOnPolyline(samples: readonly Pt[], t: number): Pt {
 }
 
 function catmullSpan(p0: Pt, p1: Pt, p2: Pt, p3: Pt, steps: number): Pt[] {
-  const tj = (ti: number, a: Pt, b: Pt) => ti + Math.sqrt(Math.max(dist(a, b), 1e-12));
+  const tj = (ti: number, a: Pt, b: Pt) => ti + Math.sqrt(Math.max(dist2(a, b), 1e-12));
   const t0 = 0;
   const t1 = tj(t0, p0, p1);
   const t2 = tj(t1, p1, p2);
@@ -836,8 +809,38 @@ function dropDuplicates(points: readonly Pt[]): Pt[] {
   return out;
 }
 
-function clamp01(t: number): number {
+export function clamp01(t: number): number {
   if (t < 0) return 0;
   if (t > 1) return 1;
   return t;
+}
+
+export function wrap01(t: number): number {
+  let value = t % 1;
+  if (value < 0) value += 1;
+  if (value > 1 - 1e-9) return 0;
+  return value;
+}
+
+/** The stretches of a curve between `params`, sorted: from its start to its end, or once round a closed one. */
+export function paramSpans(params: number[], closed: boolean): [number, number][] {
+  if (!closed) {
+    const values = [...params];
+    if (!values.some((value) => value <= 1e-8)) values.unshift(0);
+    if (!values.some((value) => value >= 1 - 1e-8)) values.push(1);
+    values.sort((a, b) => a - b);
+    const spans: [number, number][] = [];
+    for (let i = 0; i < values.length - 1; i++) {
+      if (values[i + 1]! - values[i]! > 1e-8) spans.push([values[i]!, values[i + 1]!]);
+    }
+    return spans;
+  }
+  if (!params.length) return [[0, 1]];
+  const spans: [number, number][] = [];
+  for (let i = 0; i < params.length; i++) {
+    const t0 = params[i]!;
+    const t1 = i + 1 < params.length ? params[i + 1]! : params[0]! + 1;
+    if (t1 - t0 > 1e-8) spans.push([t0, t1]);
+  }
+  return spans;
 }

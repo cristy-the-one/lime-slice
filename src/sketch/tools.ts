@@ -13,7 +13,6 @@ import {
   cornerFillet,
   curveOf,
   curveProject,
-  dist,
   leftNormal,
   projectToLine,
   projectToSegment,
@@ -43,6 +42,7 @@ import {
   type SplineMode,
 } from "./model.ts";
 import { faceOutlineAt, refChain, type RefChain, type RefGeom } from "./refs.ts";
+import { add2, cross2, dist2, dot2, mid2, scale2, sub2 } from "../vec.ts";
 
 export const DRAW_TOOLS = ["circle", "arc", "polygon", "slot", "spline", "trim", "offset", "fillet", "construction", "use"] as const;
 export type DrawTool = (typeof DRAW_TOOLS)[number];
@@ -160,14 +160,14 @@ export function idleDraw(state: DrawState): DrawState {
 export function drawAnchor(sketch: SketchData, state: DrawState, tool: DrawTool): { from?: Pt; dir?: Pt } {
   const gesture = state.gesture;
   if (tool === "circle" && gesture?.kind === "circle") return { from: gesture.centre };
-  if (tool === "arc" && gesture?.kind === "arc3") return gesture.b ? { from: gesture.b, dir: sub(gesture.b, gesture.a) } : { from: gesture.a };
+  if (tool === "arc" && gesture?.kind === "arc3") return gesture.b ? { from: gesture.b, dir: sub2(gesture.b, gesture.a) } : { from: gesture.a };
   if (tool === "arc" && gesture?.kind === "arcTan") return { from: gesture.from, dir: gesture.dir };
   if (tool === "polygon" && gesture?.kind === "polygon") return { from: gesture.centre };
-  if (tool === "slot" && gesture?.kind === "slot") return gesture.second ? { from: gesture.second, dir: sub(gesture.second, gesture.first) } : { from: gesture.first };
+  if (tool === "slot" && gesture?.kind === "slot") return gesture.second ? { from: gesture.second, dir: sub2(gesture.second, gesture.first) } : { from: gesture.first };
   if (tool === "spline" && gesture?.kind === "spline" && gesture.points.length) {
     const from = sketchPoint(sketch, gesture.points[gesture.points.length - 1]!)?.at;
     const prev = gesture.points.length >= 2 ? sketchPoint(sketch, gesture.points[gesture.points.length - 2]!)?.at : undefined;
-    if (from && prev) return { from, dir: sub(from, prev) };
+    if (from && prev) return { from, dir: sub2(from, prev) };
     if (from) return { from };
   }
   return {};
@@ -202,7 +202,7 @@ export function drawDimensions(state: DrawState, tool: DrawTool, at: Pt | null):
   if (!at) return null;
   const gesture = state.gesture;
   if (tool === "circle" && gesture?.kind === "circle") {
-    return { kind: "circle", fields: [{ id: "diameter", label: "Diameter", unit: "mm", value: dist(gesture.centre, at) * 2 }] };
+    return { kind: "circle", fields: [{ id: "diameter", label: "Diameter", unit: "mm", value: dist2(gesture.centre, at) * 2 }] };
   }
   if (tool === "arc" && gesture?.kind === "arcTan") {
     const arc = tangentArc(gesture.from, gesture.dir, at);
@@ -237,7 +237,7 @@ export function drawDimensions(state: DrawState, tool: DrawTool, at: Pt | null):
   }
   if (tool === "slot" && gesture?.kind === "slot") {
     const second = gesture.second;
-    const length = second ? dist(gesture.first, second) : dist(gesture.first, at);
+    const length = second ? dist2(gesture.first, second) : dist2(gesture.first, at);
     const width = second ? slotWidth(gesture.first, second, at) : 0;
     return {
       kind: "slot",
@@ -289,25 +289,25 @@ export function drawPreview(state: DrawState, values: readonly number[], at: Pt 
     const baseline = state.hud ?? [live.corners, live.flats, state.sides];
     const which = changedField(baseline, values);
     const sides = clampSides(values[2] ?? state.sides);
-    const dir = unit(sub(at, gesture.centre)) ?? ([1, 0] as Pt);
+    const dir = unit(sub2(at, gesture.centre)) ?? ([1, 0] as Pt);
     // Across flats wins when that field moved. Otherwise the across-corners number is the size,
     // so changing only the side count does not collapse a circle whose pointer is still on the centre.
     const radius = which === 1 ? radiusFromFlats(values[1] ?? 0, sides) : Math.abs(values[0] ?? live.corners) / 2;
-    const typed = add(gesture.centre, scale(dir, radius));
+    const typed = add2(gesture.centre, scale2(dir, radius));
     return { state: { ...state, sides, hud: [values[0] ?? 0, values[1] ?? 0, values[2] ?? sides] }, typed };
   }
   if (gesture.kind === "slot") {
     const second = gesture.second ?? at;
-    const liveLength = dist(gesture.first, second);
+    const liveLength = dist2(gesture.first, second);
     const liveWidth = gesture.second ? slotWidth(gesture.first, gesture.second, at) : 0;
     const baseline = state.hud ?? [liveLength, liveWidth];
     const which = changedField(baseline, values);
     const length = Math.abs(which === 0 ? (values[0] ?? liveLength) : (values[0] ?? liveLength));
     const width = Math.abs(which === 1 ? (values[1] ?? liveWidth) : (values[1] ?? liveWidth));
-    const dir = unit(sub(gesture.second ?? at, gesture.first)) ?? ([1, 0] as Pt);
-    const placed = add(gesture.first, scale(dir, length));
+    const dir = unit(sub2(gesture.second ?? at, gesture.first)) ?? ([1, 0] as Pt);
+    const placed = add2(gesture.first, scale2(dir, length));
     const normal = leftNormal(dir);
-    const typed = add(mid(gesture.first, placed), scale(normal, width / 2));
+    const typed = add2(mid2(gesture.first, placed), scale2(normal, width / 2));
     const next: DrawGesture = { kind: "slot", first: gesture.first, second: placed };
     return { state: { ...state, gesture: next, hud: [values[0] ?? 0, values[1] ?? 0] }, typed };
   }
@@ -360,7 +360,7 @@ export function drawPointer(sketch: SketchData, state: DrawState, tool: DrawTool
 export function drawRubber(sketch: SketchData, state: DrawState, tool: DrawTool, at: Pt | null): Pt[] | null {
   const gesture = state.gesture;
   if (!at || !gesture) return null;
-  if (gesture.kind === "circle") return circleSamples(gesture.centre, Math.max(dist(gesture.centre, at), 0));
+  if (gesture.kind === "circle") return circleSamples(gesture.centre, Math.max(dist2(gesture.centre, at), 0));
   if (gesture.kind === "arc3" && !gesture.b) return [gesture.a, at];
   if (gesture.kind === "arc3" && gesture.b) {
     const arc = arcFrom3(gesture.a, at, gesture.b);
@@ -452,7 +452,7 @@ export function noCrossing(kind: SketchEntity["kind"]): string {
 /** Corners of a regular polygon. The first is `corner`, and the rest run counter-clockwise. */
 export function regularPolygon(centre: Pt, corner: Pt, sides: number): Pt[] {
   const count = clampSides(sides);
-  const radius = dist(centre, corner);
+  const radius = dist2(centre, corner);
   if (!(radius > 1e-6)) return [];
   const a0 = Math.atan2(corner[1] - centre[1], corner[0] - centre[0]);
   const out: Pt[] = [];
@@ -468,7 +468,7 @@ export function tangentArcBySweep(from: Pt, dir: Pt, radius: number, sweep: numb
   const direction = unit(dir);
   if (!direction || !(radius > 1e-6) || Math.abs(sweep) < 1e-6 || Math.abs(sweep) > Math.PI * 2 - 1e-4) return null;
   const left = leftNormal(direction);
-  const centre = add(from, scale(left, sweep > 0 ? radius : -radius));
+  const centre = add2(from, scale2(left, sweep > 0 ? radius : -radius));
   const a0 = Math.atan2(from[1] - centre[1], from[0] - centre[0]);
   return { centre, radius, a0, sweep };
 }
@@ -479,19 +479,19 @@ export function tangentArcBySweep(from: Pt, dir: Pt, radius: number, sweep: numb
  */
 export function arcFromChord(a: Pt, b: Pt, radius: number, sweep: number): ArcGeom | null {
   if (!(radius > 1e-6) || Math.abs(sweep) < 1e-4 || Math.abs(sweep) > Math.PI * 2 - 1e-4) return null;
-  const chord = dist(a, b);
+  const chord = dist2(a, b);
   if (!(chord > 1e-6) || radius < chord / 2 - 1e-4) return null;
-  const dir = unit(sub(b, a));
+  const dir = unit(sub2(b, a));
   if (!dir) return null;
   const left = leftNormal(dir);
   const h = Math.sqrt(Math.max(0, radius * radius - (chord / 2) * (chord / 2)));
   const minor = Math.abs(sweep) <= Math.PI + 1e-6;
   const ccw = sweep > 0;
   const side = ccw ? (minor ? 1 : -1) : minor ? -1 : 1;
-  const centre = add(mid(a, b), scale(left, side * h));
+  const centre = add2(mid2(a, b), scale2(left, side * h));
   const a0 = Math.atan2(a[1] - centre[1], a[0] - centre[0]);
   const built = { centre, radius, a0, sweep };
-  if (dist(arcPoint(built, 1), b) > Math.max(1e-3, radius * 1e-3)) return null;
+  if (dist2(arcPoint(built, 1), b) > Math.max(1e-3, radius * 1e-3)) return null;
   return built;
 }
 
@@ -540,7 +540,7 @@ export function toggleConstruction(sketch: SketchData, ids: readonly number[]): 
 function circlePointer(sketch: SketchData, state: DrawState, ev: DrawPointer): DrawResult {
   const gesture = state.gesture;
   if (gesture?.kind !== "circle") return { sketch, state: { ...state, gesture: { kind: "circle", centre: ev.at }, hud: null }, selection: ev.selection, committed: false };
-  return commitCircle(sketch, state, dist(gesture.centre, ev.at), ev.selection);
+  return commitCircle(sketch, state, dist2(gesture.centre, ev.at), ev.selection);
 }
 
 function commitCircle(sketch: SketchData, state: DrawState, radius: number, selection: DrawSelection): DrawResult {
@@ -570,7 +570,7 @@ function arcPointer(sketch: SketchData, state: DrawState, ev: DrawPointer): Draw
     return placeArc(sketch, state, arcPoint(arc, 0), arcPoint(arc, 1), arcPoint(arc, 0.5), ev.selection);
   }
   if (!gesture.b) {
-    if (dist(gesture.a, ev.at) <= 1e-4) return { sketch, state, selection: ev.selection, committed: false };
+    if (dist2(gesture.a, ev.at) <= 1e-4) return { sketch, state, selection: ev.selection, committed: false };
     return { sketch, state: { ...state, gesture: { kind: "arc3", a: gesture.a, b: ev.at }, hud: null }, selection: ev.selection, committed: false };
   }
   return commitArc(sketch, state, ev.at, ev.selection);
@@ -617,7 +617,7 @@ function slotPointer(sketch: SketchData, state: DrawState, ev: DrawPointer): Dra
   const gesture = state.gesture;
   if (gesture?.kind !== "slot") return { sketch, state: { ...state, gesture: { kind: "slot", first: ev.at }, hud: null }, selection: ev.selection, committed: false };
   if (!gesture.second) {
-    if (dist(gesture.first, ev.at) <= 1e-4) return { sketch, state, selection: ev.selection, committed: false };
+    if (dist2(gesture.first, ev.at) <= 1e-4) return { sketch, state, selection: ev.selection, committed: false };
     return { sketch, state: { ...state, gesture: { kind: "slot", first: gesture.first, second: ev.at }, hud: null }, selection: ev.selection, committed: false };
   }
   return commitSlot(sketch, state, gesture.second, slotWidth(gesture.first, gesture.second, ev.at), ev.selection);
@@ -648,11 +648,11 @@ function splinePointer(sketch: SketchData, state: DrawState, ev: DrawPointer): D
   if (ev.double) return endSpline(sketch, { ...state, gesture }, ev.selection);
   const points = gesture.points.map((id) => sketchPoint(sketch, id)?.at);
   const last = points[points.length - 1];
-  if (last && dist(last, ev.at) <= Math.max(1e-4, ev.tolMm) && gesture.points.length >= 2 && ev.hit.point === gesture.points[gesture.points.length - 1]) {
+  if (last && dist2(last, ev.at) <= Math.max(1e-4, ev.tolMm) && gesture.points.length >= 2 && ev.hit.point === gesture.points[gesture.points.length - 1]) {
     return endSpline(sketch, { ...state, gesture }, ev.selection);
   }
   const first = points[0];
-  const closing = gesture.points.length >= 3 && ((first && dist(first, ev.at) <= Math.max(1e-4, ev.tolMm)) || ev.hit.point === gesture.points[0]);
+  const closing = gesture.points.length >= 3 && ((first && dist2(first, ev.at) <= Math.max(1e-4, ev.tolMm)) || ev.hit.point === gesture.points[0]);
   if (closing && gesture.entity != null) {
     const through = [...gesture.points, gesture.points[0]!];
     const closed = retargetSpline(sketch, gesture.entity, through);
@@ -854,7 +854,7 @@ function offsetSense(sketch: SketchData, ids: number[], origin: Pt, normal: Pt):
   const probe = 0.05;
   const trial = offset(sketch, ids, probe);
   if (trial.error) return 1;
-  const want = add(origin, scale(normal, probe));
+  const want = add2(origin, scale2(normal, probe));
   let best = Infinity;
   for (const entity of trial.sketch.entities) {
     if (sketch.entities.some((old) => old.id === entity.id)) continue;
@@ -867,13 +867,13 @@ function offsetSense(sketch: SketchData, ids: number[], origin: Pt, normal: Pt):
 
 function leftOf(curve: Curve, at: Pt): { origin: Pt; normal: Pt } | null {
   if (curve.kind === "line") {
-    const dir = unit(sub(curve.b, curve.a));
+    const dir = unit(sub2(curve.b, curve.a));
     if (!dir) return null;
     return { origin: projectToLine(curve.a, curve.b, at)?.pt ?? curve.a, normal: leftNormal(dir) };
   }
   if (curve.kind === "circle") {
-    const dir = unit(sub(at, curve.centre)) ?? ([1, 0] as Pt);
-    return { origin: add(curve.centre, scale(dir, curve.radius)), normal: dir };
+    const dir = unit(sub2(at, curve.centre)) ?? ([1, 0] as Pt);
+    return { origin: add2(curve.centre, scale2(dir, curve.radius)), normal: dir };
   }
   if (curve.kind === "arc") {
     const hit = curveProject(curve, at);
@@ -885,7 +885,7 @@ function leftOf(curve: Curve, at: Pt): { origin: Pt; normal: Pt } | null {
   const count = curve.closed ? curve.samples.length - 1 : curve.samples.length - 1;
   for (let i = 0; i < count; i += 1) {
     const hit = projectToSegment(curve.samples[i]!, curve.samples[i + 1]!, at);
-    const dir = unit(sub(curve.samples[i + 1]!, curve.samples[i]!));
+    const dir = unit(sub2(curve.samples[i + 1]!, curve.samples[i]!));
     if (!hit || !dir || hit.distance >= best) continue;
     best = hit.distance;
     found = { origin: hit.pt, normal: leftNormal(dir) };
@@ -929,14 +929,14 @@ function filletRadius(sketch: SketchData, lineA: number, lineB: number, at: Pt):
   if (!ends) return null;
   const corner = sharedCorner(ends.a0, ends.a1, ends.b0, ends.b1);
   if (!corner) return null;
-  const dirA = unit(sub(corner.otherA, corner.at));
-  const dirB = unit(sub(corner.otherB, corner.at));
+  const dirA = unit(sub2(corner.otherA, corner.at));
+  const dirB = unit(sub2(corner.otherB, corner.at));
   if (!dirA || !dirB) return null;
-  const alpha = Math.atan2(Math.abs(cross(dirA, dirB)), dot(dirA, dirB));
+  const alpha = Math.atan2(Math.abs(cross2(dirA, dirB)), dot2(dirA, dirB));
   if (alpha < 1e-4 || Math.PI - alpha < 1e-4) return null;
-  const bisector = unit(add(dirA, dirB));
+  const bisector = unit(add2(dirA, dirB));
   if (!bisector) return null;
-  const along = dot(sub(at, corner.at), bisector);
+  const along = dot2(sub2(at, corner.at), bisector);
   if (along <= 0) return 0;
   return along * Math.sin(alpha / 2);
 }
@@ -961,20 +961,20 @@ function slotSamples(c1: Pt, c2: Pt, width: number): Pt[] | null {
 }
 
 function slotCorners(c1: Pt, c2: Pt, width: number): { corners: [Pt, Pt, Pt, Pt]; through: [Pt, Pt] } | null {
-  if (!(width > 1e-6) || dist(c1, c2) <= 1e-6) return null;
-  const dir = unit(sub(c2, c1));
+  if (!(width > 1e-6) || dist2(c1, c2) <= 1e-6) return null;
+  const dir = unit(sub2(c2, c1));
   if (!dir) return null;
   const left = leftNormal(dir);
   const radius = width / 2;
-  const p0 = add(c1, scale(left, radius));
-  const p1 = add(c2, scale(left, radius));
-  const p2 = add(c2, scale(left, -radius));
-  const p3 = add(c1, scale(left, -radius));
-  return { corners: [p0, p1, p2, p3], through: [add(c2, scale(dir, radius)), add(c1, scale(dir, -radius))] };
+  const p0 = add2(c1, scale2(left, radius));
+  const p1 = add2(c2, scale2(left, radius));
+  const p2 = add2(c2, scale2(left, -radius));
+  const p3 = add2(c1, scale2(left, -radius));
+  return { corners: [p0, p1, p2, p3], through: [add2(c2, scale2(dir, radius)), add2(c1, scale2(dir, -radius))] };
 }
 
 function polygonSize(centre: Pt, corner: Pt, sides: number): { corners: number; flats: number } {
-  const radius = dist(centre, corner);
+  const radius = dist2(centre, corner);
   const count = clampSides(sides);
   return { corners: radius * 2, flats: radius * 2 * Math.cos(Math.PI / count) };
 }
@@ -987,7 +987,7 @@ function radiusFromFlats(flats: number, sides: number): number {
 }
 
 function radiusFromSweep(a: Pt, b: Pt, sweepDeg: number): number {
-  const chord = dist(a, b);
+  const chord = dist2(a, b);
   const half = Math.abs(sweepDeg) * Math.PI / 360;
   const sin = Math.sin(half);
   if (Math.abs(sin) < 1e-6) return 0;
@@ -995,7 +995,7 @@ function radiusFromSweep(a: Pt, b: Pt, sweepDeg: number): number {
 }
 
 function sweepFromRadius(a: Pt, b: Pt, radius: number, side: number, major = false): number {
-  const chord = dist(a, b);
+  const chord = dist2(a, b);
   if (!(radius > 0) || chord > radius * 2) return 0;
   const minor = 2 * Math.asin(Math.min(1, chord / (2 * radius)));
   const angle = major ? Math.PI * 2 - minor : minor;
@@ -1010,12 +1010,12 @@ function sweepNear(a: Pt, b: Pt, radius: number, side: number, at: Pt): number {
   const majorArc = arcFromChord(a, b, radius, major);
   if (!minorArc) return major;
   if (!majorArc) return minor;
-  return dist(arcPoint(minorArc, 0.5), at) <= dist(arcPoint(majorArc, 0.5), at) ? minor : major;
+  return dist2(arcPoint(minorArc, 0.5), at) <= dist2(arcPoint(majorArc, 0.5), at) ? minor : major;
 }
 
 /** +1 when `at` lies on the counter-clockwise side of the chord, which is the minor arc's bulge. */
 function sideOf(a: Pt, b: Pt, at: Pt): number {
-  const dir = sub(b, a);
+  const dir = sub2(b, a);
   const turn = dir[0] * (at[1] - a[1]) - dir[1] * (at[0] - a[0]);
   return turn <= 0 ? 1 : -1;
 }
@@ -1086,7 +1086,7 @@ function lastLineEnd(sketch: SketchData): { from: Pt; dir: Pt } | null {
     const a = sketchPoint(sketch, entity.a);
     const b = sketchPoint(sketch, entity.b);
     if (!a || !b) continue;
-    const dir = unit(sub(b.at, a.at));
+    const dir = unit(sub2(b.at, a.at));
     if (!dir) continue;
     return { from: b.at, dir };
   }
@@ -1178,9 +1178,9 @@ function circleThrough(points: readonly Pt[]): { centre: Pt; radius: number } | 
   if (points.length < 4) return null;
   const arc = arcFrom3(points[0]!, points[Math.floor(points.length / 3)]!, points[Math.floor((2 * points.length) / 3)]!);
   if (!arc || !(arc.radius < 1e4)) return null;
-  if (!points.every((point) => Math.abs(dist(point, arc.centre) - arc.radius) <= FIT_MM)) return null;
+  if (!points.every((point) => Math.abs(dist2(point, arc.centre) - arc.radius) <= FIT_MM)) return null;
   const most = 2 * arc.radius * Math.sin((10 * Math.PI) / 180);
-  const chords = points.slice(1).map((point, i) => dist(points[i]!, point));
+  const chords = points.slice(1).map((point, i) => dist2(points[i]!, point));
   if (chords.some((chord) => chord > most)) return null;
   const longest = Math.max(...chords);
   if (chords.some((chord) => chord < longest * 0.85)) return null;
@@ -1191,7 +1191,7 @@ function hasCircle(sketch: SketchData, centre: Pt, radius: number): boolean {
   return sketch.entities.some((entity) => {
     if (entity.kind !== "circle") return false;
     const at = sketchPoint(sketch, entity.centre)?.at;
-    return !!at && dist(at, centre) <= 1e-3 && Math.abs(entity.radius - radius) <= 1e-3;
+    return !!at && dist2(at, centre) <= 1e-3 && Math.abs(entity.radius - radius) <= 1e-3;
   });
 }
 
@@ -1201,8 +1201,8 @@ function hasArc(sketch: SketchData, a: Pt, b: Pt, through: Pt): boolean {
     const start = sketchPoint(sketch, entity.a)?.at;
     const end = sketchPoint(sketch, entity.b)?.at;
     if (!start || !end) return false;
-    const same = (dist(start, a) <= 1e-3 && dist(end, b) <= 1e-3) || (dist(start, b) <= 1e-3 && dist(end, a) <= 1e-3);
-    return same && dist(entity.through, through) <= 0.05;
+    const same = (dist2(start, a) <= 1e-3 && dist2(end, b) <= 1e-3) || (dist2(start, b) <= 1e-3 && dist2(end, a) <= 1e-3);
+    return same && dist2(entity.through, through) <= 0.05;
   });
 }
 
@@ -1212,7 +1212,7 @@ function hasLine(sketch: SketchData, a: Pt, b: Pt): boolean {
     const start = sketchPoint(sketch, entity.a)?.at;
     const end = sketchPoint(sketch, entity.b)?.at;
     if (!start || !end) return false;
-    return (dist(start, a) <= 1e-4 && dist(end, b) <= 1e-4) || (dist(start, b) <= 1e-4 && dist(end, a) <= 1e-4);
+    return (dist2(start, a) <= 1e-4 && dist2(end, b) <= 1e-4) || (dist2(start, b) <= 1e-4 && dist2(end, a) <= 1e-4);
   });
 }
 
@@ -1236,7 +1236,7 @@ function sharedCorner(a0: Pt, a1: Pt, b0: Pt, b1: Pt): { at: Pt; otherA: Pt; oth
     [a1, a0, b1, b0],
   ];
   for (const [at, otherA, other, otherB] of pairs) {
-    if (dist(at, other) <= 1e-4) return { at, otherA, otherB };
+    if (dist2(at, other) <= 1e-4) return { at, otherA, otherB };
   }
   return null;
 }
@@ -1262,36 +1262,12 @@ function dragDistance(origin: Pt, normal: Pt, at: Pt): number {
 
 function segmentGap(a: Pt, b: Pt, at: Pt): number {
   const hit = projectToSegment(a, b, at);
-  return hit ? hit.distance : Math.min(dist(at, a), dist(at, b));
+  return hit ? hit.distance : Math.min(dist2(at, a), dist2(at, b));
 }
 
 function pointAt(origin: Pt, toward: Pt, radius: number): Pt {
-  const dir = unit(sub(toward, origin)) ?? ([1, 0] as Pt);
-  return add(origin, scale(dir, radius));
-}
-
-function mid(a: Pt, b: Pt): Pt {
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-}
-
-function sub(a: Pt, b: Pt): Pt {
-  return [a[0] - b[0], a[1] - b[1]];
-}
-
-function add(a: Pt, b: Pt): Pt {
-  return [a[0] + b[0], a[1] + b[1]];
-}
-
-function scale(a: Pt, k: number): Pt {
-  return [a[0] * k, a[1] * k];
-}
-
-function dot(a: Pt, b: Pt): number {
-  return a[0] * b[0] + a[1] * b[1];
-}
-
-function cross(a: Pt, b: Pt): number {
-  return a[0] * b[1] - a[1] * b[0];
+  const dir = unit(sub2(toward, origin)) ?? ([1, 0] as Pt);
+  return add2(origin, scale2(dir, radius));
 }
 
 function clampSides(sides: number): number {

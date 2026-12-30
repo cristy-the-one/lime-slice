@@ -12,9 +12,10 @@ import { addDiskToRegion, MAX_REINFORCE_REGIONS, totalReinforceDisks, type Reinf
 import { coverRegion, onSelection, selectTriangles, type RegionQuery } from "../../src/paint-region.ts";
 import { sourceFrame } from "../../src/plate.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
-import { type PlateObject, type ToolHandler, UNKNOWN_OBJECT, isObject, roundTo } from "./shared.ts";
+import { type PlateObject, type ToolHandler, UNKNOWN_OBJECT, isObject } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
+import { roundTo } from "../../src/values.ts";
 
 function wanted(this: Session, input: Record<string, unknown>): PlateObject | { ok: false; reason: string } {
   if (typeof input.object === "string" && input.object !== "") {

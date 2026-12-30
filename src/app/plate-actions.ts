@@ -323,19 +323,11 @@ export function arrangePlate() {
   const prior = state.plate.objects.map((obj) => ({ id: obj.id, x: obj.offset.x, y: obj.offset.y, centered: obj.centered }));
   // One at a time, objects keep the toolhead clearance the engine will ask for.
   const clearance = sequentialClearance(currentRules(), { printOrder: state.printOrder, clearanceMm: state.sequentialClearance, gantryMm: state.sequentialGantry });
-  state.plate = {
-    ...state.plate,
-    objects: refreshLinks(
-      arrangedObjects(state.plate.objects, state.profile.bedX, layoutLength(), clearance === null ? undefined : clearance + CLEARANCE_SLACK_MM),
-      { x: state.profile.bedX, y: state.profile.bedY },
-    ),
-  };
+  rewritePlate(refreshLinks(arrangedObjects(state.plate.objects, state.profile.bedX, layoutLength(), clearance === null ? undefined : clearance + CLEARANCE_SLACK_MM), bedSize()));
   const moved = state.plate.objects.some((obj) => {
     const was = prior.find((row) => row.id === obj.id);
     return !was || was.centered || Math.abs(was.x - obj.offset.x) > 0.01 || Math.abs(was.y - obj.offset.y) > 0.01;
   });
-  applySelectedToState(state.plate);
-  place();
   flushEdit();
   if (!moved) return;
   const union = plateUnionBounds(printedObjects(state.plate.objects), state.profile.bedX, state.profile.bedY);

@@ -3,20 +3,21 @@
  * matter says what it is (D6), in the user's plugin library (D7). This file knows the file format and the folder; the
  * session (`mcp/session.ts`, `plugin` and `recipe_run {plugin, keep}`) runs the checks and the recipes.
  */
+import { lfOnly } from "../src/values.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { lfOnly } from "./recipe.ts";
-import type { PluginValue } from "../src/model-tree.ts";
+
 import { pickText } from "../src/recipe/picks.ts";
 import { apiVerdict, parseApiLevel, type ApiLevel, type ApiRefusalCode } from "../src/recipe/api-level.ts";
 import { REFUSAL_CODES } from "./refusals.ts";
 import { memberListText, readMemberList } from "../src/anim-members.ts";
 import { shippedPlugin as clockShipped, SHIPPED_PLUGINS as CLOCK_SHIPPED } from "../src/plugins/clock-parts.ts";
 import { shippedPlugin as kicadShipped, SHIPPED_PLUGINS as KICAD_SHIPPED } from "../src/plugins/kicad-parts.ts";
+import { type PluginTarget, type PluginParam, oneLine, AUTHOR_MAX, withFrontMatter, frontMatter, isSlug, SLUG_MAX, aboutFile, declaredTarget, declaredParams } from "../src/plugin-file.ts";
 
 /** A plugin that ships with the app, clock parts and KiCad families together. */
 export function shippedPlugin(id: string): string | null {
@@ -31,37 +32,6 @@ export function pluginAppId(moduleDir: string): string {
 const APP_ID = pluginAppId(dirname(fileURLToPath(import.meta.url)));
 /** Older versions of a plugin kept beside it as `<plugin>.vN.rs`. */
 const KEEP_VERSIONS = 5;
-
-export const TITLE_MAX = 60;
-export const DESCRIPTION_MAX = 280;
-export const AUTHOR_MAX = 60;
-const SLUG_MAX = 48;
-const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
-
-/** One declared parameter, as the crate's describe mode writes it (D4). */
-export interface PluginParam {
-  name: string;
-  kind: "number" | "count" | "toggle" | "choice" | "text" | "face" | "outline";
-  default: PluginValue | null;
-  min?: number;
-  max?: number;
-  step?: number;
-  unit?: string;
-  label?: string;
-  help?: string;
-  options?: string[];
-  maxLen?: number;
-  /** A face parameter that takes a curved face too (recipe API 1.3). */
-  curved?: boolean;
-  /** Provenance of a number (recipe API 1.26, docs/plan-kicad-parts.md D12): where it came from. */
-  source?: string;
-  /** Its tolerance below and above the value, in its unit. */
-  tolerance?: [number, number];
-  /** The value was guessed. */
-  estimated?: boolean;
-}
-
-export type PluginTarget = "new" | "object" | "either";
 
 /**
  * What a library file is: a plugin (a whole recipe), or an ingredient (docs/plan-recipe-ingredients.md I9), a module
@@ -134,30 +104,14 @@ export function pluginAuthor(dir = pluginsDir()): string {
   }
 }
 
-/** `[a-z0-9-]`, at most 48 characters, from a title or a name. Empty when nothing is left. */
-export function slugOf(text: string): string {
-  return text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX).replace(/-+$/, "");
-}
-
-export function isSlug(id: string): boolean {
-  return SLUG.test(id);
-}
-
-/** One line of plain text, at most `max` characters: plugin text is data (D11.5), never markup or a second line. */
-export function oneLine(text: unknown, max: number): string {
-  return String(text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-}
-
 export function bodyHash(body: string): string {
   return createHash("sha256").update(lfOnly(body), "utf8").digest("hex");
 }
 
-const FENCE = "//! ---";
-
 /** The file text: the front matter as inner doc comments, so the file is a valid main.rs as it stands. */
 export function pluginText(header: PluginHeader, body: string): string {
   const ingredient = header.kind === "ingredient";
-  const fields: [string, unknown][] = [
+  return withFrontMatter([
     [ingredient ? "ingredient" : "plugin", header.plugin],
     ["kind", header.kind === "animation" ? "animation" : undefined],
     ["title", header.title],
@@ -175,51 +129,29 @@ export function pluginText(header: PluginHeader, body: string): string {
     ["member-params", header.kind === "animation" ? memberListText(header["member-params"]) : undefined],
     ["member-names", header.kind === "animation" ? memberListText(header["member-names"]) : undefined],
     ["member-optional", header.kind === "animation" ? memberListText(header["member-optional"]) : undefined],
-  ];
-  const lines = fields.filter(([, value]) => value !== undefined && value !== "").map(([key, value]) => `//! ${key}: ${value}`);
-  const rest = lfOnly(body).replace(/^\n+/, "");
-  return [FENCE, ...lines, FENCE, rest].join("\n");
+  ], body);
 }
 
 /** The front matter and body of a plugin's text, or a sentence saying what is wrong with it. */
 export function parsePlugin(raw: string): PluginFile | { reason: string } {
-  const text = lfOnly(raw);
-  const lines = text.split("\n");
-  if (lines[0]?.trim() !== FENCE) return { reason: "A plugin file starts with a //! --- front matter header." };
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === FENCE);
-  if (end < 0) return { reason: "The plugin's front matter has no closing //! --- line." };
-  const fields = new Map<string, string>();
-  for (const line of lines.slice(1, end)) {
-    const m = /^\/\/!\s?([a-z0-9-]+):\s?(.*)$/.exec(line);
-    if (m) fields.set(m[1]!, m[2]!.trim());
-  }
-  const body = lines.slice(end + 1).join("\n");
+  const read = frontMatter(raw);
+  if ("reason" in read) return read;
+  const { fields, body, text } = read;
   const kind: NuggetFileKind | "animation" = fields.has("ingredient") && !fields.has("plugin") ? "ingredient" : fields.get("kind") === "animation" ? "animation" : "plugin";
   const plugin = fields.get(kind === "ingredient" ? "ingredient" : "plugin") ?? "";
   if (!isSlug(plugin)) return { reason: `The ${kind}'s id "${plugin}" is not lower-case letters, digits, and dashes (at most ${SLUG_MAX}).` };
-  let params: PluginParam[] = [];
-  try {
-    const parsed = JSON.parse(fields.get("params") ?? "[]") as unknown;
-    if (Array.isArray(parsed)) params = parsed.filter((p): p is PluginParam => !!p && typeof p === "object" && typeof (p as PluginParam).name === "string");
-  } catch {
-    params = [];
-  }
-  const target = fields.get("target");
   const header: PluginHeader = {
     plugin,
     ...(kind !== "plugin" ? { kind } : {}),
-    title: oneLine(fields.get("title") ?? plugin, TITLE_MAX),
-    version: Math.max(1, Math.floor(Number(fields.get("version")) || 1)),
-    description: oneLine(fields.get("description"), DESCRIPTION_MAX),
-    author: oneLine(fields.get("author") || "unknown", AUTHOR_MAX),
+    ...aboutFile(fields, plugin),
     ...(fields.get("made-by") ? { "made-by": oneLine(fields.get("made-by"), AUTHOR_MAX) } : {}),
     api: fields.get("api") ?? "1.0",
     ...(fields.get("lust") ? { lust: fields.get("lust") } : {}),
     ...(fields.get("built") ? { built: oneLine(fields.get("built"), 100) } : {}),
     "source-sha256": fields.get("source-sha256") ?? "",
     created: fields.get("created") ?? "",
-    target: target === "object" || target === "either" ? target : "new",
-    params,
+    target: declaredTarget(fields),
+    params: declaredParams(fields),
     ...(kind === "animation" ? memberLists(fields) : {}),
   };
   const sha256 = bodyHash(body);

@@ -5,19 +5,17 @@
  * ingredient (I12), and the harvest scan that suggests them after a run (I13). Nothing here saves on its own (O1):
  * the session saves only on an explicit `nugget {action: "save"}`.
  */
+import { lfOnly } from "../src/values.ts";
+import { LESSONS_SHOWN, type Lesson, isSlug, readLessons, type PluginParam } from "../src/plugin-file.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { codeOnly } from "./ingredients.ts";
-import { oneLine, pluginsDir, type PluginParam } from "./plugins.ts";
-import { lfOnly } from "./recipe.ts";
+import { pluginsDir } from "./plugins.ts";
+
 import { pickProblem } from "../src/recipe/picks.ts";
 
-export const LESSON_MAX = 200;
-/** Lessons shown per op kind in guide {kind}, newest first. */
-export const LESSONS_SHOWN = 5;
 const LESSONS_KEPT = 500;
-const PRESET_NAME = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 const ABOUT = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,59}$/;
 
 function writeWhole(path: string, text: string): void {
@@ -49,7 +47,7 @@ function presetsDir(): string {
 }
 
 export function isPresetName(name: string): boolean {
-  return PRESET_NAME.test(name);
+  return isSlug(name);
 }
 
 /** `honeycomb-tray/pp-5mm-wall` as its plugin and name, or null. */
@@ -116,13 +114,6 @@ export function presetProblem(plugin: string, params: Record<string, unknown>, d
 }
 
 // --- I15. Lessons: `<library>/lessons.json`, newest last. User library only (Q3).
-
-export interface Lesson {
-  n: number;
-  about: string;
-  text: string;
-  created: string;
-}
 
 /**
  * Technique lessons from the ergonomics inventory (docs/plan-agent-ergonomics.md §3, last row), keyed by the op
@@ -213,12 +204,8 @@ export function isAbout(about: string): boolean {
 }
 
 export function listLessons(about?: string): Lesson[] {
-  const rows = readJson<unknown[]>(lessonsPath(), []);
-  return (Array.isArray(rows) ? rows : []).flatMap((row) => {
-    const r = row as Partial<Lesson> | null;
-    if (!r || typeof r.n !== "number" || typeof r.about !== "string" || typeof r.text !== "string") return [];
-    return [{ n: r.n, about: r.about, text: oneLine(r.text, LESSON_MAX), created: String(r.created ?? "") }];
-  }).filter((row) => about === undefined || row.about === about);
+  const path = lessonsPath();
+  return readLessons(existsSync(path) ? readFileSync(path, "utf8") : null).filter((row) => about === undefined || row.about === about);
 }
 
 /** Keeps a lesson; the same sentence about the same thing is kept once. */

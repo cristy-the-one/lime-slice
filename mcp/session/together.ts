@@ -19,13 +19,12 @@ import type { Session } from "../session.ts";
 import { resolveWrite } from "../workspace.ts";
 import { assembledMembers } from "./model.ts";
 import { shownName, type PlateObject } from "./shared.ts";
+import { roundTo } from "../../src/values.ts";
 
 /** How long the solver runs before the event loop gets a turn: progress goes out, and a cancel is heard. */
 const SLICE_MS = 20;
 
-const r2 = (value: number) => Math.round(value * 100) / 100 + 0;
-const r4 = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
-const place = (at: Dir | null) => at && at.map(r2);
+const place = (at: Dir | null) => at && at.map((v: number) => roundTo(v, 2));
 
 /** An assembly as the solver took it apart, with what the build steps need of its parts. */
 export interface Taken {
@@ -65,7 +64,7 @@ export async function takenApart(s: Session, assembly: Assembly, call: string): 
 const stepRows = (steps: readonly BuildStep[]) => steps.map(({ kind, text, moves }) => ({
   says: text,
   parts: moves.flatMap((move) => move.parts),
-  ...(kind === "add" ? { direction: moves[0]!.direction.map(r4), travelMm: r2(Math.max(...moves.map((move) => move.travelMm))) } : {}),
+  ...(kind === "add" ? { direction: moves[0]!.direction.map((v: number) => roundTo(v, 4)), travelMm: roundTo(Math.max(...moves.map((move) => move.travelMm)), 2) } : {}),
 }));
 
 export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Record<string, unknown>> {
@@ -87,13 +86,13 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
       ? {
           locked: answer.locked.map((lock) => ({
             parts: lock.parts,
-            holds: lock.holds.map(({ a, b, direction, playMm, at }) => ({ a, b, names: [nameOf(a), nameOf(b)], direction: direction.map(r4), playMm: playMm.map(r2), atMm: at.map(place) })),
+            holds: lock.holds.map(({ a, b, direction, playMm, at }) => ({ a, b, names: [nameOf(a), nameOf(b)], direction: direction.map((v: number) => roundTo(v, 4)), playMm: playMm.map((v: number) => roundTo(v, 2)), atMm: at.map(place) })),
           })),
         }
       : {}),
     steps: stepRows(steps ?? []),
     ...(answer.tight.length ? { tight: answer.tight } : {}),
-    ...(answer.overlaps.length ? { gluedOverlaps: answer.overlaps.map(([a, b, deep]) => ({ a, b, names: [nameOf(a), nameOf(b)], mm: r2(deep) })) } : {}),
+    ...(answer.overlaps.length ? { gluedOverlaps: answer.overlaps.map(([a, b, deep]) => ({ a, b, names: [nameOf(a), nameOf(b)], mm: roundTo(deep, 2) })) } : {}),
     ...(fits ? { fits } : {}),
     note: [
       ...(steps ? ["steps is one order to build in: each row's parts slide along direction by travelMm to where they stand. export {scope: \"assembly\", format: \"steps\"} writes it as a page with pictures and a parts list."] : [NO_STEPS]),
@@ -129,7 +128,7 @@ export async function exportBuildSteps(s: Session, assembly: Assembly, path: str
       writeFileSync(out, bytes);
       return {
         ok: true, path: out, format: "steps", bytes: bytes.length, assembly: assembly.name, parts: taken.members.length, steps: steps.length,
-        list: list.map(({ name, ids, made, grams }) => ({ name, count: ids.length, made, gramsEach: r2(grams), parts: ids })),
+        list: list.map(({ name, ids, made, grams }) => ({ name, count: ids.length, made, gramsEach: roundTo(grams, 2), parts: ids })),
         note: `Wrote ${assembly.name} as a page to print: the parts list, then ${steps.length} steps, each a picture and a sentence. model_check {assembly: true} gives the steps as data.${taken.answer.locked.length ? " Parts that do not come apart are shown as one piece." : ""}`,
       };
     }

@@ -238,40 +238,7 @@ export function beginChoose(editor: SketchEditor): SketchEditor {
 
 /** Start drawing on `plane`. The name is given when the sketch is finished with something in it. */
 export function enterSketch(editor: SketchEditor, plane: SketchPlane, on?: SketchOn): SketchEditor {
-  const base = editor.phase === "choosing" ? editor : finishOpen(editor);
-  const id = base.nextName;
-  const sketch = emptySketch(plane, on);
-  const card: PinnedSketch = { id, name: "Sketch", sketch };
-  return {
-    ...base,
-    phase: "editing",
-    pinned: [...base.pinned, card],
-    active: id,
-    tool: "line",
-    lookAround: false,
-    selection: freshSelection(),
-    chain: null,
-    rect: null,
-    cursor: null,
-    snap: null,
-    hover: { point: null, entity: null },
-    pointer: null,
-    hoverRef: { index: null, face: false },
-    helperLine: false,
-    infer: null,
-    startOn: null,
-    typed: null,
-    drag: null,
-    box: null,
-    esc: 0,
-    press: null,
-    undo: [],
-    redo: [],
-    draw: freshDraw(),
-    constrain: freshConstrain(),
-    hotPlane: null,
-    nextName: id,
-  };
+  return openSketch(editor, emptySketch(plane, on), "line");
 }
 
 /** Pin the open sketch and leave the editor. A sketch with no entity is dropped. */
@@ -367,13 +334,7 @@ export function withSplineMode(editor: SketchEditor, mode: SplineMode): SketchEd
   if (!sketch || selectedSplines.length === 0) return { ...editor, draw: nextDraw };
   let updated = sketch;
   for (const id of selectedSplines) updated = setSplineMode(updated, id, mode);
-  return {
-    ...editor,
-    draw: nextDraw,
-    pinned: editor.pinned.map((item) => (item.id === editor.active ? { ...item, sketch: updated } : item)),
-    undo: [...editor.undo, { sketch, selection: { entities: [...editor.selection.entities], points: [...editor.selection.points] } }],
-    redo: [],
-  };
+  return { ...edited(editor, updated), draw: nextDraw };
 }
 
 /** S2 (U3): toggle 2D curvature comb display on NURBS sketch curves. */
@@ -391,12 +352,7 @@ export function setSelectedSplineWeight(editor: SketchEditor, weight: number): S
   if (!spline || spline.kind !== "spline") return editor;
   const idx = spline.through.indexOf(ptId);
   const updated = setSplineWeight(sketch, spline.id, idx, weight);
-  return {
-    ...editor,
-    pinned: editor.pinned.map((item) => (item.id === editor.active ? { ...item, sketch: updated } : item)),
-    undo: [...editor.undo, { sketch, selection: { entities: [...editor.selection.entities], points: [...editor.selection.points] } }],
-    redo: [],
-  };
+  return edited(editor, updated);
 }
 
 /** S2 (U3): make a sharp C0 crease (knot multiplicity = degree) at the selected interior CV. */
@@ -410,12 +366,7 @@ export function creaseSelectedSplinePoint(editor: SketchEditor): SketchEditor {
   const idx = spline.through.indexOf(ptId);
   if (idx <= 0 || idx >= spline.through.length - 1) return editor;
   const updated = creaseSplineAt(sketch, spline.id, idx);
-  return {
-    ...editor,
-    pinned: editor.pinned.map((item) => (item.id === editor.active ? { ...item, sketch: updated } : item)),
-    undo: [...editor.undo, { sketch, selection: { entities: [...editor.selection.entities], points: [...editor.selection.points] } }],
-    redo: [],
-  };
+  return edited(editor, updated);
 }
 
 /** S2 (U3): insert a knot (Boehm refinement, exact shape unchanged) into the selected spline. */
@@ -430,12 +381,7 @@ export function insertSelectedSplineKnot(editor: SketchEditor, u = 0.5): SketchE
   );
   if (!spline || spline.kind !== "spline") return editor;
   const updated = insertSplineKnot(sketch, spline.id, u);
-  return {
-    ...editor,
-    pinned: editor.pinned.map((item) => (item.id === editor.active ? { ...item, sketch: updated } : item)),
-    undo: [...editor.undo, { sketch, selection: { entities: [...editor.selection.entities], points: [...editor.selection.points] } }],
-    redo: [],
-  };
+  return edited(editor, updated);
 }
 
 /** O1 and F1: an edit's ghost in separate pieces, or null when the rubber band shows it. */
@@ -1003,6 +949,11 @@ function replaceSketch(editor: SketchEditor, sketch: SketchData): SketchEditor {
   };
 }
 
+/** The open sketch changed to `sketch`, as one step to undo. */
+function edited(editor: SketchEditor, sketch: SketchData): SketchEditor {
+  return { ...replaceSketch(editor, sketch), undo: [...editor.undo, currentMark(editor)].slice(-100), redo: [] };
+}
+
 function currentMark(editor: SketchEditor): Mark {
   const sketch = activeSketch(editor);
   return {
@@ -1380,17 +1331,21 @@ export function moveActivePlane(editor: SketchEditor, plane: SketchData["plane"]
  * The card is named when the sketch is finished.
  */
 export function enterSketchData(editor: SketchEditor, sketch: SketchData): SketchEditor {
-  const left = editor.phase === "editing" ? finishSketch(editor) : editor.phase === "choosing" ? { ...editor, phase: editor.pinned.length ? "pinned" as const : "off" as const, hotPlane: null, esc: 0 as const } : editor;
+  return openSketch(editor, sketchJson(sketch), "select");
+}
+
+function openSketch(editor: SketchEditor, sketch: SketchData, tool: SketchEditor["tool"]): SketchEditor {
+  const left = finishOpen(editor);
   const id = left.nextName;
-  const card: PinnedSketch = { id, name: "Sketch", sketch: sketchJson(sketch) };
+  const card: PinnedSketch = { id, name: "Sketch", sketch };
   return {
     ...left,
     phase: "editing",
     pinned: [...left.pinned, card],
     active: id,
-    tool: "select",
+    tool,
     lookAround: false,
-    selection: { entities: [], points: [] },
+    selection: freshSelection(),
     chain: null,
     rect: null,
     cursor: null,

@@ -5,6 +5,7 @@
  */
 import type { UV } from "./partition.ts";
 import type { SketchData, SketchEntity, SketchPlane, SketchPoint } from "../sketch/model.ts";
+import { turn2 } from "../vec.ts";
 
 export type ChainSegment = { kind: "line"; to: UV } | { kind: "arc"; through: UV; to: UV };
 
@@ -94,14 +95,12 @@ export function chainPoints(chain: Chain, step = 0.5, dense = false): UV[] {
   return out;
 }
 
-const crossOf = (o: UV, a: UV, b: UV) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-
 function segmentsMeet(a: UV, b: UV, c: UV, d: UV): boolean {
   const eps = 1e-9;
-  const d1 = crossOf(a, b, c);
-  const d2 = crossOf(a, b, d);
-  const d3 = crossOf(c, d, a);
-  const d4 = crossOf(c, d, b);
+  const d1 = turn2(a, b, c);
+  const d2 = turn2(a, b, d);
+  const d3 = turn2(c, d, a);
+  const d4 = turn2(c, d, b);
   if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
   const on = (p: UV, q: UV, r: UV, side: number) =>
     Math.abs(side) <= eps && r[0] >= Math.min(p[0], q[0]) - eps && r[0] <= Math.max(p[0], q[0]) + eps && r[1] >= Math.min(p[1], q[1]) - eps && r[1] <= Math.max(p[1], q[1]) + eps;

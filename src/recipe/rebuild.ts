@@ -8,20 +8,17 @@
  * The replay is the MCP session's too (`replayOps`, `replayedTree`), so a rebuild lands on the same tree either way.
  */
 import { exactFrom, shownFingerprint } from "../model-reply.ts";
-import { editRequest, gotoRequest, keepSketch } from "../model-request.ts";
+import { editRequest, keepSketch } from "../model-request.ts";
 import { forked, stepIds, type ForkStep } from "../model-edit.ts";
-import { jumped, pathTo, renumberedSteps, reserveId, withNode, type ModelOp, type ModelTree, type NodeId, type PluginStamp, type PluginValue } from "../model-tree.ts";
+import { jumped, pathTo, renumberedSteps, reserveId, withNode, type ModelOp, type ModelTree, type NodeId, type PluginStamp } from "../model-tree.ts";
 import { plainModelError } from "../modeling/model-error.ts";
 import { readBroken, readBuilt, solidView, type SolidView } from "../modeling/model-calls.ts";
 import { markedRun, sameFingerprint, sameValues, stampValue, type StampedRun } from "../plugin-step.ts";
-import { AppRecipeCalls, runSteps, type AppEngine, type AppRecipePart, type AppRunEnv, type RunPart } from "./app-calls.ts";
-import { carriedEnv, splitPluginData } from "./plugin-data.ts";
-import { keepsOrigin } from "../modeling/placement.ts";
-import { runNestedInApp, topNested, type AppPluginSources } from "./app-nested.ts";
+import { runSteps, type AppRecipePart, type RunPart } from "./app-calls.ts";
 import { pinsOf, type PluginCode } from "./nested.ts";
-import { DEFAULT_LIMITS, MAX_APP_RECIPE_PARTS, unreadKeys, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./host.ts";
+import { type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./host.ts";
 import { replayNote, type QueueReplay } from "./queue.ts";
-import { strictQueueFailure } from "./strict.ts";
+import { type RunInput, type RunTrace, takeOut, runOnce } from "./run-once.ts";
 
 /** The steps on the way to the shown step that came after a run: what a rebuild of it replays. */
 export function laterSteps(tree: ModelTree, run: StampedRun): NodeId[] {
@@ -63,27 +60,11 @@ export interface RecipeRunner {
   run(exe: string, start: Record<string, unknown>, call: RecipeCall, limits?: RecipeLimits, signal?: AbortSignal, onProgress?: (fraction: number, message: string) => void): Promise<RunOutcome>;
 }
 
-export interface RebuildInput {
+export interface RebuildInput extends RunInput {
   /** The part as it stands: `tree.current` is the shown step, the run is on the way to it. */
   part: Omit<AppRecipePart, "solid">;
+  /** Its stamp's pins choose the versions of the plugins the run runs. */
   run: StampedRun & { stamp: PluginStamp };
-  /** The code to run, and its ingredients built after it (`inlineIngredients`). */
-  body: string;
-  suffix?: string;
-  /** Every value the run is given: the stamped ones with the person's changes over them. */
-  params: Record<string, PluginValue>;
-  /** What the run reads of the printer now. */
-  context: { bedMm: [number, number, number]; nozzleMm: number };
-  recipes: RecipeRunner;
-  engine: AppEngine;
-  /** The window the run reads: chord, recipe data, printer, settings, and ids for what it makes. */
-  env: AppRunEnv;
-  limits?: RecipeLimits;
-  signal?: AbortSignal;
-  /** A fresh run id (eight hex characters, as the MCP writes them). */
-  runId: string;
-  /** --- API 1.16. Where a `plugin_run` finds the plugins it runs; the stamp's pins choose the versions. */
-  plugins?: AppPluginSources;
 }
 
 export type RebuildResult =
@@ -112,20 +93,12 @@ export type RebuildResult =
       /** --- API 1.16. The plugins the run ran from inside it, with their code: the project keeps a copy of each. */
       used: PluginCode[];
     }
-  | {
+  | ({
       ok: false;
       reason: string;
       line?: number;
       notes: string[];
-      /**
-       * What the attempt left in the engine, for the caller to take out: the first step it added to the part (dropped with
-       * everything under it), the tree's next free id, which the caller keeps so no id is handed out twice, and the new
-       * trees it opened (closed).
-       */
-      dropFrom?: NodeId;
-      nextId?: number;
-      close?: string[];
-    };
+    } & RunTrace);
 
 /**
  * Builds the plugin and runs it again: from the step before its run on a new branch, or, for a part the plugin made,
@@ -138,8 +111,7 @@ export async function rebuildPluginStep(input: RebuildInput): Promise<RebuildRes
   // --- docs/plan-native-recipes.md 7.1. A queued boolean refused after the plugin moved past it: that attempt leaves
   // the engine, and the run is built again one by one, so the plugin sees the refusal at its own line.
   const { part, engine } = input;
-  if (first.dropFrom !== undefined) await engine.tree(part.tree.key, part.tree.current, { call: "drop", key: part.tree.key, node: first.dropFrom });
-  for (const key of first.close ?? []) await engine.open({ call: "close", key });
+  await takeOut(engine, part.tree, first);
   const nextId = Math.max(first.nextId ?? part.tree.nextId, part.tree.nextId);
   const again = await rebuildOnce({ ...input, part: { ...part, tree: { ...part.tree, nextId } } }, false);
   again.notes.unshift(replayNote(first.replay));
@@ -156,68 +128,11 @@ async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<Rebuil
   if (later.some((id) => tree.nodes.get(id)?.op?.kind === "partition")) {
     return { ok: false, reason: "A split to print follows this plugin step, and a rebuild cannot cut its pieces again. Undo to before the split, rebuild, then split again.", notes: [] };
   }
-  // The host builds the code; the data a kept plugin carries answers `data {name}` after the step's own.
-  const split = splitPluginData(input.body);
-  if (split.problem) return { ok: false, reason: split.problem, notes: [] };
-  const env = { ...carriedEnv(input.env, run.stamp.version, split.data), keepOrigin: keepsOrigin(run.stamp.api) };
-  const built = await input.recipes.build(run.stamp.plugin, split.code, false, input.suffix ?? "");
-  if (!built.ok || !built.exe) {
-    const first = built.diagnostics[0];
-    return { ok: false, reason: built.reason ?? (first ? `The plugin did not build: line ${first.line}: ${first.message}` : "The plugin did not build."), ...(first ? { line: first.line } : {}), notes: [] };
-  }
-  const back = async () => {
-    await engine.tree(tree.key, from, gotoRequest(tree.key, from, chordMm));
-  };
   // A part the plugin was given runs from the step before the old run, a new branch from there; a part it made is
   // made again, from nothing, as the MCP's rerun makes it.
-  let calls: AppRecipeCalls;
-  let startReply: Record<string, unknown> | null = null;
-  if (!madeIt) {
-    startReply = await engine.tree(tree.key, run.before!, gotoRequest(tree.key, run.before!, chordMm));
-    const startSolid = typeof startReply.error === "string" && startReply.error ? null : solidView(startReply);
-    if (!startSolid) {
-      await back();
-      return { ok: false, reason: `The step before the plugin's run could not be shown: ${typeof startReply.error === "string" ? plainModelError(startReply.error) : "the engine did not answer."}`, notes: [] };
-    }
-    calls = new AppRecipeCalls({ ...part, tree: jumped(tree, run.before!), solid: startSolid }, engine, env);
-  } else calls = new AppRecipeCalls(null, engine, env);
-  calls.params = input.params;
-  calls.source = split.code;
-  const queue = calls.useQueue(unreadKeys(built.unread), silent, (input.limits ?? DEFAULT_LIMITS).timeoutS, input.signal);
-  const start = { params: input.params, context: { units: "mm", host: "app", nativeGeometry: true, limits: { maxParts: MAX_APP_RECIPE_PARTS, canAssemble: true, canCheckpoint: false, timeLimitS: (input.limits ?? DEFAULT_LIMITS).timeoutS }, ...(madeIt ? {} : { object: part.id }), bedMm: input.context.bedMm, nozzleMm: input.context.nozzleMm } };
-  // --- API 1.16. Plugins run from inside this one run the versions the stamp pinned.
-  const top = topNested(input.limits);
-  const used = new Map<string, PluginCode>();
-  if (input.plugins) {
-    const plugins = input.plugins;
-    calls.onPluginRun = (args) => runNestedInApp(args, calls, { recipes: input.recipes, engine, env, plugins, context: input.context, stack: [run.stamp.plugin], pins: run.stamp.uses ?? {}, limits: top.limits, deadline: top.deadline, ...(input.signal ? { signal: input.signal } : {}), used });
-  }
-  const out = await input.recipes.run(built.exe, start, calls.call, top.limits, input.signal);
-  // `done` builds what is still queued.
-  if (out.ok && out.done && queue.holding) {
-    const flushed = await queue.flushAll();
-    const stop = flushed && !flushed.ok ? flushed.error : queue.stopped();
-    if (stop) {
-      out.ok = false;
-      out.reason = stop;
-    }
-  }
-  const notes = [...calls.notes, ...(out.notes ?? [])];
-  const given = calls.given;
-  const opened = calls.all.filter((row) => row.origin !== "given").map((row) => row.tree.key);
-  /** The attempt's trace, for the caller to drop. */
-  const left = (next?: ModelTree) => ({
-    ...(given?.firstReserved != null ? { dropFrom: given.firstReserved, nextId: (next ?? given.tree).nextId } : {}),
-    ...(opened.length ? { close: opened } : {}),
-  });
-  const refuse = async (reason: string, extra: { line?: number } = {}) => {
-    await back();
-    return { ok: false as const, reason, ...extra, notes, ...left(), ...(queue.replay ? { replay: queue.replay } : {}) };
-  };
-  // The same rule as a fresh run (`./apply.ts`): the stored source's header, not the run that made the step.
-  const queued = queue.replay ? null : strictQueueFailure(input.body, queue.unreported(), notes);
-  if (queued) return refuse(queued);
-  if (!out.ok || !out.done) return refuse(out.reason ?? "The plugin failed.", out.line !== undefined ? { line: out.line } : {});
+  const ran = await runOnce(input, { id: run.stamp.plugin, version: run.stamp.version, api: run.stamp.api, pins: run.stamp.uses, given: madeIt ? null : { ...part, tree: jumped(tree, run.before!) }, shown: { key: tree.key, node: from }, unshown: "The step before the plugin's run could not be shown" }, silent);
+  if (!ran.ok) return ran;
+  const { calls, done, given, notes, used, left, refuse, back } = ran;
   // --- O4. A stamped run made at most one part and changed at most the part it was given: so must its rebuild.
   const made = calls.all.filter((row) => row.origin === "made" && !row.consumed);
   let target: RunPart;
@@ -228,7 +143,7 @@ async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<Rebuil
     if (made.length > 0) return refuse(`With these values the plugin also makes ${made.map((row) => row.name).join(", ")}, and this step rebuilds only its own part, so nothing changed. To get ${made.length === 1 ? "it" : "them"} too, undo this step, then run the plugin from Plugins with these values.`);
     target = given!;
   }
-  if (out.done.object !== target.id) return refuse(`The plugin ended on ${out.done.object || "no part"}, not on ${madeIt ? "the part it made" : part.id}; nothing was changed.`);
+  if (done.object !== target.id) return refuse(`The plugin ended on ${done.object || "no part"}, not on ${madeIt ? "the part it made" : part.id}; nothing was changed.`);
   const ids = runSteps(target);
   if (ids.length === 0) return refuse("With these values the plugin changed nothing, so the step was left as it was.");
   if (!target.solid) return refuse("The solid the plugin built could not be read.");
@@ -239,7 +154,7 @@ async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<Rebuil
   let next = markedRun(target.tree, ids, input.runId, stamp);
   const sameSolid = sameValues(run.stamp.params, values) ? sameFingerprint(target.solid.fingerprint ?? null, run.stamp.fingerprint) : undefined;
   if (sameSolid === false) notes.push("This plugin built a different solid from the same values; the plugin or the app changed since.");
-  let body = target.body ?? startReply ?? {};
+  let body = target.body ?? ran.startReply ?? {};
   let solid = target.solid;
   let broken: { id: NodeId; error: string } | null = null;
   if (later.length > 0) {

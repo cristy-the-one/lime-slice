@@ -10,6 +10,7 @@ import type { DragHandle, Vec3 } from "./model-drag.ts";
 import { dragLabel } from "./model-drag.ts";
 import { turnCentre, type PrimitiveSpec } from "./model-primitive.ts";
 import { axesOf, type Workplane } from "./workplane.ts";
+import { add, cross, dot, len, scale, sub } from "./vec.ts";
 
 export interface AspectDimension {
   from: Vec3;
@@ -686,24 +687,6 @@ function square(origin: Vec3, normal: Vec3, span: number): number[] {
   return segments([[corners[0]!, corners[1]!], [corners[1]!, corners[2]!], [corners[2]!, corners[3]!], [corners[3]!, corners[0]!]]);
 }
 
-function add(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-function scale(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
-}
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-function len(a: Vec3): number {
-  return Math.hypot(a[0], a[1], a[2]);
-}
 function normalize(a: Vec3): Vec3 {
   const length = len(a);
   return length > 1e-9 ? scale(a, 1 / length) : [0, 0, 1];

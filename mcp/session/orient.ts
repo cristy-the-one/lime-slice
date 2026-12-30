@@ -7,7 +7,8 @@ import type { Mat3 } from "../../src/mesh-place.ts";
 import { better, defaultTurns, scoreTurn, type OrientScore, type OrientTurn } from "../../src/orient-score.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
-import { type PlateObject, roundTo, shownName, standsOnNothing } from "./shared.ts";
+import { type PlateObject, shownName, standsOnNothing } from "./shared.ts";
+import { roundTo } from "../../src/values.ts";
 
 function axis(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;

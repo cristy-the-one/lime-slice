@@ -1,6 +1,7 @@
 /** A saved loft's `drawing`, read from a project file. Apart from ./loft.ts so a project reads without the loft's code. */
 import type { LoftDrawing, Vec3 } from "../model-tree.ts";
 import { readSketch, type SketchData } from "./model.ts";
+import { isRecord } from "../values.ts";
 
 /**
  * Optional `drawing` on a saved loft. Undefined when it is absent or unreadable, so the loft
@@ -54,10 +55,6 @@ function readScale(value: unknown, count: number): number | number[] | null {
   if (!Array.isArray(value) || value.length !== count) return null;
   if (!value.every((item) => typeof item === "number" && Number.isFinite(item) && item > 0)) return null;
   return [...value];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function vec(value: unknown): Vec3 | null {

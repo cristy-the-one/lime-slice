@@ -24,6 +24,7 @@ import { solidView } from "./sheet.ts";
 import type { ModelOp } from "../../src/model-tree.ts";
 import { CHORD } from "./shared.ts";
 import type { Session } from "../session.ts";
+import { roundTo } from "../../src/values.ts";
 
 /** What one tree call spent in the bridge, in microseconds, as `kernelUs` reports it. */
 export interface KernelUs {
@@ -94,14 +95,13 @@ export function noteTreeCall(tap: KernelTap, ms: number, reply: Record<string, u
   }
 }
 
-const ms = (value: number) => Math.round(value * 10) / 10;
-const fromUs = (value: number) => ms(value / 1000);
+const fromUs = (value: number) => roundTo(value / 1000, 1);
 
 /** A sink's kernel part as the profile shows it, in milliseconds. Absent when no tree call came back with timing. */
 export function kernelRow(sink: KernelSink): Record<string, number> | undefined {
   if (sink.requests === 0) return undefined;
   const k = sink.kernel;
-  const row: Record<string, number> = { engineMs: ms(sink.engineMs), requests: sink.requests };
+  const row: Record<string, number> = { engineMs: roundTo(sink.engineMs, 1), requests: sink.requests };
   if (sink.timed === 0) return row;
   const counted = k.booleanUs + k.volumeUs + k.meshUs + k.readoutUs + k.describeUs + k.piecesUs;
   return {
@@ -132,7 +132,7 @@ export function splitOf(runMs: number, callsMs: number, all: KernelSink): Record
   const recipeMs = Math.max(0, runMs - callsMs);
   if (all.timed === 0) {
     const engine = Math.min(all.engineMs, callsMs);
-    return { recipeMs: ms(recipeMs), hostMs: ms(callsMs - engine), engineMs: ms(engine) };
+    return { recipeMs: roundTo(recipeMs, 1), hostMs: roundTo(callsMs - engine, 1), engineMs: roundTo(engine, 1) };
   }
   const k = all.kernel;
   const engineMs = Math.min(all.engineMs, callsMs);
@@ -143,12 +143,12 @@ export function splitOf(runMs: number, callsMs: number, all: KernelSink): Record
   const boolean = (k.booleanUs / 1000) * fit;
   const mesh = ((k.meshUs + k.readoutUs) / 1000) * fit;
   return {
-    recipeMs: ms(recipeMs),
-    hostMs: ms(callsMs - engineMs),
-    engineHopMs: ms(engineMs - kernelMs),
-    kernelBooleanMs: ms(boolean),
-    kernelMeshMs: ms(mesh),
-    kernelOtherMs: ms(Math.max(0, kernelMs - boolean - mesh)),
+    recipeMs: roundTo(recipeMs, 1),
+    hostMs: roundTo(callsMs - engineMs, 1),
+    engineHopMs: roundTo(engineMs - kernelMs, 1),
+    kernelBooleanMs: roundTo(boolean, 1),
+    kernelMeshMs: roundTo(mesh, 1),
+    kernelOtherMs: roundTo(Math.max(0, kernelMs - boolean - mesh), 1),
   };
 }
 

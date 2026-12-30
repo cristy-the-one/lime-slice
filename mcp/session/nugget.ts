@@ -2,13 +2,16 @@
  * The nugget tool: find, get, save, export, and remove over plugins, ingredients, presets, and lessons.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { lfOnly } from "../../src/values.ts";
+import { headerFields, LESSON_MAX } from "../../src/plugin-file.ts";
+import { AUTHOR_MAX, DESCRIPTION_MAX, TITLE_MAX, oneLine, slugOf } from "../../src/plugin-file.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AUTHOR_MAX, DESCRIPTION_MAX, TITLE_MAX, bodyHash, listExtra, listLibrary, listShipped, olderVersions, oneLine, paramSummary, parsePlugin, pluginAuthor, pluginsDir, queryScore, readExtra, readPlugin, removePlugin, slugOf, writePlugin, type PluginHeader } from "../plugins.ts";
+import { bodyHash, listExtra, listLibrary, listShipped, olderVersions, paramSummary, parsePlugin, pluginAuthor, pluginsDir, queryScore, readExtra, readPlugin, removePlugin, writePlugin, type PluginHeader } from "../plugins.ts";
 import { bodyProblem, carriedIngredients, ingredientsDir, isIngredientId, lineMap, lineText, moduleOf, resolveIngredients } from "../ingredients.ts";
-import { addLesson, harvestFunctions, isAbout, LESSON_MAX, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, SHIPPED_LESSONS, writePreset } from "../nuggets.ts";
-import { apiProblem, clashOf, keptBesideTitle, marksText, oneFileProblem, rawHeader, readMarks, withMark, type ImportMark } from "../../src/plugins/share.ts";
-import { lfOnly, RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
+import { addLesson, harvestFunctions, isAbout, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, SHIPPED_LESSONS, writePreset } from "../nuggets.ts";
+import { apiProblem, clashOf, keptBesideTitle, marksText, oneFileProblem, readMarks, withMark, type ImportMark } from "../../src/plugins/share.ts";
+import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
 import { OP_KINDS } from "../schema.ts";
 import { type ToolHandler } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -230,7 +233,7 @@ function ingredientMarks(this: Session): Record<string, ImportMark> {
 async function ingredientImport(this: Session, raw: string, replace: boolean): Promise<Record<string, unknown>> {
   const text = lfOnly(raw);
   if (/[‪-‮⁦-⁩]/.test(text)) return refuse("ingredient-invalid", "It holds an invisible text-direction character, which can make code read differently than it runs. It was not imported.");
-  const fields = rawHeader(text);
+  const fields = headerFields(text);
   if (!fields) return refuse("ingredient-invalid", "This is not an ingredient file: one starts with a //! --- header with an ingredient: line, as the library keeps it.");
   if (fields.has("plugin")) return refuse("ingredient-invalid", "This file is a plugin, not an ingredient. Import it with kind:\"plugin\".");
   const parsed = parsePlugin(text);

@@ -7,6 +7,7 @@ import type { Vec3 } from "../src/model-tree.ts";
 import type { Affine } from "../src/model-space.ts";
 import { fillPartition, fitPrinter, notBuiltYet, profileRefusals, defaultsFor, shapedCutsSentence, type Axis, type CutInput, type FillContext, type PartitionOp, type Profile, type Target } from "../src/modeling/partition.ts";
 import { storedPartition, type PartitionSolid, type PrintFrame } from "../src/split-print.ts";
+import { readPoint } from "../src/values.ts";
 
 // The op the tree stores, the frame Fit the printer plans in, and what an export target's pieces say are the card's too
 // (`src/split-print.ts`).
@@ -14,10 +15,6 @@ export { bedFrame, exportedCommit, exportedNote, exportsPieces, NEEDS_CUTS, plat
 
 /** The planner's sentence when model_probe is asked to plan an op of another kind. */
 export const PLAN_KIND = "plan: true plans a partition, or finds the edges a print transition would fix. Other kinds are probed without it.";
-
-function vec3(value: unknown): Vec3 | null {
-  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0], value[1], value[2]] : null;
-}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -32,11 +29,11 @@ export function readPartition(raw: Record<string, unknown>, library: (printer: s
   if (raw.cuts !== undefined && !Array.isArray(raw.cuts)) return { reason: "cuts is a list of {origin, normal}." };
   for (const [index, value] of ((raw.cuts as unknown[] | undefined) ?? []).entries()) {
     const cut = record(value);
-    const origin = vec3(cut?.origin);
-    const normal = vec3(cut?.normal);
+    const origin = readPoint(cut?.origin);
+    const normal = readPoint(cut?.normal);
     if (!cut || !origin || !normal) return { reason: `cuts[${index}] needs an origin and a normal, each [x, y, z].` };
     if (Math.hypot(...normal) < 1e-9) return { reason: `cuts[${index}]: the normal needs a direction.` };
-    const u = cut.u === undefined ? undefined : vec3(cut.u);
+    const u = cut.u === undefined ? undefined : readPoint(cut.u);
     if (u === null) return { reason: `cuts[${index}].u is [x, y, z].` };
     const profile = cut.profile === undefined ? undefined : record(cut.profile);
     if (profile === null || (profile && typeof profile.kind !== "string")) return { reason: `cuts[${index}].profile is {kind}.` };
@@ -54,7 +51,7 @@ export function readPartition(raw: Record<string, unknown>, library: (printer: s
       if (!known) return { reason: `No printer in the library is ${typed.printer}. Give target {printer, process, volumeMm}, or a printer id machine_list shows, or formlabs-form-4.` };
       target = known;
     } else {
-      const volumeMm = vec3(typed?.volumeMm);
+      const volumeMm = readPoint(typed?.volumeMm);
       if (!typed || typeof typed.printer !== "string" || (typed.process !== "fdm" && typed.process !== "resin") || !volumeMm) {
         return { reason: "target is {printer}, or {printer, process: fdm or resin, volumeMm: [x, y, z]}." };
       }

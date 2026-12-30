@@ -62,13 +62,17 @@ export async function encodeRgbaPng(rgba: Uint8Array, width: number, height: num
     raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), row + 1);
   }
   const idat = await zlibDeflate(raw);
-  if (!idat) return null;
+  return idat && pngOf(width, height, true, idat);
+}
+
+/** The file round `idat`: the deflated rows of an 8-bit picture, each after its filter byte, with or without alpha. */
+export function pngOf(width: number, height: number, alpha: boolean, idat: Uint8Array): Uint8Array {
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
   view.setUint32(0, width);
   view.setUint32(4, height);
   ihdr[8] = 8;
-  ihdr[9] = 6;
+  ihdr[9] = alpha ? 6 : 2;
   const signature = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const parts = [signature, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array())];
   const png = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));

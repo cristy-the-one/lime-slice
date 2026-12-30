@@ -5,15 +5,16 @@ import { beginEdit, flushEdit } from "./history";
 import { syncPlateFromState } from "./plate-sync";
 import { touch } from "./settings";
 import { sourceFrame } from "../plate";
-import { addSeamDisk, MAX_PAINT_DISKS, seamDiskFromHit, seamInMeshFrame, strokeTakes, type SeamDisk } from "../seam-paint";
+import { MAX_PAINT_DISKS, strokeTakes, type SeamDisk } from "../seam-paint";
 import type { BrushHooks } from "../prepare-view";
 import { pushToast } from "../ui/toasts";
+import { inMeshFrame, diskAt, addDisk } from "../support-paint.ts";
 
 /** Draw the selected object's seam paint on the prepare mesh and repaint the brush bar. */
 export function drawSeam() {
   const source = state.sourcePos;
   const frame = source ? sourceFrame(source, state.partScale) : null;
-  fx.prepare?.setSeamPaint(frame ? state.seamPaint.map((d) => seamInMeshFrame(d, frame)) : []);
+  fx.prepare?.setSeamPaint(frame ? state.seamPaint.map((d) => inMeshFrame(d, frame)) : []);
   session.seamUi?.refresh();
 }
 
@@ -33,9 +34,9 @@ export function seamStroke(radius: number): BrushHooks {
     hit(point, normal) {
       const placed = state.placed;
       if (!placed || !state.sourcePos) return;
-      const disk = seamDiskFromHit(point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
-      if (!strokeTakes(last ? { ...last, kind: "enforce" } : undefined, { ...disk, kind: "enforce" })) return;
-      const next = addSeamDisk(state.seamPaint, disk);
+      const disk = diskAt(point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
+      if (!strokeTakes(last, disk)) return;
+      const next = addDisk(state.seamPaint, disk);
       if (next === state.seamPaint) {
         if (!warned) pushToast(`One object holds at most ${MAX_PAINT_DISKS} seam disks. Clear some paint to add more.`, "warn");
         warned = true;

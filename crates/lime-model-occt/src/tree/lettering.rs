@@ -356,15 +356,6 @@ pub(super) fn build(from: &mut Shape, op: Op) -> Result<Built, BuildFail> {
         *font = laid.font.clone();
     }
     Ok(Built {
-        op: stored,
-        kept,
-        other: None,
-        pieces: Vec::new(),
-        pins: None,
-        numbered: None,
-        joined: None,
-        skipped: 0,
-        sides: Vec::new(),
         report: Some((
             "text",
             json!({
@@ -377,6 +368,7 @@ pub(super) fn build(from: &mut Shape, op: Op) -> Result<Built, BuildFail> {
                 "crossesSeam": crossed,
             }),
         )),
+        ..Built::of(stored, kept)
     })
 }
 

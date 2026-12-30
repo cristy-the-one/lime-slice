@@ -653,27 +653,28 @@ fn emitted_beads_are_the_extrusion_the_writer_feeds() {
             .map(PlateLayer::single)
             .collect::<Vec<_>>();
         let offsets = [[3.0, -2.0]];
-        let stats = crate::gcode::emit_gcode(
-            &planned,
-            &profile,
-            &blend,
-            settings.layer_height,
-            settings.line_width,
-            &settings.feature_note(),
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            &offsets,
-            None,
-            settings.flow,
-            crate::gcode::RetractEmit {
+        let plate = crate::gcode::Emission {
+            layers: &planned,
+            profile: &profile,
+            blend: &blend,
+            layer_height: settings.layer_height,
+            line_width: settings.line_width,
+            features: &settings.feature_note(),
+            arc_fit: settings.arc_fit,
+            classic_estimator: settings.classic_estimator,
+            junction_deviation_mm: settings.junction_deviation_mm,
+            offsets: &offsets,
+            belt: None,
+            flow: settings.flow,
+            retract: crate::gcode::RetractEmit {
                 length_mm: settings.retract_length,
                 speed_mm_s: settings.retract_speed,
             },
-            settings.min_layer(),
-            settings.job,
-            &Watch::idle(),
-        );
+            min_layer: settings.min_layer(),
+            job: settings.job,
+            watch: &Watch::idle(),
+        };
+        let stats = crate::gcode::emit_gcode(&plate);
         let beads =
             crate::gcode::emitted_beads(&planned, &offsets, settings.flow).collect::<Vec<_>>();
         let volume: f64 = beads.iter().map(|b| b.volume_mm3()).sum();
@@ -740,42 +741,26 @@ fn emit_cube_both_ways(
         length_mm: settings.retract_length,
         speed_mm_s: settings.retract_speed,
     };
-    let parallel = crate::gcode::emit_gcode(
-        &planned,
+    let plate = crate::gcode::Emission {
+        layers: &planned,
         profile,
-        &blend,
-        settings.layer_height,
-        settings.line_width,
-        &features,
-        settings.arc_fit,
-        settings.classic_estimator,
-        settings.junction_deviation_mm,
-        &[[0.0, 0.0]],
-        None,
-        settings.flow,
-        retract(),
-        settings.min_layer(),
-        settings.job,
-        &Watch::idle(),
-    );
-    let linear = crate::gcode::emit_gcode_linear(
-        &planned,
-        profile,
-        &blend,
-        settings.layer_height,
-        settings.line_width,
-        &features,
-        settings.arc_fit,
-        settings.classic_estimator,
-        settings.junction_deviation_mm,
-        &[[0.0, 0.0]],
-        None,
-        settings.flow,
-        retract(),
-        settings.min_layer(),
-        settings.job,
-        &Watch::idle(),
-    );
+        blend: &blend,
+        layer_height: settings.layer_height,
+        line_width: settings.line_width,
+        features: &features,
+        arc_fit: settings.arc_fit,
+        classic_estimator: settings.classic_estimator,
+        junction_deviation_mm: settings.junction_deviation_mm,
+        offsets: &[[0.0, 0.0]],
+        belt: None,
+        flow: settings.flow,
+        retract: retract(),
+        min_layer: settings.min_layer(),
+        job: settings.job,
+        watch: &Watch::idle(),
+    };
+    let parallel = crate::gcode::emit_gcode(&plate);
+    let linear = crate::gcode::emit_gcode_linear(&plate);
     (parallel, linear)
 }
 
@@ -871,48 +856,29 @@ fn parallel_gcode_matches_linear_on_the_cube() {
             .map(PlateLayer::single)
             .collect::<Vec<_>>();
         let features = settings.feature_note();
-        let parallel = crate::gcode::emit_gcode(
-            &planned,
-            &profile,
-            &blend,
-            settings.layer_height,
-            settings.line_width,
-            &features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            &[[0.0, 0.0]],
-            None,
-            settings.flow,
-            crate::gcode::RetractEmit {
+        let plate = crate::gcode::Emission {
+            layers: &planned,
+            profile: &profile,
+            blend: &blend,
+            layer_height: settings.layer_height,
+            line_width: settings.line_width,
+            features: &features,
+            arc_fit: settings.arc_fit,
+            classic_estimator: settings.classic_estimator,
+            junction_deviation_mm: settings.junction_deviation_mm,
+            offsets: &[[0.0, 0.0]],
+            belt: None,
+            flow: settings.flow,
+            retract: crate::gcode::RetractEmit {
                 length_mm: settings.retract_length,
                 speed_mm_s: settings.retract_speed,
             },
-            settings.min_layer(),
-            settings.job,
-            &Watch::idle(),
-        );
-        let linear = crate::gcode::emit_gcode_linear(
-            &planned,
-            &profile,
-            &blend,
-            settings.layer_height,
-            settings.line_width,
-            &features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            &[[0.0, 0.0]],
-            None,
-            settings.flow,
-            crate::gcode::RetractEmit {
-                length_mm: settings.retract_length,
-                speed_mm_s: settings.retract_speed,
-            },
-            settings.min_layer(),
-            settings.job,
-            &Watch::idle(),
-        );
+            min_layer: settings.min_layer(),
+            job: settings.job,
+            watch: &Watch::idle(),
+        };
+        let parallel = crate::gcode::emit_gcode(&plate);
+        let linear = crate::gcode::emit_gcode_linear(&plate);
         assert!(
             crate::gcode::scans_in_parallel(
                 &planned,
@@ -953,48 +919,29 @@ fn parallel_gcode_matches_linear_on_the_cube() {
         .map(PlateLayer::single)
         .collect::<Vec<_>>();
     let features = settings.feature_note();
-    let parallel = crate::gcode::emit_gcode(
-        &planned,
-        &profile,
-        &blend,
-        settings.layer_height,
-        settings.line_width,
-        &features,
-        settings.arc_fit,
-        settings.classic_estimator,
-        settings.junction_deviation_mm,
-        &[[0.0, 0.0]],
-        None,
-        settings.flow,
-        crate::gcode::RetractEmit {
+    let plate = crate::gcode::Emission {
+        layers: &planned,
+        profile: &profile,
+        blend: &blend,
+        layer_height: settings.layer_height,
+        line_width: settings.line_width,
+        features: &features,
+        arc_fit: settings.arc_fit,
+        classic_estimator: settings.classic_estimator,
+        junction_deviation_mm: settings.junction_deviation_mm,
+        offsets: &[[0.0, 0.0]],
+        belt: None,
+        flow: settings.flow,
+        retract: crate::gcode::RetractEmit {
             length_mm: settings.retract_length,
             speed_mm_s: settings.retract_speed,
         },
-        settings.min_layer(),
-        settings.job,
-        &Watch::idle(),
-    );
-    let linear = crate::gcode::emit_gcode_linear(
-        &planned,
-        &profile,
-        &blend,
-        settings.layer_height,
-        settings.line_width,
-        &features,
-        settings.arc_fit,
-        settings.classic_estimator,
-        settings.junction_deviation_mm,
-        &[[0.0, 0.0]],
-        None,
-        settings.flow,
-        crate::gcode::RetractEmit {
-            length_mm: settings.retract_length,
-            speed_mm_s: settings.retract_speed,
-        },
-        settings.min_layer(),
-        settings.job,
-        &Watch::idle(),
-    );
+        min_layer: settings.min_layer(),
+        job: settings.job,
+        watch: &Watch::idle(),
+    };
+    let parallel = crate::gcode::emit_gcode(&plate);
+    let linear = crate::gcode::emit_gcode_linear(&plate);
     assert!(
         crate::gcode::scans_in_parallel(&planned, &profile, false, true),
         "the classic estimator scans its layers in parallel"
@@ -1252,32 +1199,25 @@ fn a_minimum_layer_time_is_the_same_in_the_parallel_and_the_linear_emit() {
         .map(PlateLayer::single)
         .collect::<Vec<_>>();
     let features = settings.feature_note();
-    let emit = |linear: bool| {
-        let run = if linear {
-            crate::gcode::emit_gcode_linear
-        } else {
-            crate::gcode::emit_gcode
-        };
-        run(
-            &planned,
-            &profile,
-            &blend,
-            settings.layer_height,
-            settings.line_width,
-            &features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            &[[0.0, 0.0]],
-            None,
-            settings.flow,
-            crate::gcode::RetractEmit::default(),
-            settings.min_layer(),
-            settings.job,
-            &Watch::idle(),
-        )
+    let plate = crate::gcode::Emission {
+        layers: &planned,
+        profile: &profile,
+        blend: &blend,
+        layer_height: settings.layer_height,
+        line_width: settings.line_width,
+        features: &features,
+        arc_fit: settings.arc_fit,
+        classic_estimator: settings.classic_estimator,
+        junction_deviation_mm: settings.junction_deviation_mm,
+        offsets: &[[0.0, 0.0]],
+        belt: None,
+        flow: settings.flow,
+        retract: crate::gcode::RetractEmit::default(),
+        min_layer: settings.min_layer(),
+        job: settings.job,
+        watch: &Watch::idle(),
     };
-    let (parallel, linear) = (emit(false), emit(true));
+    let (parallel, linear) = (crate::gcode::emit_gcode(&plate), crate::gcode::emit_gcode_linear(&plate));
     assert!(
         !parallel.layer_slow.is_empty(),
         "a 20 mm cube layer takes under 12 s"

@@ -12,6 +12,8 @@ import { fromSolidOp, toSolidOp } from "./model-solid-op.ts";
 import { groupFromPieces } from "./model-features.ts";
 import type { GroupOp, HoleOp, ModelOp } from "./model-tree.ts";
 import { GLOBAL_WORKPLANE } from "./workplane.ts";
+import { direction } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 export const REPEAT_TOOLS = ["pattern", "mirror"] as const;
 export type RepeatTool = (typeof REPEAT_TOOLS)[number];
@@ -228,16 +230,6 @@ export function repeatSource(op: ModelOp): Record<string, unknown> | null {
   return source;
 }
 
-function round6(value: number): number {
-  const out = Math.round(value * 1e6) / 1e6;
-  return Object.is(out, -0) ? 0 : out;
-}
-
-function unit(value: Vec3): Vec3 | null {
-  const length = Math.hypot(value[0], value[1], value[2]);
-  return length > 1e-9 ? [value[0] / length, value[1] / length, value[2] / length] : null;
-}
-
 /**
  * A cylinder whose local +Z follows `axis`, starting at `origin`, as the engine drills a hole. A primitive turns about
  * the middle of its axis, so the stored origin is that middle less half the height along local Z.
@@ -247,11 +239,11 @@ function cylinderCut(origin: Vec3, radius: number, height: number, axis: Vec3): 
   const half = height / 2;
   const spec: PrimitiveSpec = {
     primitive: "cylinder",
-    origin: [round6(origin[0] + axis[0] * half), round6(origin[1] + axis[1] * half), round6(origin[2] + axis[2] * half - half)],
+    origin: [roundTo(origin[0] + axis[0] * half, 6), roundTo(origin[1] + axis[1] * half, 6), roundTo(origin[2] + axis[2] * half - half, 6)],
     size: [0, 0, 0],
     radius,
     height,
-    turn: [round6(euler.rx), round6(euler.ry), round6(euler.rz)],
+    turn: [roundTo(euler.rx, 6), roundTo(euler.ry, 6), roundTo(euler.rz, 6)],
   };
   return { op: "cut", spec };
 }
@@ -259,7 +251,7 @@ function cylinderCut(origin: Vec3, radius: number, height: number, axis: Vec3): 
 /** A blind hole as the cylinder (and counterbore) it cuts. A through hole has no fixed length. */
 function holePieces(hole: HoleOp): Piece[] | { reason: string } {
   if (hole.through || !(hole.radius > 0) || !(hole.depth > 0)) return { reason: HOLES_NOT_YET };
-  const axis = unit(hole.axis) ?? [0, 0, -1];
+  const axis = direction(hole.axis) ?? [0, 0, -1];
   const pieces = [cylinderCut(hole.origin, hole.radius, hole.depth, axis)];
   const wider = hole.counterboreRadius;
   const bore = hole.counterboreDepth;

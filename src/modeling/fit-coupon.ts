@@ -8,6 +8,7 @@
  */
 import { clearanceRow, mm, partitionDefaults, type HoleShape, type MeasuredFits, type PartitionDefaults, type Process, type ResolvedConnector } from "./partition.ts";
 import { textStrokes } from "./text.ts";
+import { roundTo } from "../values.ts";
 
 /** The steps, each added to the table's starting clearance (each side, millimetres): from 0.10 under to 0.20 over. */
 export const COUPON_STEPS_MM: readonly number[] = [-0.1, -0.05, 0, 0.05, 0.1, 0.15, 0.2];
@@ -89,8 +90,6 @@ export interface FitCouponSpec {
   pins: CouponPin[];
 }
 
-const hundredths = (value: number) => Math.round(value * 100) / 100;
-const round3 = (value: number) => Math.round(value * 1000) / 1000;
 const ceil3 = (value: number) => Math.ceil(value * 1000 - 1e-6) / 1000;
 
 /** One stroke of a label: its centre x and z, its length, and its angle in degrees from X. */
@@ -112,7 +111,7 @@ export function strokeExtent(strokes: readonly Stroke[], width: number) {
 
 /** A label's text for a gap each side: "0.15". A gap is a whole number of hundredths of a millimetre. */
 export function couponLabel(clearanceMm: number): string {
-  return hundredths(clearanceMm).toFixed(2);
+  return roundTo(clearanceMm, 2).toFixed(2);
 }
 
 /** The material's name for the coupon's words: "PETG", or "resin" for the resin row. */
@@ -122,7 +121,7 @@ function materialName(process: Process, material: string): string {
 
 /** The gaps each side a coupon centred on `startMm` carries, a step that would leave a negative gap left out. */
 export function couponGaps(startMm: number): number[] {
-  return COUPON_STEPS_MM.map((step) => round3(startMm + step)).filter((gap) => gap >= 0);
+  return COUPON_STEPS_MM.map((step) => roundTo(startMm + step, 3)).filter((gap) => gap >= 0);
 }
 
 /** The refusal when no starting clearance can be had: a material with no row, and no `startMm` typed. */
@@ -170,18 +169,18 @@ export function fitCoupon(input: FitCouponInput): FitCoupon | { reason: string }
   const holeZ = labelZ + labelHigh + Math.max(LABEL_GAP_MM, wall) + biggest;
   const sizeMm: [number, number, number] = [ceil3(gaps.length * pitch), ceil3(Math.max(MIN_THICKNESS_MM, holeDepth + 2 * wall)), ceil3(holeZ + reach + wall)];
   const holes: CouponHole[] = gaps.map((gap, at) => ({
-    x: round3(pitch * (at + 0.5)),
-    z: round3(holeZ),
-    radiusMm: round3(radius + gap),
-    depthMm: round3(holeDepth),
+    x: roundTo(pitch * (at + 0.5), 3),
+    z: roundTo(holeZ, 3),
+    radiusMm: roundTo(radius + gap, 3),
+    depthMm: roundTo(holeDepth, 3),
     teardrop,
     clearanceMm: gap,
     label: labels[at]!,
   }));
-  const strokes: Stroke[] = drawn.flatMap((one, at) => one.map((stroke): Stroke => [round3(holes[at]!.x + stroke[0]), round3(labelZ + stroke[1]), round3(stroke[2]), stroke[3]]));
+  const strokes: Stroke[] = drawn.flatMap((one, at) => one.map((stroke): Stroke => [roundTo(holes[at]!.x + stroke[0], 3), roundTo(labelZ + stroke[1], 3), roundTo(stroke[2], 3), stroke[3]]));
   const pins: CouponPin[] = Array.from({ length: COUPON_PINS }, (_, at) => ({
-    x: round3(pitch * (at + 0.5)),
-    y: round3(sizeMm[1] + PIN_GAP_MM + radius),
+    x: roundTo(pitch * (at + 0.5), 3),
+    y: roundTo(sizeMm[1] + PIN_GAP_MM + radius, 3),
     radiusMm: radius,
     lengthMm: length,
   }));

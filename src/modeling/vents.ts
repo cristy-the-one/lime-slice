@@ -18,6 +18,7 @@
  * Side-wall ribs would land on floor ribs, so venting is left undone and the note says so.
  */
 import { turnDir, type Affine } from "../model-space.ts";
+import { cross, dot, len, lerp, sub } from "../vec.ts";
 
 /** Formlabs' minimum drain hole, mm. Form 4 design specifications, "Minimum drain hole diameter". */
 export const RESIN_VENT_MM = 0.75;
@@ -132,10 +133,6 @@ const CLEAR_EXTRA = 0.5;
 type Kind = "rib" | "rises" | "open" | "hole";
 type V2 = [number, number];
 
-const sub = (a: V3, b: V3): [number, number, number] => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V3): [number, number, number] | null => {
   const l = len(a);
   return l < 1e-12 ? null : [a[0] / l, a[1] / l, a[2] / l];
@@ -145,7 +142,6 @@ const dist2 = (a: V2, b: V2) => {
   const y = a[1] - b[1];
   return x * x + y * y;
 };
-const lerp3 = (a: V3, b: V3, t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /** Area-weighted normal of a wall mesh. The side the ribs stand on, before the rib side flips it. */
 export function meshOpening(vertices: readonly (readonly number[])[], triangles: readonly (readonly number[])[]): [number, number, number] | null {
@@ -450,8 +446,8 @@ function selfOverlaps(segs: Seg[]): boolean {
       if (hit.t >= 1 - 1e-6 && hit.u <= 1e-6) continue;
       if (hit.t >= 1 - 1e-6 && hit.u >= 1 - 1e-6) continue;
       if (endOnBorder(segs[i]!, segs[j]!, hit.t, hit.u)) continue;
-      const p = lerp3(segs[i]!.a3, segs[i]!.b3, hit.t);
-      const q = lerp3(segs[j]!.a3, segs[j]!.b3, hit.u);
+      const p = lerp(segs[i]!.a3, segs[i]!.b3, hit.t);
+      const q = lerp(segs[j]!.a3, segs[j]!.b3, hit.u);
       if (len(sub(p, q)) > OVERLAP_MM) return true;
     }
   }
@@ -493,7 +489,7 @@ function joinEnds(segs: Seg[]): void {
         const other = segs[j]!;
         const hit = closest(p, other.a, other.b);
         if (hit.d > reach || hit.d <= WELD) continue;
-        if (!best || hit.d < best.d) best = { d: hit.d, q: hit.q, q3: lerp3(other.a3, other.b3, hit.t) };
+        if (!best || hit.d < best.d) best = { d: hit.d, q: hit.q, q3: lerp(other.a3, other.b3, hit.t) };
       }
       if (best) move(segs[i]!, atStart, best.q, best.q3);
     }
@@ -855,7 +851,7 @@ function arcOf(edges: Edge[], rib: number, at: [number, number, number]): number
     const ab = sub(b, a);
     const ab2 = dot(ab, ab);
     const t = ab2 < 1e-18 ? 0 : Math.min(1, Math.max(0, dot(sub(at, a), ab) / ab2));
-    const q = lerp3(a, b, t);
+    const q = lerp(a, b, t);
     const d = len(sub(at, q));
     if (d < bestD) {
       bestD = d;
@@ -905,8 +901,8 @@ function splitSegs(segs: Seg[]): Seg[] {
       out.push({
         a,
         b,
-        a3: lerp3(seg.a3, seg.b3, t0),
-        b3: lerp3(seg.a3, seg.b3, t1),
+        a3: lerp(seg.a3, seg.b3, t0),
+        b3: lerp(seg.a3, seg.b3, t1),
         kind: seg.kind,
         rib: seg.rib,
         looseA: k === 1 && seg.looseA,
@@ -1012,7 +1008,7 @@ function paramOf(pts: readonly V3[], at: V3): number | null {
     const ab = sub(b, a);
     const ab2 = dot(ab, ab);
     const t = ab2 < 1e-18 ? 0 : Math.min(1, Math.max(0, dot(sub(at, a), ab) / ab2));
-    const q = lerp3(a, b, t);
+    const q = lerp(a, b, t);
     const d = len(sub(at, q));
     if (d < best) {
       best = d;
@@ -1044,7 +1040,7 @@ function pointAt(pts: readonly V3[], s: number): [number, number, number] {
     const step = len(sub(b, a));
     if (run + step >= s - 1e-9 || i === pts.length - 1) {
       const t = step < 1e-12 ? 0 : Math.min(1, Math.max(0, (s - run) / step));
-      return lerp3(a, b, t);
+      return lerp(a, b, t);
     }
     run += step;
   }

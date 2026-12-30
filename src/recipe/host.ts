@@ -228,11 +228,6 @@ export function utf8Bytes(text: string): number {
   return encoder.encode(text).length;
 }
 
-/** The text with CRLF and lone CR line ends made LF. */
-export function lfOnly(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
 /** A panic line, rustc's form: `thread 'main' (123) panicked at path:line:col:` then the message. */
 export function panicOf(stderr: string): { line: number; message: string } | null {
   // Windows writes `src\\main.rs` and CRLF line ends.

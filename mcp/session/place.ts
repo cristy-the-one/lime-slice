@@ -16,6 +16,7 @@ import { seatedSpringLength, springParamsOfTree } from "../../src/pose-springs.t
 import { seatedSpringMeshAt as springMeshAt } from "./model.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, type Refusal } from "../refusals.ts";
+import { roundTo } from "../../src/values.ts";
 
 /** A plate object as an assembly edit reads it. */
 function partOf(obj: PlateObject): AssemblyPart {
@@ -199,8 +200,7 @@ function assembledBox(this: Session, obj: PlateObject, pose: Affine = obj.modelP
     ? posedBounds(obj.solid.positions, pose)
     : posedBounds(obj.source, thenPose(seatLift(obj.seatMm), pose));
   if (!box) return null;
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
-  return { min: box.min.map(mm), max: box.max.map(mm) };
+  return { min: box.min.map((v: number) => roundTo(v, 2)), max: box.max.map((v: number) => roundTo(v, 2)) };
 }
 
 /** The methods this module adds to Session. */

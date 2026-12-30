@@ -4,6 +4,7 @@
  * the verdict text, which load with the Model workspace.
  */
 import type { ObjectStudy, SimPatternName, SimRepresentation, StudyBeam, StudyConstraint, StudyHold, StudyLoad, StudyPlace, StudyRegion, Vec3 } from "./study.ts";
+import { isNumber } from "../values.ts";
 
 export function cloneStudy(study: ObjectStudy): ObjectStudy {
   return {
@@ -62,7 +63,7 @@ export function readPlace(value: unknown): StudyPlace | null {
     if (!sphere || typeof sphere !== "object" || Array.isArray(sphere)) return null;
     const centre = vec3((sphere as Record<string, unknown>).centre);
     const radiusMm = (sphere as Record<string, unknown>).radiusMm;
-    if (!centre || !finite(radiusMm) || !(radiusMm > 0)) return null;
+    if (!centre || !isNumber(radiusMm) || !(radiusMm > 0)) return null;
     return { sphere: { centre, radiusMm } };
   }
   if (row.box !== undefined && row.sphere === undefined) {
@@ -85,12 +86,8 @@ export function readRegion(value: unknown): StudyRegion | null {
   return readPlace(value);
 }
 
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function vec3(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(finite)) return null;
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isNumber)) return null;
   return [value[0] as number, value[1] as number, value[2] as number];
 }
 
@@ -106,7 +103,7 @@ export function readStudy(value: unknown): ObjectStudy | null {
   if (!Array.isArray(row.holds) || !Array.isArray(row.loads)) return null;
   if (typeof row.cardId !== "string" || row.cardId.trim() === "") return null;
   if (typeof row.printer !== "boolean" || typeof row.gravity !== "boolean") return null;
-  if (!finite(row.edgeMm) || row.edgeMm <= 0) return null;
+  if (!isNumber(row.edgeMm) || row.edgeMm <= 0) return null;
   const buildAxis = vec3(row.buildAxis);
   if (!buildAxis) return null;
   const holds: StudyHold[] = [];
@@ -138,7 +135,7 @@ export function readStudy(value: unknown): ObjectStudy | null {
     if (load.kind !== "force" && load.kind !== "pressure") return null;
     const faces = facesOf(load.faces);
     const direction = vec3(load.direction);
-    if (!faces || !direction || !finite(load.magnitude)) return null;
+    if (!faces || !direction || !isNumber(load.magnitude)) return null;
     if (load.place !== undefined) {
       const place = readPlace(load.place);
       if (!place) return null;
@@ -157,7 +154,7 @@ export function readStudy(value: unknown): ObjectStudy | null {
   if (row.beam !== undefined) {
     if (!row.beam || typeof row.beam !== "object" || Array.isArray(row.beam)) return null;
     const box = row.beam as Record<string, unknown>;
-    if (!finite(box.lengthMm) || !finite(box.widthMm) || !finite(box.heightMm)) return null;
+    if (!isNumber(box.lengthMm) || !isNumber(box.widthMm) || !isNumber(box.heightMm)) return null;
     if ((box.lengthMm as number) <= 0 || (box.widthMm as number) <= 0 || (box.heightMm as number) <= 0) return null;
     beam = { lengthMm: box.lengthMm as number, widthMm: box.widthMm as number, heightMm: box.heightMm as number };
   }
@@ -173,9 +170,9 @@ export function readStudy(value: unknown): ObjectStudy | null {
     for (const item of row.constraints) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return null;
       const target = item as Record<string, unknown>;
-      if (typeof target.kind !== "string" || target.kind.trim() === "" || !finite(target.value)) return null;
+      if (typeof target.kind !== "string" || target.kind.trim() === "" || !isNumber(target.value)) return null;
       const band = target.band;
-      if (band !== undefined && !(Array.isArray(band) && band.length === 2 && band.every(finite))) return null;
+      if (band !== undefined && !(Array.isArray(band) && band.length === 2 && band.every(isNumber))) return null;
       if (band === undefined && target.value <= 0) return null;
       const region = target.region === undefined ? undefined : readRegion(target.region);
       const other = target.other === undefined ? undefined : readRegion(target.other);

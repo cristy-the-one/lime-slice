@@ -11,6 +11,7 @@ import { eulerOrient, orientEuler, type Mat3 } from "./mesh-place.ts";
 import type { FacePlane } from "./model-plane.ts";
 import { inPlaneAxes } from "./plane-axes.ts";
 import { IDENTITY_POSE, applyPose, inversePose, isIdentity, poseScale, thenPose, type Affine } from "./model-space.ts";
+import { readPoint } from "./values.ts";
 
 export type Vec3 = [number, number, number];
 
@@ -148,19 +149,14 @@ export function readWorkplane(value: unknown): Workplane | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (row.source !== "global" && row.source !== "bed" && row.source !== "face") return null;
-  const origin = vec3(row.origin);
-  const turn = vec3(row.turn);
+  const origin = readPoint(row.origin);
+  const turn = readPoint(row.turn);
   if (!origin || !turn) return null;
   return { source: row.source, origin, turn };
 }
 
 export function copyWorkplane(plane: Workplane): Workplane {
   return { source: plane.source, origin: [...plane.origin], turn: [...plane.turn] };
-}
-
-function vec3(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((entry) => typeof entry === "number" && Number.isFinite(entry))) return null;
-  return [value[0], value[1], value[2]];
 }
 
 /**

@@ -2,31 +2,17 @@
  * The flat cap where a section plane meets a triangle mesh. The side `normal` points toward is the
  * cut-away side. The cap is the new face on the plane, in the mesh's own coordinates.
  */
+import { cross, dot, lerp, sub } from "./vec.ts";
+
 
 type Vec3 = [number, number, number];
 
 const EPS = 1e-5;
 
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
 function unit(v: Vec3): Vec3 {
   const length = Math.hypot(v[0], v[1], v[2]);
   if (!(length > 0)) return [0, 0, 1];
   return [v[0] / length, v[1] / length, v[2] / length];
-}
-
-function lerp(a: Vec3, b: Vec3, t: number): Vec3 {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
 function corner(positions: ArrayLike<number>, triangle: number, which: number): Vec3 {

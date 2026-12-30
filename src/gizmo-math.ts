@@ -4,6 +4,8 @@
  * The rings' largest radius on a canvas, in pixels: 230, or 0.34 of the canvas's smaller side when that is less
  * (docs/plan-rotation-gizmo.md, rule 5).
  */
+import { turn2 } from "./vec.ts";
+
 export function ringCapPx(widthPx: number, heightPx: number): number {
   return Math.min(230, Math.min(Math.max(1, widthPx), Math.max(1, heightPx)) * 0.34);
 }
@@ -163,10 +165,9 @@ export function segmentBoxDistance(a: Px, b: Px, box: PxBox): number {
   const inside = (p: Px) => p[0] >= box.left && p[0] <= box.right && p[1] >= box.top && p[1] <= box.bottom;
   if (inside(a) || inside(b)) return 0;
   const corners: Px[] = [[box.left, box.top], [box.right, box.top], [box.right, box.bottom], [box.left, box.bottom]];
-  const cross = (o: Px, p: Px, q: Px) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
   for (let i = 0; i < 4; i += 1) {
     const c = corners[i]!, d = corners[(i + 1) % 4]!;
-    if (cross(a, b, c) * cross(a, b, d) <= 0 && cross(c, d, a) * cross(c, d, b) <= 0) return 0;
+    if (turn2(a, b, c) * turn2(a, b, d) <= 0 && turn2(c, d, a) * turn2(c, d, b) <= 0) return 0;
   }
   const outside = (p: Px) => Math.hypot(Math.max(box.left - p[0], 0, p[0] - box.right), Math.max(box.top - p[1], 0, p[1] - box.bottom));
   return Math.min(outside(a), outside(b), ...corners.map((c) => segmentDistance(c[0], c[1], a, b)));

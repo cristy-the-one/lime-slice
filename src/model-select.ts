@@ -1,6 +1,7 @@
 /** Face and edge selection for Model mode. Pure, so the gestures can be tested without WebGL. */
 import { isFeatureTool } from "./model-features.ts";
 import { isRepeatTool } from "./model-repeat.ts";
+import { roundTo } from "./values.ts";
 
 export interface ModelPickRef {
   kind: "face" | "edge";
@@ -173,13 +174,9 @@ export function faceBoundarySegments(positions: ArrayLike<number>, triangles: Ar
 }
 
 function edgeKey(a: number[], b: number[]): string {
-  const left = `${q(a[0]!)},${q(a[1]!)},${q(a[2]!)}`;
-  const right = `${q(b[0]!)},${q(b[1]!)},${q(b[2]!)}`;
+  const left = `${roundTo(a[0]!, 3)},${roundTo(a[1]!, 3)},${roundTo(a[2]!, 3)}`;
+  const right = `${roundTo(b[0]!, 3)},${roundTo(b[1]!, 3)},${roundTo(b[2]!, 3)}`;
   return left < right ? `${left}|${right}` : `${right}|${left}`;
-}
-
-function q(value: number): number {
-  return Math.round(value * 1e3) / 1e3;
 }
 
 /** The outline of each face of one mesh, as [`faceBoundarySegments`] gives it. */

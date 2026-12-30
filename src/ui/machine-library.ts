@@ -18,6 +18,7 @@ import { coerceHostKind, type MoonrakerConfigImport, type PrinterHostKind } from
 import { fanDefaults, fanOf, readFan, withFan, type FanSettings } from "../fan.ts";
 import { provisionalCards, readBeadSection, type MaterialCard } from "../sim/cards.ts";
 import { readMeasuredFits, type MeasuredFits } from "../modeling/measured-fits.ts";
+import { isNumber } from "../values.ts";
 
 export const MACHINE_FILE_VERSION = 3;
 
@@ -368,7 +369,7 @@ export function parseLibrary(text: string | null): MachineLibrary {
     if (doc.version !== MACHINE_FILE_VERSION || !Array.isArray(doc.printers) || !Array.isArray(doc.filaments)) return emptyLibrary();
     const printers = doc.printers.map(readPrinter).filter((row): row is PrinterRecord => row !== null);
     const filaments = doc.filaments.map(readFilament).filter((row): row is FilamentRecord => row !== null);
-    const nozzleMm = finite(doc.nozzleMm) && doc.nozzleMm > 0 ? doc.nozzleMm : 0.4;
+    const nozzleMm = isNumber(doc.nozzleMm) && doc.nozzleMm > 0 ? doc.nozzleMm : 0.4;
     const materialCards = readMaterialCards(doc.materialCards);
     const library: MachineLibrary = {
       version: MACHINE_FILE_VERSION,
@@ -420,17 +421,17 @@ function readMaterialCard(value: unknown): MaterialCard | null {
   if (typeof row.id !== "string" || row.id.trim() === "") return null;
   if (typeof row.polymer !== "string" || row.polymer.trim() === "") return null;
   if (typeof row.provisional !== "boolean") return null;
-  if (!finite(row.EInPlaneMPa) || row.EInPlaneMPa <= 0) return null;
-  if (!finite(row.EAcrossLayersMPa) || row.EAcrossLayersMPa <= 0) return null;
-  if (!finite(row.nu) || row.nu <= -1 || row.nu >= 0.5) return null;
-  if (!finite(row.strengthInPlaneMPa) || row.strengthInPlaneMPa <= 0) return null;
-  if (!finite(row.strengthAcrossLayersMPa) || row.strengthAcrossLayersMPa <= 0) return null;
+  if (!isNumber(row.EInPlaneMPa) || row.EInPlaneMPa <= 0) return null;
+  if (!isNumber(row.EAcrossLayersMPa) || row.EAcrossLayersMPa <= 0) return null;
+  if (!isNumber(row.nu) || row.nu <= -1 || row.nu >= 0.5) return null;
+  if (!isNumber(row.strengthInPlaneMPa) || row.strengthInPlaneMPa <= 0) return null;
+  if (!isNumber(row.strengthAcrossLayersMPa) || row.strengthAcrossLayersMPa <= 0) return null;
   const compressionInPlaneMPa = optionalPositive(row.compressionInPlaneMPa, row.strengthInPlaneMPa);
   const compressionAcrossLayersMPa = optionalPositive(row.compressionAcrossLayersMPa, row.strengthAcrossLayersMPa);
   const shearAcrossLayersMPa = optionalPositive(row.shearAcrossLayersMPa, row.strengthAcrossLayersMPa / 2);
   if (compressionInPlaneMPa === null || compressionAcrossLayersMPa === null || shearAcrossLayersMPa === null) return null;
-  if (!finite(row.densityGCm3) || row.densityGCm3 <= 0) return null;
-  if (row.measuredAtC !== null && row.measuredAtC !== undefined && !finite(row.measuredAtC)) return null;
+  if (!isNumber(row.densityGCm3) || row.densityGCm3 <= 0) return null;
+  if (row.measuredAtC !== null && row.measuredAtC !== undefined && !isNumber(row.measuredAtC)) return null;
   if (typeof row.specimen !== "string") return null;
   if (row.method !== null && row.method !== undefined && typeof row.method !== "string") return null;
   if (typeof row.source !== "string") return null;
@@ -449,7 +450,7 @@ function readMaterialCard(value: unknown): MaterialCard | null {
     compressionAcrossLayersMPa,
     shearAcrossLayersMPa,
     densityGCm3: row.densityGCm3,
-    measuredAtC: finite(row.measuredAtC) ? row.measuredAtC : null,
+    measuredAtC: isNumber(row.measuredAtC) ? row.measuredAtC : null,
     specimen: row.specimen,
     method: typeof row.method === "string" ? row.method : null,
     source: row.source,
@@ -1499,7 +1500,7 @@ function readFile(doc: Record<string, unknown>): MachineFileResult {
   if (doc.version !== MACHINE_FILE_VERSION) return { ok: false, message: "This machine profile could not be updated to the current format." };
   const printer = readPrinterBody(doc.printer);
   const filament = readFilamentBody(doc.filament);
-  if (!printer || !filament || !finite(doc.nozzleMm) || doc.nozzleMm <= 0) {
+  if (!printer || !filament || !isNumber(doc.nozzleMm) || doc.nozzleMm <= 0) {
     return { ok: false, message: "This machine profile is incomplete." };
   }
   return { ok: true, file: { version: MACHINE_FILE_VERSION, printer, filament, nozzleMm: doc.nozzleMm } };
@@ -1571,7 +1572,7 @@ function readPrinterBody(value: unknown, missing: KlipperLimits = KLIPPER_NUMBER
 
 /** A stored limit that is a number from zero up, else `fallback`. Zero is a real value: no cap. */
 function atLeast(value: unknown, fallback: number): number {
-  return finite(value) && value >= 0 ? value : fallback;
+  return isNumber(value) && value >= 0 ? value : fallback;
 }
 
 /** Version 2 printers have no belt. Version 3 adds a cartesian kind and a default belt block. */
@@ -1663,8 +1664,8 @@ function readFilamentBody(value: unknown): Omit<FilamentRecord, "id" | "builtin"
   if (typeof row.name !== "string" || !row.name.trim()) return null;
   if (typeof row.material !== "string" || !row.material.trim()) return null;
   if (!positive(row.diameterMm) || !positive(row.densityGCm3)) return null;
-  if (!finite(row.costPerKg) || row.costPerKg < 0) return null;
-  if (!finite(row.nozzleTemp) || !finite(row.bedTemp)) return null;
+  if (!isNumber(row.costPerKg) || row.costPerKg < 0) return null;
+  if (!isNumber(row.nozzleTemp) || !isNumber(row.bedTemp)) return null;
   const pressureAdvance = readAdvance(row.pressureAdvance);
   const linearAdvance = readAdvance(row.linearAdvance);
   if (!pressureAdvance || !linearAdvance) return null;
@@ -1712,7 +1713,7 @@ function readAdvance(value: unknown): Record<string, number> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const out: Record<string, number> = {};
   for (const [key, item] of Object.entries(value)) {
-    if (!finite(item) || item < 0 || item > 2) return null;
+    if (!isNumber(item) || item < 0 || item > 2) return null;
     out[key] = item;
   }
   return out;
@@ -1722,12 +1723,8 @@ function limit(value: unknown, fallback: number): number {
   return positive(value) ? Math.min(1000, value) : fallback;
 }
 
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function positive(value: unknown): value is number {
-  return finite(value) && value > 0;
+  return isNumber(value) && value > 0;
 }
 
 /** An absent strength uses the placeholder. A present one has to be positive. */

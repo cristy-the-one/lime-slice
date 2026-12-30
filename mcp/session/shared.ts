@@ -1,3 +1,4 @@
+import { type PartMarks } from "../../src/part-marks.ts";
 import type { Assembly } from "../../src/assembly.ts";
 /**
  * What the Session and its tool modules share: the constants, types, and helper functions that were at the top of
@@ -7,7 +8,7 @@ import { fnv1aHex } from "../../src/slice-action.ts";
 import type { Bounds, Mat3 } from "../../src/mesh-place.ts";
 import type { SolidView } from "../../src/modeling/model-calls.ts";
 import { EDGES_SHAPE } from "../../src/modeling/bake.ts";
-import { applyPose, type Affine, type ObjectFrame } from "../../src/model-space.ts";
+import { applyPose, copyPose, type Affine, type ObjectFrame } from "../../src/model-space.ts";
 import { type ModelTree, type PluginPins, type PluginStamp } from "../../src/model-tree.ts";
 import type { StampedRun } from "../../src/plugin-step.ts";
 import type { PresetSettings } from "../../src/presets.ts";
@@ -17,14 +18,11 @@ import type { PaintDisk } from "../../src/support-paint.ts";
 import type { SeamDisk } from "../../src/seam-paint.ts";
 import type { ReinforceRegion } from "../../src/reinforcement.ts";
 import type { PlateObjectSettings } from "../../src/plate.ts";
-import type { PartMaterial } from "../../src/part-material.ts";
-import type { ChainLink, JointLimits } from "../../src/chain.ts";
-import type { Vec3 } from "../../src/pivot.ts";
-import type { ObjectStudy, StudyConstraint } from "../../src/sim/study.ts";
+import type { StudyConstraint } from "../../src/sim/study.ts";
 import { LABEL } from "../../src/sim/label.ts";
 import type { PrintOrder } from "../../src/settings-rules.ts";
 import type { LayerAction } from "../../src/layer-actions.ts";
-import type { Workplane } from "../../src/workplane.ts";
+import { copyWorkplane, type Workplane } from "../../src/workplane.ts";
 import type { MachineLibrary } from "../../src/ui/machine-library.ts";
 import type { KeptIngredient } from "../ingredients.ts";
 import type { RecipeData } from "../recipe.ts";
@@ -34,6 +32,7 @@ import { OBJECT_NAME_LIMIT } from "../../src/object-name.ts";
 import { isPlainNumber } from "../../src/modeling/params.ts";
 import type { Session } from "../session.ts";
 import { refuse, type Refusal } from "../refusals.ts";
+import { roundTo } from "../../src/values.ts";
 
 /**
  * docs/plan-kicad-parts.md section 9 (3.3): an overlap on the bed is about the print layout, and the parts of an assembly
@@ -238,7 +237,7 @@ export const PLACE_ON_SMEAR = "A sphere or box region is read on a sliced study.
 export const STRESS_LAYER_NEEDS ="Run sim_run on a sliced study of this object, then colour by stress or safety.";
 export const BEADS_REFUSAL = "A card's beads need every modulus and strength above 0, and a bridgeFactor above 0 and at most 1.";
 
-export interface PlateObject {
+export interface PlateObject extends PartMarks {
   id: string;
   name: string;
   fileName: string;
@@ -268,22 +267,6 @@ export interface PlateObject {
   treeStale?: boolean;
   /** Why the last commit's mesh does not close, when it committed anyway because the part came in open. */
   commitWarning?: string;
-  /** --- Organic surfaces S4: the committed shape is an open sheet (mcp/session/sheet.ts). Slice and the exports stop on it. */
-  sheet?: true;
-  /** A part of glass: Pose, renders and animation frames draw it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
-  glass?: true;
-  /** Light emitted in raytraced views, in the part's colour. */
-  glow?: number;
-  /**
-   * The part's display colour, `#rrggbb` (`PlateObject.color` in the app, docs/plan-kicad-parts.md D1): renders, frames
-   * and every export use it unless the call or a kept animation colours the part itself. `model_place {colour}` and
-   * `solid_new {colour}` set it; saved with the project. Absent takes the palette (`src/part-colour.ts`).
-   */
-  color?: string;
-  /** "Don't print" (`PlateObject.dontPrint` in the app): left out of the plate's slice and print files. `object_place {dontPrint}` sets it. Read it through `printedObjects`. */
-  dontPrint?: true;
-  /** What the part is made of (`PlateObject.material` in the app): its weight in model_mass and motion_run. `object_place {material}` sets it. Absent is the filament. */
-  material?: PartMaterial;
   solid: SolidView | null;
   probes: Map<string, true>;
   supportEdits: EditEntry[];
@@ -304,12 +287,6 @@ export interface PlateObject {
    * closes the history opened from it, so the part is a mesh again.
    */
   sewnFromMesh?: true;
-  /** Source-frame pivot. Absent for the bounds centre. */
-  pivot?: Vec3;
-  /** Parent link through pivots. Absent when the part is free. */
-  chain?: ChainLink;
-  /** Inverse-kinematics limits, degrees. Absent when the joint is free. */
-  jointLimits?: JointLimits;
   /** Runs of steps one composite edit or batch made: undo takes the whole run back. */
   groups?: { start: number; end: number; label: string }[];
   /** The run undo last took back, so redo can bring it all again. */
@@ -333,8 +310,6 @@ export interface PlateObject {
   rebuiltFrom?: { prior: PlateObject; tip: number };
   /** The rebuilt object a model_undo took back, so model_redo brings it again. Not saved. */
   rebuiltTo?: PlateObject;
-  /** Stress study. Absent until sim_setup. Not sent to the slicer. */
-  sim?: ObjectStudy;
 }
 
 /** A workplane_set origin and turn as numbers, beside the text each was typed as (`resolveTexts`). */
@@ -447,10 +422,9 @@ export function numberNotes(reply: Record<string, unknown>): string[] {
 export function joined(reply: Record<string, unknown>, pose: Affine): { connectors?: { placed: { id: string; at: number[]; teardrop: boolean }[]; dropped: { id: string; reason: string; sentence: string }[] } } {
   const connectors = reply.connectors as { placed?: unknown; dropped?: unknown } | undefined;
   if (!connectors || typeof connectors !== "object") return {};
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
   const placed = (Array.isArray(connectors.placed) ? (connectors.placed as { id?: unknown; at?: unknown; teardrop?: unknown }[]) : []).map((row) => ({
     id: String(row.id),
-    at: Array.isArray(row.at) && row.at.length === 3 ? applyPose(pose, row.at as [number, number, number]).map(mm) : [],
+    at: Array.isArray(row.at) && row.at.length === 3 ? applyPose(pose, row.at as [number, number, number]).map((v: number) => roundTo(v, 2)) : [],
     teardrop: row.teardrop === true,
   }));
   const dropped = (Array.isArray(connectors.dropped) ? (connectors.dropped as { id?: unknown; reason?: unknown; sentence?: unknown }[]) : []).map((row) => ({ id: String(row.id), reason: String(row.reason), sentence: String(row.sentence) }));
@@ -467,11 +441,10 @@ export function pinsOf(reply: Record<string, unknown>): { pins?: { count: number
 /** --- Split to print. Where each piece's number was cut, in model space: on cut N's face (from 1), or on a side face. */
 export function numbered(reply: Record<string, unknown>, pose: Affine): { numbers?: { part: number; faces: { face: string; cut?: number; at: number[] }[] }[] } {
   if (!Array.isArray(reply.numbers)) return {};
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
   const numbers = (reply.numbers as { part?: unknown; faces?: unknown }[]).map((row, index) => ({
     part: typeof row.part === "number" ? row.part : index + 1,
     faces: (Array.isArray(row.faces) ? (row.faces as { face?: unknown; cut?: unknown; at?: unknown }[]) : []).map((face) => {
-      const at = Array.isArray(face.at) && face.at.length === 3 ? applyPose(pose, face.at as [number, number, number]).map(mm) : [];
+      const at = Array.isArray(face.at) && face.at.length === 3 ? applyPose(pose, face.at as [number, number, number]).map((v: number) => roundTo(v, 2)) : [];
       return { face: face.face === "side" ? "side" : "cut", ...(typeof face.cut === "number" ? { cut: face.cut + 1 } : {}), at };
     }),
   }));
@@ -501,45 +474,31 @@ export function changedValues(rows: unknown[]): Record<string, unknown> {
   return values;
 }
 
-export function roundTo(value: number, places: number): number {
-  const scale = 10 ** places;
-  return Math.round(value * scale) / scale;
-}
+/** Where a part stands on the plate and in Model, copied. */
+export const copyStand = (obj: PlateObject | SnapObject): Pick<PlateObject, "orient" | "offset" | "modelPose" | "workplane"> => ({
+  orient: [...obj.orient] as Mat3,
+  offset: { ...obj.offset },
+  modelPose: copyPose(obj.modelPose),
+  workplane: copyWorkplane(obj.workplane),
+});
 
-export interface SnapObject {
-  id: string;
-  name: string;
-  fileName: string;
-  bytes: Uint8Array;
-  source: Float32Array;
-  triangles: number;
-  orient: Mat3;
-  scale: number;
-  centered: boolean;
-  offset: { x: number; y: number; z: number };
-  seatMm: number;
-  stepTolerance: number;
-  note?: string;
-  modelPose: Affine;
-  frame?: ObjectFrame;
-  workplane: Workplane;
-  glass?: true;
-  glow?: number;
-  color?: string;
-  dontPrint?: true;
-  material?: PartMaterial;
-  supportEdits: EditEntry[];
-  supportPaint: PaintDisk[];
-  seamPaint: SeamDisk[];
-  reinforcement: ReinforceRegion[];
-  objectSettings: PlateObjectSettings;
-  platedNode: number | null;
-  brep?: Uint8Array;
-  sim?: ObjectStudy;
-  pivot?: Vec3;
-  chain?: ChainLink;
-  jointLimits?: JointLimits;
-}
+type Paint = Pick<PlateObject, "supportEdits" | "supportPaint" | "seamPaint" | "reinforcement" | "objectSettings">;
+/** What was painted on a part or set for it alone, copied. */
+export const copyPaint = (obj: Paint): Paint => ({
+  supportEdits: structuredClone(obj.supportEdits),
+  supportPaint: structuredClone(obj.supportPaint),
+  seamPaint: structuredClone(obj.seamPaint),
+  reinforcement: structuredClone(obj.reinforcement),
+  objectSettings: { ...obj.objectSettings },
+});
+
+export const noPaint = (): Omit<Paint, "objectSettings"> => ({ supportEdits: [], supportPaint: [], seamPaint: [], reinforcement: [] });
+
+export type SnapObject = PartMarks & Pick<
+  PlateObject,
+  | "id" | "name" | "fileName" | "bytes" | "source" | "triangles" | "orient" | "scale" | "centered" | "offset" | "seatMm" | "stepTolerance" | "note"
+  | "modelPose" | "frame" | "workplane" | "supportEdits" | "supportPaint" | "seamPaint" | "reinforcement" | "objectSettings" | "platedNode" | "brep"
+>;
 
 export interface PlateSnap {
   label: string;

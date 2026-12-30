@@ -11,11 +11,13 @@
  * A run is deterministic: its calls follow from its text, its start line and the replies, and the replies from the
  * part and the engine. So equal inputs are the proof; nothing about the outcome is assumed.
  */
+import { lfOnly } from "../../src/values.ts";
+import { type PluginParam } from "../../src/plugin-file.ts";
 import { builtText } from "../../src/recipe/host.ts";
 import { splitPluginData } from "../../src/recipe/plugin-data.ts";
 import { resolveIngredients } from "../ingredients.ts";
-import { bodyHash, type PluginParam } from "../plugins.ts";
-import { lfOnly } from "../recipe.ts";
+import { bodyHash } from "../plugins.ts";
+
 import { checkpointJson } from "../recipe-checkpoint.ts";
 import type { Session } from "../session.ts";
 

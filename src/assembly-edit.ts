@@ -24,6 +24,7 @@ import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, seatedSpringLength, type SolvedSpring } from "./pose-springs.ts";
 import { isValidBearingFrictionMu } from "./model-bearing.ts";
 import { bearingParamsOfTree, bearingSeatReply, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState } from "./pose-bearings.ts";
+import { isNumber, readPoint, roundTo } from "./values.ts";
 
 /** What a reply says of a part the plate does not hold. */
 export const UNKNOWN_PART = "That object is not on the plate. Call plate_list for the current handles.";
@@ -107,13 +108,12 @@ const JOINT_TAKES = {
 };
 /** The first thing wrong with a joint that `readJoint` refused, as a clause. */
 function jointProblem(joint: Record<string, unknown>): string {
-  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-  const vec3 = (value: unknown): boolean => Array.isArray(value) && value.length === 3 && value.every(finite);
+  const vec3 = (value: unknown): boolean => Array.isArray(value) && value.length === 3 && value.every(isNumber);
   if (!vec3(joint.pivot)) return "pivot is missing or is not three finite numbers";
   if (joint.kind === "ball") return "cone is not a number from 0 to 180 degrees";
   const axis = joint.axis;
   if (!vec3(axis) || Math.hypot(...(axis as number[])) < 1e-12) return "axis is missing, is not three finite numbers, or is all zero";
-  for (const key of ["min", "max"]) if (joint[key] !== undefined && !finite(joint[key])) return `${key} is not a number`;
+  for (const key of ["min", "max"]) if (joint[key] !== undefined && !isNumber(joint[key])) return `${key} is not a number`;
   const { min, max } = joint as { min?: number; max?: number };
   if (min !== undefined && max !== undefined && min > max) return "min is above max";
   return "the limits must contain 0 (min at most 0, max at least 0), because the joint starts at 0";
@@ -541,10 +541,9 @@ function gearsMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>)
 
 /** A coupling as a reply shows it: a gear mesh by its gears, a declared one by its kind and its parts. */
 export function couplingRow(row: Coupling): Record<string, unknown> {
-  const round = (value: number) => Math.round(value * 1e6) / 1e6;
-  if (row.kind === undefined) return { driver: row.driver, driven: row.driven, gears: [row.gears![0].name, row.gears![1].name], ratio: round(row.ratio), ...(row.carrier ? { carrier: row.carrier.body, carrierRatio: round(row.carrier.ratio) } : {}) };
+  if (row.kind === undefined) return { driver: row.driver, driven: row.driven, gears: [row.gears![0].name, row.gears![1].name], ratio: roundTo(row.ratio, 6), ...(row.carrier ? { carrier: row.carrier.body, carrierRatio: roundTo(row.carrier.ratio, 6) } : {}) };
   return {
-    driver: row.driver, driven: row.driven, kind: row.kind, names: row.names, ratio: round(row.ratio),
+    driver: row.driver, driven: row.driven, kind: row.kind, names: row.names, ratio: roundTo(row.ratio, 6),
     ...(row.radius !== undefined ? { radius: row.radius, wind: row.wind } : {}),
     ...(row.free !== undefined ? { free: row.free } : {}),
     ...(row.click ? { click: { object: row.click.object, name: row.click.name, teeth: row.click.teeth, tip: row.click.tip, root: row.click.root, armMm: Math.round(row.click.arm * 1e4) / 1e4, liftDeg: Math.round(row.click.lift * 1e4) / 1e4, phase: Math.round(row.click.phase * 1e6) / 1e6 } } : {}),
@@ -638,8 +637,6 @@ function coupleMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
   };
 }
 
-const finitePoint = (value: unknown): Vec3 | null => Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0], value[1], value[2]] : null;
-
 /** Close a loop between this part and another, or drop one. One undo step. The Joint tool that draws it is later. */
 function loopMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>): Reply {
   const mixed = [...PLACE_KEYS, "to", "assembly", "frame", "joint", "angle", "travel", "reach", "until", "root", "gears", "couple", "spring", "objects"];
@@ -662,8 +659,8 @@ function loopMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   if (typeof row.to !== "string" || !row.to) return refuse("bad-argument", "loop needs to: the other member.");
   const other = w.find(row.to);
   if (!other) return refuse("no-object", `to: ${UNKNOWN_PART}`, "plate");
-  const at = finitePoint(row.at), toAt = finitePoint(row.toAt);
-  const along = row.along === undefined ? undefined : finitePoint(row.along);
+  const at = readPoint(row.at), toAt = readPoint(row.toAt);
+  const along = row.along === undefined ? undefined : readPoint(row.along);
   if (!at || !toAt || (row.along !== undefined && !along)) return refuse("bad-argument", "A loop's at, toAt and along are three finite numbers.");
   const closed = closeLoop(mine, { member: obj.id, at, to: other.id, toAt, ...(along ? { along } : {}) }, (id) => w.name(id), w.poseOf);
   if ("reason" in closed) return refuse("bad-assembly", closed.reason);
@@ -716,8 +713,8 @@ function springMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
   if (!fromPart) return refuse("no-object", `from: ${UNKNOWN_PART}`, "plate");
   const toPart = w.find(row.to);
   if (!toPart) return refuse("no-object", `to: ${UNKNOWN_PART}`, "plate");
-  const fromAt = finitePoint(row.fromAt);
-  const toAt = finitePoint(row.toAt);
+  const fromAt = readPoint(row.fromAt);
+  const toAt = readPoint(row.toAt);
   if (!fromAt || !toAt) return refuse("bad-argument", "spring's fromAt and toAt are three finite numbers.");
   const seated = seatSpring(
     w.assemblies,
@@ -1000,7 +997,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
       for (const row of listed) {
         if (!row || typeof row !== "object" || Array.isArray(row)) return refuse("bad-placement", "A plant is {object, at}: a member of this assembly and a point in its frame.");
         const named = (row as { object?: unknown }).object;
-        const at = finitePoint((row as { at?: unknown }).at);
+        const at = readPoint((row as { at?: unknown }).at);
         if (typeof named !== "string" || !named || !at) return refuse("bad-placement", "A plant is a member of this assembly and a point of three finite numbers.");
         if (!assembly.members.some((member) => member.object === named)) {
           const elsewhere = assemblies.some((one) => one.id !== original.id && one.members.some((member) => member.object === named));

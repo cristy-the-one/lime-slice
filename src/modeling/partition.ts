@@ -5,6 +5,7 @@
 import { textStrokes } from "./text.ts";
 import { FIT_NAMES, type Clearance, type ClearanceKey, type MeasuredFits } from "./measured-fits.ts";
 import { chainPoints, crossesItself, CROSSES_ITSELF, readChain, type ChainSegment } from "./sketch-profile.ts";
+import { cross, dot } from "../vec.ts";
 
 // The measured fits live apart so the machine library reads them without this planner.
 export { CLEARANCE_KEYS, FIT_NAMES, readMeasuredFits, type Clearance, type ClearanceKey, type MeasuredFits } from "./measured-fits.ts";
@@ -604,14 +605,6 @@ export function clampPieces(n: number): number {
 function unit(v: Vec3): Vec3 {
   const n = Math.hypot(v[0], v[1], v[2]);
   return n > 0 ? [v[0] / n, v[1] / n, v[2] / n] : [0, 0, 1];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 function extentAlong(box: Box, direction: Vec3): number {

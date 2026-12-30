@@ -2,12 +2,14 @@
  * recipe_run: lust builds a recipe, each call it makes goes through the session as a plan step does, and the run is one transaction.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { lfOnly } from "../../src/values.ts";
+import { isSlug, type PluginParam, type PluginTarget } from "../../src/plugin-file.ts";
 import { randomUUID } from "node:crypto";
 import { placementOthers } from "../../src/recipe/place-scope.ts";
 import { plainModelError } from "../../src/modeling/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
-import { applyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
+import { applyPose, copyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
 import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
 import { meshVolume } from "../../src/interference.ts";
 import { formatMm } from "../../src/model-plane.ts";
@@ -21,7 +23,7 @@ import { partNames, runSiblings } from "../../src/plugin-parts.ts";
 import { answerPick } from "../../src/recipe/picks.ts";
 import { answerTextOutline } from "../../src/recipe/text-outline.ts";
 import { fontById, isPenFont, isUserFont } from "../../src/modeling/text-fonts.ts";
-import { apiLevel, bodyHash, isSlug, olderVersions, parsePlugin, pluginsDir, readExtra, readPlugin, type PluginFile, type PluginParam, type PluginTarget } from "../plugins.ts";
+import { apiLevel, bodyHash, olderVersions, parsePlugin, pluginsDir, readExtra, readPlugin, type PluginFile } from "../plugins.ts";
 import { splitPluginData } from "../../src/recipe/plugin-data.ts";
 import { apiVerdict, type ApiLevel, type ApiRefusalCode } from "../../src/recipe/api-level.ts";
 import { declaredApi, keepsOrigin, newOriginRefusal, ORIGIN_REFUSAL_RECIPE, ORIGIN_RETIRED_AT } from "../../src/modeling/placement.ts";
@@ -34,7 +36,7 @@ import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from ".
 import type { Resolved } from "../../src/recipe/ingredients.ts";
 import { builtText, onlySays, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
-import { callsNear, DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
+import { callsNear, DEFAULT_LIMITS, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
 import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -52,6 +54,7 @@ import { recipeFootprint, type RunFootprint } from "./kicad.ts";
 import { optionalFootprint } from "../../src/plugins/kicad-parts.ts";
 import { FOOTPRINT_NONE, footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
 import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink } from "./mesh-end.ts";
+import { roundTo } from "../../src/values.ts";
 
 /** Runs of recipes since this process began, whichever session started them: they share one kernel, which keeps the steps of the last ones. */
 let recipeRuns = 0;
@@ -207,10 +210,9 @@ function meshBox(part: PlateObject): { bounds: { min: number[]; max: number[] };
   for (let i = 0; i + 2 < part.source.length; i += 3) placed.set(applyPose(pose, [part.source[i]!, part.source[i + 1]!, part.source[i + 2]!]), i);
   const box = posedBounds(placed, IDENTITY_POSE);
   if (!box) return null;
-  const r = (v: number) => Math.round(v * 1e4) / 1e4;
   const edges = edgeReport(closeCracks(placed), 0);
   const open = edges.open + edges.nonManifold;
-  return { bounds: { min: box.min.map(r), max: box.max.map(r) }, ...(open > 0 ? { open } : { volumeMm3: r(meshVolume(placed)) }) };
+  return { bounds: { min: box.min.map((v: number) => roundTo(v, 4)), max: box.max.map((v: number) => roundTo(v, 4)) }, ...(open > 0 ? { open } : { volumeMm3: roundTo(meshVolume(placed), 4) }) };
 }
 
 export { budgetOf } from "./plugin.ts";
@@ -1427,7 +1429,7 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
     made.offset = { ...old.offset };
   }
   if (keepModelPlace) {
-    made.modelPose = { m: [...old.modelPose.m] as PlateObject["modelPose"]["m"], t: [...old.modelPose.t] as PlateObject["modelPose"]["t"] };
+    made.modelPose = copyPose(old.modelPose);
     if (old.frame !== undefined) made.frame = old.frame;
   }
   if (this.selected === newId) this.selected = oldId;

@@ -6,12 +6,13 @@
 
 import type { Vec3 } from "../model-blend.ts";
 import { formatMm } from "../model-plane.ts";
-import { add, cross, dot, lineParam, normalize, scale, sub } from "../model-drag.ts";
+import { lineParam, normalize } from "../model-drag.ts";
 import { facesOnEdge, smoothEdge, type SmoothSolid } from "./edge-drag.ts";
 import type { Ray } from "./drag-axis.ts";
 import type { HudField } from "./hud.ts";
 import { moveEdgesOp } from "../model-request.ts";
 import { type Placeable, snapOne, vec3 } from "./placeable.ts";
+import { add, cross, dot, scale, sub } from "../vec.ts";
 
 /** Below this the drag was a click, and nothing is applied. */
 export const MOVE_MIN_MM = 0.05;

@@ -11,7 +11,6 @@ import {
   curveIntersect,
   curveOf,
   curveProject,
-  dist,
   lineCircleHits,
   lineLineHit,
   mirrorPoint,
@@ -23,6 +22,7 @@ import {
   tangentArc,
 } from "./geom.ts";
 import { addArc, addCircle, addLine, addSpline, emptySketch, type Pt } from "./model.ts";
+import { dist2 } from "../vec.ts";
 
 let failed = 0;
 function eq(name: string, got: unknown, want: unknown) {
@@ -73,7 +73,7 @@ eq("collinear points are not an arc", arcFrom3([0, 0], [1, 0], [2, 0]), null);
 eq("a repeated point is not an arc", arcFrom3([0, 0], [0, 0], [1, 0]), null);
 
 const tangent = tangentArc([1, 0], [0, 1], [0, 1]);
-check("a tangent arc ends on the point", !!tangent && dist(arcPoint(tangent, 1), [0, 1]) < 1e-8);
+check("a tangent arc ends on the point", !!tangent && dist2(arcPoint(tangent, 1), [0, 1]) < 1e-8);
 check("and leaves along the requested direction", !!tangent && arcTangent(tangent, 0)[0] * 0 + arcTangent(tangent, 0)[1] * 1 > 0.99);
 check("a point on the tangent line is not an arc", tangentArc([0, 0], [1, 0], [5, 0]) === null);
 check("a point on the arc reports its parameter", !!quarter && Math.abs((arcParam(quarter, [0, 1]) ?? -1) - 1) < 1e-8);
@@ -107,10 +107,10 @@ check("projection off an arc falls to an end", Math.hypot(offArc.pt[1], 0) < 1e-
 const controls: Pt[] = [[0, 0], [1, 2], [3, 3], [5, 1]];
 const samples = sampleSpline(controls, false, 0.5);
 for (const control of controls) {
-  check(`the spline passes through ${control}`, samples.some((point) => dist(point, control) <= 1e-9));
+  check(`the spline passes through ${control}`, samples.some((point) => dist2(point, control) <= 1e-9));
 }
 const closed = sampleSpline([[0, 0], [2, 1], [1, 3]], true, 0.5);
-check("a closed spline returns to its start", dist(closed[0]!, closed[closed.length - 1]!) <= 1e-9);
+check("a closed spline returns to its start", dist2(closed[0]!, closed[closed.length - 1]!) <= 1e-9);
 const splineSketch = addSpline(emptySketch(), controls).sketch;
 const splineCurve = curveOf(splineSketch, splineSketch.entities[0]!)!;
 const projected = curveProject(splineCurve, [1, 2]);
@@ -122,7 +122,7 @@ else {
   near("the tangent points sit one radius along each line", fillet.tangentA, [2, 0]);
   near("and along the other", fillet.tangentB, [0, 2]);
   near("the arc passes closest to the corner on the bisector", fillet.through, [2 - Math.SQRT2, 2 - Math.SQRT2]);
-  check("and that point is on the circle", Math.abs(dist(fillet.through, fillet.centre) - 2) < 1e-8);
+  check("and that point is on the circle", Math.abs(dist2(fillet.through, fillet.centre) - 2) < 1e-8);
 }
 eq("a radius of 0 is refused", cornerFillet([0, 0], [1, 0], [0, 0], [0, 1], 0), { error: "Type a corner radius above 0." });
 eq("parallel lines are refused", "error" in cornerFillet([0, 0], [1, 0], [0, 2], [1, 2], 1) && (cornerFillet([0, 0], [1, 0], [0, 2], [1, 2], 1) as { error: string }).error, "These lines do not meet, so there is no corner to round. Pick two lines that share an end.");

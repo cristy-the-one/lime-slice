@@ -6,9 +6,10 @@ import { writeFileSync } from "node:fs";
 import { advanceFor, enginePrinter, setAdvance, setFlow, setNozzleTemp, setRetract } from "../../src/ui/machine-library.ts";
 import { withMesh } from "../engine.ts";
 import { resolveWrite } from "../workspace.ts";
-import { type ToolHandler, isObject, roundTo } from "./shared.ts";
+import { type ToolHandler, isObject } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
+import { roundTo } from "../../src/values.ts";
 
 async function calibrationTower(this: Session, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const kind = input.kind === "pa" || input.kind === "flow" || input.kind === "temp" || input.kind === "retract" ? input.kind : null;

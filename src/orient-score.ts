@@ -7,6 +7,7 @@ import { meshVolume } from "./interference.ts";
 import { printCheck } from "./modeling/inspect.ts";
 import { printFrame } from "./model-check.ts";
 import { eulerOrient, type Mat3 } from "./mesh-place.ts";
+import { roundTo } from "./values.ts";
 
 export interface OrientTurn {
   rotX: number;
@@ -50,10 +51,6 @@ export function defaultTurns(belt: boolean): OrientTurn[] {
     { rotX: 0, rotY: 90, rotZ: 0 },
     { rotX: 0, rotY: -90, rotZ: 0 },
   ];
-}
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
 }
 
 /**
@@ -129,8 +126,8 @@ export function scoreTurn(
   return {
     ...turn,
     orient,
-    unheldLengthMm: round1(unheld / lineWidth),
-    unheldAreaMm2: round1(unheld),
+    unheldLengthMm: roundTo(unheld / lineWidth, 1),
+    unheldAreaMm2: roundTo(unheld, 1),
     overhangAreaMm2: typeof overhang.areaMm2 === "number" ? overhang.areaMm2 : 0,
     seconds: Math.round(volume / flow + layers * 0.4),
     grams: Math.round((volume / 1000) * densityGCm3 * 100) / 100,

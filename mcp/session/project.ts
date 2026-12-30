@@ -2,16 +2,17 @@
  * Projects: create, open, save, the document the file holds, and app_open.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { isSlug } from "../../src/plugin-file.ts";
+import { copyMarks } from "../../src/part-marks.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { base64ToBytes } from "../../src/base64.ts";
 import { fanDefaults } from "../../src/fan.ts";
 import { ID_MATRIX, settleBy, type Mat3 } from "../../src/mesh-place.ts";
-import type { Vec3 } from "../../src/pivot.ts";
 import { solidFileName, wholeTreeRequest } from "../../src/model-request.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
-import type { Affine } from "../../src/model-space.ts";
+import { copyPose } from "../../src/model-space.ts";
 import { jumped, type PluginStamp } from "../../src/model-tree.ts";
 import { DEFAULT_PRESET } from "../../src/presets.ts";
 import { meshRecord, readParameters, type LimeProject, type ProjectPlacement, type ProjectProfile } from "../../src/project.ts";
@@ -20,26 +21,21 @@ import { decodeProject, encodeProject } from "../../src/project-codec.ts";
 import { geometryHash, projectSummary, thumbnailFromPng } from "../../src/project-thumb.ts";
 import { savedTree, loadedTree, toolFirst, withSavedNames } from "../../src/model-tree-file.ts";
 import { emptyOverrides } from "../../src/overrides.ts";
-import type { PaintDisk } from "../../src/support-paint.ts";
-import type { SeamDisk } from "../../src/seam-paint.ts";
-import type { ReinforceRegion } from "../../src/reinforcement.ts";
-import { settingsEmpty, type PlateObjectSettings } from "../../src/plate.ts";
-import type { PartMaterial } from "../../src/part-material.ts";
-import { cloneStudy, type ObjectStudy } from "../../src/sim/study.ts";
-import type { Workplane } from "../../src/workplane.ts";
+import { settingsEmpty } from "../../src/plate.ts";
+import { copyWorkplane } from "../../src/workplane.ts";
 import { plateFileIsVersion2 } from "../../src/plate.ts";
 import { adoptProfile, enginePrinter } from "../../src/ui/machine-library.ts";
 import { openInApp } from "../app-open.ts";
 import { PRIVATE_SESSION } from "../bridge-client.ts";
 import { appVersion } from "../export-gcode.ts";
 import { renderMesh } from "../render.ts";
-import { isSlug, olderVersions, parsePlugin, pluginsDir, readPlugin } from "../plugins.ts";
+import { olderVersions, parsePlugin, pluginsDir, readPlugin } from "../plugins.ts";
 import { stlBytes } from "../request.ts";
 import { readAssemblies } from "../../src/assembly.ts";
 import { basename } from "node:path";
 import { readIdentity, tidyShelfAfterSave } from "../autosave.ts";
 import { resolveRead, resolveWorkspaceFile, resolveWrite } from "../workspace.ts";
-import { CHORD, ModelRunaway, type PlateObject, STEP, type ToolHandler, modelSteps, shownName, stlFileName } from "./shared.ts";
+import { CHORD, ModelRunaway, type PlateObject, STEP, type ToolHandler, copyPaint, modelSteps, noPaint, shownName, stlFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 
@@ -109,71 +105,19 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
   this.profileTouched = false;
   this.adoptProjectMachine(parsed.project.profile);
   const fileObjects = parsed.project.objects?.length ? parsed.project.objects : null;
-  const rows = fileObjects
-    ? fileObjects.map((obj) => ({
-        id: obj.id,
-        name: obj.name,
-        file: obj.mesh.name,
-        bytes: base64ToBytes(obj.mesh.bytesBase64),
-        placement: obj.placement,
-        supportEdits: obj.supportEdits,
-        supportPaint: obj.supportPaint ?? [],
-        seamPaint: obj.seamPaint ?? [],
-        reinforcement: obj.reinforcement ?? [],
-        objectSettings: obj.settings ?? {},
-        modelTree: obj.modelTree,
-        modelPose: obj.modelPose,
-        frame: obj.frame,
-        workplane: obj.workplane,
-        brep: obj.brep ? base64ToBytes(obj.brep.bytesBase64) ?? undefined : undefined,
-        meshSeatMm: obj.meshSeatMm,
-        sim: obj.sim,
-        pivot: obj.pivot,
-        chain: obj.chain,
-        jointLimits: obj.jointLimits,
-        sheet: obj.sheet,
-        glass: obj.glass,
-        glow: obj.glow,
-        color: obj.color,
-        dontPrint: obj.dontPrint,
-        material: obj.material,
-      }))
-    : [{
-        id: undefined as string | undefined,
-        name: parsed.project.mesh.name,
-        file: parsed.project.mesh.name,
-        bytes: base64ToBytes(parsed.project.mesh.bytesBase64),
-        placement: parsed.project.placement,
-        supportEdits: parsed.project.supportEdits,
-        supportPaint: [] as PaintDisk[],
-        seamPaint: [] as SeamDisk[],
-        reinforcement: [] as ReinforceRegion[],
-        objectSettings: {} as PlateObjectSettings,
-        modelTree: undefined,
-        modelPose: undefined,
-        frame: undefined,
-        workplane: undefined,
-        brep: undefined as Uint8Array | undefined,
-        meshSeatMm: undefined as number | undefined,
-        sim: undefined as ObjectStudy | undefined,
-        pivot: undefined,
-        chain: undefined,
-        jointLimits: undefined,
-        sheet: undefined as true | undefined,
-        glass: undefined as true | undefined,
-        glow: undefined as number | undefined,
-        color: undefined as string | undefined,
-        dontPrint: undefined as true | undefined,
-        material: undefined as PartMaterial | undefined,
-      }];
+  // A file from before several parts holds its one part at the top.
+  const { mesh, placement, supportEdits } = parsed.project;
+  const rows: (Omit<NonNullable<LimeProject["objects"]>[number], "id"> & { id?: string })[] = fileObjects ?? [{ name: mesh.name, mesh, placement, supportEdits }];
   const objects: { object: string; name: string }[] = [];
   for (const row of rows) {
-    if (!row.bytes) return refuse("project-damaged", "The mesh in this project is damaged.");
-    const preview = await this.preview(row.file, row.bytes, row.placement.stepTolerance || STEP);
+    const bytes = base64ToBytes(row.mesh.bytesBase64);
+    if (!bytes) return refuse("project-damaged", "The mesh in this project is damaged.");
+    const brep = row.brep ? base64ToBytes(row.brep.bytesBase64) : null;
+    const preview = await this.preview(row.mesh.name, bytes, row.placement.stepTolerance || STEP);
     const obj = this.addObject({
       name: row.name,
-      fileName: row.file,
-      bytes: row.bytes,
+      fileName: row.mesh.name,
+      bytes,
       source: preview.source,
       triangles: preview.triangles,
       orient: [...row.placement.orient] as Mat3,
@@ -181,31 +125,15 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
       centered: row.placement.centered,
       offset: { ...row.placement.offset },
       // A committed solid's STL was seated when it was written; its seat is saved beside it.
-      seatMm: row.brep && typeof row.meshSeatMm === "number" ? row.meshSeatMm : preview.seatMm,
+      seatMm: brep && typeof row.meshSeatMm === "number" ? row.meshSeatMm : preview.seatMm,
       stepTolerance: row.placement.stepTolerance > 0 ? row.placement.stepTolerance : STEP,
-      supportEdits: row.supportEdits.map((entry) => structuredClone(entry)),
-      supportPaint: row.supportPaint.map((disk) => structuredClone(disk)),
-      seamPaint: row.seamPaint.map((disk) => structuredClone(disk)),
-      reinforcement: row.reinforcement.map((region) => structuredClone(region)),
-      objectSettings: { ...row.objectSettings },
+      ...copyPaint({ ...noPaint(), objectSettings: {}, ...row, ...(row.settings ? { objectSettings: row.settings } : {}) }),
     }, row.id);
-    if (row.sim) obj.sim = cloneStudy(row.sim);
-    if (row.pivot) obj.pivot = [...row.pivot] as Vec3;
-    if (row.chain) obj.chain = { parent: row.chain.parent, offset: [...row.chain.offset] as Vec3, turn: [...row.chain.turn] as Mat3 };
-    if (row.jointLimits) obj.jointLimits = structuredClone(row.jointLimits);
-    if (row.modelPose) obj.modelPose = { m: [...row.modelPose.m] as Affine["m"], t: [...row.modelPose.t] as Affine["t"] };
+    Object.assign(obj, copyMarks(row));
+    if (row.modelPose) obj.modelPose = copyPose(row.modelPose);
     if (row.frame === "part") obj.frame = "part";
-    if (row.workplane) obj.workplane = { source: row.workplane.source, origin: [...row.workplane.origin] as Workplane["origin"], turn: [...row.workplane.turn] as Workplane["turn"] };
-    if (row.brep) obj.brep = row.brep;
-    // --- Organic surfaces S4. The app's mark (`PlateObject.sheet`), as src/plate.ts `assemblePlate` reads it.
-    if (row.sheet === true) obj.sheet = true;
-    // The app's glass mark (`PlateObject.glass`): Pose draws the part see-through.
-    if (row.glass === true) obj.glass = true;
-    if (row.glow) obj.glow = row.glow;
-    // The part's display colour (`PlateObject.color`), as src/project-envelope.ts reads it.
-    if (row.color) obj.color = row.color;
-    if (row.dontPrint === true) obj.dontPrint = true;
-    if (row.material !== undefined) obj.material = row.material;
+    if (row.workplane) obj.workplane = copyWorkplane(row.workplane);
+    if (brep) obj.brep = brep;
     objects.push({ object: obj.id, name: shownName(obj.name) });
   }
   // A tool a saved join took off the plate comes back off the plate, with its history, so model_undo of that join can
@@ -349,7 +277,7 @@ function placementOf(this: Session, obj: PlateObject): ProjectPlacement {
 
 function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["objects"]>[number] {
   const tree = this.savedModelTree(obj);
-  const row: NonNullable<LimeProject["objects"]>[number] = {
+  return {
     id: obj.id,
     name: obj.name,
     mesh: meshRecord(obj.fileName, obj.bytes),
@@ -361,22 +289,11 @@ function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["o
     ...(settingsEmpty(obj.objectSettings) ? {} : { settings: { ...obj.objectSettings } }),
     ...(tree ? { modelTree: tree } : {}),
     ...(obj.brep ? { brep: meshRecord(solidFileName(obj.fileName, obj.brep), obj.brep), meshSeatMm: obj.seatMm } : {}),
-    ...(obj.modelPose.t.some((value) => value !== 0) || obj.modelPose.m.some((value, index) => value !== [1, 0, 0, 0, 1, 0, 0, 0, 1][index]) ? { modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] } } : {}),
+    ...(obj.modelPose.t.some((value) => value !== 0) || obj.modelPose.m.some((value, index) => value !== [1, 0, 0, 0, 1, 0, 0, 0, 1][index]) ? { modelPose: copyPose(obj.modelPose) } : {}),
     ...(obj.frame === "part" ? { frame: "part" as const } : {}),
-    ...(obj.workplane.source === "global" ? {} : { workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] } }),
-    ...(obj.sim ? { sim: cloneStudy(obj.sim) } : {}),
-    ...(obj.pivot ? { pivot: [...obj.pivot] as [number, number, number] } : {}),
-    ...(obj.chain ? { chain: { parent: obj.chain.parent, offset: [...obj.chain.offset] as [number, number, number], turn: [...obj.chain.turn] as ProjectPlacement["orient"] } } : {}),
-    ...(obj.jointLimits ? { jointLimits: structuredClone(obj.jointLimits) } : {}),
+    ...(obj.workplane.source === "global" ? {} : { workplane: copyWorkplane(obj.workplane) }),
+    ...copyMarks(obj),
   };
-  // --- Organic surfaces S4. As the app writes it (src/app/project-io.ts); the file is then version 5.
-  if (obj.sheet) row.sheet = true;
-  if (obj.glass) row.glass = true;
-  if (obj.glow) row.glow = obj.glow;
-  if (obj.color) row.color = obj.color;
-  if (obj.dontPrint) row.dontPrint = true;
-  if (obj.material !== undefined) row.material = obj.material;
-  return row;
 }
 
 /**

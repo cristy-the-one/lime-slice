@@ -2,16 +2,19 @@
  * The plugin tool: kept recipes, their checks, export, import, and attached data.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { lfOnly } from "../../src/values.ts";
+import { headerFields, LESSON_MAX } from "../../src/plugin-file.ts";
+import { AUTHOR_MAX, DESCRIPTION_MAX, TITLE_MAX, isSlug, oneLine, slugOf, type PluginParam, type PluginTarget } from "../../src/plugin-file.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { AUTHOR_MAX, DESCRIPTION_MAX, TITLE_MAX, bodyHash, isSlug, listLibrary, listShipped, readShipped, extraLibraries, listExtra, olderVersions, oneLine, paramSummary, parsePlugin, pluginText, pluginAuthor, pluginsDir, queryScore, readExtra, readPlugin, removePlugin, slugOf, writePlugin, type PluginFile, type PluginHeader, type PluginParam, type PluginTarget } from "../plugins.ts";
+import { bodyHash, listLibrary, listShipped, readShipped, extraLibraries, listExtra, olderVersions, paramSummary, parsePlugin, pluginText, pluginAuthor, pluginsDir, queryScore, readExtra, readPlugin, removePlugin, writePlugin, type PluginFile, type PluginHeader } from "../plugins.ts";
 import { carriedData, carriedDataProblem, splitPluginData, withPluginData } from "../../src/recipe/plugin-data.ts";
-import { checkImport, clashOf, exportName, exportText, keptBesideTitle, lessonsFor, marksText, rawHeader, readMarks, withMark, type ImportMark, type SharedPreset } from "../../src/plugins/share.ts";
+import { checkImport, clashOf, exportName, exportText, keptBesideTitle, lessonsFor, marksText, readMarks, withMark, type ImportMark, type SharedPreset } from "../../src/plugins/share.ts";
 import { builtText, carriedIngredients, resolveIngredients, type KeptIngredient } from "../ingredients.ts";
 import { pluginHints } from "../plugin-hints.ts";
-import { addLesson, LESSON_MAX, listLessons, listPresets, presetProblem, readPreset, writePreset } from "../nuggets.ts";
-import { lfOnly, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeData } from "../recipe.ts";
+import { addLesson, listLessons, listPresets, presetProblem, readPreset, writePreset } from "../nuggets.ts";
+import { recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeData } from "../recipe.ts";
 import { resolveWrite } from "../workspace.ts";
 import { IMPORT_BUILD_LIMIT_MS, type RustRecipe, type ToolHandler } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -444,7 +447,7 @@ async function pluginTool(this: Session, input: Record<string, unknown>): Promis
       if (!copy) return refuse("plugin-not-found", `This project carries no plugin named ${wanted}.${this.projectOnlyPlugins().length ? ` It carries: ${this.projectOnlyPlugins().map((row) => row.id).join(", ")}.` : ""}`, undefined, NEXT.plugins);
       return this.pluginImport(copy, "project", replace);
     }
-    if (typeof input.from !== "string" && typeof input.source === "string" && rawHeader(input.source)?.has("plugin")) return this.pluginImport(input.source, "mcp", replace);
+    if (typeof input.from !== "string" && typeof input.source === "string" && headerFields(input.source)?.has("plugin")) return this.pluginImport(input.source, "mcp", replace);
   }
   if (action === "save") {
     let source: string;

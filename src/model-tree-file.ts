@@ -17,6 +17,7 @@ import { isEdgeStep, jumped, opLabel, partsOf, rootLabel, type PartitionModelOp,
 // A project file reads and writes a tree's body without loading the readers here (./saved-tree-body.ts).
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
 import { readFootprintsRead } from "./recipe/footprint.ts";
+import { isNumber, isRecord } from "./values.ts";
 export { savedToolObjects, treeBody };
 
 type JoinOp = Extract<ModelOp, { kind: "join" }>;
@@ -259,11 +260,11 @@ export function readStamp(value: unknown): PluginStamp | undefined {
   const params: PluginStamp["params"] = {};
   for (const [key, raw] of Object.entries(value.params)) {
     // A picked face or outline (API 1.2) is kept as its JSON object.
-    if (typeof raw === "boolean" || typeof raw === "string" || finite(raw) || (isRecord(raw) && JSON.stringify(raw).length <= 200_000)) params[key] = raw as PluginStamp["params"][string];
+    if (typeof raw === "boolean" || typeof raw === "string" || isNumber(raw) || (isRecord(raw) && JSON.stringify(raw).length <= 200_000)) params[key] = raw as PluginStamp["params"][string];
     else return undefined;
   }
   const bed = vec(value.context.bedMm);
-  if (!bed || !finite(value.context.nozzleMm)) return undefined;
+  if (!bed || !isNumber(value.context.nozzleMm)) return undefined;
   const fingerprint = value.fingerprint === null || value.fingerprint === undefined ? null : readFingerprint(value.fingerprint);
   if (fingerprint === undefined) return undefined;
   const exprs = readExprs(value.exprs);
@@ -353,11 +354,11 @@ function readOpBody(value: unknown): SavedOp | undefined {
     }
     case "hole": {
       const axis = value.axis === undefined ? [0, 0, 0] as Vec3 : vec(value.axis);
-      if (!origin || !axis || !finite(value.radius) || !finite(value.depth)) return undefined;
+      if (!origin || !axis || !isNumber(value.radius) || !isNumber(value.depth)) return undefined;
       if (value.through !== undefined && typeof value.through !== "boolean") return undefined;
       // A counterbore is both its numbers or neither.
       const { counterboreRadius: boreR, counterboreDepth: boreD } = value;
-      const bore = finite(boreR) && finite(boreD);
+      const bore = isNumber(boreR) && isNumber(boreD);
       if (!bore && (boreR !== undefined || boreD !== undefined)) return undefined;
       return {
         kind: "hole",
@@ -376,7 +377,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
     }
     case "fillet":
     case "chamfer": {
-      if (!Array.isArray(value.edges) || value.edges.length === 0 || !finite(value.size)) return undefined;
+      if (!Array.isArray(value.edges) || value.edges.length === 0 || !isNumber(value.size)) return undefined;
       // The engine stores each edge as a reference; an op it did not echo back keeps the picked indices. A pick of an
       // earlier step's edges is kept as sent; the engine refuses one that names no step above this one.
       const edges: EdgePick[] = [];
@@ -391,7 +392,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
           continue;
         }
         const mid = isRecord(raw) ? vec(raw.mid) : null;
-        if (!isRecord(raw) || !isId(raw.index) || !mid || !finite(raw.lengthMm)) return undefined;
+        if (!isRecord(raw) || !isId(raw.index) || !mid || !isNumber(raw.lengthMm)) return undefined;
         const sig = readEdgeSig(raw.sig);
         if (sig === null) return undefined;
         edges.push({ index: raw.index, mid, lengthMm: raw.lengthMm, ...(sig ? { sig } : {}) });
@@ -399,7 +400,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
       if (value.kind === "fillet") {
         const continuity = value.continuity === undefined ? undefined : value.continuity === "g1" || value.continuity === "g2" || value.continuity === "conic" ? (value.continuity as FilletContinuity) : null;
         if (continuity === null) return undefined;
-        if (value.rho !== undefined && (!finite(value.rho) || value.rho < 0.05 || value.rho > 0.95)) return undefined;
+        if (value.rho !== undefined && (!isNumber(value.rho) || value.rho < 0.05 || value.rho > 0.95)) return undefined;
         let variable: [number, number][] | undefined;
         if (value.variable !== undefined) {
           if (!Array.isArray(value.variable) || value.variable.length < 2) return undefined;
@@ -412,13 +413,13 @@ function readOpBody(value: unknown): SavedOp | undefined {
           edges,
           size: value.size,
           ...(continuity && continuity !== "g1" ? { continuity } : {}),
-          ...(finite(value.rho) ? { rho: value.rho } : {}),
+          ...(isNumber(value.rho) ? { rho: value.rho } : {}),
           ...(variable ? { variable } : {}),
         };
       }
       // A chamfer by two sizes: the second distance or the angle, and which face takes the first. Absent when equal.
       const { size2, angleDeg, flip } = value;
-      if ((size2 !== undefined && !finite(size2)) || (angleDeg !== undefined && !finite(angleDeg)) || (flip !== undefined && typeof flip !== "boolean")) return undefined;
+      if ((size2 !== undefined && !isNumber(size2)) || (angleDeg !== undefined && !isNumber(angleDeg)) || (flip !== undefined && typeof flip !== "boolean")) return undefined;
       return {
         kind: "chamfer",
         edges,
@@ -429,7 +430,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
       };
     }
     case "scale":
-      return finite(value.factor) ? { kind: "scale", factor: value.factor } : undefined;
+      return isNumber(value.factor) ? { kind: "scale", factor: value.factor } : undefined;
     // --- docs/plan-kicad-parts.md D7. Set origin: the part's own frame moved and turned; an absent turn is none.
     case "setOrigin": {
       const point = vec(value.point);
@@ -475,10 +476,10 @@ function readOpBody(value: unknown): SavedOp | undefined {
       if (!loops && !profile) return undefined;
       const plane = { op: value.op as BooleanKind, origin, turn, ...(profile ? { profile } : {}), ...shape, ...(loops ? { loops } : {}) };
       if (value.kind === "extrude") {
-        if (!finite(value.depth) || (value.symmetric !== undefined && typeof value.symmetric !== "boolean")) return undefined;
+        if (!isNumber(value.depth) || (value.symmetric !== undefined && typeof value.symmetric !== "boolean")) return undefined;
         // K3. Each new field is optional. A file from before they existed has none of them.
-        if (value.depth2 !== undefined && !finite(value.depth2)) return undefined;
-        if (value.draftDeg !== undefined && !finite(value.draftDeg)) return undefined;
+        if (value.depth2 !== undefined && !isNumber(value.depth2)) return undefined;
+        if (value.draftDeg !== undefined && !isNumber(value.draftDeg)) return undefined;
         const upTo = readUpTo(value.upTo);
         if (upTo === null) return undefined;
         // --- F1. `sketch` is optional. A bad drawing is dropped and the extrude still opens. ---
@@ -488,15 +489,15 @@ function readOpBody(value: unknown): SavedOp | undefined {
           ...plane,
           depth: value.depth,
           ...(value.symmetric === true ? { symmetric: true as const } : {}),
-          ...(finite(value.depth2) ? { depth2: value.depth2 } : {}),
-          ...(finite(value.draftDeg) ? { draftDeg: value.draftDeg } : {}),
+          ...(isNumber(value.depth2) ? { depth2: value.depth2 } : {}),
+          ...(isNumber(value.draftDeg) ? { draftDeg: value.draftDeg } : {}),
           ...(upTo !== undefined ? { upTo } : {}),
           ...(sketch ? { sketch } : {}),
         };
       }
       const axisOrigin = value.axisOrigin === undefined ? undefined : pair(value.axisOrigin);
       const axisDir = value.axisDir === undefined ? undefined : pair(value.axisDir);
-      if (axisOrigin === null || axisDir === null || (value.angleDeg !== undefined && !finite(value.angleDeg))) return undefined;
+      if (axisOrigin === null || axisDir === null || (value.angleDeg !== undefined && !isNumber(value.angleDeg))) return undefined;
       // --- F2. `sketch` is optional. A bad drawing is dropped and the revolve still opens. ---
       const sketch = value.sketch === undefined ? undefined : readSketch(value.sketch) ?? undefined;
       return {
@@ -504,7 +505,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
         ...plane,
         ...(axisOrigin ? { axisOrigin } : {}),
         ...(axisDir ? { axisDir } : {}),
-        ...(finite(value.angleDeg) ? { angleDeg: value.angleDeg } : {}),
+        ...(isNumber(value.angleDeg) ? { angleDeg: value.angleDeg } : {}),
         ...(sketch ? { sketch } : {}),
       };
     }
@@ -574,7 +575,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
         if (parsed.some((p) => !p || !(p[1] > 0))) return undefined;
         scale = parsed as [number, number][];
       }
-      if (value.twistDeg !== undefined && !finite(value.twistDeg)) return undefined;
+      if (value.twistDeg !== undefined && !isNumber(value.twistDeg)) return undefined;
       const capOf = (raw: unknown): "round" | "point" | undefined => raw === "round" || raw === "point" ? raw : undefined;
       if (value.capStart !== undefined && value.capStart !== "flat" && !capOf(value.capStart)) return undefined;
       if (value.capEnd !== undefined && value.capEnd !== "flat" && !capOf(value.capEnd)) return undefined;
@@ -588,7 +589,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
         ...(mode ? { mode } : {}),
         ...(transition ? { transition } : {}),
         ...(scale ? { scale } : {}),
-        ...(finite(value.twistDeg) ? { twistDeg: value.twistDeg } : {}),
+        ...(isNumber(value.twistDeg) ? { twistDeg: value.twistDeg } : {}),
         ...(capOf(value.capStart) ? { capStart: capOf(value.capStart) } : {}),
         ...(capOf(value.capEnd) ? { capEnd: capOf(value.capEnd) } : {}),
         ...(typeof value.capLength === "number" ? { capLength: value.capLength } : {}),
@@ -600,26 +601,26 @@ function readOpBody(value: unknown): SavedOp | undefined {
       return spec ? { kind: "sheet", ...spec } : undefined;
     }
     case "sew": {
-      if (value.tolerance !== undefined && (!finite(value.tolerance) || !(value.tolerance > 0))) return undefined;
+      if (value.tolerance !== undefined && (!isNumber(value.tolerance) || !(value.tolerance > 0))) return undefined;
       if (value.makeSolid !== undefined && typeof value.makeSolid !== "boolean") return undefined;
       if (value.capPlanar !== undefined && typeof value.capPlanar !== "boolean") return undefined;
       return {
         kind: "sew",
-        ...(finite(value.tolerance) ? { tolerance: value.tolerance } : {}),
+        ...(isNumber(value.tolerance) ? { tolerance: value.tolerance } : {}),
         ...(value.makeSolid === false ? { makeSolid: false } : {}),
         ...(value.capPlanar === true ? { capPlanar: true as const } : {}),
       };
     }
     case "thicken": {
-      if (!finite(value.thickness) || !(value.thickness > 0)) return undefined;
+      if (!isNumber(value.thickness) || !(value.thickness > 0)) return undefined;
       const direction = value.direction === undefined ? undefined : value.direction === "normal" || value.direction === "reverse" || value.direction === "both" ? (value.direction as ThickenDirection) : null;
       if (direction === null) return undefined;
-      if (value.tolerance !== undefined && (!finite(value.tolerance) || !(value.tolerance > 0))) return undefined;
+      if (value.tolerance !== undefined && (!isNumber(value.tolerance) || !(value.tolerance > 0))) return undefined;
       return {
         kind: "thicken",
         thickness: value.thickness,
         ...(direction ? { direction } : {}),
-        ...(finite(value.tolerance) ? { tolerance: value.tolerance } : {}),
+        ...(isNumber(value.tolerance) ? { tolerance: value.tolerance } : {}),
       };
     }
     case "trimSplit": {
@@ -650,7 +651,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
       return { kind: "splitFace", faces, curve, ...(direction ? { direction } : {}) };
     }
     case "shell": {
-      if (!finite(value.thickness)) return undefined;
+      if (!isNumber(value.thickness)) return undefined;
       if (value.openFaces === undefined) return { kind: "shell", thickness: value.thickness };
       if (!Array.isArray(value.openFaces)) return undefined;
       // The engine stores each open face as a reference, as it does a blend's edges.
@@ -661,7 +662,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
           continue;
         }
         const mid = isRecord(raw) ? vec(raw.mid) : null;
-        if (!isRecord(raw) || !isId(raw.index) || !mid || !finite(raw.areaMm2)) return undefined;
+        if (!isRecord(raw) || !isId(raw.index) || !mid || !isNumber(raw.areaMm2)) return undefined;
         openFaces.push({ index: raw.index, mid, areaMm2: raw.areaMm2 });
       }
       return { kind: "shell", thickness: value.thickness, ...(openFaces.length > 0 ? { openFaces } : {}) };
@@ -681,15 +682,15 @@ function readOpBody(value: unknown): SavedOp | undefined {
     case "lettering": {
       const turn = value.turn === undefined ? ([0, 0, 0] as Vec3) : vec(value.turn);
       if ((value.op !== "fuse" && value.op !== "cut") || !origin || !turn) return undefined;
-      if (typeof value.text !== "string" || !value.text || typeof value.font !== "string" || !value.font || !finite(value.height) || !finite(value.depth)) return undefined;
+      if (typeof value.text !== "string" || !value.text || typeof value.font !== "string" || !value.font || !isNumber(value.height) || !isNumber(value.depth)) return undefined;
       const { style, spacing, lineSpacing, align, angleDeg, weight, strokeWidth, along, flip, wrap } = value;
-      if (weight !== undefined && !finite(weight)) return undefined;
-      if (strokeWidth !== undefined && !finite(strokeWidth)) return undefined;
+      if (weight !== undefined && !isNumber(weight)) return undefined;
+      if (strokeWidth !== undefined && !isNumber(strokeWidth)) return undefined;
       if (along !== undefined && along !== "around" && along !== "axis" && along !== "u" && along !== "v") return undefined;
       if (wrap !== undefined && wrap !== "project") return undefined;
       if (style !== undefined && style !== "regular" && style !== "bold" && style !== "italic" && style !== "bold-italic") return undefined;
       if (align !== undefined && align !== "left" && align !== "centre" && align !== "right") return undefined;
-      if ((spacing !== undefined && !finite(spacing)) || (lineSpacing !== undefined && !finite(lineSpacing)) || (angleDeg !== undefined && !finite(angleDeg))) return undefined;
+      if ((spacing !== undefined && !isNumber(spacing)) || (lineSpacing !== undefined && !isNumber(lineSpacing)) || (angleDeg !== undefined && !isNumber(angleDeg))) return undefined;
       return {
         kind: "lettering",
         op: value.op,
@@ -714,15 +715,15 @@ function readOpBody(value: unknown): SavedOp | undefined {
     // --- K4: faceExtrude and moveFaces. Optional fields stay absent when unset. ---
     case "faceExtrude": {
       const face = readFacePick(value.face);
-      if (!face || !finite(value.distance) || value.distance === 0) return undefined;
-      if (value.draftDeg !== undefined && !finite(value.draftDeg)) return undefined;
+      if (!face || !isNumber(value.distance) || value.distance === 0) return undefined;
+      if (value.draftDeg !== undefined && !isNumber(value.draftDeg)) return undefined;
       const upTo = value.upTo === undefined ? undefined : readFacePick(value.upTo);
       if (value.upTo !== undefined && upTo === undefined) return undefined;
       return {
         kind: "faceExtrude",
         face,
         distance: value.distance,
-        ...(finite(value.draftDeg) && value.draftDeg !== 0 ? { draftDeg: value.draftDeg } : {}),
+        ...(isNumber(value.draftDeg) && value.draftDeg !== 0 ? { draftDeg: value.draftDeg } : {}),
         ...(upTo !== undefined ? { upTo } : {}),
       };
     }
@@ -730,7 +731,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
       if (!Array.isArray(value.faces) || value.faces.length === 0) return undefined;
       const faces: { face: number | FaceRef; distance: number }[] = [];
       for (const raw of value.faces) {
-        if (!isRecord(raw) || !finite(raw.distance) || raw.distance === 0) return undefined;
+        if (!isRecord(raw) || !isNumber(raw.distance) || raw.distance === 0) return undefined;
         const face = readFacePick(raw.face);
         if (!face) return undefined;
         faces.push({ face, distance: raw.distance });
@@ -749,7 +750,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
     // DE3. Stored where they settled, as an edge move is.
     case "turnFace": {
       const [face, point, axis] = [readFacePick(value.face), vec(value.point), vec(value.axis)];
-      if (face === undefined || !point || !axis || Math.hypot(...axis) === 0 || !finite(value.deg) || value.deg === 0) return undefined;
+      if (face === undefined || !point || !axis || Math.hypot(...axis) === 0 || !isNumber(value.deg) || value.deg === 0) return undefined;
       return { kind: "turnFace", face, point, axis, deg: value.deg };
     }
     case "moveFeature": {
@@ -765,7 +766,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
     }
     case "draft": {
       if (!Array.isArray(value.faces) || value.faces.length < 1 || value.faces.length > 50) return undefined;
-      if (!finite(value.angleDeg) || value.angleDeg === 0 || value.angleDeg < -30 || value.angleDeg > 30) return undefined;
+      if (!isNumber(value.angleDeg) || value.angleDeg === 0 || value.angleDeg < -30 || value.angleDeg > 30) return undefined;
       const faces: (number | FaceRef)[] = [];
       for (const raw of value.faces) {
         const face = readFacePick(raw);
@@ -793,7 +794,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
       const orient = value.orient;
       const orientOk = orient === undefined || orient === "keep" || (Array.isArray(orient) && orient.every((one) => one === "keep" || one === "joint"));
       if (!orientOk || (value.arrange !== undefined && typeof value.arrange !== "boolean") || (value.labels !== undefined && !isRecord(value.labels))) return undefined;
-      if ((value.bedMarginMm !== undefined && !finite(value.bedMarginMm)) || (value.maxPieces !== undefined && !finite(value.maxPieces))) return undefined;
+      if ((value.bedMarginMm !== undefined && !isNumber(value.bedMarginMm)) || (value.maxPieces !== undefined && !isNumber(value.maxPieces))) return undefined;
       const up = value.up === undefined ? undefined : vec(value.up);
       if (up === null) return undefined;
       return {
@@ -803,8 +804,8 @@ function readOpBody(value: unknown): SavedOp | undefined {
         ...(orient !== undefined ? { orient: (Array.isArray(orient) ? [...orient] : orient) as PartitionModelOp["orient"] } : {}),
         ...(typeof value.arrange === "boolean" ? { arrange: value.arrange } : {}),
         ...(isRecord(value.labels) ? { labels: value.labels as Labels } : {}),
-        ...(finite(value.bedMarginMm) ? { bedMarginMm: value.bedMarginMm } : {}),
-        ...(finite(value.maxPieces) ? { maxPieces: value.maxPieces } : {}),
+        ...(isNumber(value.bedMarginMm) ? { bedMarginMm: value.bedMarginMm } : {}),
+        ...(isNumber(value.maxPieces) ? { maxPieces: value.maxPieces } : {}),
         ...(up ? { up } : {}),
       };
     }
@@ -815,13 +816,13 @@ function readOpBody(value: unknown): SavedOp | undefined {
       if (value.guides !== undefined && !guides) return undefined;
       const points = value.points === undefined ? undefined : readPoints(value.points);
       if (value.points !== undefined && !points) return undefined;
-      if (value.tolerance !== undefined && (!finite(value.tolerance) || !(value.tolerance > 0))) return undefined;
+      if (value.tolerance !== undefined && (!isNumber(value.tolerance) || !(value.tolerance > 0))) return undefined;
       return {
         kind: "patch",
         boundaries,
         ...(guides ? { guides } : {}),
         ...(points ? { points } : {}),
-        ...(finite(value.tolerance) ? { tolerance: value.tolerance } : {}),
+        ...(isNumber(value.tolerance) ? { tolerance: value.tolerance } : {}),
       };
     }
     case "blendSurface": {
@@ -830,17 +831,17 @@ function readOpBody(value: unknown): SavedOp | undefined {
       if (!a || !b) return undefined;
       const continuity = readContinuity(value.continuity);
       if (continuity === null || continuity === "g0") return undefined;
-      if (value.tensionA !== undefined && !finite(value.tensionA)) return undefined;
-      if (value.tensionB !== undefined && !finite(value.tensionB)) return undefined;
-      if (value.tolerance !== undefined && (!finite(value.tolerance) || !(value.tolerance > 0))) return undefined;
+      if (value.tensionA !== undefined && !isNumber(value.tensionA)) return undefined;
+      if (value.tensionB !== undefined && !isNumber(value.tensionB)) return undefined;
+      if (value.tolerance !== undefined && (!isNumber(value.tolerance) || !(value.tolerance > 0))) return undefined;
       return {
         kind: "blendSurface",
         a,
         b,
         ...(continuity ? { continuity } : {}),
-        ...(finite(value.tensionA) ? { tensionA: value.tensionA } : {}),
-        ...(finite(value.tensionB) ? { tensionB: value.tensionB } : {}),
-        ...(finite(value.tolerance) ? { tolerance: value.tolerance } : {}),
+        ...(isNumber(value.tensionA) ? { tensionA: value.tensionA } : {}),
+        ...(isNumber(value.tensionB) ? { tensionB: value.tensionB } : {}),
+        ...(isNumber(value.tolerance) ? { tolerance: value.tolerance } : {}),
       };
     }
     case "nurbsSurface": {
@@ -949,13 +950,13 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
   const turn = value.turn === undefined ? [0, 0, 0] as Vec3 : vec(value.turn);
   const radius = value.radius === undefined ? 0 : value.radius;
   const height = value.height === undefined ? 0 : value.height;
-  if (!origin || !size || !turn || !finite(radius) || !finite(height)) return undefined;
+  if (!origin || !size || !turn || !isNumber(radius) || !isNumber(height)) return undefined;
   const spec: PrimitiveSpec = { primitive: value.primitive, origin, size, radius, height, turn };
   // A gear's numbers (src/model-gear.ts) ride with the same rule: kept only when there.
   for (const key of ["topRadius", "tubeRadius", "innerRadius", "topX", "sides", "across", "cornerRadius", "teeth", "module", "pressureDeg", "backlash", "profileShift", "phaseDeg", "bore", "boreFlat", "hubDiameter", "hubHeight", "rim", "back"] as const) {
     const raw = value[key];
     if (raw === undefined) continue;
-    if (!finite(raw)) return undefined;
+    if (!isNumber(raw)) return undefined;
     spec[key] = raw;
   }
   if (value.flats !== undefined) {
@@ -992,7 +993,7 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
   for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate", "elementCount", "elementDiameter", "elementLength", "clearance", "phase"] as const) {
     const raw = value[key];
     if (raw === undefined) continue;
-    if (!finite(raw)) return undefined;
+    if (!isNumber(raw)) return undefined;
     spec[key] = raw;
   }
   if (value.ends !== undefined) {
@@ -1004,7 +1005,7 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
     spec.hand = value.hand;
   }
   if (value.printLength !== undefined && value.printLength !== "free") {
-    if (!finite(value.printLength)) return undefined;
+    if (!isNumber(value.printLength)) return undefined;
     spec.printLength = value.printLength;
   }
   if (value.boreKind !== undefined) {
@@ -1065,12 +1066,12 @@ function readEdgeSig(value: unknown): EdgeSig | undefined | null {
 }
 
 function readFingerprint(value: unknown): Fingerprint | undefined {
-  if (!isRecord(value) || !finite(value.volumeMm3) || !isId(value.faces) || !isId(value.edges)) return undefined;
+  if (!isRecord(value) || !isNumber(value.volumeMm3) || !isId(value.faces) || !isId(value.edges)) return undefined;
   return { volumeMm3: value.volumeMm3, faces: value.faces as number, edges: value.edges as number };
 }
 
 function readAffine(value: unknown): Affine | null {
-  if (!isRecord(value) || !Array.isArray(value.m) || value.m.length !== 9 || !value.m.every(finite)) return null;
+  if (!isRecord(value) || !Array.isArray(value.m) || value.m.length !== 9 || !value.m.every(isNumber)) return null;
   const t = vec(value.t);
   return t ? { m: [...value.m] as Affine["m"], t } : null;
 }
@@ -1089,7 +1090,7 @@ function readUpTo(raw: unknown): number | FaceRef | null | undefined {
   if (isId(raw)) return raw;
   if (!isRecord(raw) || !isId(raw.index)) return null;
   const mid = vec(raw.mid);
-  if (!mid || !finite(raw.areaMm2)) return null;
+  if (!mid || !isNumber(raw.areaMm2)) return null;
   return { index: raw.index, mid, areaMm2: raw.areaMm2 };
 }
 
@@ -1151,19 +1152,19 @@ function readSheetSpec(value: unknown): SheetSpec | null {
   }
   const dir = value.dir === undefined ? undefined : vec(value.dir);
   if (value.dir !== undefined && !dir) return null;
-  if (value.distance !== undefined && !finite(value.distance)) return null;
+  if (value.distance !== undefined && !isNumber(value.distance)) return null;
   const axisOrigin = value.axisOrigin === undefined ? undefined : vec(value.axisOrigin);
   if (value.axisOrigin !== undefined && !axisOrigin) return null;
-  if (value.angleDeg !== undefined && !finite(value.angleDeg)) return null;
+  if (value.angleDeg !== undefined && !isNumber(value.angleDeg)) return null;
   if (value.ruled !== undefined && typeof value.ruled !== "boolean") return null;
   if (value.symmetric !== undefined && typeof value.symmetric !== "boolean") return null;
   return {
     mode: value.mode as SheetMode,
     curves,
     ...(dir ? { dir } : {}),
-    ...(finite(value.distance) ? { distance: value.distance } : {}),
+    ...(isNumber(value.distance) ? { distance: value.distance } : {}),
     ...(axisOrigin ? { axisOrigin } : {}),
-    ...(finite(value.angleDeg) ? { angleDeg: value.angleDeg } : {}),
+    ...(isNumber(value.angleDeg) ? { angleDeg: value.angleDeg } : {}),
     ...(value.ruled === true ? { ruled: true as const } : {}),
     ...(value.symmetric === true ? { symmetric: true as const } : {}),
   };
@@ -1172,7 +1173,7 @@ function readSheetSpec(value: unknown): SheetSpec | null {
 function readLoftBoundary(value: unknown): LoftBoundary | null {
   if (!isRecord(value)) return null;
   if (value.kind === "free") return { kind: "free" };
-  const tension = value.tension === undefined ? undefined : finite(value.tension) && value.tension > 0 ? value.tension : null;
+  const tension = value.tension === undefined ? undefined : isNumber(value.tension) && value.tension > 0 ? value.tension : null;
   if (tension === null) return null;
   if (value.kind === "normal") return { kind: "normal", ...(tension !== undefined ? { tension } : {}) };
   if (value.kind === "tangent") {
@@ -1200,9 +1201,9 @@ function readSectionItem(raw: unknown): LoftSection | null {
   if (!at || !turn) return null;
   const loops = readLoops(raw.loops);
   if (loops === null) return null;
-  if (!loops && finite(raw.radius)) {
-    if (raw.radiusV !== undefined && !finite(raw.radiusV)) return null;
-    return { origin: at, turn, radius: raw.radius, ...(finite(raw.radiusV) ? { radiusV: raw.radiusV } : {}) };
+  if (!loops && isNumber(raw.radius)) {
+    if (raw.radiusV !== undefined && !isNumber(raw.radiusV)) return null;
+    return { origin: at, turn, radius: raw.radius, ...(isNumber(raw.radiusV) ? { radiusV: raw.radiusV } : {}) };
   }
   if (!loops) {
     const profile = Array.isArray(raw.profile) ? raw.profile.map(pair) : null;
@@ -1212,10 +1213,10 @@ function readSectionItem(raw: unknown): LoftSection | null {
     return { origin: at, turn, profile: profile as Vec2[], ...shape };
   }
   const section: LoftSection = { origin: at, turn };
-  if (finite(raw.radius)) {
-    if (raw.radiusV !== undefined && !finite(raw.radiusV)) return null;
+  if (isNumber(raw.radius)) {
+    if (raw.radiusV !== undefined && !isNumber(raw.radiusV)) return null;
     section.radius = raw.radius;
-    if (finite(raw.radiusV)) section.radiusV = raw.radiusV;
+    if (isNumber(raw.radiusV)) section.radiusV = raw.radiusV;
   }
   if (raw.profile !== undefined) {
     const profile = Array.isArray(raw.profile) ? raw.profile.map(pair) : null;
@@ -1236,7 +1237,7 @@ function readSectionItem(raw: unknown): LoftSection | null {
 function readNurbsMeta(raw: Record<string, unknown>): { weights?: number[]; degree?: number; knots?: number[]; mults?: number[] } | null {
   let weights: number[] | undefined;
   if (raw.weights !== undefined) {
-    if (!Array.isArray(raw.weights) || raw.weights.some((w) => !finite(w) || !(w > 0))) return null;
+    if (!Array.isArray(raw.weights) || raw.weights.some((w) => !isNumber(w) || !(w > 0))) return null;
     weights = [...raw.weights];
   }
   let degree: number | undefined;
@@ -1246,7 +1247,7 @@ function readNurbsMeta(raw: Record<string, unknown>): { weights?: number[]; degr
   }
   let knots: number[] | undefined;
   if (raw.knots !== undefined) {
-    if (!Array.isArray(raw.knots) || raw.knots.some((k) => !finite(k))) return null;
+    if (!Array.isArray(raw.knots) || raw.knots.some((k) => !isNumber(k))) return null;
     knots = [...raw.knots];
   }
   let mults: number[] | undefined;
@@ -1284,7 +1285,7 @@ function readEdgePickList(value: unknown): EdgePick[] | null {
       continue;
     }
     const mid = isRecord(raw) ? vec(raw.mid) : null;
-    if (!isRecord(raw) || !isId(raw.index) || !mid || !finite(raw.lengthMm)) return null;
+    if (!isRecord(raw) || !isId(raw.index) || !mid || !isNumber(raw.lengthMm)) return null;
     const sig = readEdgeSig(raw.sig);
     if (sig === null) return null;
     edges.push({ index: raw.index, mid, lengthMm: raw.lengthMm, ...(sig ? { sig } : {}) });
@@ -1377,7 +1378,7 @@ function readSweepMode(value: unknown): SweepMode | null {
 }
 
 function pair(value: unknown): Vec2 | null {
-  if (!Array.isArray(value) || value.length !== 2 || !value.every(finite)) return null;
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(isNumber)) return null;
   return [value[0], value[1]];
 }
 
@@ -1464,23 +1465,15 @@ function readPoints(value: unknown, most = 50): Vec3[] | undefined {
 function readFacePick(value: unknown): number | FaceRef | undefined {
   if (isId(value)) return value;
   const mid = isRecord(value) ? vec(value.mid) : null;
-  if (!isRecord(value) || !isId(value.index) || !mid || !finite(value.areaMm2)) return undefined;
+  if (!isRecord(value) || !isId(value.index) || !mid || !isNumber(value.areaMm2)) return undefined;
   return { index: value.index, mid, areaMm2: value.areaMm2 };
 }
 
 function vec(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(finite)) return null;
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isNumber)) return null;
   return [value[0], value[1], value[2]];
 }
 
 function isId(value: unknown): value is NodeId {
   return Number.isInteger(value) && (value as number) >= 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }

@@ -8,6 +8,7 @@
 import { orientEuler, type Mat3 } from "../mesh-place.ts";
 import { axesOf, type Workplane } from "../workplane.ts";
 import type { Pt, SketchPlane, Vec3 } from "./model.ts";
+import { cross, direction, dot, lerp } from "../vec.ts";
 
 export interface SketchFrame {
   origin: Vec3;
@@ -128,7 +129,7 @@ export function lerpPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
   return {
     position: lerp(a.position, b.position, s),
     target: lerp(a.target, b.target, s),
-    up: unit(lerp(a.up, b.up, s)) ?? [0, 1, 0],
+    up: direction(lerp(a.up, b.up, s)) ?? [0, 1, 0],
   };
 }
 
@@ -162,13 +163,13 @@ export function planeWindow(
   );
   const halfH = dist * Math.tan(((camera.fovDeg * Math.PI) / 180) / 2);
   const halfW = halfH * (camera.aspect > 0 ? camera.aspect : 1);
-  const dir = unit([
+  const dir = direction([
     camera.target[0] - camera.position[0],
     camera.target[1] - camera.position[1],
     camera.target[2] - camera.position[2],
   ]) ?? [0, 0, -1];
-  const up = unit(camera.up) ?? [0, 1, 0];
-  const right = unit(cross(up, dir)) ?? [1, 0, 0];
+  const up = direction(camera.up) ?? [0, 1, 0];
+  const right = direction(cross(up, dir)) ?? [1, 0, 0];
   const corners: Pt[] = [];
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
@@ -205,24 +206,6 @@ function basis(frame: SketchFrame): Mat3 {
     frame.u[1], frame.v[1], frame.w[1],
     frame.u[2], frame.v[2], frame.w[2],
   ];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function lerp(a: Vec3, b: Vec3, t: number): Vec3 {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-}
-
-function unit(v: Vec3): Vec3 | null {
-  const length = Math.hypot(v[0], v[1], v[2]);
-  if (!(length > 1e-9)) return null;
-  return [v[0] / length, v[1] / length, v[2] / length];
 }
 
 function smooth(t: number): number {

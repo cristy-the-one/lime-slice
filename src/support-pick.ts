@@ -1,6 +1,7 @@
 /** Picking tree supports from the skeleton. Pure: no three.js, no DOM. Print space is X right, Y depth, Z up. */
 import type { BeltCopies, CoverageGap, GrowEdit, RegrowEdit, SiteSpec, SupportSkeleton, TiltedGap } from "./support-edits.ts";
 import { keepsPoint, type SectionSpec, type Vec3 } from "./section-plane.ts";
+import { dot } from "./vec.ts";
 
 export type PickScope = "branch" | "tree";
 
@@ -330,8 +331,4 @@ function closest(o: Vec3, d: Vec3, a: Vec3, b: Vec3, s0: number, s1: number) {
   const p: Vec3 = [a[0] + e[0] * s, a[1] + e[1] * s, a[2] + e[2] * s];
   const q: Vec3 = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
   return { s, t, gap: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) };
-}
-
-function dot(a: Vec3, b: Vec3) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

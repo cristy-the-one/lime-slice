@@ -5,12 +5,13 @@
  */
 
 import type { Vec3 } from "../model-drag.ts";
-import { add, cross, dot, lineParam, normalize, scale, sub } from "../model-drag.ts";
+import { lineParam, normalize } from "../model-drag.ts";
 import { turnFaceOp } from "../model-request.ts";
 import { facesOnEdge } from "./edge-drag.ts";
 import type { MoverSolid } from "./edge-move.ts";
 import { cornersOf, flat } from "./edge-move.ts";
 import type { Placeable } from "./placeable.ts";
+import { add, cross, dot, scale, sub } from "../vec.ts";
 
 const NEAR = 1e-3;
 /** The farthest a face turns, as in the kernel. */

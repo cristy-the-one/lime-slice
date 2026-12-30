@@ -526,245 +526,119 @@ fn text_set(value: &Option<String>) -> bool {
     value.as_deref().is_some_and(|text| !text.trim().is_empty())
 }
 
+/// The first field a part does not take, in the order they are asked about.
+fn refuse_first(fields: &[(bool, &str)]) -> Result<(), String> {
+    fields.iter().find(|(set, _)| *set).map_or(Ok(()), |(_, why)| Err((*why).into()))
+}
+
+/// What a part with its own rules refuses: its `own` fields, a socket screw's, `also`, then every other part's.
+fn own_fields<'a>(solid: &Solid, own: &[(bool, &'a str)], also: &[(bool, &'a str)]) -> Vec<(bool, &'a str)> {
+    let screw = [
+        (set_positive(solid.head_diameter), "Only a socket screw takes a head diameter."),
+        (set_positive(solid.head_height), "Only a socket screw takes a head height."),
+        (set_positive(solid.socket_depth), "Only a socket screw takes a socket depth."),
+    ];
+    let others = [
+        (solid.hollow.is_some(), "Only a spacer is hollow or solid."),
+        (text_set(&solid.fit), "Only a shaft takes a fit."),
+        (text_set(&solid.article), "Only a heat-set boss takes an article."),
+        (set_positive(solid.taper), "Only a heat-set boss takes a taper."),
+        (solid.set_screw.is_some(), "Only a collar takes a set screw."),
+    ];
+    [own, &screw, also, &others].concat()
+}
+
 /// Fields a GT2 pulley does not read. Teeth, height (belt width) and bore are its own.
 fn refuse_gt2(solid: &Solid) -> Result<(), String> {
-    if solid.length.is_some() {
-        return Err("A GT2 pulley's belt width is its height.".into());
-    }
-    if text_set(&solid.nominal) {
-        return Err("A GT2 pulley has no nominal size.".into());
-    }
-    if solid.allowance.is_some() {
-        return Err("A GT2 pulley has no allowance.".into());
-    }
-    if set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
-    if solid.diameter.is_some() {
-        return Err("A GT2 pulley has no diameter.".into());
-    }
-    if solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
-    Ok(())
+    refuse_first(&own_fields(
+        solid,
+        &[
+            (solid.length.is_some(), "A GT2 pulley's belt width is its height."),
+            (text_set(&solid.nominal), "A GT2 pulley has no nominal size."),
+            (solid.allowance.is_some(), "A GT2 pulley has no allowance."),
+        ],
+        &[(solid.diameter.is_some(), "A GT2 pulley has no diameter.")],
+    ))
 }
 
 /// Fields a V-belt pulley does not read. Section, diameter (datum diameter), grooves and bore are its own.
 fn refuse_v(solid: &Solid) -> Result<(), String> {
-    if solid.length.is_some() {
-        return Err("A V pulley has no length.".into());
-    }
-    if solid.height != 0.0 {
-        return Err("A V pulley's width comes from its section and grooves.".into());
-    }
-    if text_set(&solid.nominal) {
-        return Err("A V pulley has no nominal size.".into());
-    }
-    if solid.allowance.is_some() {
-        return Err("A V pulley has no allowance.".into());
-    }
-    if set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
-    if solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
-    Ok(())
+    refuse_first(&own_fields(
+        solid,
+        &[
+            (solid.length.is_some(), "A V pulley has no length."),
+            (solid.height != 0.0, "A V pulley's width comes from its section and grooves."),
+            (text_set(&solid.nominal), "A V pulley has no nominal size."),
+            (solid.allowance.is_some(), "A V pulley has no allowance."),
+        ],
+        &[],
+    ))
 }
 
 fn refuse_spring(solid: &Solid) -> Result<(), String> {
-    if solid.length.is_some() {
-        return Err("A spring's length is its freeLength or printLength.".into());
-    }
-    if solid.height != 0.0 {
-        return Err("A spring's length is its freeLength or printLength.".into());
-    }
-    if text_set(&solid.nominal) {
-        return Err("A spring has no nominal size.".into());
-    }
-    if solid.allowance.is_some() {
-        return Err("A spring has no allowance.".into());
-    }
-    if set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
-    if solid.bore.is_some() {
-        return Err("A spring has no bore.".into());
-    }
-    if solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
-    Ok(())
+    refuse_first(&own_fields(
+        solid,
+        &[
+            (solid.length.is_some(), "A spring's length is its freeLength or printLength."),
+            (solid.height != 0.0, "A spring's length is its freeLength or printLength."),
+            (text_set(&solid.nominal), "A spring has no nominal size."),
+            (solid.allowance.is_some(), "A spring has no allowance."),
+        ],
+        &[(solid.bore.is_some(), "A spring has no bore.")],
+    ))
 }
 
 fn refuse_bearing(solid: &Solid) -> Result<(), String> {
-    if solid.length.is_some() {
-        return Err("A ball bearing's width is its height.".into());
-    }
-    if solid.allowance.is_some() && !text_set(&solid.seat) {
-        return Err("A ball bearing has no allowance.".into());
-    }
-    if set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
-    if solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
-    Ok(())
+    refuse_first(&own_fields(
+        solid,
+        &[
+            (solid.length.is_some(), "A ball bearing's width is its height."),
+            (solid.allowance.is_some() && !text_set(&solid.seat), "A ball bearing has no allowance."),
+        ],
+        &[],
+    ))
 }
 
 fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
     if !matches!(kind, Kind::Bearing) {
-        if text_set(&solid.rolling) {
-            return Err("Only a ball bearing takes a rolling element kind.".into());
-        }
-        if text_set(&solid.form) {
-            return Err("Only a roller bearing takes a form.".into());
-        }
-        if solid.element_length.is_some() {
-            return Err("Only a roller bearing takes an element length.".into());
-        }
-        if text_set(&solid.variant) {
-            return Err("Only a ball bearing takes a variant.".into());
-        }
-        if text_set(&solid.shields) {
-            return Err("Only a ball bearing takes shields.".into());
-        }
-        if solid.cage.is_some() {
-            return Err("Only a ball bearing takes a cage.".into());
-        }
-        if solid.element_count.is_some() {
-            return Err("Only a ball bearing takes an element count.".into());
-        }
-        if solid.element_diameter.is_some() {
-            return Err("Only a ball bearing takes an element diameter.".into());
-        }
-        if solid.clearance.is_some() {
-            return Err("Only a ball bearing takes a clearance.".into());
-        }
-        if solid.phase.is_some() {
-            return Err("Only a ball bearing takes a phase.".into());
-        }
-        if text_set(&solid.seat) {
-            return Err("Only a ball bearing takes a seat fit.".into());
-        }
+        refuse_first(&[
+            (text_set(&solid.rolling), "Only a ball bearing takes a rolling element kind."),
+            (text_set(&solid.form), "Only a roller bearing takes a form."),
+            (solid.element_length.is_some(), "Only a roller bearing takes an element length."),
+            (text_set(&solid.variant), "Only a ball bearing takes a variant."),
+            (text_set(&solid.shields), "Only a ball bearing takes shields."),
+            (solid.cage.is_some(), "Only a ball bearing takes a cage."),
+            (solid.element_count.is_some(), "Only a ball bearing takes an element count."),
+            (solid.element_diameter.is_some(), "Only a ball bearing takes an element diameter."),
+            (solid.clearance.is_some(), "Only a ball bearing takes a clearance."),
+            (solid.phase.is_some(), "Only a ball bearing takes a phase."),
+            (text_set(&solid.seat), "Only a ball bearing takes a seat fit."),
+        ])?;
     }
     if !matches!(kind, Kind::Spring) {
-        if solid.wire.is_some() {
-            return Err("Only a spring takes a wire diameter.".into());
-        }
-        if solid.coils.is_some() {
-            return Err("Only a spring takes coils.".into());
-        }
-        if text_set(&solid.ends) {
-            return Err("Only a spring takes ends.".into());
-        }
-        if text_set(&solid.hand) {
-            return Err("Only a spring takes a hand.".into());
-        }
-        if solid.free_length.is_some() {
-            return Err("Only a spring takes a free length.".into());
-        }
-        if solid.print_length.is_some() {
-            return Err("Only a spring takes a print length.".into());
-        }
-        if solid.rate.is_some() {
-            return Err("Only a spring takes a rate.".into());
-        }
+        refuse_first(&[
+            (solid.wire.is_some(), "Only a spring takes a wire diameter."),
+            (solid.coils.is_some(), "Only a spring takes coils."),
+            (text_set(&solid.ends), "Only a spring takes ends."),
+            (text_set(&solid.hand), "Only a spring takes a hand."),
+            (solid.free_length.is_some(), "Only a spring takes a free length."),
+            (solid.print_length.is_some(), "Only a spring takes a print length."),
+            (solid.rate.is_some(), "Only a spring takes a rate."),
+        ])?;
     }
-    if !matches!(kind, Kind::V) && text_set(&solid.section) {
-        return Err("Only a V pulley takes a section.".into());
-    }
-    if !matches!(kind, Kind::V) && solid.grooves.is_some() {
-        return Err("Only a V pulley takes grooves.".into());
-    }
-    if solid.teeth.is_some() && !matches!(kind, Kind::Gt2) {
-        return Err("Only a GT2 pulley takes teeth.".into());
-    }
+    refuse_first(&[
+        (!matches!(kind, Kind::V) && text_set(&solid.section), "Only a V pulley takes a section."),
+        (!matches!(kind, Kind::V) && solid.grooves.is_some(), "Only a V pulley takes grooves."),
+        (solid.teeth.is_some() && !matches!(kind, Kind::Gt2), "Only a GT2 pulley takes teeth."),
+    ])?;
     if matches!(kind, Kind::Plate | Kind::Bracket) {
         return refuse_bracket_stray(solid, kind);
     }
-    if text_set(&solid.hole_for) {
-        return Err("Only a plate or an L-bracket takes a hole for.".into());
-    }
-    if solid.holes.is_some() {
-        return Err("Only a plate or an L-bracket takes a hole count.".into());
-    }
-    if solid.pitch_circle.is_some() {
-        return Err("Only a plate takes a pitch circle.".into());
-    }
+    refuse_first(&[
+        (text_set(&solid.hole_for), "Only a plate or an L-bracket takes a hole for."),
+        (solid.holes.is_some(), "Only a plate or an L-bracket takes a hole count."),
+        (solid.pitch_circle.is_some(), "Only a plate takes a pitch circle."),
+    ])?;
     if matches!(kind, Kind::Gt2) {
         return refuse_gt2(solid);
     }
@@ -792,15 +666,11 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
             _ => "A collar has no allowance.".into(),
         });
     }
-    if !matches!(kind, Kind::Socket) && set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if !matches!(kind, Kind::Socket) && set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if !matches!(kind, Kind::Socket) && set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
+    refuse_first(&[
+        (!matches!(kind, Kind::Socket) && set_positive(solid.head_diameter), "Only a socket screw takes a head diameter."),
+        (!matches!(kind, Kind::Socket) && set_positive(solid.head_height), "Only a socket screw takes a head height."),
+        (!matches!(kind, Kind::Socket) && set_positive(solid.socket_depth), "Only a socket screw takes a socket depth."),
+    ])?;
     if fastener && solid.diameter.is_some() {
         return Err(match kind {
             Kind::Nut => "A nut has no diameter.".into(),
@@ -809,21 +679,13 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
             _ => "A washer has no diameter.".into(),
         });
     }
-    if fastener && solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if fastener && text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if fastener && text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if fastener && set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if fastener && solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
+    refuse_first(&[
+        (fastener && solid.hollow.is_some(), "Only a spacer is hollow or solid."),
+        (fastener && text_set(&solid.fit), "Only a shaft takes a fit."),
+        (fastener && text_set(&solid.article), "Only a heat-set boss takes an article."),
+        (fastener && set_positive(solid.taper), "Only a heat-set boss takes a taper."),
+        (fastener && solid.set_screw.is_some(), "Only a collar takes a set screw."),
+    ])?;
     if !fastener && solid.length.is_some() {
         return Err(match kind {
             Kind::Spacer => "A spacer's length is its height.".into(),
@@ -850,67 +712,26 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
             _ => "A heat-set boss's hole comes from its article.".into(),
         });
     }
-    if !matches!(kind, Kind::Spacer) && solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if !matches!(kind, Kind::Shaft) && text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if !matches!(kind, Kind::Heat) && text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if !matches!(kind, Kind::Heat) && set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if !matches!(kind, Kind::Collar) && solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
+    refuse_first(&[
+        (!matches!(kind, Kind::Spacer) && solid.hollow.is_some(), "Only a spacer is hollow or solid."),
+        (!matches!(kind, Kind::Shaft) && text_set(&solid.fit), "Only a shaft takes a fit."),
+        (!matches!(kind, Kind::Heat) && text_set(&solid.article), "Only a heat-set boss takes an article."),
+        (!matches!(kind, Kind::Heat) && set_positive(solid.taper), "Only a heat-set boss takes a taper."),
+        (!matches!(kind, Kind::Collar) && solid.set_screw.is_some(), "Only a collar takes a set screw."),
+    ])?;
     Ok(())
 }
 
 fn refuse_bracket_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
     let plate = matches!(kind, Kind::Plate);
-    let named = if plate { "A plate" } else { "An L-bracket" };
-    if solid.length.is_some() {
-        return Err(format!("{named} has no length."));
-    }
-    if solid.height != 0.0 {
-        return Err(format!("{named} has no height."));
-    }
-    if text_set(&solid.nominal) {
-        return Err(format!("{named} has no nominal size."));
-    }
-    if set_positive(solid.head_diameter) {
-        return Err("Only a socket screw takes a head diameter.".into());
-    }
-    if set_positive(solid.head_height) {
-        return Err("Only a socket screw takes a head height.".into());
-    }
-    if set_positive(solid.socket_depth) {
-        return Err("Only a socket screw takes a socket depth.".into());
-    }
-    if solid.diameter.is_some() {
-        return Err(format!("{named} has no diameter."));
-    }
-    if solid.hollow.is_some() {
-        return Err("Only a spacer is hollow or solid.".into());
-    }
-    if text_set(&solid.fit) {
-        return Err("Only a shaft takes a fit.".into());
-    }
-    if text_set(&solid.article) {
-        return Err("Only a heat-set boss takes an article.".into());
-    }
-    if set_positive(solid.taper) {
-        return Err("Only a heat-set boss takes a taper.".into());
-    }
-    if solid.set_screw.is_some() {
-        return Err("Only a collar takes a set screw.".into());
-    }
-    if !plate && solid.pitch_circle.is_some() {
-        return Err("Only a plate takes a pitch circle.".into());
-    }
-    Ok(())
+    let own = |what: &str| format!("{} has no {what}.", if plate { "A plate" } else { "An L-bracket" });
+    let [length, height, nominal, diameter] = ["length", "height", "nominal size", "diameter"].map(own);
+    refuse_first(&own_fields(
+        solid,
+        &[(solid.length.is_some(), &length), (solid.height != 0.0, &height), (text_set(&solid.nominal), &nominal)],
+        &[(solid.diameter.is_some(), &diameter)],
+    ))?;
+    refuse_first(&[(!plate && solid.pitch_circle.is_some(), "Only a plate takes a pitch circle.")])
 }
 
 fn in_range(value: f64, lo: f64, hi: f64) -> bool {
@@ -1861,18 +1682,28 @@ fn build_v(solid: &Solid) -> Result<Shape, String> {
     profile.push([r_out, centre_z]);
     profile.push([r_bore, centre_z]);
     let plane_origin = [solid.origin[0], solid.origin[1], solid.origin[2] + centre_z];
-    let plane_turn = euler_of(mat_mul(turn_matrix(solid.turn), turn_matrix([90.0, 0.0, 0.0])));
+    let plane_turn = upright(solid.turn);
+    full_turn(plane_origin, plane_turn, profile, Vec::new())
+}
+
+/// The turn of a plane that stands along a part's axis: its U out from it, its V along it.
+fn upright(turn: [f64; 3]) -> [f64; 3] {
+    euler_of(mat_mul(turn_matrix(turn), turn_matrix([90.0, 0.0, 0.0])))
+}
+
+/// An outline on such a plane turned all the way round: a point profile, or loops.
+fn full_turn(origin: [f64; 3], turn: [f64; 3], profile: Vec<[f64; 2]>, loops: Vec<ProfileLoop>) -> Result<Shape, String> {
     Shape::feature(&Op::Revolve {
         op: BooleanOp::Fuse,
-        origin: plane_origin,
-        turn: plane_turn,
+        origin,
+        turn,
         profile,
         axis_origin: Some([0.0, 0.0]),
         axis_dir: Some([0.0, 1.0]),
         angle_deg: Some(360.0),
         smooth: false,
         corners: Vec::new(),
-        loops: Vec::new(),
+        loops,
     })
 }
 
@@ -2476,7 +2307,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     let half_w = lay.half_w;
 
     let plane_origin = [solid.origin[0], solid.origin[1], solid.origin[2] + half_w];
-    let plane_turn = euler_of(mat_mul(turn_matrix(solid.turn), turn_matrix([90.0, 0.0, 0.0])));
+    let plane_turn = upright(solid.turn);
 
     let inner_loop = ProfileLoop {
         start: [r_bore + c, -half_w],
@@ -2493,18 +2324,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
             ProfileSegment::Line { to: [r_bore + c, -half_w] },
         ],
     };
-    let inner_ring = Shape::feature(&Op::Revolve {
-        op: BooleanOp::Fuse,
-        origin: plane_origin,
-        turn: plane_turn,
-        profile: Vec::new(),
-        axis_origin: Some([0.0, 0.0]),
-        axis_dir: Some([0.0, 1.0]),
-        angle_deg: Some(360.0),
-        smooth: false,
-        corners: Vec::new(),
-        loops: vec![inner_loop],
-    })?;
+    let inner_ring = full_turn(plane_origin, plane_turn, Vec::new(), vec![inner_loop])?;
 
     let outer_loop = ProfileLoop {
         start: [r_out_sh + c, -half_w],
@@ -2521,18 +2341,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
             ProfileSegment::Line { to: [r_out_sh + c, -half_w] },
         ],
     };
-    let outer_ring = Shape::feature(&Op::Revolve {
-        op: BooleanOp::Fuse,
-        origin: plane_origin,
-        turn: plane_turn,
-        profile: Vec::new(),
-        axis_origin: Some([0.0, 0.0]),
-        axis_dir: Some([0.0, 1.0]),
-        angle_deg: Some(360.0),
-        smooth: false,
-        corners: Vec::new(),
-        loops: vec![outer_loop],
-    })?;
+    let outer_ring = full_turn(plane_origin, plane_turn, Vec::new(), vec![outer_loop])?;
 
     let mut pieces: Vec<Shape> = Vec::with_capacity(element_count as usize + 5);
     pieces.push(inner_ring);
@@ -2567,18 +2376,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         let r_s_in = r_in_sh + 0.05;
         let r_s_out = r_out_sh - 0.05;
         for (z0, z1) in [(-half_w, -half_w + shield_t), (half_w - shield_t, half_w)] {
-            let shield = Shape::feature(&Op::Revolve {
-                op: BooleanOp::Fuse,
-                origin: plane_origin,
-                turn: plane_turn,
-                profile: vec![[r_s_in, z0], [r_s_out, z0], [r_s_out, z1], [r_s_in, z1]],
-                axis_origin: Some([0.0, 0.0]),
-                axis_dir: Some([0.0, 1.0]),
-                angle_deg: Some(360.0),
-                smooth: false,
-                corners: Vec::new(),
-                loops: Vec::new(),
-            })?;
+            let shield = full_turn(plane_origin, plane_turn, vec![[r_s_in, z0], [r_s_out, z0], [r_s_out, z1], [r_s_in, z1]], Vec::new())?;
             pieces.push(shield);
         }
     }
@@ -2588,23 +2386,12 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     // staying inside the bearing width and clear of any shields.
     if has_cage {
         if let Some(cl) = bearing_cage_layout(&lay, width, elem_d, has_shields) {
-            let cage_band = Shape::feature(&Op::Revolve {
-                op: BooleanOp::Fuse,
-                origin: plane_origin,
-                turn: plane_turn,
-                profile: vec![
+            let cage_band = full_turn(plane_origin, plane_turn, vec![
                     [cl.r_in, cl.z_lo],
                     [cl.r_out, cl.z_lo],
                     [cl.r_out, cl.z_hi],
                     [cl.r_in, cl.z_hi],
-                ],
-                axis_origin: Some([0.0, 0.0]),
-                axis_dir: Some([0.0, 1.0]),
-                angle_deg: Some(360.0),
-                smooth: false,
-                corners: Vec::new(),
-                loops: Vec::new(),
-            })?;
+                ], Vec::new())?;
             let mut pockets: Vec<Shape> = Vec::with_capacity(ball_centers.len());
             for &center in &ball_centers {
                 pockets.push(Shape::primitive(&Solid {
@@ -3178,23 +2965,9 @@ fn build_print_roller_components(
         solid.origin[1] + mid[1],
         solid.origin[2] + mid[2],
     ];
-    let plane_turn = euler_of(mat_mul(
-        turn_matrix(solid.turn),
-        turn_matrix([90.0, 0.0, 0.0]),
-    ));
+    let plane_turn = upright(solid.turn);
     let revolve = |origin: [f64; 3], profile: Vec<[f64; 2]>| {
-        Shape::feature(&Op::Revolve {
-            op: BooleanOp::Fuse,
-            origin,
-            turn: plane_turn,
-            profile,
-            axis_origin: Some([0.0, 0.0]),
-            axis_dir: Some([0.0, 1.0]),
-            angle_deg: Some(360.0),
-            smooth: false,
-            corners: Vec::new(),
-            loops: Vec::new(),
-        })
+        full_turn(origin, plane_turn, profile, Vec::new())
     };
 
     let hw = lay.half_w;
@@ -3265,23 +3038,9 @@ fn build_cylindrical_components(
         solid.origin[1] + mid[1],
         solid.origin[2] + mid[2],
     ];
-    let plane_turn = euler_of(mat_mul(
-        turn_matrix(solid.turn),
-        turn_matrix([90.0, 0.0, 0.0]),
-    ));
+    let plane_turn = upright(solid.turn);
     let revolve = |origin: [f64; 3], profile: Vec<[f64; 2]>, loops: Vec<ProfileLoop>| {
-        Shape::feature(&Op::Revolve {
-            op: BooleanOp::Fuse,
-            origin,
-            turn: plane_turn,
-            profile,
-            axis_origin: Some([0.0, 0.0]),
-            axis_dir: Some([0.0, 1.0]),
-            angle_deg: Some(360.0),
-            smooth: false,
-            corners: Vec::new(),
-            loops,
-        })
+        full_turn(origin, plane_turn, profile, loops)
     };
 
     let mut pieces: Vec<Shape> = Vec::with_capacity(count as usize + 4);

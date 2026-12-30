@@ -7,14 +7,13 @@ import {
   moveReinforceVolume,
   normalInfillDensity,
   readReinforcement,
-  reinforceDiskFromHit,
   reinforcementRequestFields,
-  reinforceStrokeTakes,
   scaleReinforceVolume,
   totalReinforceDisks,
   type ReinforceDisk,
   type ReinforceRegion,
 } from "./reinforcement.ts";
+import { strokeTakes, diskAt } from "./support-paint.ts";
 import { check, done } from "./test-kit.ts";
 
 const frame = { centre: [10, 20, 30] as [number, number, number], scale: 2 };
@@ -51,8 +50,8 @@ check(
 
 check(
   "stroke spacing rejects close dabs on the same face",
-  !reinforceStrokeTakes(dab, { p: [11.2, 22, 33], n: [0, 0, 1], r: 3 }) &&
-    reinforceStrokeTakes(dab, secondDab),
+  !strokeTakes(dab, { p: [11.2, 22, 33], n: [0, 0, 1], r: 3 }) &&
+    strokeTakes(dab, secondDab),
 );
 
 const sent = reinforcementRequestFields(secondAdd.regions, frame, 0.12);
@@ -145,7 +144,7 @@ check(
     Math.abs(normalInfillDensity({ blendKind: "single", strategy: "speed", toughness: 0, objectInfill: 0.4 }) - 0.4) < 1e-6,
 );
 
-const hitDisk = reinforceDiskFromHit(
+const hitDisk = diskAt(
   [2, 4, 6],
   [0, 0, 1],
   4,
@@ -153,7 +152,7 @@ const hitDisk = reinforceDiskFromHit(
   { centre: [10, 20, 30], scale: 2 },
 );
 check(
-  "reinforceDiskFromHit stores source-frame point, normal, and radius",
+  "diskAt stores source-frame point, normal, and radius",
   hitDisk.p[0] === 10 && hitDisk.p[1] === 20 && hitDisk.p[2] === 30 && hitDisk.r === 2,
   JSON.stringify(hitDisk),
 );

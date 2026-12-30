@@ -5,6 +5,7 @@
  * 3MF assembly, STL (one file or ZIP per member), OBJ + MTL, or Pose sheet (.json) at the
  * current pose or at a sampled animation frame without mutating the assembly or print layout.
  */
+import { slugOf } from "../../src/plugin-file.ts";
 import { writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
@@ -35,14 +36,14 @@ import {
 } from "../../src/pose-export.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import { exportBuildSteps } from "./together.ts";
-import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
-import { bearingGhostMesh, type BearingParams } from "../../src/model-bearing.ts";
-import { springExportReply, springExportNote } from "./history.ts";
+import { bearingParamsOfTree, turnedBearings } from "../../src/pose-bearings.ts";
+import { bearingGhostMesh } from "../../src/model-bearing.ts";
+import { springExportReply, springExportNote, bearingExportReply } from "./history.ts";
 import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { runAnimation } from "../animation-run.ts";
-import { slugOf, type PluginHeader } from "../plugins.ts";
+import { type PluginHeader } from "../plugins.ts";
 import { RecipeHost, recipeCrateDir } from "../recipe.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { openSheetRefusal } from "./sheet.ts";
@@ -397,24 +398,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
   const names = (id: string) => shownName(this.find(id)?.name ?? id);
   const springReply = springExportReply(this, springRows);
   const springNote = springExportNote(this, springRows);
-  const bearingOf = (id: string) => bearingParamsOfTree(this.find(id)?.tree);
-  const bearingRows = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
-  if (exportAssembly.bearings?.length) {
-    if (frameBearings?.size) {
-      for (const seat of exportAssembly.bearings) {
-        const fb = frameBearings.get(seat.bearing);
-        const params = bearingOf(seat.bearing);
-        if (fb && params) bearingRows.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg, cageAngleDeg: fb.cageAngleDeg });
-      }
-    } else {
-      for (const sb of solveBearings(exportAssembly, (id) => poses.get(id), bearingOf, names, new Map(this.bearingUnwrap))) {
-        bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
-      }
-    }
-  }
-  const bearingReply = bearingRows.size
-    ? { bearings: [...bearingRows].map(([object, b]) => ({ object, name: names(object), phase: Math.round(b.phase * 1000) / 1000, cageAngleDeg: Math.round(b.cageAngleDeg * 1000) / 1000 })) }
-    : {};
+  const bearingRows = turnedBearings(exportAssembly, (id) => poses.get(id), (id) => bearingParamsOfTree(this.find(id)?.tree), names, this.bearingUnwrap, frameBearings);
+  const bearingReply = bearingExportReply(bearingRows, names);
 
   const keyFor = (id: string): string => {
     const spring = springRows.get(id);

@@ -7,6 +7,7 @@
 import { arcFrom3, type Pt } from "./geom.ts";
 import { prunePoints, sketchEntity, sketchPoint, type Dimension, type SketchData, type SketchEntity } from "./model.ts";
 import { constraintStatus, hasSolvableConstraints, parseConstraints, solveSketch, type ConstraintStatus, type SketchConstraint } from "./solve.ts";
+import { sub2 } from "../vec.ts";
 
 export type { ConstraintStatus, SketchConstraint };
 export { constraintStatus, hasSolvableConstraints };
@@ -633,14 +634,14 @@ function ontoCurve(sketch: SketchData, point: number, entity: number): SketchDat
   let to: Pt | null = null;
   const ends = lineEnds(sketch, entity);
   if (ends) {
-    const dir = unit(sub(ends[1], ends[0]));
+    const dir = unit(sub2(ends[1], ends[0]));
     if (dir) {
       const along = (at[0] - ends[0][0]) * dir[0] + (at[1] - ends[0][1]) * dir[1];
       to = [ends[0][0] + dir[0] * along, ends[0][1] + dir[1] * along];
     }
   } else {
     const circle = entityCircle(sketch, entity);
-    const dir = circle ? unit(sub(at, circle.centre)) : null;
+    const dir = circle ? unit(sub2(at, circle.centre)) : null;
     if (circle && dir) to = [circle.centre[0] + dir[0] * circle.radius, circle.centre[1] + dir[1] * circle.radius];
   }
   if (!to) return sketch;
@@ -886,8 +887,8 @@ function angleBetween(sketch: SketchData, a: number, b: number): number | null {
   const la = lineEnds(sketch, a);
   const lb = lineEnds(sketch, b);
   if (!la || !lb) return null;
-  const ua = unit(sub(la[1], la[0]));
-  const ub = unit(sub(lb[1], lb[0]));
+  const ua = unit(sub2(la[1], la[0]));
+  const ub = unit(sub2(lb[1], lb[0]));
   if (!ua || !ub) return null;
   return (Math.atan2(ua[0] * ub[1] - ua[1] * ub[0], ua[0] * ub[0] + ua[1] * ub[1]) * 180) / Math.PI;
 }
@@ -908,10 +909,6 @@ function lineHit(a0: Pt, a1: Pt, b0: Pt, b1: Pt): Pt | null {
   if (Math.abs(det) < 1e-9) return null;
   const t = ((b0[0] - a0[0]) * dby - (b0[1] - a0[1]) * dbx) / det;
   return [a0[0] + t * dax, a0[1] + t * day];
-}
-
-function sub(a: Pt, b: Pt): Pt {
-  return [a[0] - b[0], a[1] - b[1]];
 }
 
 function unit(v: Pt): Pt | null {

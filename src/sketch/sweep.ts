@@ -16,6 +16,8 @@ import { loopSignedArea, sketchRegions, toLoops, type Region } from "./regions.t
 import { regionCentroid, sampleLoop, type ModeChoice, type ResolvedMode } from "./extrude.ts";
 import { buildSketchLoft, type LoftPickInput } from "./loft.ts";
 import { sentence } from "./loops.ts";
+import { cross, dist, dot as dotOf, sub } from "../vec.ts";
+import { roundTo } from "../values.ts";
 
 /** A turn steeper than this, at a corner the path actually bends, is refused. */
 export const SHARP_DEG = 25;
@@ -285,8 +287,8 @@ export function pipeProfile(route: SketchData, chain: OpenChain, diameter: numbe
   const path = chain.path.map(copy);
   const turned = squareAt(frameOf(route.plane), path, [0, 0]);
   if (!turned) return { error: PATH_REFUSAL };
-  let profileSketch = addCircle(emptySketch(turned), [0, 0], round(diameter / 2)).sketch;
-  if (wall > 0) profileSketch = addCircle(profileSketch, [0, 0], round(diameter / 2 - wall)).sketch;
+  let profileSketch = addCircle(emptySketch(turned), [0, 0], roundTo(diameter / 2, 6)).sketch;
+  if (wall > 0) profileSketch = addCircle(profileSketch, [0, 0], roundTo(diameter / 2 - wall, 6)).sketch;
   const profile = onlyShape(profileSketch);
   if (!profile) return { error: PIPE_DIAMETER_REFUSAL };
   return { profileSketch, profile, path, check: [...chain.check], pathSketch: route };
@@ -305,9 +307,9 @@ function onlyShape(sketch: SketchData): Region | null {
 function squareAt(drawn: SketchFrame, path: readonly Vec3[], centre: Pt): SketchData["plane"] | null {
   if (path.length < 2) return null;
   const t = startTangent(path);
-  const axis = cross3(drawn.w, t);
+  const axis = cross(drawn.w, t);
   const size = Math.hypot(...axis);
-  const angle = Math.atan2(size, dot(drawn.w, t));
+  const angle = Math.atan2(size, dotOf(drawn.w, t));
   if (!(size > 1e-9) && angle < 1) return planeAt(drawn, path[0]!, centre);
   const k: Vec3 = size > 1e-9 ? [axis[0] / size, axis[1] / size, axis[2] / size] : unit3(drawn.u);
   const spin = (x: Vec3): Vec3 => rotate(x, k, angle);
@@ -317,7 +319,7 @@ function squareAt(drawn: SketchFrame, path: readonly Vec3[], centre: Pt): Sketch
 function planeAt(frame: SketchFrame, start: Vec3, centre: Pt): SketchData["plane"] {
   const origin: Vec3 = [0, 1, 2].map((i) => start[i]! - frame.u[i]! * centre[0] - frame.v[i]! * centre[1]) as Vec3;
   const plane = planeOf({ ...frame, origin });
-  return { origin: plane.origin.map(round) as Vec3, turn: plane.turn.map(round) as Vec3 };
+  return { origin: plane.origin.map((v: number) => roundTo(v, 6)) as Vec3, turn: plane.turn.map((v: number) => roundTo(v, 6)) as Vec3 };
 }
 
 /**
@@ -337,8 +339,8 @@ function startTangent(path: readonly Vec3[]): Vec3 {
 function rotate(x: Vec3, k: Vec3, angle: number): Vec3 {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
-  const kx = cross3(k, x);
-  const along = dot(k, x) * (1 - c);
+  const kx = cross(k, x);
+  const along = dotOf(k, x) * (1 - c);
   return [x[0] * c + kx[0] * s + k[0] * along, x[1] * c + kx[1] * s + k[1] * along, x[2] * c + kx[2] * s + k[2] * along];
 }
 
@@ -587,7 +589,7 @@ export function buildSketchSweep(draft: SweepDraft): { op: LoftOp } | { error: s
   const plane = frameOf(draft.profileSketch.plane);
   const start = path[0]!;
   const ahead = sub(path[1]!, start);
-  if (Math.abs(dot(plane.w, ahead)) < Math.sin((10 * Math.PI) / 180) * Math.hypot(...ahead)) return { error: alongRefusal(start, ahead) };
+  if (Math.abs(dotOf(plane.w, ahead)) < Math.sin((10 * Math.PI) / 180) * Math.hypot(...ahead)) return { error: alongRefusal(start, ahead) };
   const factors = scaleIsList ? (draft.scale as number[]) : endScale(path, draft.scale as number);
   // A circle as far out as the profile reaches is swept first, so a bend too tight for the profile is refused.
   const reach = Math.max(...sampleLoop(draft.profile.outer).map((point) => Math.hypot(...sub(toWorld(plane, point), start))), 1e-3);
@@ -632,21 +634,17 @@ function pathFrames(path: readonly Vec3[]): SketchFrame[] {
   };
   const w0 = tangent(0);
   const up: Vec3 = Math.abs(w0[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
-  let u = unit3(cross3(up, w0));
+  let u = unit3(cross(up, w0));
   const out: SketchFrame[] = [];
   for (let i = 0; i < n; i += 1) {
     const w = tangent(i);
     if (i > 0) {
-      const along = dot(u, w);
+      const along = dotOf(u, w);
       u = unit3([u[0] - w[0] * along, u[1] - w[1] * along, u[2] - w[2] * along]);
     }
-    out.push({ origin: copy(path[i]!), u, v: cross3(w, u), w });
+    out.push({ origin: copy(path[i]!), u, v: cross(w, u), w });
   }
   return out;
-}
-
-function cross3(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 function unit3(a: Vec3): Vec3 {
@@ -660,7 +658,7 @@ function endScale(path: readonly Vec3[], end: number): number[] {
   let along = 0;
   return path.map((point, index) => {
     if (index > 0) along += dist(path[index - 1]!, point);
-    return round(1 + ((end - 1) * along) / total);
+    return roundTo(1 + ((end - 1) * along) / total, 6);
   });
 }
 
@@ -670,17 +668,17 @@ function endScale(path: readonly Vec3[], end: number): number[] {
  */
 function carried(plane: SketchFrame, from: SketchFrame, to: SketchFrame, loops: readonly ProfileLoop[], centre: Pt, k: number): LoftSection {
   const turn = (vector: Vec3): Vec3 => {
-    const a = dot(vector, from.u);
-    const b = dot(vector, from.v);
-    const c = dot(vector, from.w);
+    const a = dotOf(vector, from.u);
+    const b = dotOf(vector, from.v);
+    const c = dotOf(vector, from.w);
     return [to.u[0] * a + to.v[0] * b + to.w[0] * c, to.u[1] * a + to.v[1] * b + to.w[1] * c, to.u[2] * a + to.v[2] * b + to.w[2] * c];
   };
   const offset = turn(sub(plane.origin, from.origin));
   const moved = planeOf({ origin: [to.origin[0] + offset[0], to.origin[1] + offset[1], to.origin[2] + offset[2]], u: turn(plane.u), v: turn(plane.v), w: turn(plane.w) });
-  const scale = (point: readonly number[]): [number, number] => [round(centre[0] + (point[0]! - centre[0]) * k), round(centre[1] + (point[1]! - centre[1]) * k)];
+  const scale = (point: readonly number[]): [number, number] => [roundTo(centre[0] + (point[0]! - centre[0]) * k, 6), roundTo(centre[1] + (point[1]! - centre[1]) * k, 6)];
   return {
-    origin: moved.origin.map(round) as Vec3,
-    turn: moved.turn.map(round) as Vec3,
+    origin: moved.origin.map((v: number) => roundTo(v, 6)) as Vec3,
+    turn: moved.turn.map((v: number) => roundTo(v, 6)) as Vec3,
     loops: loops.map((loop) => ({
       start: scale(loop.start),
       segments: loop.segments.map((segment) =>
@@ -699,14 +697,6 @@ function carried(plane: SketchFrame, from: SketchFrame, to: SketchFrame, loops: 
       ),
     })),
   };
-}
-
-function sub(a: readonly number[], b: readonly number[]): Vec3 {
-  return [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!];
-}
-
-function dot(a: readonly number[], b: readonly number[]): number {
-  return a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 }
 
 function segmentOf(curve: Exclude<Curve, { kind: "circle" }>): { pts: Pt[]; check: boolean[] } {
@@ -752,15 +742,7 @@ function lengthOf(path: readonly Vec3[]): number {
   return total;
 }
 
-function dist(a: Vec3, b: Vec3): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-}
-
 function copy(point: Vec3): Vec3 {
   return [point[0], point[1], point[2]];
-}
-
-function round(value: number): number {
-  return Math.round(value * 1e6) / 1e6;
 }
 

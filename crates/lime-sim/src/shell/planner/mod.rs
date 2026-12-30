@@ -47,6 +47,7 @@ mod baseline;
 mod field;
 mod buckling;
 mod frequency;
+mod modal;
 
 pub use buckling::{
     against_case, already_enough, buckles_at, reached_short, AS_TRACED, IDEAL_BUCKLING,
@@ -69,7 +70,7 @@ use crate::units::{dot, norm, sub};
 
 use super::{
     IsotropicShell, LoadCase, Rib, RibSection, RibSide, ShellHold, ShellLoad, ShellMesh,
-    ShellModel, ShellOptions,
+    ShellModel, ShellOptions, ShellResult,
 };
 
 pub use profile::{
@@ -715,15 +716,16 @@ impl Reporter<'_> {
         }));
     }
 
-    /// A rib a frequency plan accepted. There is no compliance yet: the
-    /// stiffness solve runs once, after selection. `ratio` is the lowest
-    /// frequency over the bare wall's.
-    pub fn frequency_rib(
+    /// A rib a modal plan accepted. There is no compliance yet: the stiffness
+    /// solve runs once, after selection. `frequency` is the lowest frequency
+    /// over the bare wall's, `buckling` the load factor, whichever is the goal.
+    pub fn rib_added(
         &self,
         rib: &select::DRib,
         pos: &[[f64; 3]],
         design: &[select::DRib],
-        ratio: f64,
+        frequency: Option<f64>,
+        buckling: Option<f64>,
     ) {
         let Some(p) = self.ctl.progress else { return };
         let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
@@ -736,36 +738,99 @@ impl Reporter<'_> {
             rib_volume_mm3: select::network_volume(pos, design),
             compliance: 0.0,
             stiffness_factor: 1.0,
-            frequency_factor: Some(ratio),
-            buckling_factor: None,
+            frequency_factor: frequency,
+            buckling_factor: buckling,
             fraction: *last,
         }));
     }
+}
 
-    /// A rib a buckling plan accepted. `factor` is the load factor after it.
-    pub fn buckling_rib(
-        &self,
-        rib: &select::DRib,
-        pos: &[[f64; 3]],
-        design: &[select::DRib],
-        factor: f64,
-    ) {
-        let Some(p) = self.ctl.progress else { return };
-        let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        p(&PlanEvent::Rib(RibEvent {
-            change: RibChange::Added,
-            id: rib.id,
-            points: rib.chain.iter().map(|&v| pos[v as usize]).collect(),
-            heights: rib.heights(),
-            ribs: design.len(),
-            rib_volume_mm3: select::network_volume(pos, design),
-            compliance: 0.0,
-            stiffness_factor: 1.0,
-            frequency_factor: None,
-            buckling_factor: Some(factor),
-            fraction: *last,
-        }));
+/// The loads to plan for. A request without any gets the default pressure.
+fn cases_of(req: &RibPlanRequest) -> Vec<LoadCase> {
+    if !req.load_cases.is_empty() {
+        return req.load_cases.clone();
     }
+    vec![vec![ShellLoad::Pressure {
+        triangles: (0..req.mesh.triangles.len() as u32).collect(),
+        pressure: DEFAULT_PRESSURE,
+    }]]
+}
+
+/// Several cases' answers as one: their compliances together, and the largest deflection.
+fn response_of<'a>(results: impl IntoIterator<Item = &'a ShellResult>) -> Response {
+    let mut all = Response { compliance: 0.0, max_deflection: 0.0 };
+    for r in results {
+        all.compliance += r.compliance;
+        all.max_deflection = all.max_deflection.max(r.max_deflection);
+    }
+    all
+}
+
+/// The wall as it is, no rib on it: what a plan stopped early answers, and what the others fill in.
+fn bare_plan(
+    req: &RibPlanRequest,
+    bare: Response,
+    case_deflection_mm: Vec<[f64; 2]>,
+    mut stats: PlanStats,
+    started: Instant,
+    rep: &Reporter,
+) -> RibPlan {
+    stats.seconds.total = started.elapsed().as_secs_f64();
+    rep.stage(PlanStage::Done, 1.0);
+    RibPlan {
+        ribs: Vec::new(),
+        rib_volume_mm3: 0.0,
+        bare,
+        ribbed: bare,
+        stiffness_factor: 1.0,
+        case_factors: vec![1.0; case_deflection_mm.len()],
+        case_deflection_mm,
+        worst_trace: Vec::new(),
+        goal_met: false,
+        thickening: None,
+        grid: None,
+        not_better_than_baseline: false,
+        stopped_early: true,
+        loose_ends: Vec::new(),
+        mesh: req.mesh.clone(),
+        stats,
+        vents: None,
+        frequency_hz: None,
+        frequency_factor: None,
+        buckling_factor: None,
+        notes: Vec::new(),
+    }
+}
+
+/// The chosen ribs as the plan lists them, on the clean mesh.
+fn planned_ribs(clean: &Clean, gribs: &[GRib], side: RibSide) -> Vec<PlannedRib> {
+    let total_energy = clean.eval.strain_energy;
+    let rows = clean.kept.iter().zip(&clean.design).zip(&clean.ends).enumerate();
+    rows.map(|(k, ((&i, d), &ends))| {
+        let points: Vec<[f64; 3]> = d.chain.iter().map(|&v| clean.pos[v as usize]).collect();
+        let heights = d.heights();
+        PlannedRib {
+            vertices: d.chain.clone(),
+            length_mm: points.windows(2).map(|w| norm(sub(w[1], w[0]))).sum(),
+            points,
+            width: d.width,
+            height: d.tallest(),
+            sections: heights.iter().map(|&h| d.profile.section_at(d.width, h)).collect(),
+            heights,
+            profile: d.profile,
+            side,
+            ends,
+            family: d.family,
+            volume_mm3: d.volume(&clean.pos),
+            gain: gribs[i].d.gain,
+            energy_share: if total_energy > 0.0 {
+                clean.eval.rib_energy.get(k).copied().unwrap_or(0.0) / total_energy
+            } else {
+                0.0
+            },
+        }
+    })
+    .collect()
 }
 
 /// Plan ribs on a wall.
@@ -784,11 +849,8 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
     };
     let started = Instant::now();
     check(req)?;
-    if matches!(req.goal, Goal::Frequency { .. }) {
-        return frequency::plan(req, &rep, started);
-    }
-    if matches!(req.goal, Goal::Buckling { .. }) {
-        return buckling::plan(req, &rep, started);
+    if matches!(req.goal, Goal::Frequency { .. } | Goal::Buckling { .. }) {
+        return modal::plan(req, &rep, started);
     }
     let mut stats = PlanStats {
         input_triangles: req.mesh.triangles.len(),
@@ -797,14 +859,7 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
     let rules = &req.rules;
     let mut s0 = surface::Surface::new(&req.mesh, rules.clearance.as_deref());
     s0.creases = req.options.creases;
-    let cases0 = if req.load_cases.is_empty() {
-        vec![vec![ShellLoad::Pressure {
-            triangles: (0..req.mesh.triangles.len() as u32).collect(),
-            pressure: DEFAULT_PRESSURE,
-        }]]
-    } else {
-        req.load_cases.clone()
-    };
+    let cases0 = cases_of(req);
 
     // 1. The bare wall.
     let t = Instant::now();
@@ -824,33 +879,8 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
     stats.seconds.bare = t.elapsed().as_secs_f64();
     drop(model0);
     let early = |stats: PlanStats| {
-        let bare = Response {
-            compliance: bare0.iter().map(|r| r.compliance).sum(),
-            max_deflection: bare0.iter().map(|r| r.max_deflection).fold(0.0, f64::max),
-        };
-        let mut stats = stats;
-        stats.seconds.total = started.elapsed().as_secs_f64();
-        rep.stage(PlanStage::Done, 1.0);
+        let deflections = bare0.iter().map(|r| [r.max_deflection; 2]).collect();
         RibPlan {
-            ribs: Vec::new(),
-            rib_volume_mm3: 0.0,
-            bare,
-            ribbed: bare,
-            stiffness_factor: 1.0,
-            case_factors: vec![1.0; bare0.len()],
-            case_deflection_mm: bare0
-                .iter()
-                .map(|r| [r.max_deflection, r.max_deflection])
-                .collect(),
-            worst_trace: Vec::new(),
-            goal_met: false,
-            thickening: None,
-            grid: None,
-            not_better_than_baseline: false,
-            stopped_early: true,
-            loose_ends: Vec::new(),
-            mesh: req.mesh.clone(),
-            stats,
             vents: req.vent.then_some(Venting {
                 size_mm: RESIN_VENT_MM,
                 factor_before: 1.0,
@@ -859,10 +889,7 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
                 unvented: Vec::new(),
                 note: None,
             }),
-            frequency_hz: None,
-            frequency_factor: None,
-            buckling_factor: None,
-            notes: Vec::new(),
+            ..bare_plan(req, response_of(&bare0), deflections, stats, started, &rep)
         }
     };
     if rep.cancelled() {
@@ -1212,62 +1239,22 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
     let bare = clean.bare;
     let ribbed = clean.ribbed;
     let rib_volume = clean.volume;
-    let total_energy: f64 = clean.eval.strain_energy;
-    let mut ribs = Vec::new();
+    let mut ribs = planned_ribs(&clean, &closed.ribs, rules.side);
     let mut loose_ends = Vec::new();
-    for (k, (&i, d)) in clean.kept.iter().zip(&clean.design).enumerate() {
-        let g = &closed.ribs[i];
-        let points: Vec<[f64; 3]> = d.chain.iter().map(|&v| clean.pos[v as usize]).collect();
-        for &(rib, end, reason) in &closed.loose {
-            if rib == i {
-                loose_ends.push(LooseEnd {
-                    rib: k,
-                    end,
-                    point: if end == 0 {
-                        points[0]
-                    } else {
-                        *points.last().expect("points")
-                    },
-                    reason,
-                });
+    for (k, (rib, &i)) in ribs.iter_mut().zip(&clean.kept).enumerate() {
+        let ends = [rib.points[0], *rib.points.last().expect("points")];
+        for &(of, end, reason) in &closed.loose {
+            if of == i {
+                loose_ends.push(LooseEnd { rib: k, end, point: ends[usize::from(end != 0)], reason });
             }
         }
-        let length = points.windows(2).map(|w| norm(sub(w[1], w[0]))).sum();
-        let mut ends = clean.ends[k];
-        if let Some(v) = &vents {
-            for pocket in &v.pockets {
-                if norm(sub(points[0], pocket.at)) < 1.0 {
-                    ends[0] = RibEndKind::Gap;
-                }
-                if norm(sub(*points.last().expect("points"), pocket.at)) < 1.0 {
-                    ends[1] = RibEndKind::Gap;
+        for pocket in vents.iter().flat_map(|v| &v.pockets) {
+            for (end, point) in ends.iter().enumerate() {
+                if norm(sub(*point, pocket.at)) < 1.0 {
+                    rib.ends[end] = RibEndKind::Gap;
                 }
             }
         }
-        ribs.push(PlannedRib {
-            vertices: d.chain.clone(),
-            points,
-            width: d.width,
-            height: d.tallest(),
-            heights: d.heights(),
-            profile: d.profile,
-            sections: d
-                .heights()
-                .iter()
-                .map(|&h| d.profile.section_at(d.width, h))
-                .collect(),
-            side: rules.side,
-            ends,
-            family: d.family,
-            length_mm: length,
-            volume_mm3: d.volume(&clean.pos),
-            gain: g.d.gain,
-            energy_share: if total_energy > 0.0 {
-                clean.eval.rib_energy.get(k).copied().unwrap_or(0.0) / total_energy
-            } else {
-                0.0
-            },
-        });
     }
     let stiffness_factor = clean.factor;
 

@@ -12,6 +12,7 @@
  * Everything here is in the frame the part's Model numbers are typed in (model space unless model_place said part):
  * the solid's mesh is posed into it first, so points read and typed, zones and ribNet's paths agree.
  */
+import { pointTriangleDistance } from "../../src/modeling/box-tree.ts";
 import { inversePose, thenPose, turnDir, typedPoseOf, type Affine } from "../../src/model-space.ts";
 import { GIVEN_AXIS, NO_RESIN_PRINTER, ventBodyOf, ventLoopsOf } from "../../src/modeling/vents.ts";
 import { buildDirection } from "../../src/belt.ts";
@@ -171,49 +172,10 @@ function faceNear(solid: RibWallSolid, near: V3, normal: V3 | null, withinDeg: n
       const l = Math.hypot(n[0]!, n[1]!, n[2]!);
       if (!(l > 0) || (n[0]! * normal[0] + n[1]! * normal[1] + n[2]! * normal[2]) / (l * nn) < cos) continue;
     }
-    const d = pointTriangle(near, a, b, c);
+    const d = pointTriangleDistance(near, a, b, c);
     if (!best || d < best.d - 1e-9) best = { d, face: Number(solid.faceOf[t]) };
   }
   return best ? best.face : null;
-}
-
-function pointTriangle(p: V3, a: V3, b: V3, c: V3): number {
-  // The closest point by barycentric clamping (Ericson 5.1.5), distance only.
-  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-  const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
-  const d = (u: number[], v: number[]) => u[0]! * v[0]! + u[1]! * v[1]! + u[2]! * v[2]!;
-  const d1 = d(ab, ap);
-  const d2 = d(ac, ap);
-  const at = (q: number[]) => Math.hypot(p[0] - q[0]!, p[1] - q[1]!, p[2] - q[2]!);
-  if (d1 <= 0 && d2 <= 0) return at(a);
-  const bp = [p[0] - b[0], p[1] - b[1], p[2] - b[2]];
-  const d3 = d(ab, bp);
-  const d4 = d(ac, bp);
-  if (d3 >= 0 && d4 <= d3) return at(b);
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    return at([a[0] + ab[0]! * v, a[1] + ab[1]! * v, a[2] + ab[2]! * v]);
-  }
-  const cp = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-  const d5 = d(ab, cp);
-  const d6 = d(ac, cp);
-  if (d6 >= 0 && d5 <= d6) return at(c);
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    const w = d2 / (d2 - d6);
-    return at([a[0] + ac[0]! * w, a[1] + ac[1]! * w, a[2] + ac[2]! * w]);
-  }
-  const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
-    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    return at([b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w]);
-  }
-  const den = 1 / (va + vb + vc);
-  const v = vb * den;
-  const w = vc * den;
-  return at([a[0] + ab[0]! * v + ac[0]! * w, a[1] + ab[1]! * v + ac[1]! * w, a[2] + ab[2]! * v + ac[2]! * w]);
 }
 
 /** The faces the wall is picked by, or a sentence. */

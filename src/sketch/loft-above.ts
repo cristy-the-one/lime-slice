@@ -9,6 +9,7 @@
 import { frameOf } from "./frame.ts";
 import { sketchJson, sketchPoint, type SketchData, type SketchPlane } from "./model.ts";
 import { sketchRegions } from "./regions.ts";
+import { roundTo } from "../values.ts";
 
 /** The height the field opens at. */
 export const ABOVE_HEIGHT_MM = 20;
@@ -18,7 +19,7 @@ export const ABOVE_HEIGHT_REFUSAL = "The shape above needs a height other than 0
 /** `plane` moved `height` along its own normal. The turn is kept, so the copy's points land straight above. */
 export function planeAbove(plane: SketchPlane, height: number): SketchPlane {
   const { w } = frameOf(plane);
-  const at = (i: 0 | 1 | 2) => round(plane.origin[i] + w[i] * height);
+  const at = (i: 0 | 1 | 2) => roundTo(plane.origin[i] + w[i] * height, 9);
   return { origin: [at(0), at(1), at(2)], turn: [plane.turn[0], plane.turn[1], plane.turn[2]] };
 }
 
@@ -59,9 +60,4 @@ function shapeOf(sketch: SketchData, id: number): unknown {
   if (entity.kind === "arc") return [entity.kind, at(entity.a), at(entity.b), entity.through];
   if (entity.kind === "circle") return [entity.kind, at(entity.centre), entity.radius];
   return [entity.kind, entity.through.map(at)];
-}
-
-function round(value: number): number {
-  const out = Math.round(value * 1e9) / 1e9;
-  return Object.is(out, -0) ? 0 : out;
 }

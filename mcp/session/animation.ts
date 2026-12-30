@@ -1,4 +1,5 @@
 /** MCP animation execution and export; sampling is always performed on a copy of the rig. */
+import { slugOf } from "../../src/plugin-file.ts";
 import { closeSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { assemblyOf } from "../../src/assembly.ts";
@@ -14,7 +15,7 @@ import { frameBackground, hexRgb } from "../frame-draw.ts";
 import { drawFrames, type FrameJob, frameWorkers } from "../frame-pool.ts";
 import { RaytraceError, raytraceFrames, type RaytraceOptions } from "../raytrace.ts";
 import { BACKGROUND, readBackground, readCamera } from "../render.ts";
-import { listExtra, parsePlugin, pluginsDir, readPlugin, slugOf, type PluginHeader } from "../plugins.ts";
+import { listExtra, parsePlugin, pluginsDir, readPlugin, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
 import { resolveWrite } from "../workspace.ts";

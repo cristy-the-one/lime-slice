@@ -18,6 +18,7 @@ import {
   type StudyLoad,
   type Vec3,
 } from "./study.ts";
+import { isNumber } from "../values.ts";
 
 export type FaceTriangles = [number, number, number][][];
 
@@ -156,12 +157,8 @@ function floatsOf(b64: unknown): Float32Array | null {
   }
 }
 
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function vec3(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(finite)) return null;
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isNumber)) return null;
   return [value[0], value[1], value[2]];
 }
 
@@ -178,7 +175,7 @@ function marginsOf(value: unknown): SlicedMargin[] {
     const row = item as Record<string, unknown>;
     const spot = row.hotSpot && typeof row.hotSpot === "object" ? (row.hotSpot as Record<string, unknown>) : null;
     const at = spot ? vec3(spot.at) : null;
-    if (typeof row.kind !== "string" || !finite(row.value) || !finite(row.margin) || typeof row.met !== "boolean" || !at) continue;
+    if (typeof row.kind !== "string" || !isNumber(row.value) || !isNumber(row.margin) || typeof row.met !== "boolean" || !at) continue;
     const governs = spot && typeof spot.governs === "string" && spot.governs ? spot.governs : undefined;
     const role = spot && typeof spot.role === "string" && spot.role ? spot.role : undefined;
     out.push({
@@ -187,7 +184,7 @@ function marginsOf(value: unknown): SlicedMargin[] {
       margin: row.margin,
       met: row.met,
       ...(typeof row.note === "string" && row.note ? { note: row.note } : {}),
-      ...(finite(row.limit) ? { limit: row.limit } : {}),
+      ...(isNumber(row.limit) ? { limit: row.limit } : {}),
       ...(role ? { role } : {}),
       ...(governs ? { governs } : {}),
       at,
@@ -203,7 +200,7 @@ function marginsOf(value: unknown): SlicedMargin[] {
 export function resolutionMove(value: unknown): number | null {
   if (!Array.isArray(value) || value.length < 2) return null;
   const read = (row: unknown) =>
-    row && typeof row === "object" && finite((row as Record<string, unknown>).governingValue)
+    row && typeof row === "object" && isNumber((row as Record<string, unknown>).governingValue)
       ? ((row as Record<string, unknown>).governingValue as number)
       : null;
   const first = read(value[0]);
@@ -217,7 +214,7 @@ export function checkOf(resolutions: unknown, governedBy: unknown): StressCheck 
   if (!Array.isArray(resolutions) || resolutions.length < 2) return null;
   const read = (row: unknown) => {
     const r = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
-    return finite(r.hXyMm) && finite(r.governingValue) ? { h: r.hXyMm, value: r.governingValue } : null;
+    return isNumber(r.hXyMm) && isNumber(r.governingValue) ? { h: r.hXyMm, value: r.governingValue } : null;
   };
   const first = read(resolutions[0]);
   const second = read(resolutions[resolutions.length - 1]);
@@ -305,9 +302,9 @@ export function surfaceResult(text: string, field: StressField, scale?: number):
     check: checkOf(report.resolutions, report.governedBy),
     notes,
     margins: marginsOf(report.margins),
-    maxDisplacementMm: finite(report.maxDisplacementMm) ? report.maxDisplacementMm : peakDisp,
-    minSafetyFactor: finite(report.minSafetyFactor) ? report.minSafetyFactor : null,
-    massG: finite(report.massG) ? report.massG : 0,
+    maxDisplacementMm: isNumber(report.maxDisplacementMm) ? report.maxDisplacementMm : peakDisp,
+    minSafetyFactor: isNumber(report.minSafetyFactor) ? report.minSafetyFactor : null,
+    massG: isNumber(report.massG) ? report.massG : 0,
   };
   return paintField(result, field);
 }

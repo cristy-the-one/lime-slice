@@ -138,6 +138,26 @@ export interface BearingInput {
   phase?: number;
 }
 
+/** What `resolveBearing` reads from a part spec. */
+export function bearingInput(spec: Omit<BearingInput, "width"> & { height: number }): BearingInput {
+  return {
+    rolling: spec.rolling,
+    form: spec.form,
+    elementLength: spec.elementLength,
+    nominal: spec.nominal,
+    bore: spec.bore,
+    diameter: spec.diameter,
+    width: spec.height > 0 ? spec.height : undefined,
+    variant: spec.variant,
+    shields: spec.shields,
+    cage: spec.cage,
+    elementCount: spec.elementCount,
+    elementDiameter: spec.elementDiameter,
+    clearance: spec.clearance,
+    phase: spec.phase,
+  };
+}
+
 /** Validated, fully-resolved bearing parameters. */
 export interface BearingParams {
   name: string;

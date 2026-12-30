@@ -16,6 +16,7 @@
  * tolerance clear (mcp/session/model.ts `meshInterference`).
  */
 import { applyPose, boxUnder, inversePose, posedBounds, thenPose, type Affine } from "./model-space.ts";
+import { cross, dot, sub } from "./vec.ts";
 
 export type Verdict = "clear" | "touch" | "crossing";
 
@@ -179,9 +180,6 @@ export function treeOf(positions: Float32Array): Tree {
 type V = [number, number, number];
 export type Triangle = [V, V, V];
 
-const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 /** Signed distances of `p`, `q`, `r` to the plane of `a`, `b`, `c`. Null for a degenerate triangle. */
 function distances(a: V, b: V, c: V, p: V, q: V, r: V): [number, number, number] | null {

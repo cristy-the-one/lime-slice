@@ -4,6 +4,8 @@
  * lacks a member. Shared by the MCP server and the window, so both refuse and describe alike. No DOM, no Node.
  */
 /** A member as these checks see it: its name in the rig. */
+import { isRecord } from "./values.ts";
+
 type Named = { name: string };
 
 /**
@@ -48,12 +50,10 @@ const LISTED = 12;
 export const MEMBER_LIST_MAX = 64;
 export const MEMBER_NAME_MAX = 120;
 
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-
 /** The members a key poses, moves apart, hides or shows. */
 function posedIn(key: Record<string, unknown>): string[] {
   return [
-    ...[key.set, key.apart].flatMap((value) => (record(value) ? Object.keys(value) : [])),
+    ...[key.set, key.apart].flatMap((value) => (isRecord(value) ? Object.keys(value) : [])),
     ...[key.hide, key.show].flatMap((value) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [])),
   ];
 }
@@ -64,13 +64,13 @@ function posedIn(key: Record<string, unknown>): string[] {
  */
 export function namesInCall(tool: string, args: Record<string, unknown>): string[] {
   const out: string[] = [];
-  const keysOf = (value: unknown) => { if (record(value)) out.push(...Object.keys(value)); };
+  const keysOf = (value: unknown) => { if (isRecord(value)) out.push(...Object.keys(value)); };
   if (tool === "animate") {
     keysOf(args.colors);
-    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) { out.push(...posedIn(key)); keysOf(key.colors); }
+    if (Array.isArray(args.keys)) for (const key of args.keys) if (isRecord(key)) { out.push(...posedIn(key)); keysOf(key.colors); }
   } else if (tool === "rig_contact" || tool === "rig_clearance" || tool === "rig_angle") {
     for (const field of ["member", "a", "b", "against"]) if (typeof args[field] === "string") out.push(args[field] as string);
-    if (record(args.pose)) keysOf(args.pose.set);
+    if (isRecord(args.pose)) keysOf(args.pose.set);
   }
   return out.filter((name) => name.trim() !== "");
 }
@@ -81,10 +81,10 @@ export function namesInCall(tool: string, args: Record<string, unknown>): string
  */
 export function colourNamesInCall(tool: string, args: Record<string, unknown>): string[] {
   const out: string[] = [];
-  const keysOf = (value: unknown) => { if (record(value)) out.push(...Object.keys(value)); };
+  const keysOf = (value: unknown) => { if (isRecord(value)) out.push(...Object.keys(value)); };
   if (tool === "animate") {
     keysOf(args.colors);
-    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) keysOf(key.colors);
+    if (Array.isArray(args.keys)) for (const key of args.keys) if (isRecord(key)) keysOf(key.colors);
   }
   return out.filter((name) => name.trim() !== "");
 }
@@ -93,7 +93,7 @@ export function colourNamesInCall(tool: string, args: Record<string, unknown>): 
 export function posedNamesInCall(tool: string, args: Record<string, unknown>): string[] {
   const posed: string[] = [];
   if (tool === "animate") {
-    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) posed.push(...posedIn(key));
+    if (Array.isArray(args.keys)) for (const key of args.keys) if (isRecord(key)) posed.push(...posedIn(key));
   } else posed.push(...namesInCall(tool, args));
   return posed.filter((name) => name.trim() !== "");
 }
@@ -123,14 +123,14 @@ export function skipMissingOptional(args: Record<string, unknown>, optional: rea
   if (!absent.size) return { args, skipped: [] };
   const skipped: string[] = [];
   const strip = (colors: unknown): unknown => {
-    if (!record(colors)) return colors;
+    if (!isRecord(colors)) return colors;
     const kept: Record<string, unknown> = {};
     for (const [name, colour] of Object.entries(colors)) { if (absent.has(name)) { if (!skipped.includes(name)) skipped.push(name); } else kept[name] = colour; }
     return kept;
   };
   const out: Record<string, unknown> = { ...args };
   if (out.colors !== undefined) out.colors = strip(out.colors);
-  if (Array.isArray(out.keys)) out.keys = out.keys.map((key) => (record(key) && key.colors !== undefined ? { ...key, colors: strip(key.colors) } : key));
+  if (Array.isArray(out.keys)) out.keys = out.keys.map((key) => (isRecord(key) && key.colors !== undefined ? { ...key, colors: strip(key.colors) } : key));
   return { args: out, skipped: skipped.map((name) => `This assembly has no member matching "${name}", which the animation only colours, so its colour was skipped.`) };
 }
 

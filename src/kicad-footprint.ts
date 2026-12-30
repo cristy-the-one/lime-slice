@@ -13,6 +13,8 @@
  */
 
 /** A footprint file larger than this is refused (a footprint is a few kB; this is not one). */
+import { isNumber } from "./values.ts";
+
 export const FOOTPRINT_MAX_BYTES = 2 * 1024 * 1024;
 
 export type FootprintKind = "smd" | "tht";
@@ -120,12 +122,11 @@ export function typedPads(raw: unknown): KicadPad[] | { reason: string } {
   const out: KicadPad[] = [];
   for (const [at, row] of raw.entries()) {
     const pad = row as Partial<TypedPad> | null;
-    const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value);
-    if (!pad || typeof pad !== "object" || !finite(pad.x) || !finite(pad.y) || !finite(pad.w) || !finite(pad.h) || pad.w! <= 0 || pad.h! <= 0) {
+    if (!pad || typeof pad !== "object" || !isNumber(pad.x) || !isNumber(pad.y) || !isNumber(pad.w) || !isNumber(pad.h) || pad.w! <= 0 || pad.h! <= 0) {
       return { reason: `Pad ${at + 1} needs x, y, w and h in mm (w and h above 0), in the footprint's own numbers.` };
     }
-    if (pad.angle !== undefined && !finite(pad.angle)) return { reason: `Pad ${at + 1}: angle is degrees.` };
-    if (pad.drill !== undefined && (!finite(pad.drill) || pad.drill <= 0)) return { reason: `Pad ${at + 1}: drill is the hole's diameter in mm.` };
+    if (pad.angle !== undefined && !isNumber(pad.angle)) return { reason: `Pad ${at + 1}: angle is degrees.` };
+    if (pad.drill !== undefined && (!isNumber(pad.drill) || pad.drill <= 0)) return { reason: `Pad ${at + 1}: drill is the hole's diameter in mm.` };
     const shape = pad.shape && ["rect", "roundrect", "circle", "oval", "trapezoid", "custom"].includes(pad.shape) ? pad.shape : "rect";
     out.push(toModelFrame({
       number: pad.number === undefined ? String(at + 1) : String(pad.number),

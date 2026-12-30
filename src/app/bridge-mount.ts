@@ -20,6 +20,7 @@ import { loadModel, modelApi } from "./workspaces.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { markStale, renderChrome, settleTypedField } from "./settings.ts";
 import { session, state, STEP_TOLERANCE_DEFAULT } from "./state.ts";
+import { partNames } from "../plugin-parts.ts";
 
 const waiting: BridgeMessage[] = [];
 let seen: BridgeSeen = { session: "", seq: 0 };
@@ -271,8 +272,8 @@ function sayReplaced(label: string, replaced: readonly BridgeReplaced[]): void {
   const mine = replaced.filter((row) => row.kind !== "model-history").map((row) => row.name);
   const history = replaced.filter((row) => row.kind === "model-history").map((row) => row.name);
   const said = [
-    mine.length ? `It replaced your changes to ${mine.join(", ")}.` : "",
-    history.length ? `It replaced the window's own Model history of ${history.join(", ")}.` : "",
+    mine.length ? `It replaced your changes to ${partNames(mine)}.` : "",
+    history.length ? `It replaced the window's own Model history of ${partNames(history)}.` : "",
   ].filter(Boolean).join(" ");
   pushToast(`${label}.${said ? ` ${said}` : ""} Undo puts the window's version back.`, "info", {
     label: "Undo",
@@ -475,7 +476,7 @@ function apply(raw: BridgeMessage): void {
   }
   if (refused.length) {
     const names = refused.map(nameOf);
-    pushToast(`Tandem showed ${names.length === 1 ? `${names[0]} as a mesh; its` : `${names.length} parts as meshes (${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}); their`} split or unreadable Model history was not imported.`, "info");
+    pushToast(`Tandem showed ${names.length === 1 ? `${names[0]} as a mesh; its` : `${names.length} parts as meshes (${partNames(names)}); their`} split or unreadable Model history was not imported.`, "info");
   }
   if (objects.length === 0) {
     state.plate = emptyPlate();

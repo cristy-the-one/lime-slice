@@ -5,6 +5,7 @@
  * the same orient and scale plus the bed offset that keeps the pivot where it was.
  */
 import { boundsOf, type Mat3, type MeshShift } from "./mesh-place.ts";
+import { add, apply3, len, scale as scale3, sub } from "./vec.ts";
 
 export type Vec3 = [number, number, number];
 
@@ -31,38 +32,6 @@ export function usingCustomPivot(pivot: Vec3 | undefined, centre: Vec3): pivot i
 
 export function transpose(m: Mat3): Mat3 {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
-}
-
-export function matVec(m: Mat3, v: Vec3): Vec3 {
-  return [
-    m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
-    m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
-    m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
-  ];
-}
-
-export function add3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-
-export function sub3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-export function scale3(v: Vec3, k: number): Vec3 {
-  return [v[0] * k, v[1] * k, v[2] * k];
-}
-
-export function dot3(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-export function cross3(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-export function hypot3(v: Vec3): number {
-  return Math.hypot(v[0], v[1], v[2]);
 }
 
 /** The source scaled and turned about its bounds centre, then seated, matching `placeMesh` before the bed shift. */
@@ -161,7 +130,7 @@ export function placedBox(
   const frame = parkFrame(source, orient, scale);
   const move = bedShift(frame, bedX, bedY, centered, offset);
   const shift: Vec3 = [move.x, move.y, move.z];
-  return { min: add3(frame.min, shift), max: add3(frame.max, shift) };
+  return { min: add(frame.min, shift), max: add(frame.max, shift) };
 }
 
 /** The source point that `sourceToBedPoint` sends to `bed`, for the same pose. */
@@ -179,9 +148,9 @@ export function bedToSourcePoint(
   const move = bedShift(frame, bedX, bedY, centered, offset);
   const seated: Vec3 = [bed[0] - move.x, bed[1] - move.y, bed[2] - move.z];
   const turned: Vec3 = [seated[0], seated[1], frame.seat === 0 ? seated[2] : seated[2] + frame.seat];
-  const local = matVec(transpose(orient), sub3(turned, frame.centre));
+  const local = apply3(transpose(orient), sub(turned, frame.centre));
   const safe = scale === 0 ? 1 : scale;
-  return add3(frame.centre, scale3(local, 1 / safe));
+  return add(frame.centre, scale3(local, 1 / safe));
 }
 
 /** The bed offset that puts `point` on `world` after this turn and scale. Centering is off: the offset owns the place. */
@@ -243,8 +212,8 @@ export function snapPivotPoint(source: Float32Array, point: Vec3, reachMm: numbe
   let best: Vec3 = point;
   let bestDist = reachMm;
   const offer = (candidate: Vec3) => {
-    const dist = hypot3(sub3(candidate, point));
-    if (dist < bestDist - 1e-9 || (Math.abs(dist - bestDist) <= 1e-9 && hypot3(sub3(candidate, centre)) < hypot3(sub3(best, centre)))) {
+    const dist = len(sub(candidate, point));
+    if (dist < bestDist - 1e-9 || (Math.abs(dist - bestDist) <= 1e-9 && len(sub(candidate, centre)) < len(sub(best, centre)))) {
       best = candidate;
       bestDist = dist;
     }
@@ -257,7 +226,7 @@ export function snapPivotPoint(source: Float32Array, point: Vec3, reachMm: numbe
   let vertexDist = bestDist;
   for (let i = 0; i < source.length; i += 3) {
     const at: Vec3 = [source[i]!, source[i + 1]!, source[i + 2]!];
-    const dist = hypot3(sub3(at, point));
+    const dist = len(sub(at, point));
     if (dist < vertexDist - 1e-9) {
       vertex = at;
       vertexDist = dist;

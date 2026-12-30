@@ -7,7 +7,7 @@ use std::os::raw::c_int;
 
 use lime_recipe::gears::{Gear, Piece, Rack, Ring};
 
-use super::ffi::{lime_tree_extrude_loops, lime_tree_feature_extrude_loops};
+use super::ffi::lime_tree_extrude_loops;
 use super::k1::encode_loops;
 use super::ops::{BoreShape, ProfileLoop, ProfileSegment, Solid};
 use super::shape::Shape;
@@ -191,7 +191,7 @@ pub(super) fn build_gear(solid: &Solid) -> Result<Shape, String> {
     let mut blob = Vec::new();
     encode_loops(&loops, &mut blob);
     let body = Shape::made(|error| unsafe {
-        lime_tree_feature_extrude_loops(c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, error)
+        lime_tree_extrude_loops(std::ptr::null(), c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, 0.0, 0.0, -1, 0, error)
     })?;
     let Some((diameter, height)) = spec.hub else {
         return Ok(body);
@@ -203,7 +203,7 @@ pub(super) fn build_gear(solid: &Solid) -> Result<Shape, String> {
     let mut blob = Vec::new();
     encode_loops(&hub, &mut blob);
     Shape::made(|error| unsafe {
-        lime_tree_extrude_loops(body.raw(), c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, error)
+        lime_tree_extrude_loops(body.raw(), c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, 0.0, 0.0, -1, 0, error)
     })
 }
 
@@ -256,7 +256,7 @@ fn build_ring(solid: &Solid) -> Result<Shape, String> {
     let mut blob = Vec::new();
     encode_loops(&loops, &mut blob);
     Shape::made(|error| unsafe {
-        lime_tree_feature_extrude_loops(c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, error)
+        lime_tree_extrude_loops(std::ptr::null(), c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, 0.0, 0.0, -1, 0, error)
     })
 }
 
@@ -307,6 +307,6 @@ fn build_rack(solid: &Solid) -> Result<Shape, String> {
     let mut blob = Vec::new();
     encode_loops(&loops, &mut blob);
     Shape::made(|error| unsafe {
-        lime_tree_feature_extrude_loops(c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, error)
+        lime_tree_extrude_loops(std::ptr::null(), c"fuse".as_ptr(), p.as_ptr(), blob.as_ptr(), blob.len() as c_int, 0.0, 0.0, -1, 0, error)
     })
 }

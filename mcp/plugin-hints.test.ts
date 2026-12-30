@@ -2,8 +2,9 @@
  * Save hints for a plugin (mcp/plugin-hints.ts): each rule fires on the shape it names, and the good examples (a face
  * pick with a fallback rule; a curved pick with a refusal) get none. Pure, no lust.
  */
+import { type PluginParam } from "../src/plugin-file.ts";
 import { MANY_PARAMS, pluginHints } from "./plugin-hints.ts";
-import type { PluginParam } from "./plugins.ts";
+
 import { check, done } from "../src/test-kit.ts";
 
 const num = (name: string): PluginParam => ({ name, kind: "number", default: 1 });

@@ -9,7 +9,7 @@
  * commands, as the recipe runner's own specs do; the browser build has no library and says so.
  */
 import { isTauri } from "../platform.ts";
-import { bodySha256, readPluginFile, type PluginFileInfo, type PluginParamInfo } from "../plugin-file.ts";
+import { AUTHOR_MAX, aboutFile, bodySha256, oneLine, isSlug, frontMatter, readPluginFile, slugOf, type PluginFileInfo, type PluginParam, readLessons, type Lesson, LESSONS_SHOWN } from "../plugin-file.ts";
 import type { PluginStamp, PluginValue } from "../model-tree.ts";
 import { isPickValue, pickProblem } from "../recipe/picks.ts";
 import { carriedIngredients, moduleOf } from "../recipe/ingredients.ts";
@@ -17,6 +17,7 @@ import { carriedData } from "../recipe/plugin-data.ts";
 import { readMarks, type ImportMark } from "./share.ts";
 import { SHIPPED_PLUGINS as CLOCK_SHIPPED } from "./clock-parts.ts";
 import { SHIPPED_PLUGINS as KICAD_SHIPPED } from "./kicad-parts.ts";
+import { lfOnly } from "../values.ts";
 
 /** Clock parts and KiCad families, the plugins that ship with the app. */
 export const SHIPPED_PLUGINS = [...CLOCK_SHIPPED, ...KICAD_SHIPPED];
@@ -49,14 +50,6 @@ export interface LibraryIngredient {
   /** Its public items, in order: what a recipe gets from `use ingredients::<module>::*;`. */
   items: { kind: string; name: string }[];
   text: string;
-}
-
-/** One lesson (I15): a sentence about an op kind or helper, learned from a run. */
-export interface Lesson {
-  n: number;
-  about: string;
-  text: string;
-  created: string;
 }
 
 /** One plugin of the library, its current version, read and checked against its own header's hash. */
@@ -96,31 +89,6 @@ export interface PluginLibrary {
 }
 
 export const EMPTY_LIBRARY: PluginLibrary = { dir: "", plugins: new Map(), bySha: new Map(), presets: new Map(), ingredients: new Map(), lessons: [], author: "", imported: {} };
-
-/** A preset's name: a slug, as `nugget save {kind: "preset"}` takes it. */
-export const PRESET_NAME = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
-export const LESSON_MAX = 200;
-/** The lessons an op's card shows, newest first: as many as `guide {kind}` gives an agent. */
-export const LESSONS_SHOWN = 5;
-
-const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
-export const AUTHOR_MAX = 60;
-export const TITLE_MAX = 60;
-export const DESCRIPTION_MAX = 280;
-
-export function isSlug(id: string): boolean {
-  return SLUG.test(id);
-}
-
-/** `[a-z0-9-]`, at most 48 characters, from a title (`slugOf` in `mcp/plugins.ts`). */
-export function slugOf(text: string): string {
-  return text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
-}
-
-/** Plugin text is data (D11.5): one line, no control characters, at most `max` characters. */
-export function oneLine(text: unknown, max: number): string {
-  return String(text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-}
 
 /** The listing read: plugins by id with their older versions, every version by hash, presets, the author. */
 export async function readLibrary(listing: LibraryListing): Promise<PluginLibrary> {
@@ -176,24 +144,10 @@ export async function shippedLibrary(): Promise<PluginLibrary> {
   return { ...EMPTY_LIBRARY, plugins, bySha };
 }
 
-/** The `//! key: value` lines of a `//! ---` header, or null when the text has none. */
-function headerFields(text: string): Map<string, string> | null {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  if (lines[0]?.trim() !== "//! ---") return null;
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "//! ---");
-  if (end < 0) return null;
-  const fields = new Map<string, string>();
-  for (const line of lines.slice(1, end)) {
-    const m = /^\/\/!\s?([a-z0-9-]+):\s?(.*)$/.exec(line);
-    if (m) fields.set(m[1]!, m[2]!.trim());
-  }
-  return fields;
-}
-
 /** The public items of an ingredient's body, at its top level, in order. */
 export function publicItems(text: string): { kind: string; name: string }[] {
   const out: { kind: string; name: string }[] = [];
-  for (const m of text.replace(/\r\n?/g, "\n").matchAll(/^pub\s+(?:const\s+fn|fn|struct|enum|const|static|type|trait|mod)\s+([A-Za-z_][A-Za-z0-9_]*)/gm)) {
+  for (const m of lfOnly(text).matchAll(/^pub\s+(?:const\s+fn|fn|struct|enum|const|static|type|trait|mod)\s+([A-Za-z_][A-Za-z0-9_]*)/gm)) {
     const kind = /^pub\s+(const\s+fn|fn|struct|enum|const|static|type|trait|mod)/.exec(m[0])![1]!.replace(/^const\s+fn$/, "fn");
     out.push({ kind, name: m[1]! });
   }
@@ -207,21 +161,18 @@ export function readIngredients(files: readonly { name: string; text: string }[]
   for (const { name, text } of files) {
     const m = /^([a-z0-9-]+?)(?:\.v(\d+))?\.rs$/.exec(name);
     if (!m || !isSlug(m[1]!)) continue;
-    const fields = headerFields(text);
-    if (!fields || fields.get("ingredient") !== m[1]) continue;
+    const read = frontMatter(text);
+    if ("reason" in read || read.fields.get("ingredient") !== m[1]) continue;
     if (m[2]) {
       older.set(m[1]!, [...(older.get(m[1]!) ?? []), Number(m[2])]);
       continue;
     }
     out.set(m[1]!, {
       id: m[1]!,
-      title: oneLine(fields.get("title") || m[1]!, TITLE_MAX),
-      version: Math.max(1, Math.floor(Number(fields.get("version")) || 1)),
-      description: oneLine(fields.get("description"), DESCRIPTION_MAX),
-      author: oneLine(fields.get("author") || "unknown", AUTHOR_MAX),
+      ...aboutFile(read.fields, m[1]!),
       older: [],
       items: publicItems(text),
-      text: text.replace(/\r\n?/g, "\n"),
+      text: read.text,
     });
   }
   for (const [id, versions] of older) {
@@ -229,22 +180,6 @@ export function readIngredients(files: readonly { name: string; text: string }[]
     if (row) out.set(id, { ...row, older: versions.sort((a, b) => a - b) });
   }
   return out;
-}
-
-/** `lessons.json` as `mcp/nuggets.ts` writes it, oldest first; a damaged file is no lessons. */
-export function readLessons(text: string | null): Lesson[] {
-  if (!text) return [];
-  try {
-    const rows = JSON.parse(text) as unknown;
-    if (!Array.isArray(rows)) return [];
-    return rows.flatMap((row) => {
-      const r = row as Partial<Lesson> | null;
-      if (!r || typeof r.n !== "number" || typeof r.about !== "string" || typeof r.text !== "string") return [];
-      return [{ n: r.n, about: r.about, text: oneLine(r.text, LESSON_MAX), created: String(r.created ?? "") }];
-    });
-  } catch {
-    return [];
-  }
 }
 
 /** `lessons.json` without lesson `n`, as `nugget remove {kind: "lesson"}` writes it. */
@@ -320,16 +255,16 @@ export function presetsWithout(existing: string | null, name: string): string {
  */
 /** Why a preset cannot be called this, ending with what to type, or null: the name sheet checks it as the person types. */
 export function presetNameProblem(name: string): string | null {
-  if (!PRESET_NAME.test(name)) return "A preset's name is lower-case letters, digits and dashes, for example pp-5mm-wall. Type one like that.";
+  if (!isSlug(name)) return "A preset's name is lower-case letters, digits and dashes, for example pp-5mm-wall. Type one like that.";
   return null;
 }
 
-export function presetProblem(name: string, params: readonly PluginParamInfo[], values: Readonly<Record<string, FormValue>>): string | null {
+export function presetProblem(name: string, params: readonly PluginParam[], values: Readonly<Record<string, FormValue>>): string | null {
   return presetNameProblem(name) ?? formProblem(params, values);
 }
 
 /** Every declared value as the form holds it now (typed or default): what a preset keeps. */
-export function presetParams(params: readonly PluginParamInfo[], values: Readonly<Record<string, FormValue>>): Preset["params"] {
+export function presetParams(params: readonly PluginParam[], values: Readonly<Record<string, FormValue>>): Preset["params"] {
   const out: Preset["params"] = {};
   for (const param of params) {
     const raw = param.name in values ? values[param.name]! : param.default;
@@ -424,7 +359,7 @@ export function newerInLibrary(stamp: PluginStamp, library: PluginLibrary): Libr
  * D9's Use vN: the stamped values carried by name into the new version's parameters. A new parameter takes its
  * default (left out); a removed one is named.
  */
-export function carriedValues(values: Record<string, PluginValue>, declared: readonly PluginParamInfo[]): { params: Record<string, PluginValue>; dropped: string[]; added: string[] } {
+export function carriedValues(values: Record<string, PluginValue>, declared: readonly PluginParam[]): { params: Record<string, PluginValue>; dropped: string[]; added: string[] } {
   const params: Record<string, PluginValue> = {};
   const dropped: string[] = [];
   for (const [name, value] of Object.entries(values)) {
@@ -583,26 +518,26 @@ export function searchedLessons(library: PluginLibrary, query: string): Lesson[]
 export type FormValue = PluginValue;
 
 /** A typed value read for the plugin: a number for number and count (null when it is not one), else as is. */
-export function formNumber(param: PluginParamInfo, raw: FormValue): number | null {
+export function formNumber(param: PluginParam, raw: FormValue): number | null {
   const n = typeof raw === "number" ? raw : Number(String(raw).trim().replace(",", "."));
   if (String(raw).trim() === "" || !Number.isFinite(n)) return null;
   return param.kind === "count" && !Number.isInteger(n) ? null : n;
 }
 
 /** "1 to 10", "at least 2", or "". */
-export function rangeText(param: Pick<PluginParamInfo, "min" | "max">): string {
+export function rangeText(param: Pick<PluginParam, "min" | "max">): string {
   if (param.min !== undefined && param.max !== undefined) return `${param.min} to ${param.max}`;
   if (param.min !== undefined) return `at least ${param.min}`;
   if (param.max !== undefined) return `at most ${param.max}`;
   return "";
 }
 
-export function paramLabel(param: PluginParamInfo): string {
+export function paramLabel(param: PluginParam): string {
   return param.label?.trim() || param.name;
 }
 
 /** The first value that cannot be built, said in one sentence that names the fix; null when they all can. */
-export function formProblem(params: readonly PluginParamInfo[], values: Readonly<Record<string, FormValue>>): string | null {
+export function formProblem(params: readonly PluginParam[], values: Readonly<Record<string, FormValue>>): string | null {
   for (const param of params) {
     // --- API 1.2. A face or an outline with no default rule needs a pick before a run.
     if (param.kind === "face" || param.kind === "outline") {
@@ -624,7 +559,7 @@ export function formProblem(params: readonly PluginParamInfo[], values: Readonly
 }
 
 /** The values a run is given: those that differ from the declared defaults, as the plugin takes them. */
-export function formParams(params: readonly PluginParamInfo[], values: Readonly<Record<string, FormValue>>): Record<string, FormValue> {
+export function formParams(params: readonly PluginParam[], values: Readonly<Record<string, FormValue>>): Record<string, FormValue> {
   const out: Record<string, FormValue> = {};
   for (const param of params) {
     if (!(param.name in values)) continue;
@@ -638,7 +573,7 @@ export function formParams(params: readonly PluginParamInfo[], values: Readonly<
 }
 
 /** A preset's values that this version still declares and allows, and the names it had to leave out. */
-export function presetValues(preset: Preset, params: readonly PluginParamInfo[]): { values: Record<string, FormValue>; skipped: string[] } {
+export function presetValues(preset: Preset, params: readonly PluginParam[]): { values: Record<string, FormValue>; skipped: string[] } {
   const values: Record<string, FormValue> = {};
   const skipped: string[] = [];
   for (const [name, value] of Object.entries(preset.params)) {

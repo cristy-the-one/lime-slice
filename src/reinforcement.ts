@@ -8,7 +8,6 @@
  * request sends them in the mesh frame the engine receives, the source scaled about its
  * bounds centre, before the pose.
  */
-import type { Mat3, RigidPose } from "./mesh-place.ts";
 import { resolved } from "./strategy.ts";
 import {
   BRUSH_R_DEFAULT_MM,
@@ -17,10 +16,11 @@ import {
   MAX_PAINT_DISKS,
   PAINT_R_MAX_MM,
   PAINT_R_MIN_MM,
-  STROKE_STEP_R,
+  wireDisk,
   type SourceFrame,
   type Vec3,
 } from "./support-paint.ts";
+import { isPoint, roundTo } from "./values.ts";
 
 export { BRUSH_R_DEFAULT_MM, BRUSH_R_MAX_MM, BRUSH_R_MIN_MM, MAX_PAINT_DISKS };
 
@@ -61,41 +61,6 @@ export interface ReinforceVolumeRegion {
 }
 
 export type ReinforceRegion = ReinforcePaintRegion | ReinforceVolumeRegion;
-
-const transposeTimes = (m: Mat3, v: Vec3): Vec3 => [
-  m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
-  m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
-  m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
-];
-
-function unit(v: Vec3): Vec3 {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 1];
-}
-
-/**
- * The disk a reinforce brush hit leaves. `point` and `normal` are in print millimetres
- * on the bed, `radius` is in millimetres on the placed part. Inverting `pose` gives the
- * mesh frame, and undoing the scale gives the source frame.
- */
-export function reinforceDiskFromHit(point: Vec3, normal: Vec3, radius: number, pose: RigidPose, frame: SourceFrame): ReinforceDisk {
-  const t = pose.translation;
-  const mesh = transposeTimes(pose.rotation, [point[0] - t[0], point[1] - t[1], point[2] - t[2]]);
-  const c = frame.centre;
-  const p: Vec3 = [
-    (mesh[0] + pose.pivot[0] - c[0]) / frame.scale + c[0],
-    (mesh[1] + pose.pivot[1] - c[1]) / frame.scale + c[1],
-    (mesh[2] + pose.pivot[2] - c[2]) / frame.scale + c[2],
-  ];
-  return { p, n: unit(transposeTimes(pose.rotation, normal)), r: radius / frame.scale };
-}
-
-/** True when a drag that last left `last` should leave `next`: the first dab, or far enough along. */
-export function reinforceStrokeTakes(last: ReinforceDisk | undefined, next: ReinforceDisk): boolean {
-  if (!last) return true;
-  const d = Math.hypot(next.p[0] - last.p[0], next.p[1] - last.p[1], next.p[2] - last.p[2]);
-  return d >= STROKE_STEP_R * Math.min(last.r, next.r);
-}
 
 /** Total paint disks across all paint regions on the object. */
 export function totalReinforceDisks(regions: readonly ReinforceRegion[]): number {
@@ -172,16 +137,6 @@ export function dropEmptyReinforce(regions: readonly ReinforceRegion[]): Reinfor
   return regions.filter((r) => r.kind !== "paint" || r.disks.length > 0);
 }
 
-/** `d` in the mesh frame the engine receives and the prepare view poses. */
-export function reinforceInMeshFrame(d: ReinforceDisk, frame: SourceFrame): ReinforceDisk {
-  const c = frame.centre;
-  return {
-    p: [(d.p[0] - c[0]) * frame.scale + c[0], (d.p[1] - c[1]) * frame.scale + c[1], (d.p[2] - c[2]) * frame.scale + c[2]],
-    n: d.n,
-    r: d.r * frame.scale,
-  };
-}
-
 /** Volume region mapped from source frame to the mesh frame the engine receives. */
 export function volumeInMeshFrame(v: ReinforceVolumeRegion, frame: SourceFrame): ReinforceVolumeRegion {
   const c = frame.centre;
@@ -207,17 +162,17 @@ export function defaultReinforceVolume(
   density = REINFORCE_DENSITY_DEFAULT,
 ): ReinforceVolumeRegion {
   const c: Vec3 = [
-    round((bounds.min[0] + bounds.max[0]) / 2, 3),
-    round((bounds.min[1] + bounds.max[1]) / 2, 3),
-    round((bounds.min[2] + bounds.max[2]) / 2, 3),
+    roundTo((bounds.min[0] + bounds.max[0]) / 2, 3),
+    roundTo((bounds.min[1] + bounds.max[1]) / 2, 3),
+    roundTo((bounds.min[2] + bounds.max[2]) / 2, 3),
   ];
   const spanX = Math.max(REINFORCE_VOL_MIN_MM, (bounds.max[0] - bounds.min[0]) * 0.6);
   const spanY = Math.max(REINFORCE_VOL_MIN_MM, (bounds.max[1] - bounds.min[1]) * 0.6);
   const spanZ = Math.max(REINFORCE_VOL_MIN_MM, (bounds.max[2] - bounds.min[2]) * 0.6);
   const size: Vec3 = [
-    round(Math.min(10, spanX), 3),
-    round(Math.min(10, spanY), 3),
-    round(Math.min(10, spanZ), 3),
+    roundTo(Math.min(10, spanX), 3),
+    roundTo(Math.min(10, spanY), 3),
+    roundTo(Math.min(10, spanZ), 3),
   ];
   return {
     kind,
@@ -237,7 +192,7 @@ export function moveReinforceVolume(
   const d = deltaMeshMm / Math.max(1e-6, scale);
   const idx = axis === "x" ? 0 : axis === "y" ? 1 : 2;
   const center: Vec3 = [...v.center];
-  center[idx] = round(center[idx] + d, 3);
+  center[idx] = roundTo(center[idx] + d, 3);
   return { ...v, center };
 }
 
@@ -254,7 +209,7 @@ export function scaleReinforceVolume(
   const maxSource = REINFORCE_VOL_MAX_MM / s;
   const idx = axis === "x" ? 0 : axis === "y" ? 1 : 2;
   const size: Vec3 = [...v.size];
-  size[idx] = round(Math.min(maxSource, Math.max(minSource, size[idx] + d)), 3);
+  size[idx] = roundTo(Math.min(maxSource, Math.max(minSource, size[idx] + d)), 3);
   return { ...v, size };
 }
 
@@ -272,11 +227,6 @@ export type WireReinforceRegion =
       center: Vec3;
       size: Vec3;
     };
-
-const round = (v: number, places: number) => {
-  const f = 10 ** places;
-  return Math.round(v * f) / f;
-};
 
 /**
  * The sparser strategy infill density on the object (0..1), used as the `Normal` end of
@@ -318,33 +268,26 @@ export function reinforcementRequestFields(
   let remainingDisks = MAX_PAINT_DISKS;
   const out: WireReinforceRegion[] = [];
   for (const reg of nonEmpty) {
-    const density = round(Math.min(1, Math.max(0, reg.density)), 4);
+    const density = roundTo(Math.min(1, Math.max(0, reg.density)), 4);
     if (reg.kind === "paint") {
       const slice = reg.disks.slice(0, remainingDisks);
       remainingDisks -= slice.length;
       if (slice.length === 0) continue;
-      const depthMm = round(Math.min(REINFORCE_DEPTH_MAX_MM, Math.max(REINFORCE_DEPTH_MIN_MM, reg.depthMm * frame.scale)), 4);
+      const depthMm = roundTo(Math.min(REINFORCE_DEPTH_MAX_MM, Math.max(REINFORCE_DEPTH_MIN_MM, reg.depthMm * frame.scale)), 4);
       out.push({
         kind: "paint",
         density,
         depthMm,
         ...(reg.fillThrough ? { fillThrough: true } : {}),
-        disks: slice.map((source) => {
-          const d = reinforceInMeshFrame(source, frame);
-          return {
-            p: d.p.map((v) => round(v, 4)) as Vec3,
-            n: d.n.map((v) => round(v, 5)) as Vec3,
-            r: round(Math.min(PAINT_R_MAX_MM, Math.max(PAINT_R_MIN_MM, d.r)), 4),
-          };
-        }),
+        disks: slice.map((source) => wireDisk(source, frame)),
       });
     } else {
       const m = volumeInMeshFrame(reg, frame);
       out.push({
         kind: m.kind,
         density,
-        center: m.center.map((v) => round(v, 4)) as Vec3,
-        size: m.size.map((v) => round(Math.min(REINFORCE_VOL_MAX_MM, Math.max(REINFORCE_VOL_MIN_MM, v)), 4)) as Vec3,
+        center: m.center.map((v) => roundTo(v, 4)) as Vec3,
+        size: m.size.map((v) => roundTo(Math.min(REINFORCE_VOL_MAX_MM, Math.max(REINFORCE_VOL_MIN_MM, v)), 4)) as Vec3,
       });
     }
   }
@@ -357,8 +300,6 @@ export function readReinforcement(value: unknown): ReinforceRegion[] | string {
   if (value === undefined) return [];
   const err = "The reinforcement in this project is damaged.";
   if (!Array.isArray(value) || value.length > MAX_REINFORCE_REGIONS) return err;
-  const vec = (v: unknown): v is Vec3 =>
-    Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === "number" && Number.isFinite(c));
   const out: ReinforceRegion[] = [];
   let totalDisks = 0;
   for (const item of value) {
@@ -389,8 +330,8 @@ export function readReinforcement(value: unknown): ReinforceRegion[] | string {
         const disk = d as Partial<ReinforceDisk> | null;
         if (
           !disk ||
-          !vec(disk.p) ||
-          !vec(disk.n) ||
+          !isPoint(disk.p) ||
+          !isPoint(disk.n) ||
           typeof disk.r !== "number" ||
           !Number.isFinite(disk.r) ||
           !(disk.r >= PAINT_R_MIN_MM && disk.r <= PAINT_R_MAX_MM)
@@ -409,7 +350,7 @@ export function readReinforcement(value: unknown): ReinforceRegion[] | string {
         disks,
       });
     } else if (row.kind === "box" || row.kind === "cylinder") {
-      if (!vec(row.center) || !vec(row.size)) return err;
+      if (!isPoint(row.center) || !isPoint(row.size)) return err;
       if (!row.size.every((s) => s >= REINFORCE_VOL_MIN_MM && s <= REINFORCE_VOL_MAX_MM)) {
         return err;
       }
