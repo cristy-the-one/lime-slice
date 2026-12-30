@@ -1,4 +1,5 @@
 /** Print transitions: the card's check, find, fix, ghost, and the stale-pose note. */
+import { type Point3 } from "../../vec.ts";
 import { viewRequest } from "../../model-mesh-quality";
 import { replayChain } from "../../model-edit";
 import { outwardFromMesh } from "../../model-blend";
@@ -146,8 +147,8 @@ export function transitionWedges(rows: readonly TransitionRow[]): number[] {
     const near = normal(row.nearFace);
     if (!edge || edge.points.length < 6 || !far || !near) return [];
     const last = edge.points.length - 3;
-    const start = [edge.points[0]!, edge.points[1]!, edge.points[2]!];
-    const end = [edge.points[last]!, edge.points[last + 1]!, edge.points[last + 2]!];
+    const start: Point3 = [edge.points[0]!, edge.points[1]!, edge.points[2]!];
+    const end: Point3 = [edge.points[last]!, edge.points[last + 1]!, edge.points[last + 2]!];
     return wedgeSoup(start, end, far, near, row.reachMm, row.nearReachMm);
   });
 }
@@ -179,7 +180,7 @@ export async function findTransitions(numbers: TransitionCard) {
  * when that slice was of this object as it is now: the step on the plate, the same mesh, pose and scale, and settings
  * unchanged. Otherwise it is returned as it is, and the card says to slice.
  */
-function againstSlice(finding: Finding, objectId: string, tree: ModelTree, node: NodeId, build: readonly number[]): Finding {
+function againstSlice(finding: Finding, objectId: string, tree: ModelTree, node: NodeId, build: Point3): Finding {
   const hold = session.sliceHold;
   const sliced = hold?.objects.find((row) => row.id === objectId);
   const obj = livePlate().find((row) => row.id === objectId);

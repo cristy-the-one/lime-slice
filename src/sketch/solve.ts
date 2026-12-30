@@ -10,6 +10,7 @@
  */
 import { arcFrom3, type Pt } from "./geom.ts";
 import { sketchEntity, sketchPoint, type Dimension, type SketchData, type SketchEntity } from "./model.ts";
+import { cross2, dist2, dot2, sub2 } from "../vec.ts";
 
 const LREF = 10;
 const SOLVE_TOL = 1e-6;
@@ -466,17 +467,17 @@ function pushResidual(sketch: SketchData, geom: Geom, constraint: SketchConstrai
     const a = lineEnds(constraint.a);
     const b = lineEnds(constraint.b);
     if (!a || !b) return;
-    const ua = unit(sub(a[1], a[0]));
-    const ub = unit(sub(b[1], b[0]));
+    const ua = unit(sub2(a[1], a[0]));
+    const ub = unit(sub2(b[1], b[0]));
     if (!ua || !ub) return;
-    rows.push((constraint.kind === "parallel" ? cross(ua, ub) : dot(ua, ub)) * LREF);
+    rows.push((constraint.kind === "parallel" ? cross2(ua, ub) : dot2(ua, ub)) * LREF);
     return;
   }
   if (constraint.kind === "equal") {
     const la = lineEnds(constraint.a);
     const lb = lineEnds(constraint.b);
     if (la && lb) {
-      rows.push(dist(la[0], la[1]) - dist(lb[0], lb[1]));
+      rows.push(dist2(la[0], la[1]) - dist2(lb[0], lb[1]));
       return;
     }
     const ca = circleAt(constraint.a);
@@ -505,7 +506,7 @@ function pushResidual(sketch: SketchData, geom: Geom, constraint: SketchConstrai
       return;
     }
     const circle = circleAt(constraint.entity);
-    if (circle) rows.push(dist(point, circle.centre) - circle.radius);
+    if (circle) rows.push(dist2(point, circle.centre) - circle.radius);
     return;
   }
   if (constraint.kind === "midpoint") {
@@ -527,13 +528,13 @@ function pushResidual(sketch: SketchData, geom: Geom, constraint: SketchConstrai
   if (constraint.kind === "distance") {
     const pair = pairOf(geom, constraint.a, constraint.b);
     if (!pair) return;
-    rows.push(dist(pair[0], pair[1]) - constraint.value);
+    rows.push(dist2(pair[0], pair[1]) - constraint.value);
     return;
   }
   if (constraint.kind === "length") {
     const line = lineEnds(constraint.line);
     if (!line) return;
-    rows.push(dist(line[0], line[1]) - constraint.value);
+    rows.push(dist2(line[0], line[1]) - constraint.value);
     return;
   }
   if (constraint.kind === "radius" || constraint.kind === "diameter") {
@@ -550,10 +551,10 @@ function pushResidual(sketch: SketchData, geom: Geom, constraint: SketchConstrai
     const a = lineEnds(constraint.a);
     const b = lineEnds(constraint.b);
     if (!a || !b) return;
-    const ua = unit(sub(a[1], a[0]));
-    const ub = unit(sub(b[1], b[0]));
+    const ua = unit(sub2(a[1], a[0]));
+    const ub = unit(sub2(b[1], b[0]));
     if (!ua || !ub) return;
-    const measured = Math.atan2(cross(ua, ub), dot(ua, ub));
+    const measured = Math.atan2(cross2(ua, ub), dot2(ua, ub));
     rows.push(wrapPi(measured - (constraint.value * Math.PI) / 180) * LREF);
   }
 }
@@ -578,11 +579,11 @@ function pushTangent(
     const shared = sharedPoint(sketchEntity(sketch, line), sketchEntity(sketch, other));
     if (shared != null && sketchEntity(sketch, other)?.kind === "arc") {
       const at = geom.point(shared);
-      const dir = unit(sub(ends[1], ends[0]));
+      const dir = unit(sub2(ends[1], ends[0]));
       if (!at || !dir) return;
-      const radial = unit(sub(at, circle.centre));
+      const radial = unit(sub2(at, circle.centre));
       if (!radial) return;
-      rows.push(dot(radial, dir) * LREF);
+      rows.push(dot2(radial, dir) * LREF);
       return;
     }
     const signed = signedDistance(ends[0], ends[1], circle.centre);
@@ -594,7 +595,7 @@ function pushTangent(
   const ca = circleAt(constraint.a);
   const cb = circleAt(constraint.b);
   if (!ca || !cb) return;
-  const gap = dist(ca.centre, cb.centre);
+  const gap = dist2(ca.centre, cb.centre);
   const external = ca.radius + cb.radius;
   const internal = Math.abs(ca.radius - cb.radius);
   const inner = constraint.inner ?? Math.abs(gap - internal) < Math.abs(gap - external);
@@ -617,9 +618,9 @@ function pairOf(geom: Geom, a: number, b: number): [Pt, Pt] | null {
 }
 
 function signedDistance(a: Pt, b: Pt, point: Pt): number | null {
-  const dir = unit(sub(b, a));
+  const dir = unit(sub2(b, a));
   if (!dir) return null;
-  return cross(dir, sub(point, a));
+  return cross2(dir, sub2(point, a));
 }
 
 function levenberg(sketch: SketchData, constraints: readonly SketchConstraint[]): { x: number[]; slots: Slot[] } {
@@ -1038,22 +1039,6 @@ function norm(values: readonly number[]): number {
   let sum = 0;
   for (const value of values) sum += value * value;
   return Math.sqrt(sum);
-}
-
-function sub(a: Pt, b: Pt): Pt {
-  return [a[0] - b[0], a[1] - b[1]];
-}
-
-function dot(a: Pt, b: Pt): number {
-  return a[0] * b[0] + a[1] * b[1];
-}
-
-function cross(a: Pt, b: Pt): number {
-  return a[0] * b[1] - a[1] * b[0];
-}
-
-function dist(a: Pt, b: Pt): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
 function unit(v: Pt): Pt | null {

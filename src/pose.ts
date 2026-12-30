@@ -3,21 +3,19 @@ import { assemblyOf, attached, jointAt, memberFields, memberPose, readJoint, qua
 import { matMul, rotAbout, wrapDeg, type Mat3 } from "./mesh-place.ts";
 import { applyPose, inversePose, relativePose, thenPose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
+import { apply3, cross, dot, sub } from "./vec.ts";
 
 export type PoseResult = Member | { reason: string };
 const radians = (degrees: number): number => degrees * (Math.PI / 180);
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v: Vec3): Vec3 | null => {
   const n = Math.hypot(...v);
   return Number.isFinite(n) && n > 1e-12 ? [v[0] / n, v[1] / n, v[2] / n] : null;
 };
-const direction = (m: Mat3, v: Vec3): Vec3 => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
 
 /** Replace a pose's rotation while leaving the member-local pivot in the same place. */
 function aroundPivot(pose: Affine, pivot: Vec3, rotation: Mat3): Affine {
   const fixed = applyPose(pose, pivot);
-  const moved = direction(rotation, pivot);
+  const moved = apply3(rotation, pivot);
   return { m: rotation, t: [fixed[0] - moved[0], fixed[1] - moved[1], fixed[2] - moved[2]] };
 }
 
@@ -42,7 +40,7 @@ export function ballRestArm(member: Member, arm: Vec3): Vec3 | null {
   const local = unit(arm);
   if (!joint || joint.kind !== "ball" || !local) return null;
   const now = memberPose(member).m;
-  const atRest = direction(restOf(member).m, local);
+  const atRest = apply3(restOf(member).m, local);
   // The transpose of a rotation undoes it: the parent-frame rest direction, back in the member's frame.
   return unit([now[0] * atRest[0] + now[3] * atRest[1] + now[6] * atRest[2], now[1] * atRest[0] + now[4] * atRest[1] + now[7] * atRest[2], now[2] * atRest[0] + now[5] * atRest[1] + now[8] * atRest[2]]);
 }
@@ -143,8 +141,8 @@ export function turnBall(member: Member, axis: Vec3, delta: number, centre: Vec3
   if (joint.cone !== undefined) {
     const local = unit([centre[0] - joint.pivot[0], centre[1] - joint.pivot[1], centre[2] - joint.pivot[2]]);
     if (!local) return { reason: "A cone limit needs a part centre away from its pivot." };
-    const restDir = unit(direction(quaternionRotation(rest), local))!;
-    const desired = unit(direction(rotation, local))!;
+    const restDir = unit(apply3(quaternionRotation(rest), local))!;
+    const desired = unit(apply3(rotation, local))!;
     const angle = Math.acos(Math.max(-1, Math.min(1, dot(restDir, desired))));
     const limit = radians(joint.cone);
     if (angle > limit + 1e-12) {
@@ -208,7 +206,7 @@ export function pullChain(assembly: Assembly, object: string, at: Vec3, poseOf: 
   const fromAxis = (row: Member): number => {
     const joint = row.joint, stands = poses.get(row.object);
     if (joint?.kind !== "hinge" || !stands) return Infinity;
-    const away = minus(hand, applyPose(stands, joint.pivot)), axis = turnDir(stands, joint.axis);
+    const away = sub(hand, applyPose(stands, joint.pivot)), axis = turnDir(stands, joint.axis);
     return length(cross(away, axis));
   };
   const near = fromAxis(member), far = fromAxis(carrier);
@@ -245,7 +243,6 @@ export interface ReachResult {
 
 /** A turned member that is as it was. A whole turn leaves the part in its place, but not what is geared to it. */
 const stands = (was: Member, now: Member): boolean => samePose(memberPose(was), memberPose(now)) && Math.abs(jointAt(was.joint) - jointAt(now.joint)) < 1e-6;
-const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const length = (v: Vec3): number => Math.hypot(...v);
 
 /**
@@ -323,7 +320,7 @@ export function solvePose(
   let sweeps = 0;
   for (; sweeps < 32; sweeps++) {
     // The point being there already does not say the turns are: a drag that is back where it began has gone round.
-    if ((sweeps > 0 || !last) && length(minus(applyPose(poses.get(object)!, at), target)) <= 0.05) break;
+    if ((sweeps > 0 || !last) && length(sub(applyPose(poses.get(object)!, at), target)) <= 0.05) break;
     let changed = false;
     for (const id of chain) {
       const member = assembly.members.find((row) => row.object === id)!;
@@ -331,13 +328,13 @@ export function solvePose(
       const jointPose = poses.get(id);
       if (!jointPose) continue;
       const pivot = applyPose(jointPose, joint.pivot);
-      const toEnd = minus(applyPose(poses.get(object)!, at), pivot);
-      const toTarget = minus(target, pivot);
+      const toEnd = sub(applyPose(poses.get(object)!, at), pivot);
+      const toTarget = sub(target, pivot);
       let updated: PoseResult;
       // A slide steps by the error along its axis, in mm, and stops at its limits (docs/plan-pose-loops.md, L1).
       if (joint.kind === "slide") {
         const axis = turnDir(jointPose, joint.axis);
-        const error = minus(target, applyPose(poses.get(object)!, at));
+        const error = sub(target, applyPose(poses.get(object)!, at));
         const delta = dot(error, axis);
         if (Math.abs(delta) < 1e-9) continue;
         const carried = carryTrain(assembly, id, delta);
@@ -353,8 +350,8 @@ export function solvePose(
         updated = moveSlide(member, delta);
       } else if (joint.kind === "hinge") {
         const axis = turnDir(jointPose, joint.axis);
-        const a = minus(toEnd, [axis[0] * dot(toEnd, axis), axis[1] * dot(toEnd, axis), axis[2] * dot(toEnd, axis)]);
-        const b = minus(toTarget, [axis[0] * dot(toTarget, axis), axis[1] * dot(toTarget, axis), axis[2] * dot(toTarget, axis)]);
+        const a = sub(toEnd, [axis[0] * dot(toEnd, axis), axis[1] * dot(toEnd, axis), axis[2] * dot(toEnd, axis)]);
+        const b = sub(toTarget, [axis[0] * dot(toTarget, axis), axis[1] * dot(toTarget, axis), axis[2] * dot(toTarget, axis)]);
         if (length(a) < 1e-9 || length(b) < 1e-9) continue;
         const shorter = Math.atan2(dot(axis, cross(a, b)), dot(a, b)) * 180 / Math.PI;
         const shown = last?.members.find((row) => row.object === id)?.joint;
@@ -410,6 +407,6 @@ export function solvePose(
   // Bring side branches and descendants of the grabbed part up to date once.
   if (assembly !== original) poses = solveAssembly(assembly, poseOf).poses;
   const point = applyPose(poses.get(object)!, at);
-  const distance = length(minus(point, target));
+  const distance = length(sub(point, target));
   return { assembly, poses, anchor, point, distance, sweeps, reached: distance <= 0.05 };
 }

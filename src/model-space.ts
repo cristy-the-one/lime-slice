@@ -10,6 +10,7 @@
  */
 import { eulerOrient, matMul, orientEuler, wrapDeg, type Bounds, type Mat3 } from "./mesh-place.ts";
 import type { Vec3 } from "./model-tree.ts";
+import { dot } from "./vec.ts";
 
 /** `q = m·p + t`. A rigid pose, or a rigid pose times one uniform scale folded into `m`. */
 export interface Affine {
@@ -85,6 +86,8 @@ export function turnOffset(pose: Affine, d: readonly number[]): Vec3 {
   return [m[0] * d[0]! + m[1] * d[1]! + m[2] * d[2]!, m[3] * d[0]! + m[4] * d[1]! + m[5] * d[2]!, m[6] * d[0]! + m[7] * d[1]! + m[8] * d[2]!];
 }
 
+export const copyPose = (pose: { readonly m: readonly number[]; readonly t: readonly number[] }): Affine => ({ m: [...pose.m] as Affine["m"], t: [...pose.t] as Affine["t"] });
+
 /** `first`, then `second`. */
 export function thenPose(first: Affine, second: Affine): Affine {
   return { m: matMul(second.m, first.m), t: applyPose(second, first.t) };
@@ -107,7 +110,6 @@ export function inversePose(pose: Affine): Affine {
 /** A turn and a move only, within 1e-6, as the engine checks a join's placement: no scale, shear, or mirror. */
 export function isRigid({ m, t }: Affine): boolean {
   const col = (c: number): Vec3 => [m[c], m[c + 3], m[c + 6]];
-  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const [x, y, z] = [col(0), col(1), col(2)];
   const det = dot(x, [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]]);
   return [...m, ...t].every(Number.isFinite)

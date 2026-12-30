@@ -28,6 +28,98 @@ impl PaFirmware {
     }
 }
 
+/// One kind of tower: what it takes with its defaults, what it answers, and its request as the app sends it. `$value` is
+/// what each band changes. The pressure-advance tower takes more and is written out below.
+macro_rules! tower {
+    ($(#[$doc:meta])* $calib:ident, $band:ident { $value:ident }, $output:ident, $request:ident,
+     $from_request:ident => $build:ident, start $start:literal, end $end:literal, step $step:literal, speed $speed:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug)]
+        pub struct $calib {
+            pub start: f64,
+            pub end: f64,
+            pub step: f64,
+            pub layer_height: f64,
+            pub line_width: f64,
+            pub band_height: f64,
+            pub speed_mm_s: f64,
+            pub profile: PrinterProfile,
+        }
+
+        impl Default for $calib {
+            fn default() -> Self {
+                Self {
+                    start: $start,
+                    end: $end,
+                    step: $step,
+                    layer_height: 0.2,
+                    line_width: 0.45,
+                    band_height: 5.0,
+                    speed_mm_s: $speed,
+                    profile: PrinterProfile::default(),
+                }
+            }
+        }
+
+        #[derive(Clone, Debug, PartialEq, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $band {
+            pub index: usize,
+            pub $value: f64,
+            pub z0: f64,
+            pub z1: f64,
+        }
+
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $output {
+            pub gcode: String,
+            pub bands: Vec<$band>,
+            pub final_e: f64,
+            pub speed_mm_s: f64,
+        }
+
+        /// What is left out takes the tower's own default.
+        #[derive(Clone, Debug, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $request {
+            pub start: f64,
+            pub end: f64,
+            pub step: f64,
+            pub layer_height: Option<f64>,
+            pub band_height: Option<f64>,
+            pub speed_mm_s: Option<f64>,
+            pub printer: Option<PrinterProfile>,
+        }
+
+        pub fn $from_request(req: &$request) -> Result<$output, String> {
+            let own = $calib::default();
+            $build(&$calib {
+                start: req.start,
+                end: req.end,
+                step: req.step,
+                layer_height: req.layer_height.unwrap_or(own.layer_height),
+                band_height: req.band_height.unwrap_or(own.band_height),
+                speed_mm_s: req.speed_mm_s.unwrap_or(own.speed_mm_s),
+                profile: req.printer.clone().unwrap_or_default(),
+                ..own
+            })
+        }
+
+        impl $output {
+            fn of(printed: Printed, speed_mm_s: f64) -> Self {
+                let bands = printed.bands.iter();
+                Self {
+                    bands: bands.map(|&Band { index, value, z0, z1 }| $band { index, $value: value, z0, z1 }).collect(),
+                    gcode: printed.gcode,
+                    final_e: printed.e,
+                    speed_mm_s,
+                }
+            }
+        }
+    };
+}
+
 #[derive(Clone, Debug)]
 pub struct PaCalib {
     pub firmware: PaFirmware,
@@ -87,823 +179,373 @@ pub struct PaCalibRequest {
     pub start: f64,
     pub end: f64,
     pub step: f64,
-    #[serde(default = "default_layer")]
-    pub layer_height: f64,
-    #[serde(default = "default_band")]
-    pub band_height: f64,
-    #[serde(default = "default_slow")]
-    pub slow_mm_s: f64,
-    #[serde(default = "default_fast")]
-    pub fast_mm_s: f64,
-    #[serde(default = "default_accel")]
-    pub accel: f64,
-    #[serde(default)]
+    pub layer_height: Option<f64>,
+    pub band_height: Option<f64>,
+    pub slow_mm_s: Option<f64>,
+    pub fast_mm_s: Option<f64>,
+    pub accel: Option<f64>,
     pub printer: Option<PrinterProfile>,
 }
 
-fn default_layer() -> f64 {
-    0.2
-}
-fn default_band() -> f64 {
-    2.0
-}
-fn default_slow() -> f64 {
-    40.0
-}
-fn default_fast() -> f64 {
-    200.0
-}
-fn default_accel() -> f64 {
-    3000.0
-}
-
 pub fn pressure_advance_from_request(req: &PaCalibRequest) -> Result<PaCalibOutput, String> {
+    let own = PaCalib::default();
     pressure_advance_tower(&PaCalib {
         firmware: PaFirmware::parse(&req.firmware)?,
         start: req.start,
         end: req.end,
         step: req.step,
-        layer_height: req.layer_height,
-        band_height: req.band_height,
-        slow_mm_s: req.slow_mm_s,
-        fast_mm_s: req.fast_mm_s,
-        accel: req.accel,
+        layer_height: req.layer_height.unwrap_or(own.layer_height),
+        band_height: req.band_height.unwrap_or(own.band_height),
+        slow_mm_s: req.slow_mm_s.unwrap_or(own.slow_mm_s),
+        fast_mm_s: req.fast_mm_s.unwrap_or(own.fast_mm_s),
+        accel: req.accel.unwrap_or(own.accel),
         profile: req.printer.clone().unwrap_or_default(),
-        line_width: 0.45,
+        ..own
     })
+}
+
+/// The tower `kind` names (pa, flow, temp or retract), from a request's JSON to its answer's: what the app, the MCP
+/// server and the browser build each send.
+pub fn calibration_json(kind: &str, body: &str) -> Result<String, String> {
+    fn answer<Q: serde::de::DeserializeOwned, A: Serialize>(body: &str, run: impl Fn(&Q) -> Result<A, String>) -> Result<String, String> {
+        let req = serde_json::from_str(body).map_err(|e| e.to_string())?;
+        serde_json::to_string(&run(&req)?).map_err(|e| e.to_string())
+    }
+    match kind {
+        "pa" => answer(body, pressure_advance_from_request),
+        "flow" => answer(body, flow_from_request),
+        "temp" => answer(body, temperature_from_request),
+        "retract" => answer(body, retract_from_request),
+        _ => Err("kind is pa, flow, temp, or retract.".into()),
+    }
+}
+
+/// `start` to `end` by `step`, at most `most` of them, each made round by `tidy`, which may refuse one.
+fn steps(what: &str, start: f64, end: f64, step: f64, most: usize, tidy: impl Fn(f64) -> Result<f64, String>) -> Result<Vec<f64>, String> {
+    if end + 1e-9 < start {
+        return Err(format!("{what} end is below the start"));
+    }
+    let mut out = Vec::new();
+    let mut value = start;
+    while out.len() < most && value <= end + step * 0.25 {
+        out.push(tidy(value)?);
+        value += step;
+    }
+    if out.is_empty() {
+        return Err(format!("{what} range produced no bands"));
+    }
+    Ok(out)
+}
+
+fn all_finite(what: &str, numbers: [f64; 3]) -> Result<(), String> {
+    if numbers.iter().all(|n| n.is_finite()) {
+        return Ok(());
+    }
+    Err(format!("{what} start, end, and step must be finite"))
+}
+
+/// The bead every tower is printed with, and how many layers a band has.
+struct Bead {
+    layer_h: f64,
+    width: f64,
+    layers_per: usize,
+    /// The speed the printer can melt filament for at this bead, mm/s.
+    cap: f64,
+}
+
+impl Bead {
+    fn new(layer_height: f64, line_width: f64, band_height: f64, profile: &PrinterProfile) -> Self {
+        let layer_h = layer_height.clamp(0.08, 0.4);
+        let width = line_width.clamp(0.2, 1.0);
+        let most = profile.max_volumetric_mm3_s;
+        Self {
+            layer_h,
+            width,
+            layers_per: (band_height.max(layer_h) / layer_h).round().max(1.0) as usize,
+            cap: if most.is_finite() && most > 0.0 { most / (width * layer_h).max(1e-6) } else { 500.0 },
+        }
+    }
+
+    /// `asked`, or what the printer can do: one that cannot reach 10 mm/s at this bead prints at its cap.
+    fn speed(&self, asked: f64) -> f64 {
+        asked.clamp(self.cap.min(10.0), self.cap)
+    }
+}
+
+/// One band of a tower: its value, and the height it is printed at.
+struct Band {
+    index: usize,
+    value: f64,
+    z0: f64,
+    z1: f64,
+}
+
+struct Printed {
+    gcode: String,
+    bands: Vec<Band>,
+    e: f64,
+}
+
+/// What sets one kind of tower apart from another in its G-code.
+struct Marks<'a> {
+    /// Its name in the comments: `FLOW` for `; FLOW_BAND`.
+    tag: &'a str,
+    /// The comments before the legend.
+    head: String,
+    nozzle: f64,
+    /// Commands after homing.
+    after_home: String,
+    /// A band's value: `flow=0.950`.
+    value: &'a dyn Fn(f64) -> String,
+    /// Said before the value on each layer's line.
+    layer: &'a str,
+}
+
+/// The tower: heat and home, then for each value `begin` and `layer` on every layer of its band, then park.
+fn print_tower(
+    bead: &Bead,
+    profile: &PrinterProfile,
+    values: &[f64],
+    marks: &Marks,
+    begin: impl Fn(&mut Pen, &Band),
+    layer: impl Fn(&mut Pen, &Band),
+) -> Printed {
+    let Marks { tag, head, nozzle, after_home, value: said, layer: layer_note } = marks;
+    let layer_h = bead.layer_h;
+    let mut out = head.clone();
+    out.push_str(&format!("; {tag}_LEGEND\n"));
+    let mut bands = Vec::new();
+    for (index, &value) in values.iter().enumerate() {
+        let z0 = (index * bead.layers_per) as f64 * layer_h + layer_h;
+        let z1 = ((index + 1) * bead.layers_per) as f64 * layer_h;
+        out.push_str(&format!("; {tag}_BAND index={index} {} z0={z0:.3} z1={z1:.3}\n", said(value)));
+        bands.push(Band { index, value, z0, z1 });
+    }
+    let bed = profile.bed_temp;
+    out.push_str(&format!("M140 S{bed:.0}\nM104 S{nozzle:.0}\n"));
+    out.push_str(&format!("M190 S{bed:.0}\nM109 S{nozzle:.0}\n"));
+    out.push_str("G21\nG90\nM82\nG28\nG92 E0\n");
+    out.push_str(after_home);
+    let mut pen = Pen {
+        out: &mut out,
+        e: 0.0,
+        x: 0.0,
+        y: 0.0,
+        known: false,
+        width: bead.width,
+        height: layer_h,
+        fil: std::f64::consts::PI * (profile.filament_diameter * 0.5).powi(2),
+        flow: 1.0,
+        fan: profile.fan_percent.map_or(255, fan_pwm),
+        fan_off: profile.fan_off_layers.map(|n| n as usize),
+    };
+    for band in &bands {
+        let said = said(band.value);
+        pen.out.push_str(&format!("; {tag}_BAND_START index={} {said} z0={:.3} z1={:.3}\n", band.index, band.z0, band.z1));
+        begin(&mut pen, band);
+        let first = ((band.z0 / layer_h).round() as usize).saturating_sub(1);
+        let last = (band.z1 / layer_h).round() as usize;
+        for n in first..last {
+            let z = (n as f64 + 1.0) * layer_h;
+            pen.out.push_str(&format!(";LAYER:{n} Z:{z:.3} H:{layer_h:.3} {layer_note}{said}\n"));
+            pen.out.push_str(&format!("G1 Z{z:.3} F7200\n"));
+            pen.layer_fan(n);
+            layer(&mut pen, band);
+        }
+    }
+    let e = pen.e;
+    let parked = e - 1.0;
+    let z_park = bands.last().map_or(0.0, |band| band.z1) + 10.0;
+    out.push_str(&format!("G1 E{parked:.5} F1800\n"));
+    out.push_str(&format!("G1 Z{z_park:.3} F600\n"));
+    out.push_str(&format!("; FILAMENT_E:{e:.3}\n"));
+    out.push_str("M106 S0\nM104 S0\nM140 S0\nM84\n");
+    Printed { gcode: out, bands, e }
 }
 
 pub fn pressure_advance_tower(opts: &PaCalib) -> Result<PaCalibOutput, String> {
     if opts.step <= 1e-6 {
         return Err("PA step must be positive".into());
     }
-    if opts.end + 1e-9 < opts.start {
-        return Err("PA end is below the start".into());
-    }
-    let layer_h = opts.layer_height.clamp(0.08, 0.4);
-    let width = opts.line_width.clamp(0.2, 1.0);
-    let band_h = opts.band_height.max(layer_h);
-    let layers_per = (band_h / layer_h).round().max(1.0) as usize;
-    let mut ks = Vec::new();
-    let mut k = opts.start;
-    while ks.len() < 80 && k <= opts.end + opts.step * 0.25 {
-        ks.push((k * 1.0e6).round() / 1.0e6);
-        k += opts.step;
-    }
-    if ks.is_empty() {
-        return Err("PA range produced no bands".into());
-    }
-    let area = (width * layer_h).max(1e-6);
-    let cap = if opts.profile.max_volumetric_mm3_s.is_finite() && opts.profile.max_volumetric_mm3_s > 0.0
-    {
-        opts.profile.max_volumetric_mm3_s / area
-    } else {
-        500.0
-    };
-    // A printer that cannot reach 10 mm/s at this bead prints at its cap.
-    let slow = opts.slow_mm_s.clamp(cap.min(10.0), cap);
-    let fast = opts.fast_mm_s.max(slow + 5.0).min(cap.max(slow + 5.0));
+    let ks = steps("PA", opts.start, opts.end, opts.step, 80, |k| Ok((k * 1.0e6).round() / 1.0e6))?;
+    let bead = Bead::new(opts.layer_height, opts.line_width, opts.band_height, &opts.profile);
+    let (layer_h, width) = (bead.layer_h, bead.width);
+    let slow = bead.speed(opts.slow_mm_s);
+    let fast = opts.fast_mm_s.max(slow + 5.0).min(bead.cap.max(slow + 5.0));
     let accel = opts.accel.clamp(100.0, 20000.0);
-    let fil = std::f64::consts::PI * (opts.profile.filament_diameter * 0.5).powi(2);
-
-    let mut bands = Vec::new();
-    let mut out = String::new();
-    out.push_str("; generated by Lime Slice — pressure advance calibration\n");
-    let firmware = opts.firmware.as_str();
-    out.push_str(&format!("; PA_CALIBRATION firmware={firmware}\n"));
-    out.push_str(&format!(
-        "; slow {slow:.1} mm/s  fast {fast:.1} mm/s  accel {accel:.0}  layer {layer_h:.3}  width {width:.3}\n"
-    ));
-    out.push_str("; PA_LEGEND\n");
-    for (i, k) in ks.iter().enumerate() {
-        let z0 = (i * layers_per) as f64 * layer_h + layer_h;
-        let z1 = ((i + 1) * layers_per) as f64 * layer_h;
-        bands.push(PaBand {
-            index: i,
-            k: *k,
-            z0,
-            z1,
-        });
-        out.push_str(&format!(
-            "; PA_BAND index={i} k={k:.4} z0={z0:.3} z1={z1:.3}\n"
-        ));
-    }
-    let p = &opts.profile;
-    out.push_str(&format!("M140 S{:.0}\nM104 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str(&format!("M190 S{:.0}\nM109 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str("G21\nG90\nM82\nG28\nG92 E0\n");
-    out.push_str(&format!("M204 S{accel:.0}\n"));
-
-    let x0 = 20.0;
-    let y0 = 20.0;
-    let length = 50.0;
-    let e = {
-        let mut pen = Pen {
-            out: &mut out,
-            e: 0.0,
-            x: 0.0,
-            y: 0.0,
-            known: false,
-            width,
-            height: layer_h,
-            fil,
-            flow: 1.0,
-            fan: p.fan_percent.map_or(255, fan_pwm),
-            fan_off: p.fan_off_layers.map(|n| n as usize),
-        };
-        for band in &bands {
-        pen.out.push_str(&format!(
-            "; PA_BAND_START index={} k={:.4} z0={:.3} z1={:.3}\n",
-            band.index, band.k, band.z0, band.z1
-        ));
-        match opts.firmware {
-            PaFirmware::Klipper => {
-                pen.out
-                    .push_str(&format!("SET_PRESSURE_ADVANCE ADVANCE={:.4}\n", band.k));
-            }
-            PaFirmware::Marlin => {
-                pen.out.push_str(&format!("M900 K{:.4}\n", band.k));
-            }
-        }
-        let first_layer = ((band.z0 / layer_h).round() as usize).saturating_sub(1);
-        let last_layer = (band.z1 / layer_h).round() as usize;
-        for layer_i in first_layer..last_layer {
-            let z = (layer_i as f64 + 1.0) * layer_h;
-            pen.out.push_str(&format!(
-                ";LAYER:{layer_i} Z:{z:.3} H:{layer_h:.3} pa k={:.4}\n",
-                band.k
-            ));
-            pen.out.push_str(&format!("G1 Z{z:.3} F7200\n"));
-            pen.layer_fan(layer_i);
-            pen.comment("TYPE:PA_SLOW");
-            pen.travel(x0, y0, slow);
-            pen.extrude(x0 + length, y0, slow);
-            pen.extrude(x0 + length, y0 + 6.0, slow);
-            pen.extrude(x0, y0 + 6.0, slow);
-            pen.extrude(x0, y0, slow);
-            let y = y0 + 3.0;
-            pen.comment("TYPE:PA_SLOW");
-            pen.travel(x0, y, slow);
-            pen.extrude(x0 + 8.0, y, slow);
-            pen.comment("TYPE:PA_FAST");
-            pen.extrude(x0 + 38.0, y, fast);
-            pen.comment("TYPE:PA_SLOW");
-            pen.extrude(x0 + 46.0, y, slow);
-        }
-        }
-        pen.e
+    let marks = Marks {
+        tag: "PA",
+        head: format!(
+            "; generated by Lime Slice — pressure advance calibration\n; PA_CALIBRATION firmware={}\n; slow {slow:.1} mm/s  fast {fast:.1} mm/s  accel {accel:.0}  layer {layer_h:.3}  width {width:.3}\n",
+            opts.firmware.as_str()
+        ),
+        nozzle: opts.profile.nozzle_temp,
+        after_home: format!("M204 S{accel:.0}\n"),
+        value: &|k| format!("k={k:.4}"),
+        layer: "pa ",
     };
-    let z_park = bands.last().unwrap().z1 + 10.0;
-    let parked = e - 1.0;
-    out.push_str(&format!("G1 E{parked:.5} F1800\n"));
-    out.push_str(&format!("G1 Z{z_park:.3} F600\n"));
-    out.push_str(&format!("; FILAMENT_E:{e:.3}\n"));
-    out.push_str("M106 S0\nM104 S0\nM140 S0\nM84\n");
+    let begin = |pen: &mut Pen, band: &Band| {
+        pen.out.push_str(&match opts.firmware {
+            PaFirmware::Klipper => format!("SET_PRESSURE_ADVANCE ADVANCE={:.4}\n", band.value),
+            PaFirmware::Marlin => format!("M900 K{:.4}\n", band.value),
+        });
+    };
+    let printed = print_tower(&bead, &opts.profile, &ks, &marks, begin, |pen, _| {
+        let (x0, y0) = (20.0, 20.0);
+        pen.comment("TYPE:PA_SLOW");
+        pen.travel(x0, y0, slow);
+        pen.frame(50.0, 6.0, slow);
+        let y = y0 + 3.0;
+        pen.comment("TYPE:PA_SLOW");
+        pen.travel(x0, y, slow);
+        pen.extrude(x0 + 8.0, y, slow);
+        pen.comment("TYPE:PA_FAST");
+        pen.extrude(x0 + 38.0, y, fast);
+        pen.comment("TYPE:PA_SLOW");
+        pen.extrude(x0 + 46.0, y, slow);
+    });
     Ok(PaCalibOutput {
-        gcode: out,
-        bands,
-        final_e: e,
+        bands: printed.bands.iter().map(|&Band { index, value: k, z0, z1 }| PaBand { index, k, z0, z1 }).collect(),
+        gcode: printed.gcode,
+        final_e: printed.e,
         slow_mm_s: slow,
         fast_mm_s: fast,
     })
 }
 
-/// Flow-multiplier tower. Each band is one hollow single wall at one
-/// multiplier. Extrusion length is scaled by that multiplier. `M221` is not
-/// sent, so a firmware flow override cannot stack on top.
-#[derive(Clone, Debug)]
-pub struct FlowCalib {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    pub layer_height: f64,
-    pub line_width: f64,
-    pub band_height: f64,
-    pub speed_mm_s: f64,
-    pub profile: PrinterProfile,
-}
-
-impl Default for FlowCalib {
-    fn default() -> Self {
-        Self {
-            start: 0.9,
-            end: 1.1,
-            step: 0.05,
-            layer_height: 0.2,
-            line_width: 0.45,
-            band_height: 5.0,
-            speed_mm_s: 40.0,
-            profile: PrinterProfile::default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlowBand {
-    pub index: usize,
-    pub flow: f64,
-    pub z0: f64,
-    pub z1: f64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlowCalibOutput {
-    pub gcode: String,
-    pub bands: Vec<FlowBand>,
-    pub final_e: f64,
-    pub speed_mm_s: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlowCalibRequest {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    #[serde(default = "default_layer")]
-    pub layer_height: f64,
-    #[serde(default = "default_flow_band")]
-    pub band_height: f64,
-    #[serde(default = "default_flow_speed")]
-    pub speed_mm_s: f64,
-    #[serde(default)]
-    pub printer: Option<PrinterProfile>,
-}
-
-fn default_flow_band() -> f64 {
-    5.0
-}
-fn default_flow_speed() -> f64 {
-    40.0
-}
-
-pub fn flow_from_request(req: &FlowCalibRequest) -> Result<FlowCalibOutput, String> {
-    flow_tower(&FlowCalib {
-        start: req.start,
-        end: req.end,
-        step: req.step,
-        layer_height: req.layer_height,
-        band_height: req.band_height,
-        speed_mm_s: req.speed_mm_s,
-        profile: req.printer.clone().unwrap_or_default(),
-        line_width: 0.45,
-    })
+tower! {
+    /// Flow-multiplier tower. Each band is one hollow single wall at one
+    /// multiplier. Extrusion length is scaled by that multiplier. `M221` is not
+    /// sent, so a firmware flow override cannot stack on top.
+    FlowCalib, FlowBand { flow }, FlowCalibOutput, FlowCalibRequest, flow_from_request => flow_tower,
+    start 0.9, end 1.1, step 0.05, speed 40.0
 }
 
 pub fn flow_tower(opts: &FlowCalib) -> Result<FlowCalibOutput, String> {
-    if !opts.start.is_finite() || !opts.end.is_finite() || !opts.step.is_finite() {
-        return Err("flow start, end, and step must be finite".into());
-    }
+    all_finite("flow", [opts.start, opts.end, opts.step])?;
     if opts.step <= 1e-6 {
         return Err("flow step must be positive".into());
     }
-    if opts.end + 1e-9 < opts.start {
-        return Err("flow end is below the start".into());
-    }
-    let mut flows = Vec::new();
-    let mut k = opts.start;
-    while flows.len() < 40 && k <= opts.end + opts.step * 0.25 {
-        let value = (k * 1000.0).round() / 1000.0;
-        if !(0.5..=1.5).contains(&value) {
-            return Err(format!("flow {value} must be from 0.5 to 1.5"));
-        }
-        flows.push(value);
-        k += opts.step;
-    }
-    if flows.is_empty() {
-        return Err("flow range produced no bands".into());
-    }
-    let layer_h = opts.layer_height.clamp(0.08, 0.4);
-    let width = opts.line_width.clamp(0.2, 1.0);
-    let band_h = opts.band_height.max(layer_h);
-    let layers_per = (band_h / layer_h).round().max(1.0) as usize;
-    let area = (width * layer_h).max(1e-6);
-    let cap = if opts.profile.max_volumetric_mm3_s.is_finite()
-        && opts.profile.max_volumetric_mm3_s > 0.0
-    {
-        opts.profile.max_volumetric_mm3_s / area
-    } else {
-        500.0
+    let flows = steps("flow", opts.start, opts.end, opts.step, 40, |flow| {
+        let value = (flow * 1000.0).round() / 1000.0;
+        if (0.5..=1.5).contains(&value) { Ok(value) } else { Err(format!("flow {value} must be from 0.5 to 1.5")) }
+    })?;
+    let bead = Bead::new(opts.layer_height, opts.line_width, opts.band_height, &opts.profile);
+    let speed = bead.speed(opts.speed_mm_s);
+    let marks = Marks {
+        tag: "FLOW",
+        head: format!(
+            "; generated by Lime Slice — flow calibration\n; FLOW_CALIBRATION\n; speed {speed:.1} mm/s  layer {:.3}  width {:.3}\n",
+            bead.layer_h, bead.width
+        ),
+        nozzle: opts.profile.nozzle_temp,
+        after_home: String::new(),
+        value: &|flow| format!("flow={flow:.3}"),
+        layer: "",
     };
-    let speed = opts.speed_mm_s.clamp(cap.min(10.0), cap);
-    let fil = std::f64::consts::PI * (opts.profile.filament_diameter * 0.5).powi(2);
-
-    let mut bands = Vec::new();
-    let mut out = String::new();
-    out.push_str("; generated by Lime Slice — flow calibration\n");
-    out.push_str("; FLOW_CALIBRATION\n");
-    out.push_str(&format!(
-        "; speed {speed:.1} mm/s  layer {layer_h:.3}  width {width:.3}\n"
-    ));
-    out.push_str("; FLOW_LEGEND\n");
-    for (i, flow) in flows.iter().enumerate() {
-        let z0 = (i * layers_per) as f64 * layer_h + layer_h;
-        let z1 = ((i + 1) * layers_per) as f64 * layer_h;
-        bands.push(FlowBand {
-            index: i,
-            flow: *flow,
-            z0,
-            z1,
-        });
-        out.push_str(&format!(
-            "; FLOW_BAND index={i} flow={flow:.3} z0={z0:.3} z1={z1:.3}\n"
-        ));
-    }
-    let p = &opts.profile;
-    out.push_str(&format!("M140 S{:.0}\nM104 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str(&format!("M190 S{:.0}\nM109 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str("G21\nG90\nM82\nG28\nG92 E0\n");
-
-    let x0 = 20.0;
-    let y0 = 20.0;
-    let side = 30.0;
-    let e = {
-        let mut pen = Pen {
-            out: &mut out,
-            e: 0.0,
-            x: 0.0,
-            y: 0.0,
-            known: false,
-            width,
-            height: layer_h,
-            fil,
-            flow: 1.0,
-            fan: p.fan_percent.map_or(255, fan_pwm),
-            fan_off: p.fan_off_layers.map(|n| n as usize),
-        };
-        for band in &bands {
-            pen.flow = band.flow;
-            pen.out.push_str(&format!(
-                "; FLOW_BAND_START index={} flow={:.3} z0={:.3} z1={:.3}\n",
-                band.index, band.flow, band.z0, band.z1
-            ));
-            let first_layer = ((band.z0 / layer_h).round() as usize).saturating_sub(1);
-            let last_layer = (band.z1 / layer_h).round() as usize;
-            for layer_i in first_layer..last_layer {
-                let z = (layer_i as f64 + 1.0) * layer_h;
-                pen.out.push_str(&format!(
-                    ";LAYER:{layer_i} Z:{z:.3} H:{layer_h:.3} flow={:.3}\n",
-                    band.flow
-                ));
-                pen.out.push_str(&format!("G1 Z{z:.3} F7200\n"));
-                pen.layer_fan(layer_i);
-                pen.comment("TYPE:FLOW_WALL");
-                pen.travel(x0, y0, speed);
-                pen.extrude(x0 + side, y0, speed);
-                pen.extrude(x0 + side, y0 + side, speed);
-                pen.extrude(x0, y0 + side, speed);
-                pen.extrude(x0, y0, speed);
-            }
-        }
-        pen.e
-    };
-    let z_park = bands.last().unwrap().z1 + 10.0;
-    let parked = e - 1.0;
-    out.push_str(&format!("G1 E{parked:.5} F1800\n"));
-    out.push_str(&format!("G1 Z{z_park:.3} F600\n"));
-    out.push_str(&format!("; FILAMENT_E:{e:.3}\n"));
-    out.push_str("M106 S0\nM104 S0\nM140 S0\nM84\n");
-    Ok(FlowCalibOutput {
-        gcode: out,
-        bands,
-        final_e: e,
-        speed_mm_s: speed,
-    })
+    let printed = print_tower(&bead, &opts.profile, &flows, &marks, |pen, band| pen.flow = band.value, |pen, _| {
+        pen.comment("TYPE:FLOW_WALL");
+        pen.travel(20.0, 20.0, speed);
+        pen.frame(30.0, 30.0, speed);
+    });
+    Ok(FlowCalibOutput::of(printed, speed))
 }
 
-/// Nozzle-temperature tower. Each band is one hollow single wall, and the
-/// nozzle waits at that band's temperature before the wall starts.
-#[derive(Clone, Debug)]
-pub struct TempCalib {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    pub layer_height: f64,
-    pub line_width: f64,
-    pub band_height: f64,
-    pub speed_mm_s: f64,
-    pub profile: PrinterProfile,
-}
-
-impl Default for TempCalib {
-    fn default() -> Self {
-        Self {
-            start: 190.0,
-            end: 230.0,
-            step: 5.0,
-            layer_height: 0.2,
-            line_width: 0.45,
-            band_height: 5.0,
-            speed_mm_s: 40.0,
-            profile: PrinterProfile::default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TempBand {
-    pub index: usize,
-    pub temp: f64,
-    pub z0: f64,
-    pub z1: f64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TempCalibOutput {
-    pub gcode: String,
-    pub bands: Vec<TempBand>,
-    pub final_e: f64,
-    pub speed_mm_s: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TempCalibRequest {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    #[serde(default = "default_layer")]
-    pub layer_height: f64,
-    #[serde(default = "default_temp_band")]
-    pub band_height: f64,
-    #[serde(default = "default_temp_speed")]
-    pub speed_mm_s: f64,
-    #[serde(default)]
-    pub printer: Option<PrinterProfile>,
-}
-
-fn default_temp_band() -> f64 {
-    5.0
-}
-
-fn default_temp_speed() -> f64 {
-    40.0
-}
-
-pub fn temperature_from_request(req: &TempCalibRequest) -> Result<TempCalibOutput, String> {
-    temperature_tower(&TempCalib {
-        start: req.start,
-        end: req.end,
-        step: req.step,
-        layer_height: req.layer_height,
-        band_height: req.band_height,
-        speed_mm_s: req.speed_mm_s,
-        profile: req.printer.clone().unwrap_or_default(),
-        line_width: 0.45,
-    })
+tower! {
+    /// Nozzle-temperature tower. Each band is one hollow single wall, and the
+    /// nozzle waits at that band's temperature before the wall starts.
+    TempCalib, TempBand { temp }, TempCalibOutput, TempCalibRequest, temperature_from_request => temperature_tower,
+    start 190.0, end 230.0, step 5.0, speed 40.0
 }
 
 /// How far above the tower top the nozzle waits for a new band temperature.
 const TEMP_WAIT_LIFT_MM: f64 = 5.0;
 
 pub fn temperature_tower(opts: &TempCalib) -> Result<TempCalibOutput, String> {
-    if !opts.start.is_finite() || !opts.end.is_finite() || !opts.step.is_finite() {
-        return Err("temperature start, end, and step must be finite".into());
-    }
+    all_finite("temperature", [opts.start, opts.end, opts.step])?;
     if opts.step < 1.0 - 1e-9 {
         return Err("temperature step must be at least 1 °C".into());
     }
-    if opts.end + 1e-9 < opts.start {
-        return Err("temperature end is below the start".into());
-    }
-    let mut temps = Vec::new();
-    let mut t = opts.start;
-    while temps.len() < 40 && t <= opts.end + opts.step * 0.25 {
+    let temps = steps("temperature", opts.start, opts.end, opts.step, 40, |t| {
         let temp = t.round();
-        if !(150.0..=320.0).contains(&temp) {
-            return Err(format!("temperature {temp} °C must be from 150 to 320"));
-        }
-        temps.push(temp);
-        t += opts.step;
-    }
-    if temps.is_empty() {
-        return Err("temperature range produced no bands".into());
-    }
-    let layer_h = opts.layer_height.clamp(0.08, 0.4);
-    let width = opts.line_width.clamp(0.2, 1.0);
-    let band_h = opts.band_height.max(layer_h);
-    let layers_per = (band_h / layer_h).round().max(1.0) as usize;
-    let area = (width * layer_h).max(1e-6);
-    let cap = if opts.profile.max_volumetric_mm3_s.is_finite()
-        && opts.profile.max_volumetric_mm3_s > 0.0
-    {
-        opts.profile.max_volumetric_mm3_s / area
-    } else {
-        500.0
+        if (150.0..=320.0).contains(&temp) { Ok(temp) } else { Err(format!("temperature {temp} °C must be from 150 to 320")) }
+    })?;
+    let bead = Bead::new(opts.layer_height, opts.line_width, opts.band_height, &opts.profile);
+    let speed = bead.speed(opts.speed_mm_s);
+    let marks = Marks {
+        tag: "TEMP",
+        head: format!(
+            "; generated by Lime Slice — temperature calibration\n; TEMP_CALIBRATION\n; speed {speed:.1} mm/s  layer {:.3}  width {:.3}\n",
+            bead.layer_h, bead.width
+        ),
+        nozzle: temps[0],
+        after_home: String::new(),
+        value: &|temp| format!("temp={temp:.0}"),
+        layer: "",
     };
-    let speed = opts.speed_mm_s.clamp(cap.min(10.0), cap);
-    let fil = std::f64::consts::PI * (opts.profile.filament_diameter * 0.5).powi(2);
-
-    let mut bands = Vec::new();
-    let mut out = String::new();
-    out.push_str("; generated by Lime Slice — temperature calibration\n");
-    out.push_str("; TEMP_CALIBRATION\n");
-    out.push_str(&format!(
-        "; speed {speed:.1} mm/s  layer {layer_h:.3}  width {width:.3}\n"
-    ));
-    out.push_str("; TEMP_LEGEND\n");
-    for (i, temp) in temps.iter().enumerate() {
-        let z0 = (i * layers_per) as f64 * layer_h + layer_h;
-        let z1 = ((i + 1) * layers_per) as f64 * layer_h;
-        bands.push(TempBand {
-            index: i,
-            temp: *temp,
-            z0,
-            z1,
-        });
-        out.push_str(&format!(
-            "; TEMP_BAND index={i} temp={temp:.0} z0={z0:.3} z1={z1:.3}\n"
-        ));
-    }
-    let p = &opts.profile;
-    out.push_str(&format!("M140 S{:.0}\nM104 S{:.0}\n", p.bed_temp, temps[0]));
-    out.push_str(&format!("M190 S{:.0}\nM109 S{:.0}\n", p.bed_temp, temps[0]));
-    out.push_str("G21\nG90\nM82\nG28\nG92 E0\n");
-
-    let x0 = 20.0;
-    let y0 = 20.0;
-    let side = 30.0;
-    let e = {
-        let mut pen = Pen {
-            out: &mut out,
-            e: 0.0,
-            x: 0.0,
-            y: 0.0,
-            known: false,
-            width,
-            height: layer_h,
-            fil,
-            flow: 1.0,
-            fan: p.fan_percent.map_or(255, fan_pwm),
-            fan_off: p.fan_off_layers.map(|n| n as usize),
-        };
-        for band in &bands {
-            pen.out.push_str(&format!(
-                "; TEMP_BAND_START index={} temp={:.0} z0={:.3} z1={:.3}\n",
-                band.index, band.temp, band.z0, band.z1
-            ));
-            // Wait clear of the tower, so the hot nozzle does not sit on
-            // the top layer and ooze onto it while the temperature changes.
-            if band.index > 0 {
-                pen.filament(-1.0, 30.0);
-                pen.out
-                    .push_str(&format!("G1 Z{:.3} F600\n", band.z0 + TEMP_WAIT_LIFT_MM));
-                pen.travel(x0 - 10.0, y0 - 10.0, speed);
-            }
-            pen.out
-                .push_str(&format!("M104 S{:.0}\nM109 S{:.0}\n", band.temp, band.temp));
-            if band.index > 0 {
-                pen.filament(1.0, 30.0);
-            }
-            let first_layer = ((band.z0 / layer_h).round() as usize).saturating_sub(1);
-            let last_layer = (band.z1 / layer_h).round() as usize;
-            for layer_i in first_layer..last_layer {
-                let z = (layer_i as f64 + 1.0) * layer_h;
-                pen.out.push_str(&format!(
-                    ";LAYER:{layer_i} Z:{z:.3} H:{layer_h:.3} temp={:.0}\n",
-                    band.temp
-                ));
-                pen.out.push_str(&format!("G1 Z{z:.3} F7200\n"));
-                pen.layer_fan(layer_i);
-                pen.comment("TYPE:TEMP_WALL");
-                pen.travel(x0, y0, speed);
-                pen.extrude(x0 + side, y0, speed);
-                pen.extrude(x0 + side, y0 + side, speed);
-                pen.extrude(x0, y0 + side, speed);
-                pen.extrude(x0, y0, speed);
-            }
+    let (x0, y0) = (20.0, 20.0);
+    let begin = |pen: &mut Pen, band: &Band| {
+        // Wait clear of the tower, so the hot nozzle does not sit on
+        // the top layer and ooze onto it while the temperature changes.
+        if band.index > 0 {
+            pen.filament(-1.0, 30.0);
+            pen.out.push_str(&format!("G1 Z{:.3} F600\n", band.z0 + TEMP_WAIT_LIFT_MM));
+            pen.travel(x0 - 10.0, y0 - 10.0, speed);
         }
-        pen.e
+        pen.out.push_str(&format!("M104 S{0:.0}\nM109 S{0:.0}\n", band.value));
+        if band.index > 0 {
+            pen.filament(1.0, 30.0);
+        }
     };
-    let z_park = bands.last().unwrap().z1 + 10.0;
-    let parked = e - 1.0;
-    out.push_str(&format!("G1 E{parked:.5} F1800\n"));
-    out.push_str(&format!("G1 Z{z_park:.3} F600\n"));
-    out.push_str(&format!("; FILAMENT_E:{e:.3}\n"));
-    out.push_str("M106 S0\nM104 S0\nM140 S0\nM84\n");
-    Ok(TempCalibOutput {
-        gcode: out,
-        bands,
-        final_e: e,
-        speed_mm_s: speed,
-    })
+    let printed = print_tower(&bead, &opts.profile, &temps, &marks, begin, |pen, _| {
+        pen.comment("TYPE:TEMP_WALL");
+        pen.travel(x0, y0, speed);
+        pen.frame(30.0, 30.0, speed);
+    });
+    Ok(TempCalibOutput::of(printed, speed))
 }
 
-/// Two posts per layer. The travel between them retracts by that band's length.
-#[derive(Clone, Debug)]
-pub struct RetractCalib {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    pub layer_height: f64,
-    pub line_width: f64,
-    pub band_height: f64,
-    pub speed_mm_s: f64,
-    pub profile: PrinterProfile,
-}
-
-impl Default for RetractCalib {
-    fn default() -> Self {
-        Self {
-            start: 0.2,
-            end: 1.2,
-            step: 0.2,
-            layer_height: 0.2,
-            line_width: 0.45,
-            band_height: 5.0,
-            speed_mm_s: 30.0,
-            profile: PrinterProfile::default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetractBand {
-    pub index: usize,
-    pub length: f64,
-    pub z0: f64,
-    pub z1: f64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetractCalibOutput {
-    pub gcode: String,
-    pub bands: Vec<RetractBand>,
-    pub final_e: f64,
-    pub speed_mm_s: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetractCalibRequest {
-    pub start: f64,
-    pub end: f64,
-    pub step: f64,
-    #[serde(default = "default_layer")]
-    pub layer_height: f64,
-    #[serde(default = "default_retract_band")]
-    pub band_height: f64,
-    #[serde(default = "default_retract_speed")]
-    pub speed_mm_s: f64,
-    #[serde(default)]
-    pub printer: Option<PrinterProfile>,
-}
-
-fn default_retract_band() -> f64 {
-    5.0
-}
-
-fn default_retract_speed() -> f64 {
-    30.0
-}
-
-pub fn retract_from_request(req: &RetractCalibRequest) -> Result<RetractCalibOutput, String> {
-    retract_tower(&RetractCalib {
-        start: req.start,
-        end: req.end,
-        step: req.step,
-        layer_height: req.layer_height,
-        band_height: req.band_height,
-        speed_mm_s: req.speed_mm_s,
-        profile: req.printer.clone().unwrap_or_default(),
-        line_width: 0.45,
-    })
+tower! {
+    /// Two posts per layer. The travel between them retracts by that band's length.
+    RetractCalib, RetractBand { length }, RetractCalibOutput, RetractCalibRequest, retract_from_request => retract_tower,
+    start 0.2, end 1.2, step 0.2, speed 30.0
 }
 
 pub fn retract_tower(opts: &RetractCalib) -> Result<RetractCalibOutput, String> {
-    if !opts.start.is_finite() || !opts.end.is_finite() || !opts.step.is_finite() {
-        return Err("retract start, end, and step must be finite".into());
-    }
+    all_finite("retract", [opts.start, opts.end, opts.step])?;
     if opts.step < 0.05 - 1e-9 {
         return Err("retract step must be at least 0.05 mm".into());
     }
-    if opts.end + 1e-9 < opts.start {
-        return Err("retract end is below the start".into());
-    }
-    if !opts.speed_mm_s.is_finite() || !(5.0..=80.0).contains(&opts.speed_mm_s) {
-        return Err(format!(
-            "retract speed {} mm/s must be from 5 to 80",
-            opts.speed_mm_s
-        ));
-    }
-    let mut lengths = Vec::new();
-    let mut k = opts.start;
-    while lengths.len() < 40 && k <= opts.end + opts.step * 0.25 {
-        let length = (k * 1000.0).round() / 1000.0;
-        if !(0.0..=5.0).contains(&length) {
-            return Err(format!("retract length {length} mm must be from 0 to 5"));
-        }
-        lengths.push(length);
-        k += opts.step;
-    }
-    if lengths.is_empty() {
-        return Err("retract range produced no bands".into());
-    }
-    let layer_h = opts.layer_height.clamp(0.08, 0.4);
-    let width = opts.line_width.clamp(0.2, 1.0);
-    let band_h = opts.band_height.max(layer_h);
-    let layers_per = (band_h / layer_h).round().max(1.0) as usize;
-    let speed = 40.0_f64;
     let retract_speed = opts.speed_mm_s;
-    let fil = std::f64::consts::PI * (opts.profile.filament_diameter * 0.5).powi(2);
-
-    let mut bands = Vec::new();
-    let mut out = String::new();
-    out.push_str("; generated by Lime Slice — retraction calibration\n");
-    out.push_str("; RETRACT_CALIBRATION\n");
-    out.push_str(&format!(
-        "; retract speed {retract_speed:.0} mm/s  layer {layer_h:.3}  width {width:.3}\n"
-    ));
-    out.push_str("; RETRACT_LEGEND\n");
-    for (i, length) in lengths.iter().enumerate() {
-        let z0 = (i * layers_per) as f64 * layer_h + layer_h;
-        let z1 = ((i + 1) * layers_per) as f64 * layer_h;
-        bands.push(RetractBand {
-            index: i,
-            length: *length,
-            z0,
-            z1,
-        });
-        out.push_str(&format!(
-            "; RETRACT_BAND index={i} length={length:.3} z0={z0:.3} z1={z1:.3}\n"
-        ));
+    if !retract_speed.is_finite() || !(5.0..=80.0).contains(&retract_speed) {
+        return Err(format!("retract speed {retract_speed} mm/s must be from 5 to 80"));
     }
-    let p = &opts.profile;
-    out.push_str(&format!("M140 S{:.0}\nM104 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str(&format!("M190 S{:.0}\nM109 S{:.0}\n", p.bed_temp, p.nozzle_temp));
-    out.push_str("G21\nG90\nM82\nG28\nG92 E0\n");
-
-    let ax = 20.0;
-    let ay = 20.0;
-    let bx = 50.0;
-    let by = 20.0;
-    let side = 8.0;
-    let e = {
-        let mut pen = Pen {
-            out: &mut out,
-            e: 0.0,
-            x: 0.0,
-            y: 0.0,
-            known: false,
-            width,
-            height: layer_h,
-            fil,
-            flow: 1.0,
-            fan: p.fan_percent.map_or(255, fan_pwm),
-            fan_off: p.fan_off_layers.map(|n| n as usize),
-        };
-        for band in &bands {
-            pen.out.push_str(&format!(
-                "; RETRACT_BAND_START index={} length={:.3} z0={:.3} z1={:.3}\n",
-                band.index, band.length, band.z0, band.z1
-            ));
-            let first_layer = ((band.z0 / layer_h).round() as usize).saturating_sub(1);
-            let last_layer = (band.z1 / layer_h).round() as usize;
-            for layer_i in first_layer..last_layer {
-                let z = (layer_i as f64 + 1.0) * layer_h;
-                pen.out.push_str(&format!(
-                    ";LAYER:{layer_i} Z:{z:.3} H:{layer_h:.3} length={:.3}\n",
-                    band.length
-                ));
-                pen.out.push_str(&format!("G1 Z{z:.3} F7200\n"));
-                pen.layer_fan(layer_i);
-                pen.comment("TYPE:RETRACT_POST");
-                pen.filament(-band.length, retract_speed);
-                pen.travel(ax, ay, 120.0);
-                pen.filament(band.length, retract_speed);
-                pen.extrude(ax + side, ay, speed);
-                pen.extrude(ax + side, ay + side, speed);
-                pen.extrude(ax, ay + side, speed);
-                pen.extrude(ax, ay, speed);
-                pen.filament(-band.length, retract_speed);
-                pen.travel(bx, by, 120.0);
-                pen.filament(band.length, retract_speed);
-                pen.extrude(bx + side, by, speed);
-                pen.extrude(bx + side, by + side, speed);
-                pen.extrude(bx, by + side, speed);
-                pen.extrude(bx, by, speed);
-            }
-        }
-        pen.e
+    let lengths = steps("retract", opts.start, opts.end, opts.step, 40, |k| {
+        let length = (k * 1000.0).round() / 1000.0;
+        if (0.0..=5.0).contains(&length) { Ok(length) } else { Err(format!("retract length {length} mm must be from 0 to 5")) }
+    })?;
+    let bead = Bead::new(opts.layer_height, opts.line_width, opts.band_height, &opts.profile);
+    let marks = Marks {
+        tag: "RETRACT",
+        head: format!(
+            "; generated by Lime Slice — retraction calibration\n; RETRACT_CALIBRATION\n; retract speed {retract_speed:.0} mm/s  layer {:.3}  width {:.3}\n",
+            bead.layer_h, bead.width
+        ),
+        nozzle: opts.profile.nozzle_temp,
+        after_home: String::new(),
+        value: &|length| format!("length={length:.3}"),
+        layer: "",
     };
-    let z_park = bands.last().unwrap().z1 + 10.0;
-    let parked = e - 1.0;
-    out.push_str(&format!("G1 E{parked:.5} F1800\n"));
-    out.push_str(&format!("G1 Z{z_park:.3} F600\n"));
-    out.push_str(&format!("; FILAMENT_E:{e:.3}\n"));
-    out.push_str("M106 S0\nM104 S0\nM140 S0\nM84\n");
-    Ok(RetractCalibOutput {
-        gcode: out,
-        bands,
-        final_e: e,
-        speed_mm_s: retract_speed,
-    })
+    let printed = print_tower(&bead, &opts.profile, &lengths, &marks, |_, _| {}, |pen, band| {
+        pen.comment("TYPE:RETRACT_POST");
+        for x in [20.0, 50.0] {
+            pen.filament(-band.value, retract_speed);
+            pen.travel(x, 20.0, 120.0);
+            pen.filament(band.value, retract_speed);
+            pen.frame(8.0, 8.0, 40.0);
+        }
+    });
+    Ok(RetractCalibOutput::of(printed, retract_speed))
 }
 
 struct Pen<'a> {
@@ -954,6 +596,14 @@ impl Pen<'_> {
         self.x = x;
         self.y = y;
         self.known = true;
+    }
+
+    /// A rectangle's outline, `w` by `d`, from its near left corner, where the pen is.
+    fn frame(&mut self, w: f64, d: f64, speed: f64) {
+        let (x, y) = (self.x, self.y);
+        for (px, py) in [(x + w, y), (x + w, y + d), (x, y + d), (x, y)] {
+            self.extrude(px, py, speed);
+        }
     }
 
     /// The fan a slice runs. With no fan named: off on the first layer, half

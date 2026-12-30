@@ -16,9 +16,10 @@
  */
 import { SNAP_PX, type SnapHit } from "../interact/snap.ts";
 import { addInferred } from "./constrain.ts";
-import { curveOf, curveProject, dist, dot, samePt, sub, unit } from "./geom.ts";
+import { curveOf, curveProject, samePt, unit } from "./geom.ts";
 import { pointNear, sketchEntity, sketchPoint, type Pt, type SketchData } from "./model.ts";
 import { parseConstraints, type SketchConstraint } from "./solve.ts";
+import { dist2, dot2, sub2 } from "../vec.ts";
 
 /** What a click keeps. `onEdge` is shown but stored as nothing: a reference edge belongs to the part, not the sketch. */
 export type InferRule =
@@ -67,8 +68,8 @@ function lineBefore(sketch: SketchData, chain: readonly number[]): Before | null
   const from = sketchPoint(sketch, a)?.at;
   const to = sketchPoint(sketch, b)?.at;
   if (!line || !from || !to) return null;
-  const dir = unit(sub(to, from));
-  return dir ? { id: line.id, dir, length: dist(from, to) } : null;
+  const dir = unit(sub2(to, from));
+  return dir ? { id: line.id, dir, length: dist2(from, to) } : null;
 }
 
 /** The marks a rule list shows, in the order they are read. */
@@ -114,13 +115,13 @@ export function inferPoint(sketch: SketchData, chain: readonly number[], snap: S
   if (!from || fromId == null) return { at, rules: pointRules(sketch, at, snap, null) };
   // A click on the polyline's start closes it. Two points make no shape to close, so the click keeps nothing.
   const start = sketchPoint(sketch, chain[0]!)?.at;
-  if (chain.length === 2 && start && dist(start, at) <= 1e-4) return { at, rules: [] };
+  if (chain.length === 2 && start && dist2(start, at) <= 1e-4) return { at, rules: [] };
   const before = lineBefore(sketch, chain);
   const tol = INFER_PX * Math.max(mmPerPx, 1e-9);
   if (before && FREE.has(snap.kind)) {
     const aim = snap.kind === "none" || snap.kind === "grid" ? cursor : at;
-    const bearing = unit(sub(aim, from));
-    if (bearing && Math.abs(dist(aim, from) - before.length) <= tol) at = [from[0] + bearing[0] * before.length, from[1] + bearing[1] * before.length];
+    const bearing = unit(sub2(aim, from));
+    if (bearing && Math.abs(dist2(aim, from) - before.length) <= tol) at = [from[0] + bearing[0] * before.length, from[1] + bearing[1] * before.length];
   }
   return { at, rules: [...segmentRules(sketch, chain, from, at), ...pointRules(sketch, at, snap, fromId)] };
 }
@@ -129,7 +130,7 @@ export function inferPoint(sketch: SketchData, chain: readonly number[], snap: S
 export function segmentRules(sketch: SketchData, chain: readonly number[], from: Pt, to: Pt): InferRule[] {
   const before = lineBefore(sketch, chain);
   const rules: InferRule[] = [];
-  const run = sub(to, from);
+  const run = sub2(to, from);
   const length = Math.hypot(run[0], run[1]);
   if (!(length > EXACT_MM)) return rules;
   const level = Math.abs(run[1]) <= EXACT_MM;
@@ -139,7 +140,7 @@ export function segmentRules(sketch: SketchData, chain: readonly number[], from:
   if (before) {
     const bearing: Pt = [run[0] / length, run[1] / length];
     // A level line after an upright one is square to it already: the second rule would only repeat the first.
-    if (Math.abs(dot(bearing, before.dir)) <= SQUARE && !impliedSquare(sketch, before.id, level ? "horizontal" : upright ? "vertical" : null)) {
+    if (Math.abs(dot2(bearing, before.dir)) <= SQUARE && !impliedSquare(sketch, before.id, level ? "horizontal" : upright ? "vertical" : null)) {
       rules.push({ kind: "perpendicular", line: before.id });
     }
     if (Math.abs(length - before.length) <= EXACT_MM) rules.push({ kind: "equal", line: before.id });

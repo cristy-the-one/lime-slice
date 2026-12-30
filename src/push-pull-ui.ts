@@ -11,7 +11,7 @@ import { mountPointerNote } from "./interact/pointer-note.ts";
 import { repeatClick, type ClickAt } from "./interact/drag-axis.ts";
 import type { FaceLevel } from "./interact/drag-axis.ts";
 import { faceTable, triangleAt } from "./interact/face-table.ts";
-import { add, fieldText, handlesFor, lineParam, normalize, scale, type Vec3 } from "./model-drag.ts";
+import { fieldText, handlesFor, lineParam, normalize, type Vec3 } from "./model-drag.ts";
 import { applyPose, turnDir, type Affine } from "./model-space.ts";
 import type { FaceExtrudeOp, MoveFacesOp } from "./model-tree.ts";
 import { isPlainNumber, withExprs } from "./modeling/params.ts";
@@ -30,6 +30,7 @@ import {
   type PullFace,
   type Straight,
 } from "./push-pull.ts";
+import { add, scale } from "./vec.ts";
 
 export interface PullSolid {
   volumeMm3?: number;

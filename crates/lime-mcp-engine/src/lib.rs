@@ -66,10 +66,7 @@ fn ensure_timer() {
             std::thread::sleep(Duration::from_secs(1));
             let now = Instant::now();
             let due = {
-                let guard = match jobs().lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
+                let guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 guard
                     .iter()
                     .filter(|job| job.status == "running" && now >= job.deadline)
@@ -113,10 +110,7 @@ fn start_slice(body: String) -> Result<usize, String> {
                 "parked".to_string()
             })
         }));
-        let mut guard = match jobs().lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(job) = guard.iter_mut().find(|job| job.id == id) else {
             return;
         };
@@ -158,10 +152,7 @@ fn restore_parked_gcode(wire: &str, gcode: Option<&lime_slice_core::GcodeText>) 
 }
 
 fn poll_slice(id: usize) -> String {
-    let mut guard = match jobs().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(job) = guard.iter_mut().find(|job| job.id == id) else {
         return json!({ "error": "That slice job is not in this session." }).to_string();
     };
@@ -186,10 +177,7 @@ fn poll_slice(id: usize) -> String {
 /// Fast poll for the MCP session: splices the finished wire JSON verbatim (no double-escaping)
 /// and leaves parked `GcodeText` lazy until `slice_gcode` is called.
 fn poll_slice_wire(id: usize) -> String {
-    let mut guard = match jobs().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(job) = guard.iter_mut().find(|job| job.id == id) else {
         return json!({ "error": "That slice job is not in this session." }).to_string();
     };
@@ -224,10 +212,7 @@ fn poll_slice_wire(id: usize) -> String {
 /// Format and return the parked G-code for a finished slice job on demand.
 fn slice_gcode(id: usize) -> String {
     let gcode = {
-        let guard = match jobs().lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(job) = guard.iter().find(|job| job.id == id) else {
             return json!({ "error": "That slice job is not in this session." }).to_string();
         };
@@ -240,10 +225,7 @@ fn slice_gcode(id: usize) -> String {
 }
 
 fn cancel_slice(id: usize) -> String {
-    let guard = match jobs().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let guard = jobs().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(job) = guard.iter().find(|job| job.id == id) else {
         return json!({ "ok": false, "error": "That slice job is not in this session." }).to_string();
     };
@@ -303,44 +285,13 @@ fn json_error(err: impl std::fmt::Display) -> String {
     json!({ "error": err.to_string() }).to_string()
 }
 
-/// Calibration towers. `kind` selects the public builder. The slicer crates are unchanged.
+/// Calibration towers. `kind` selects the public builder.
 fn calibrate_json(body: &str) -> String {
-    let value: Value = match serde_json::from_str(body) {
-        Ok(value) => value,
+    let kind = match serde_json::from_str::<Value>(body) {
+        Ok(value) => value.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
         Err(err) => return json_error(err),
     };
-    let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
-    match kind {
-        "pa" => match serde_json::from_value::<lime_slice_core::PaCalibRequest>(value) {
-            Ok(req) => match lime_slice_core::pressure_advance_from_request(&req) {
-                Ok(out) => serde_json::to_string(&out).unwrap_or_else(json_error),
-                Err(err) => json_error(err),
-            },
-            Err(err) => json_error(err),
-        },
-        "flow" => match serde_json::from_value::<lime_slice_core::FlowCalibRequest>(value) {
-            Ok(req) => match lime_slice_core::flow_from_request(&req) {
-                Ok(out) => serde_json::to_string(&out).unwrap_or_else(json_error),
-                Err(err) => json_error(err),
-            },
-            Err(err) => json_error(err),
-        },
-        "temp" => match serde_json::from_value::<lime_slice_core::TempCalibRequest>(value) {
-            Ok(req) => match lime_slice_core::temperature_from_request(&req) {
-                Ok(out) => serde_json::to_string(&out).unwrap_or_else(json_error),
-                Err(err) => json_error(err),
-            },
-            Err(err) => json_error(err),
-        },
-        "retract" => match serde_json::from_value::<lime_slice_core::RetractCalibRequest>(value) {
-            Ok(req) => match lime_slice_core::retract_from_request(&req) {
-                Ok(out) => serde_json::to_string(&out).unwrap_or_else(json_error),
-                Err(err) => json_error(err),
-            },
-            Err(err) => json_error(err),
-        },
-        _ => json_error("kind is pa, flow, temp, or retract."),
-    }
+    lime_slice_core::calibration_json(&kind, body).unwrap_or_else(json_error)
 }
 
 /// Five to ten blend points for one slice body. No G-code text.
@@ -672,6 +623,14 @@ unsafe fn throw(env: NapiEnv, message: &str) {
     napi_throw_error(env, ptr::null(), text.as_ptr());
 }
 
+/// A call that takes a string and gives one.
+unsafe fn answer(env: NapiEnv, info: NapiCallbackInfo, reply: impl FnOnce(&str) -> String) -> NapiValue {
+    match arg_string(env, info) {
+        Ok(body) => return_string(env, &reply(&body)),
+        Err(()) => ptr::null_mut(),
+    }
+}
+
 unsafe extern "C" fn version_cb(env: NapiEnv, _info: NapiCallbackInfo) -> NapiValue {
     return_string(env, env!("CARGO_PKG_VERSION"))
 }
@@ -688,49 +647,27 @@ unsafe extern "C" fn slice_start_cb(env: NapiEnv, info: NapiCallbackInfo) -> Nap
 }
 
 unsafe extern "C" fn slice_poll_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    let id = body.parse::<usize>().unwrap_or(usize::MAX);
-    return_string(env, &poll_slice(id))
+    answer(env, info, |id| poll_slice(id.parse().unwrap_or(usize::MAX)))
 }
 
 unsafe extern "C" fn slice_poll_wire_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    let id = body.parse::<usize>().unwrap_or(usize::MAX);
-    return_string(env, &poll_slice_wire(id))
+    answer(env, info, |id| poll_slice_wire(id.parse().unwrap_or(usize::MAX)))
 }
 
 unsafe extern "C" fn slice_gcode_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    let id = body.parse::<usize>().unwrap_or(usize::MAX);
-    return_string(env, &slice_gcode(id))
+    answer(env, info, |id| slice_gcode(id.parse().unwrap_or(usize::MAX)))
 }
 
 unsafe extern "C" fn slice_cancel_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    let id = body.parse::<usize>().unwrap_or(usize::MAX);
-    return_string(env, &cancel_slice(id))
+    answer(env, info, |id| cancel_slice(id.parse().unwrap_or(usize::MAX)))
 }
 
 unsafe extern "C" fn mesh_preview_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &mesh_preview_json(&body))
+    answer(env, info, mesh_preview_json)
 }
 
 unsafe extern "C" fn model_tree_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &model_tree_json(&body))
+    answer(env, info, model_tree_json)
 }
 
 unsafe extern "C" fn occt_cb(env: NapiEnv, _info: NapiCallbackInfo) -> NapiValue {
@@ -738,31 +675,19 @@ unsafe extern "C" fn occt_cb(env: NapiEnv, _info: NapiCallbackInfo) -> NapiValue
 }
 
 unsafe extern "C" fn calibrate_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &calibrate_json(&body))
+    answer(env, info, calibrate_json)
 }
 
 unsafe extern "C" fn pareto_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &pareto_json(&body))
+    answer(env, info, pareto_json)
 }
 
 unsafe extern "C" fn slice_field_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &slice_field_json(&body))
+    answer(env, info, slice_field_json)
 }
 
 unsafe extern "C" fn sim_study_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
-    let Ok(body) = arg_string(env, info) else {
-        return ptr::null_mut();
-    };
-    return_string(env, &sim_study_json(&body))
+    answer(env, info, sim_study_json)
 }
 
 unsafe extern "C" fn raytrace_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {

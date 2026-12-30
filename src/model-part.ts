@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingParams, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
+import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingParams, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm, bearingInput } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -707,26 +707,6 @@ function springProblem(spec: PartSpec): string | null {
   if (spec.setScrew !== undefined) return "Only a collar takes a set screw.";
   const res = resolveSpring(spec);
   return "reason" in res ? res.reason : null;
-}
-
-/** What `resolveBearing` reads from a part spec. */
-export function bearingInput(spec: PartSpec): BearingInput {
-  return {
-    rolling: spec.rolling,
-    form: spec.form,
-    elementLength: spec.elementLength,
-    nominal: spec.nominal,
-    bore: spec.bore,
-    diameter: spec.diameter,
-    width: spec.height > 0 ? spec.height : undefined,
-    variant: spec.variant,
-    shields: spec.shields,
-    cage: spec.cage,
-    elementCount: spec.elementCount,
-    elementDiameter: spec.elementDiameter,
-    clearance: spec.clearance,
-    phase: spec.phase,
-  };
 }
 
 /**

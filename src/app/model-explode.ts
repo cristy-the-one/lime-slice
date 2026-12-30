@@ -12,6 +12,7 @@ import { meshToModel, modelPoseOf, type PlateObject } from "../plate";
 import { modelTrees } from "./model-trees";
 import { state } from "./state";
 import { assemblyOfObject } from "./assemblies.ts";
+import { roundTo } from "../values.ts";
 
 type Vec3 = [number, number, number];
 
@@ -122,7 +123,6 @@ export function explodeContext(openId: string, openKey: string, openBox: Bounds,
   const still = shifts[found.members.findIndex((member) => member.part === found.open)] ?? [0, 0, 0];
   const relative = shifts.map((shift) => shift.map((value, i) => value - still[i]! + 0) as Vec3);
   const moved = new Map(found.members.map((member, at) => [member.id, relative[at]!]));
-  const round = (value: number) => Math.round(value * 1000) / 1000 + 0;
   const drawn = [...parts, ...found.members.flatMap((member) => (member.held && !parts.some((part) => part.id === member.id) ? [{ id: member.id, ...member.held }] : []))];
   return {
     parts: drawn.map((part) => {
@@ -130,6 +130,6 @@ export function explodeContext(openId: string, openKey: string, openBox: Bounds,
       return shift ? { ...part, matrix: shiftedPose(part.matrix, shift) } : part;
     }),
     tags: found.members.map((member, at) => ({ text: member.part === PINS_PART ? "Pins" : String(member.part), at: member.centre.map((value, i) => value + relative[at]![i]!) as Vec3 })),
-    shifts: found.members.map((member, at) => `${member.part}:${relative[at]!.map(round).join(",")}`).join(" "),
+    shifts: found.members.map((member, at) => `${member.part}:${relative[at]!.map((v: number) => roundTo(v, 3)).join(",")}`).join(" "),
   };
 }

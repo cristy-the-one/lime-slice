@@ -7,6 +7,8 @@
  * before the pose (`docs/multi-object-and-support-painting.md`).
  */
 import type { Mat3, RigidPose } from "./mesh-place.ts";
+import { sub, dist, unit } from "./vec.ts";
+import { clamp, isPoint, roundTo } from "./values.ts";
 
 export type PaintKind = "enforce" | "block";
 
@@ -47,37 +49,36 @@ const transposeTimes = (m: Mat3, v: Vec3): Vec3 => [
   m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
 ];
 
-function unit(v: Vec3): Vec3 {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 1];
-}
+/** Where a brush touched a part, and how wide: what support, seam and reinforcement paint all keep. */
+export type Disk = Omit<PaintDisk, "kind">;
 
 /**
  * The disk a brush hit leaves. `point` and `normal` are in print millimetres on the bed,
  * `radius` is in millimetres on the placed part. Inverting `pose` gives the mesh frame,
  * and undoing the scale gives the source frame.
  */
-export function diskFromHit(kind: PaintKind, point: Vec3, normal: Vec3, radius: number, pose: RigidPose, frame: SourceFrame): PaintDisk {
-  const t = pose.translation;
-  const mesh = transposeTimes(pose.rotation, [point[0] - t[0], point[1] - t[1], point[2] - t[2]]);
+export function diskAt(point: Vec3, normal: Vec3, radius: number, pose: RigidPose, frame: SourceFrame): Disk {
+  const mesh = transposeTimes(pose.rotation, sub(point, pose.translation));
   const c = frame.centre;
   const p: Vec3 = [
     (mesh[0] + pose.pivot[0] - c[0]) / frame.scale + c[0],
     (mesh[1] + pose.pivot[1] - c[1]) / frame.scale + c[1],
     (mesh[2] + pose.pivot[2] - c[2]) / frame.scale + c[2],
   ];
-  return { kind, p, n: unit(transposeTimes(pose.rotation, normal)), r: radius / frame.scale };
+  return { p, n: unit(transposeTimes(pose.rotation, normal)), r: radius / frame.scale };
+}
+
+export function diskFromHit(kind: PaintKind, point: Vec3, normal: Vec3, radius: number, pose: RigidPose, frame: SourceFrame): PaintDisk {
+  return { kind, ...diskAt(point, normal, radius, pose, frame) };
 }
 
 /** True when a drag that last left `last` should leave `next`: the first dab, or far enough along. */
-export function strokeTakes(last: PaintDisk | undefined, next: PaintDisk): boolean {
-  if (!last) return true;
-  const d = Math.hypot(next.p[0] - last.p[0], next.p[1] - last.p[1], next.p[2] - last.p[2]);
-  return d >= STROKE_STEP_R * Math.min(last.r, next.r);
+export function strokeTakes(last: Disk | undefined, next: Disk): boolean {
+  return !last || dist(next.p, last.p) >= STROKE_STEP_R * Math.min(last.r, next.r);
 }
 
 /** `list` with `disk` appended, or `list` itself when the object already holds the cap. */
-export function addDisk(list: readonly PaintDisk[], disk: PaintDisk): readonly PaintDisk[] {
+export function addDisk<D extends Disk>(list: readonly D[], disk: D): readonly D[] {
   return list.length >= MAX_PAINT_DISKS ? list : [...list, disk];
 }
 
@@ -100,19 +101,23 @@ export interface WireDisk {
   r: number;
 }
 
-const round = (v: number, places: number) => {
-  const f = 10 ** places;
-  return Math.round(v * f) / f;
-};
-
 /** `d` in the mesh frame the engine is sent and the prepare view poses. */
-export function inMeshFrame(d: PaintDisk, frame: SourceFrame): PaintDisk {
+export function inMeshFrame<D extends Disk>(d: D, frame: SourceFrame): D {
   const c = frame.centre;
   return {
-    kind: d.kind,
+    ...d,
     p: [(d.p[0] - c[0]) * frame.scale + c[0], (d.p[1] - c[1]) * frame.scale + c[1], (d.p[2] - c[2]) * frame.scale + c[2]],
-    n: d.n,
     r: d.r * frame.scale,
+  };
+}
+
+/** `source` as the slice request sends it: in the mesh frame, rounded, its radius within what the engine takes. */
+export function wireDisk(source: Disk, frame: SourceFrame): Disk {
+  const d = inMeshFrame(source, frame);
+  return {
+    p: d.p.map((v) => roundTo(v, 4)) as Vec3,
+    n: d.n.map((v) => roundTo(v, 5)) as Vec3,
+    r: roundTo(clamp(d.r, PAINT_R_MIN_MM, PAINT_R_MAX_MM), 4),
   };
 }
 
@@ -123,15 +128,7 @@ export function inMeshFrame(d: PaintDisk, frame: SourceFrame): PaintDisk {
 export function paintRequestFields(list: readonly PaintDisk[], frame: SourceFrame): { supportPaint?: WireDisk[] } {
   if (list.length === 0) return {};
   return {
-    supportPaint: list.slice(0, MAX_PAINT_DISKS).map((source) => {
-      const d = inMeshFrame(source, frame);
-      return {
-        kind: d.kind,
-        p: d.p.map((v) => round(v, 4)) as Vec3,
-        n: d.n.map((v) => round(v, 5)) as Vec3,
-        r: round(Math.min(PAINT_R_MAX_MM, Math.max(PAINT_R_MIN_MM, d.r)), 4),
-      };
-    }),
+    supportPaint: list.slice(0, MAX_PAINT_DISKS).map((source) => ({ kind: source.kind, ...wireDisk(source, frame) })),
   };
 }
 
@@ -161,18 +158,22 @@ export function tallyText(tally: PaintTally): { text: string; warn: boolean } {
   return { text: landed, warn: false };
 }
 
+/** The disk a saved row holds, or null when it is damaged. */
+export function readDisk(value: unknown): Disk | null {
+  const row = value as Partial<Disk> | null;
+  return row && isPoint(row.p) && isPoint(row.n) && typeof row.r === "number" && row.r > 0 ? { p: [...row.p], n: [...row.n], r: row.r } : null;
+}
+
 /** Parse paint from a project file. `[]` when absent; a damaged entry fails the open. */
 export function readPaint(value: unknown): PaintDisk[] | string {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_PAINT_DISKS) return "The support paint in this project is damaged.";
   const out: PaintDisk[] = [];
-  const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === "number" && Number.isFinite(c));
   for (const item of value) {
-    const row = item as Partial<PaintDisk> | null;
-    if (!row || (row.kind !== "enforce" && row.kind !== "block") || !vec(row.p) || !vec(row.n) || typeof row.r !== "number" || !(row.r > 0)) {
-      return "The support paint in this project is damaged.";
-    }
-    out.push({ kind: row.kind, p: [...row.p], n: [...row.n], r: row.r });
+    const disk = readDisk(item);
+    const kind = (item as Partial<PaintDisk> | null)?.kind;
+    if (!disk || (kind !== "enforce" && kind !== "block")) return "The support paint in this project is damaged.";
+    out.push({ kind, ...disk });
   }
   return out;
 }

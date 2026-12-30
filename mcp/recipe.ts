@@ -19,14 +19,15 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildRecipe, builtText, DEFAULT_LIMITS, lfOnly, MARK_UNREAD_FN, RECIPE_MEMORY_BYTES, runRecipe, type BuildResult, type RecipeCompile, type RecipeCall, type RecipeLimits, type RecipeSpawn, type RunOutcome } from "../src/recipe/host.ts";
+import { buildRecipe, builtText, DEFAULT_LIMITS, MARK_UNREAD_FN, RECIPE_MEMORY_BYTES, runRecipe, type BuildResult, type RecipeCompile, type RecipeCall, type RecipeLimits, type RecipeSpawn, type RunOutcome } from "../src/recipe/host.ts";
 import { crateApiOf, type ApiLevel } from "../src/recipe/api-level.ts";
 import { inputRoot, workspaceRoot } from "./workspace.ts";
 import { refuse } from "./refusals.ts";
 import { builtWith, daemonEnvTag, distrustRunning, dropUntrusted, optBuild, withEnv } from "./recipe-opt.ts";
 import { rootState, sharedRoot, slotDir, sweepStaleRootsOnce, writeWhole, type RootState } from "./recipe-root.ts";
+import { lfOnly } from "../src/values.ts";
 
-export { applyAutoEdits, buildRecipe, ANIMATION_LIMITS, callsNear, DEFAULT_LIMITS, lfOnly, parseDiagnostics, RECIPE_TOOLS, runRecipe } from "../src/recipe/host.ts";
+export { applyAutoEdits, buildRecipe, ANIMATION_LIMITS, callsNear, DEFAULT_LIMITS, parseDiagnostics, RECIPE_TOOLS, runRecipe } from "../src/recipe/host.ts";
 export type { BuildResult, RecipeCall, RecipeCallSite, RecipeDiagnostic, RecipeLimits, RecipeReply, RunOutcome } from "../src/recipe/host.ts";
 
 const SLOTS = 4;

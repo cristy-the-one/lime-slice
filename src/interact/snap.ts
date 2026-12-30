@@ -2,6 +2,8 @@
  * Snapping on a sketch plane. Pure: a 2D point and some context in, the snapped point and why.
  * Screen distances use `mmPerPx`, so the same 8 px rule holds at any zoom. No WebGL.
  */
+import { dist2, mid2 } from "../vec.ts";
+
 
 export type Pt = [number, number];
 
@@ -171,7 +173,7 @@ export function snapPoint(cursor: Pt, ctx: SnapContext): SnapHit {
     let best: { hit: Candidate; dist: number } | null = null;
     for (const hit of candidates) {
       if (hit.kind !== kind) continue;
-      const dist = hypot(cursor, hit.at);
+      const dist = dist2(cursor, hit.at);
       if (dist > tol) continue;
       if (!best || dist < best.dist) best = { hit, dist };
     }
@@ -229,7 +231,7 @@ function pointsOf(entities: readonly SnapEntity[], side: "sketch" | "solid"): Sn
   for (const entity of entities) {
     if (entity.kind === "segment") {
       out.push({ at: entity.a, kind: endKind }, { at: entity.b, kind: endKind });
-      out.push({ at: mid(entity.a, entity.b), kind: midKind });
+      out.push({ at: mid2(entity.a, entity.b), kind: midKind });
     } else if (entity.kind === "polyline" && side === "sketch") {
       // A spline's samples are 0.5 mm apart: as endpoints, one beside its end won the snap over the end itself.
       const pts = entity.points;
@@ -245,7 +247,7 @@ function pointsOf(entities: readonly SnapEntity[], side: "sketch" | "solid"): Sn
         const point = pts[i];
         if (point) out.push({ at: point, kind: endKind });
         const next = pts[i + 1];
-        if (point && next) out.push({ at: mid(point, next), kind: midKind });
+        if (point && next) out.push({ at: mid2(point, next), kind: midKind });
       }
     } else if (entity.kind === "circle") {
       out.push({ at: entity.centre, kind: "centre" });
@@ -360,7 +362,7 @@ function project(cursor: Pt, entity: SnapEntity): Pt | null {
       const b = entity.points[i + 1];
       if (!a || !b) continue;
       const hit = projectSegment(cursor, a, b);
-      const dist = hypot(cursor, hit);
+      const dist = dist2(cursor, hit);
       if (dist < bestDist) {
         best = hit;
         bestDist = dist;
@@ -376,7 +378,7 @@ function project(cursor: Pt, entity: SnapEntity): Pt | null {
   const on: Pt = [circle.centre[0] + (rel[0] / length) * circle.radius, circle.centre[1] + (rel[1] / length) * circle.radius];
   if (entity.kind === "circle") return on;
   if (onArc(circle.centre, entity.a, entity.b, entity.through, on)) return on;
-  return hypot(cursor, entity.a) <= hypot(cursor, entity.b) ? entity.a : entity.b;
+  return dist2(cursor, entity.a) <= dist2(cursor, entity.b) ? entity.a : entity.b;
 }
 
 /** The closest point of the infinite line through a segment or a polyline's nearest segment. */
@@ -390,7 +392,7 @@ function projectLine(cursor: Pt, entity: SnapEntity): Pt | null {
     if (length2 < 1e-18) continue;
     const t = ((cursor[0] - a[0]) * ab[0] + (cursor[1] - a[1]) * ab[1]) / length2;
     const hit: Pt = [a[0] + ab[0] * t, a[1] + ab[1] * t];
-    const dist = hypot(cursor, hit);
+    const dist = dist2(cursor, hit);
     if (dist < bestDist) {
       best = hit;
       bestDist = dist;
@@ -410,12 +412,12 @@ function projectSegment(cursor: Pt, a: Pt, b: Pt): Pt {
 function onEntity(point: Pt, entity: SnapEntity): boolean {
   if (entity.kind === "segment" || entity.kind === "polyline") {
     const on = project(point, entity);
-    return on != null && hypot(point, on) < 1e-6;
+    return on != null && dist2(point, on) < 1e-6;
   }
-  if (entity.kind === "circle") return Math.abs(hypot(point, entity.centre) - entity.radius) < 1e-6;
+  if (entity.kind === "circle") return Math.abs(dist2(point, entity.centre) - entity.radius) < 1e-6;
   const circle = circle3(entity.a, entity.b, entity.through);
   if (!circle) return false;
-  return Math.abs(hypot(point, circle.centre) - circle.radius) < 1e-6 && onArc(circle.centre, entity.a, entity.b, entity.through, point);
+  return Math.abs(dist2(point, circle.centre) - circle.radius) < 1e-6 && onArc(circle.centre, entity.a, entity.b, entity.through, point);
 }
 
 function onArc(centre: Pt, a: Pt, b: Pt, through: Pt, point: Pt): boolean {
@@ -427,7 +429,7 @@ function onArc(centre: Pt, a: Pt, b: Pt, through: Pt, point: Pt): boolean {
 }
 
 function arcMid(centre: Pt, a: Pt, b: Pt, through: Pt): Pt | null {
-  const radius = hypot(centre, a);
+  const radius = dist2(centre, a);
   if (!(radius > 0)) return null;
   const start = angle(centre, a);
   const sweep = ccw(start, angle(centre, b));
@@ -477,7 +479,7 @@ function lineCircle(a: Pt, b: Pt, centre: Pt, radius: number): Pt[] {
 }
 
 function circleCircle(c0: Pt, r0: number, c1: Pt, r1: number): Pt[] {
-  const d = hypot(c0, c1);
+  const d = dist2(c0, c1);
   if (d < 1e-9 || d > r0 + r1 + 1e-9 || d < Math.abs(r0 - r1) - 1e-9) return [];
   const a = (r0 * r0 - r1 * r1 + d * d) / (2 * d);
   const h2 = r0 * r0 - a * a;
@@ -493,11 +495,7 @@ function circleCircle(c0: Pt, r0: number, c1: Pt, r1: number): Pt[] {
 }
 
 function nearEnd(point: Pt, a: Pt, b: Pt): boolean {
-  return hypot(point, a) < 1e-6 || hypot(point, b) < 1e-6;
-}
-
-function mid(a: Pt, b: Pt): Pt {
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  return dist2(point, a) < 1e-6 || dist2(point, b) < 1e-6;
 }
 
 function unit(dir: Pt | undefined): Pt | null {
@@ -515,10 +513,6 @@ function angle(centre: Pt, point: Pt): number {
 function ccw(start: number, end: number): number {
   const turn = (end - start) % (Math.PI * 2);
   return turn < 0 ? turn + Math.PI * 2 : turn;
-}
-
-function hypot(a: Pt, b: Pt): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
 function finitePt(point: Pt): boolean {

@@ -15,6 +15,8 @@
  */
 import { RIB_NET_DEFAULTS, RibSurface, ribNetPlan, ribShape, type RibProfileKind } from "./rib-net.ts";
 import { ribPathsFromPlan, type RibWall, type RibWallSolid } from "./rib-wall.ts";
+import { add, cross, dist, dot, len, scale, sub } from "../vec.ts";
+import { clamp, roundTo } from "../values.ts";
 
 type V3 = [number, number, number];
 
@@ -124,8 +126,6 @@ export interface RibRulesChosen {
   mouldedNote?: string;
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
  * The narrow width of a wall from its area and its outer border's length: the short side of the rectangle with that
@@ -156,54 +156,48 @@ export function ribRules(input: RibRuleInput): RibRulesChosen {
     if (input.given.width !== undefined) {
       const beads = Math.max(2, Math.round(input.given.width / bead));
       width = beads * bead;
-      if (Math.abs(width - input.given.width) > 1e-6) defaults.push(`width ${r2(input.given.width)} mm rounded to ${beads} beads of ${r2(bead)} mm: ${r2(width)} mm`);
+      if (Math.abs(width - input.given.width) > 1e-6) defaults.push(`width ${roundTo(input.given.width, 2)} mm rounded to ${beads} beads of ${roundTo(bead, 2)} mm: ${roundTo(width, 2)} mm`);
     } else {
       width = 3 * bead;
-      defaults.push(`width ${r2(width)} mm: 3 beads of ${r2(bead)} mm (1.125 × the ${input.nozzleMm} mm nozzle)`);
+      defaults.push(`width ${roundTo(width, 2)} mm: 3 beads of ${roundTo(bead, 2)} mm (1.125 × the ${input.nozzleMm} mm nozzle)`);
     }
   } else if (input.given.width !== undefined) width = input.given.width;
   else if (input.process === "moulded") {
     width = mouldedDefaultWidth(thin, maxHeight);
     const planned = mouldedPlanRoot(width, maxHeight, thin, thick);
     mouldedRoot = planned.root;
-    defaults.push(`width ${r2(width)} mm at half height, sized so the base is 0.6 × the thinnest wall (${r2(thin)} mm) at the greatest height`);
+    defaults.push(`width ${roundTo(width, 2)} mm at half height, sized so the base is 0.6 × the thinnest wall (${roundTo(thin, 2)} mm) at the greatest height`);
     if (planned.limited) {
       mouldedNote = "the thickest wall is more than twice the thinnest, so no root radius suits both: 0.25 × the thickest is larger than 0.5 × the thinnest. The root is half the rib's top width, and the radius check flags it";
       defaults.push("root radius half the top width (see the note on uneven walls)");
     } else defaults.push("root radius half the top width, or 0.25 × the thickest wall when half the top is smaller");
   } else {
     width = Math.max(MIN_DEFAULT_WIDTH_MM, 0.8 * t);
-    defaults.push(`width ${r2(width)} mm: 0.8 × the wall's ${r2(t)} mm (resin)`);
+    defaults.push(`width ${roundTo(width, 2)} mm: 0.8 × the wall's ${roundTo(t, 2)} mm (resin)`);
   }
   if (input.given.maxHeight === undefined) {
-    defaults.push(`greatest height ${r2(maxHeight)} mm: 3 × the wall's median ${r2(t)} mm, less where something faces the wall or a zone caps it`);
+    defaults.push(`greatest height ${roundTo(maxHeight, 2)} mm: 3 × the wall's median ${roundTo(t, 2)} mm, less where something faces the wall or a zone caps it`);
   }
   let minHeight = input.given.minHeight;
   if (minHeight === undefined) {
     minHeight = Math.min(1, maxHeight);
-    defaults.push(`least height ${r2(minHeight)} mm`);
+    defaults.push(`least height ${roundTo(minHeight, 2)} mm`);
   }
   const narrow = narrowWidth(input.areaMm2, input.outerLoopMm);
   let minSpacing = input.given.minSpacing;
   if (minSpacing === undefined) {
     minSpacing = clamp(narrow / 6, Math.max(5, 4 * width), 60);
-    defaults.push(`spacing ${r2(minSpacing)} mm: a sixth of the wall's ${r2(narrow)} mm narrow width, from max(5, 4 × width) to 60`);
+    defaults.push(`spacing ${roundTo(minSpacing, 2)} mm: a sixth of the wall's ${roundTo(narrow, 2)} mm narrow width, from max(5, 4 × width) to 60`);
   }
   let minLength = input.given.minLength;
   if (minLength === undefined) {
     minLength = clamp(narrow / 8, 5, 40);
-    defaults.push(`least length ${r2(minLength)} mm: an eighth of the narrow width, from 5 to 40`);
+    defaults.push(`least length ${roundTo(minLength, 2)} mm: an eighth of the narrow width, from 5 to 40`);
   }
   return { width, maxHeight, minHeight, minSpacing, minLength, narrowMm: narrow, defaults, ...(mouldedRoot !== undefined ? { mouldedRoot } : {}), ...(mouldedNote ? { mouldedNote } : {}) };
 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
-const unit = (a: V3): V3 => mul(a, 1 / (len(a) || 1));
+const unit = (a: V3): V3 => scale(a, 1 / (len(a) || 1));
 
 /**
  * The chamfer a chamfered flange is built with, degrees from the wall. 45° sits exactly on model_check's 45° limit, and
@@ -234,8 +228,8 @@ export function flangeUndersides(points: readonly V3[], normals: readonly V3[], 
     if (len(t) < 1e-9) continue;
     const n = unit(add(normals[k]!, normals[k + 1]!));
     const b = unit(cross(n, unit(t)));
-    if (isOverhang(mul(n, -1), build)) square = false;
-    if (isOverhang(sub(mul(b, s), mul(n, c)), build) || isOverhang(sub(mul(b, -s), mul(n, c)), build)) chamfer = false;
+    if (isOverhang(scale(n, -1), build)) square = false;
+    if (isOverhang(sub(scale(b, s), scale(n, c)), build) || isOverhang(sub(scale(b, -s), scale(n, c)), build)) chamfer = false;
   }
   return { chamfer, square };
 }
@@ -404,7 +398,7 @@ export function planFlange(samples: readonly V3[], build: V3): { flange: "chamfe
     const v = cross(n, u);
     for (let k = 0; k < 12; k += 1) {
       const a = (k * Math.PI) / 12;
-      const t = add(mul(u, Math.cos(a)), mul(v, Math.sin(a)));
+      const t = add(scale(u, Math.cos(a)), scale(v, Math.sin(a)));
       const row = flangeUndersides([[0, 0, 0], t], [n, n], build);
       total += 1;
       if (row.chamfer) chamfer += 1;
@@ -502,7 +496,7 @@ export function remapFaces(before: { positions: ArrayLike<number>; faceOf: Array
     const a: V3 = [pos[t * 9]!, pos[t * 9 + 1]!, pos[t * 9 + 2]!];
     const b: V3 = [pos[t * 9 + 3]!, pos[t * 9 + 4]!, pos[t * 9 + 5]!];
     const c: V3 = [pos[t * 9 + 6]!, pos[t * 9 + 7]!, pos[t * 9 + 8]!];
-    return { a, b, c, n: unit(cross(sub(b, a), sub(c, a))), centre: mul(add(add(a, b), c), 1 / 3) };
+    return { a, b, c, n: unit(cross(sub(b, a), sub(c, a))), centre: scale(add(add(a, b), c), 1 / 3) };
   };
   const nb = Math.floor(before.positions.length / 9);
   const na = Math.floor(after.positions.length / 9);
@@ -663,8 +657,6 @@ function trimEnds(points: V3[], heights: number[], sections: Section[], wallSurf
   return { trimmed: { points: pts, heights: hs, sections: ss, trimmedMm }, fits };
 }
 
-const dist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-
 /**
  * A rib's points without those that lie on the line between their neighbours (within `tol` mm, the planner's own
  * line tolerance), in runs of one height and section; heights and sections follow. The planner reports a rib through
@@ -790,10 +782,9 @@ export function ribsOnFace(solid: RibWallSolid, wall: Pick<RibWall, "request" | 
     const kinds = [...new Set(fitted.sections.map((s) => s.profile))];
     const tee = fitted.sections.find((s) => s.profile === "tee");
     const cut = trimmed.trimmedMm.some((mm) => mm > 0);
-    const r2 = (n: number) => Math.round(n * 100) / 100;
     const rootless = trimmed.rootless === true;
     const why = fitted.notes.length || cut || rootless
-      ? [...fitted.notes, ...(cut ? [`an end stood on a free edge of the wall (nothing to run into, or too thin to sink into), so it was drawn back ${trimmed.trimmedMm.map(r2).join(" and ")} mm`] : []), ...(rootless ? ["its flared root would have stood past a free edge of the wall at an end, so it is built with a sharp root"] : [])].join("; ")
+      ? [...fitted.notes, ...(cut ? [`an end stood on a free edge of the wall (nothing to run into, or too thin to sink into), so it was drawn back ${trimmed.trimmedMm.map((v: number) => roundTo(v, 2)).join(" and ")} mm`] : []), ...(rootless ? ["its flared root would have stood past a free edge of the wall at an end, so it is built with a sharp root"] : [])].join("; ")
       : tee ? `a tee with a ${(tee.flangeChamferDeg ?? 45) > 0 ? "45° chamfered" : "square"} flange where the rib's height is held under the greatest, straight elsewhere` : kinds[0] === "drafted" ? "drafted, as the process asks" : "straight";
     return {
       points,

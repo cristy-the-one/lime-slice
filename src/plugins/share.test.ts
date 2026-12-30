@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { readPluginFile } from "../plugin-file.ts";
 import {
   apiProblem,
-  bodyOf,
   checkImport,
   clashOf,
   exportName,
@@ -29,6 +28,8 @@ import {
   withoutShareLines,
 } from "./share.ts";
 import { check, done } from "../test-kit.ts";
+
+const bodyIn = (text: string) => readPluginFile(text)?.body;
 
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const API: [number, number] = [1, 1];
@@ -68,9 +69,9 @@ const presets = { thick: { params: { width: 40 }, created: "2026-11-04" } };
 const lessons = [{ about: "fixture-block", text: "Width over 60 needs a brim on a belt printer.", created: "2026-11-04" }];
 const shared = exportText(source, presets, lessons);
 check("the export name says what it is", exportName("fixture-block", 1) === "fixture-block-v1.lime-plugin.rs" && isPluginFileName("fixture-block-v1.lime-plugin.rs") && isPluginFileName("fixture-block.rs") && !isPluginFileName("part.stl"));
-check("the shared file keeps its body byte for byte", bodyOf(shared) === bodyOf(source), shared.slice(0, 600));
+check("the shared file keeps its body byte for byte", readPluginFile(shared)?.body === readPluginFile(source)?.body, shared.slice(0, 600));
 check("its header carries the presets and lessons before the closing fence", /\/\/! params: .*\n\/\/! presets: \{"thick":\{"params":\{"width":40\},"created":"2026-11-04"\}\}\n\/\/! lessons: \[\{"about":"fixture-block",.*\}\]\n\/\/! ---\n/.test(shared), shared.slice(0, 900));
-check("it is still a plugin file the app reads", readPluginFile(shared)?.plugin === "fixture-block" && readPluginFile(shared)?.headerSha === sha(bodyOf(source)!));
+check("it is still a plugin file the app reads", readPluginFile(shared)?.plugin === "fixture-block" && readPluginFile(shared)?.headerSha === sha(bodyIn(source)!));
 const back = checkImport(shared, API, sha);
 check("import of the export: same hash, presets and lessons", !("reason" in back) && !("reason" in clean) && back.sha256 === clean.sha256 && JSON.stringify(back.presets) === JSON.stringify(presets) && JSON.stringify(back.lessons) === JSON.stringify(lessons), back);
 check("the library keeps the file without the sharing lines: the bytes it was exported from", !("reason" in back) && back.libraryText === source.replace(/\r\n?/g, "\n") && withoutShareLines(shared) === source.replace(/\r\n?/g, "\n"));
@@ -100,7 +101,7 @@ check("other code keeps both as the first free suffix", JSON.stringify(clashOf("
 check("a later version is offered as an update", (clashOf("fixture-block", "c".repeat(64), 4, at) as { newer: boolean }).newer === true);
 check("a copy already kept beside is found again", (clashOf("fixture-block", "b".repeat(64), 1, at) as { keepBoth: string }).keepBoth === "fixture-block-2");
 const beside = renamed(source, "fixture-block-3", keptBesideTitle("Fixture block", "fixture-block-3"));
-check("kept beside: a new id and title, the same body", readPluginFile(beside)?.plugin === "fixture-block-3" && readPluginFile(beside)?.title === "Fixture block (3)" && bodyOf(beside) === bodyOf(source));
+check("kept beside: a new id and title, the same body", readPluginFile(beside)?.plugin === "fixture-block-3" && readPluginFile(beside)?.title === "Fixture block (3)" && bodyIn(beside) === bodyIn(source));
 check("a replacing import goes above the library's version, so the old one is kept", readPluginFile(replacedVersion(source, 3))?.version === 4 && readPluginFile(replacedVersion(source.replace("//! version: 1", "//! version: 7"), 3))?.version === 7);
 
 // --- What an import keeps beside the plugin.

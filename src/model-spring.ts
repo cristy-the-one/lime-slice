@@ -7,6 +7,9 @@
  *     centred at u = 1 and u = n_t - 1, from z = d/2 to L - d/2.
  *   - closed-ground: same pitch law from z = 0 to L, clipped flat at z = 0 and z = L.
  */
+import { turn2 } from "./vec.ts";
+import { roundTo } from "./values.ts";
+
 
 export type SpringEnds = "open" | "closed" | "closed-ground";
 export type SpringHand = "right" | "left";
@@ -167,14 +170,6 @@ function trimNum(v: number): string {
   return String(clean);
 }
 
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
-}
-
-function round1(v: number): number {
-  return Math.round(v * 10) / 10;
-}
-
 /** Validate spring fields and compute its resolved parameters and sizing at free length. */
 export function resolveSpring(input: SpringInput): { params: SpringParams; sizing: SpringSizing } | { reason: string } {
   const wire = input.wire ?? 1;
@@ -286,18 +281,18 @@ export function springSizingAt(params: SpringParams, length = params.freeLength)
   const rate = springRate(params.wire, params.diameter, params.coils, params.ends, params.rate);
   return {
     active,
-    solidHeight: round2(solidHeight),
-    minLength: round2(minLength),
-    pitch: round2(pitch),
-    helixDeg: round1(helixDeg),
-    coilGap: round2(coilGap),
-    outside: round2(params.diameter + params.wire),
-    inside: round2(params.diameter - params.wire),
-    index: round2(params.diameter / params.wire),
-    rate: round2(rate),
+    solidHeight: roundTo(solidHeight, 2),
+    minLength: roundTo(minLength, 2),
+    pitch: roundTo(pitch, 2),
+    helixDeg: roundTo(helixDeg, 1),
+    coilGap: roundTo(coilGap, 2),
+    outside: roundTo(params.diameter + params.wire, 2),
+    inside: roundTo(params.diameter - params.wire, 2),
+    index: roundTo(params.diameter / params.wire, 2),
+    rate: roundTo(rate, 2),
     rateFrom: params.rate !== undefined ? "typed" : "steel",
-    printLength: round2(params.printLength),
-    freeLength: round2(params.freeLength),
+    printLength: roundTo(params.printLength, 2),
+    freeLength: roundTo(params.freeLength, 2),
   };
 }
 
@@ -643,11 +638,8 @@ function earClip2D(polygon: [number, number][]): [[number, number], [number, num
   const idx = pts.map((_, i) => i);
   const result: [[number, number], [number, number], [number, number]][] = [];
 
-  const cross = (a: [number, number], b: [number, number], c: [number, number]) =>
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-
   const inTriangle = (p: [number, number], a: [number, number], b: [number, number], c: [number, number]) =>
-    cross(a, b, p) >= -1e-11 && cross(b, c, p) >= -1e-11 && cross(c, a, p) >= -1e-11;
+    turn2(a, b, p) >= -1e-11 && turn2(b, c, p) >= -1e-11 && turn2(c, a, p) >= -1e-11;
 
   let guard = idx.length * idx.length;
   while (idx.length > 3 && guard > 0) {
@@ -657,7 +649,7 @@ function earClip2D(polygon: [number, number][]): [[number, number], [number, num
       const a = pts[idx[(i - 1 + idx.length) % idx.length]!]!;
       const b = pts[idx[i]!]!;
       const c = pts[idx[(i + 1) % idx.length]!]!;
-      if (cross(a, b, c) <= 1e-12) continue;
+      if (turn2(a, b, c) <= 1e-12) continue;
       let contains = false;
       for (let j = 0; j < idx.length; j += 1) {
         if (j === (i - 1 + idx.length) % idx.length || j === i || j === (i + 1) % idx.length) continue;

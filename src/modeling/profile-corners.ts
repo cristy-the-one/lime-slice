@@ -5,6 +5,7 @@
  * and the stored op see what they always saw, and the reply echoes the loop it made.
  */
 import { ORIGIN_CHECKED } from "./placement.ts";
+import { roundTo } from "../values.ts";
 
 type Point = [number, number];
 
@@ -14,8 +15,7 @@ export interface CornerLoop {
   segments: ({ kind: "line"; to: Point } | { kind: "arc"; through: Point; to: Point })[];
 }
 
-const round6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
-const pt = (p: readonly number[]): Point => [round6(p[0]!), round6(p[1]!)];
+const pt = (p: readonly number[]): Point => [roundTo(p[0]!, 6), roundTo(p[1]!, 6)];
 
 /** Whether any point of a profile carries a third number, a corner radius. */
 export function hasCornerRadii(profile: unknown): boolean {
@@ -80,7 +80,7 @@ export function roundedProfileLoop(profile: readonly (readonly number[])[]): Cor
       const nr = points[(i + 1) % n]!.r;
       const which = pr > 0 ? i : (i + 1) % n;
       const most = pr > 0 ? fits(pr, here.cut, next.cut) : fits(nr, next.cut, here.cut);
-      return { reason: `profile[${which}]: the corner radius does not fit the side from point ${i} to point ${(i + 1) % n} (${round6(side)} mm). At most ${Math.floor(most * 1000 + 1e-6) / 1000} mm fits there, with the corner at its other end as it is.` };
+      return { reason: `profile[${which}]: the corner radius does not fit the side from point ${i} to point ${(i + 1) % n} (${roundTo(side, 6)} mm). At most ${Math.floor(most * 1000 + 1e-6) / 1000} mm fits there, with the corner at its other end as it is.` };
     }
   }
   const first = corners[0]!;

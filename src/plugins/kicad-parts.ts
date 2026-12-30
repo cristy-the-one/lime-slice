@@ -316,17 +316,9 @@ fn main() {
 
 export type QfnPattern = "quad" | "dual";
 
-/**
- * One cited or estimated no-lead outline. `flag` is `cited` when every number is a printed nominal or a midpoint,
- * and `mixed` when at least one number is a modelling choice. D is the body along Y and E along X. D2 and E2 are 0
- * when the outline has no exposed pad.
- */
-export interface QfnSpec {
+/** What every leaded or no-lead outline is told by, in mm: its body, its leads, and how sure its numbers are. */
+interface OutlineSpec {
   size: string;
-  pattern: QfnPattern;
-  pins: number;
-  npx: number;
-  npy: number;
   d: number;
   e: number;
   pitch: number;
@@ -334,13 +326,17 @@ export interface QfnSpec {
   l: number;
   a: number;
   a1: number;
-  a3: number;
-  d2: number;
-  e2: number;
-  pullback: number;
-  overhang: number;
   flag: "cited" | "mixed" | "estimated";
   note: string;
+}
+
+/**
+ * One cited or estimated no-lead outline. `flag` is `cited` when every number is a printed nominal or a midpoint,
+ * and `mixed` when at least one number is a modelling choice. D is the body along Y and E along X. D2 and E2 are 0
+ * when the outline has no exposed pad.
+ */
+export interface QfnSpec extends OutlineSpec {
+  pattern: QfnPattern; pins: number; npx: number; npy: number; a3: number; d2: number; e2: number; pullback: number; overhang: number;
 }
 
 /**
@@ -669,23 +665,8 @@ fn main() {
  * A1 + A2, which the drawing's A maximum sits above. Every row is mixed: A2 is a modelling choice, because the
  * drawings print a minimum or only an overall maximum.
  */
-export interface SoicSpec {
-  size: string;
-  pins: number;
-  d: number;
-  e: number;
-  e1: number;
-  pitch: number;
-  b: number;
-  c: number;
-  l: number;
-  a1: number;
-  a2: number;
-  a: number;
-  d2: number;
-  e2: number;
-  flag: "cited" | "mixed" | "estimated";
-  note: string;
+export interface SoicSpec extends OutlineSpec {
+  pins: number; e1: number; c: number; a2: number; d2: number; e2: number;
 }
 
 /**
@@ -1034,21 +1015,8 @@ fn main() {
  * width (X). Variant is 3 (TO-236), 5 or 6 (MO-178). Every row is mixed: A2 is a modelling choice, the split of a
  * printed overall height. The bends are not on the row; they are one estimated value for every outline.
  */
-export interface SotSpec {
-  size: string;
-  variant: number;
-  d: number;
-  e: number;
-  e1: number;
-  pitch: number;
-  b: number;
-  c: number;
-  l: number;
-  a1: number;
-  a2: number;
-  a: number;
-  flag: "cited" | "mixed" | "estimated";
-  note: string;
+export interface SotSpec extends OutlineSpec {
+  variant: number; e1: number; c: number; a2: number;
 }
 
 /**
@@ -1343,24 +1311,8 @@ fn main() {
  * drawing's A maximum sits above. Every row is mixed: that overall height is the sum, and the 64-pin lead thickness
  * is a modelling choice.
  */
-export interface QfpSpec {
-  size: string;
-  pins: number;
-  d: number;
-  e: number;
-  d1: number;
-  e1: number;
-  pitch: number;
-  b: number;
-  c: number;
-  l: number;
-  a1: number;
-  a2: number;
-  a: number;
-  d2: number;
-  e2: number;
-  flag: "cited" | "mixed" | "estimated";
-  note: string;
+export interface QfpSpec extends OutlineSpec {
+  pins: number; d1: number; e1: number; c: number; a2: number; d2: number; e2: number;
 }
 
 /**

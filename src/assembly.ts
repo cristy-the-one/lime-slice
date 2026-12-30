@@ -13,6 +13,7 @@ import { evaluate, ExprError, expressionMentions, type Params } from "./modeling
 import { eulerOrient, matMul, orientEuler, rotAbout, type Mat3 } from "./mesh-place.ts";
 import { applyPose, IDENTITY_POSE, poseScale, relativePose, thenPose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
+import { isNumber } from "./values.ts";
 
 /** Expression text per number, `null` where the number is typed plainly. */
 export interface MemberExprs {
@@ -482,6 +483,22 @@ export function exportParts(assembly: Assembly, nameOf: (object: string) => stri
   });
 }
 
+/**
+ * What a STEP assembly tree is written from: each solid's parent by its place in the file (−1 for a root), and the parts
+ * themselves, each once however often it stands in the assembly. Solids with one `partKey` are one part.
+ */
+export function stepAssembly(assembly: Assembly, held: readonly { object: string; name: string; partKey: string; color: string }[]): { name: string; parents: number[]; partIds: number[]; partNames: string[]; colors: string[] } {
+  const parentOf = new Map(assembly.members.map((member) => [member.object, member.parent]));
+  const placeOf = new Map(held.map((row, at) => [row.object, at]));
+  const partOf = new Map<string, number>();
+  const partNames: string[] = [];
+  const partIds = held.map((row) => {
+    if (!partOf.has(row.partKey)) partOf.set(row.partKey, partNames.push(row.name) - 1);
+    return partOf.get(row.partKey)!;
+  });
+  return { name: assembly.name, parents: held.map((row) => placeOf.get(parentOf.get(row.object) ?? "") ?? -1), partIds, partNames, colors: held.map((row) => row.color) };
+}
+
 /** A new assembly id, one no assembly in `assemblies` has. */
 export function freshAssemblyId(assemblies: readonly Assembly[]): string {
   for (let n = 1; ; n += 1) if (!assemblies.some((row) => row.id === `asm_${n}`)) return `asm_${n}`;
@@ -694,29 +711,16 @@ function touches(coupling: Coupling, objects: readonly string[]): boolean {
   return [coupling.driver, coupling.driven, ...(coupling.gears ? [coupling.gears[0].object, coupling.gears[1].object] : []), ...(coupling.carrier ? [coupling.carrier.body] : []), ...(coupling.click ? [coupling.click.object] : [])].some((id) => objects.includes(id));
 }
 
-/** `assembly` with `couplings`, the field left out when there are none. */
-export function withCouplings(assembly: Assembly, couplings: Coupling[] | undefined): Assembly {
-  const { couplings: _old, ...rest } = assembly;
-  return couplings && couplings.length > 0 ? { ...rest, couplings } : rest;
-}
-
-/** `assembly` with `closures`, the field left out when there are none. */
-export function withClosures(assembly: Assembly, closures: Closure[] | undefined): Assembly {
-  const { closures: _old, ...rest } = assembly;
-  return closures && closures.length > 0 ? { ...rest, closures } : rest;
-}
-
-/** `assembly` with `springs`, the field left out when there are none. */
-export function withSprings(assembly: Assembly, springs: SpringSeats[] | undefined): Assembly {
-  const { springs: _old, ...rest } = assembly;
-  return springs && springs.length > 0 ? { ...rest, springs } : rest;
-}
-
-/** `assembly` with `bearings`, the field left out when there are none. */
-export function withBearings(assembly: Assembly, bearings: BearingSeat[] | undefined): Assembly {
-  const { bearings: _old, ...rest } = assembly;
-  return bearings && bearings.length > 0 ? { ...rest, bearings } : rest;
-}
+/** `assembly` with its list `key` replaced, the field left out when there are none. */
+const withList = <K extends "couplings" | "closures" | "springs" | "bearings" | "fits">(key: K) => (assembly: Assembly, rows: Assembly[K]): Assembly => {
+  const { [key]: _old, ...rest } = assembly;
+  return (rows && rows.length > 0 ? { ...rest, [key]: rows } : rest) as Assembly;
+};
+export const withCouplings = withList("couplings");
+export const withClosures = withList("closures");
+export const withSprings = withList("springs");
+export const withBearings = withList("bearings");
+export const withFits = withList("fits");
 
 /** `rows` and then `more`, loops or seats of two assemblies in one list: an id that is taken gets a number behind it. */
 export function freshRows<T extends { id: string }>(rows: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
@@ -727,12 +731,6 @@ export function freshRows<T extends { id: string }>(rows: readonly T[] | undefin
     out.push(id === row.id ? row : { ...row, id });
   }
   return out;
-}
-
-/** `assembly` with `fits`, the field left out when there are none. */
-export function withFits(assembly: Assembly, fits: Fit[] | undefined): Assembly {
-  const { fits: _old, ...rest } = assembly;
-  return fits && fits.length > 0 ? { ...rest, fits } : rest;
 }
 
 /**
@@ -786,10 +784,8 @@ export function rerooted(assembly: Assembly, object: string, poseOf: PoseOf): As
   return { ...assembly, members: assembly.members.map((member) => next.get(member.object) ?? member) };
 }
 
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-
 function readVec(value: unknown): Vec3 | null {
-  return Array.isArray(value) && value.length === 3 && value.every(finite) ? [value[0], value[1], value[2]] : null;
+  return Array.isArray(value) && value.length === 3 && value.every(isNumber) ? [value[0], value[1], value[2]] : null;
 }
 
 function readTexts(value: unknown): [string | null, string | null, string | null] | undefined {
@@ -807,7 +803,7 @@ export function readJoint(value: unknown): Joint | undefined {
   if (row.kind === "hinge") {
     const axis = readVec(row.axis);
     if (!axis || !Number.isFinite(Math.hypot(...axis)) || Math.hypot(...axis) < 1e-12) return undefined;
-    if ([row.angle, row.min, row.max].some((n) => n !== undefined && !finite(n))) return undefined;
+    if ([row.angle, row.min, row.max].some((n) => n !== undefined && !isNumber(n))) return undefined;
     const min = row.min as number | undefined, max = row.max as number | undefined;
     if (min !== undefined && max !== undefined && min > max) return undefined;
     const angle = row.angle as number | undefined;
@@ -819,7 +815,7 @@ export function readJoint(value: unknown): Joint | undefined {
   if (row.kind === "slide") {
     const axis = readVec(row.axis);
     if (!axis || !Number.isFinite(Math.hypot(...axis)) || Math.hypot(...axis) < 1e-12) return undefined;
-    if ([row.travel, row.min, row.max].some((n) => n !== undefined && !finite(n))) return undefined;
+    if ([row.travel, row.min, row.max].some((n) => n !== undefined && !isNumber(n))) return undefined;
     const min = row.min as number | undefined, max = row.max as number | undefined;
     if (min !== undefined && max !== undefined && min > max) return undefined;
     const travel = row.travel as number | undefined;
@@ -829,10 +825,10 @@ export function readJoint(value: unknown): Joint | undefined {
       ...(travel !== undefined ? { travel } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
   }
   if (row.kind === "ball") {
-    if (row.cone !== undefined && (!finite(row.cone) || row.cone < 0 || row.cone > 180)) return undefined;
+    if (row.cone !== undefined && (!isNumber(row.cone) || row.cone < 0 || row.cone > 180)) return undefined;
     let rest: [number, number, number, number] | undefined;
     if (row.rest !== undefined) {
-      if (!Array.isArray(row.rest) || row.rest.length !== 4 || !row.rest.every(finite)) return undefined;
+      if (!Array.isArray(row.rest) || row.rest.length !== 4 || !row.rest.every(isNumber)) return undefined;
       const length = Math.hypot(...row.rest);
       if (!Number.isFinite(length) || length < 1e-12) return undefined;
       rest = (Math.abs(length - 1) < 1e-12 ? [...row.rest] : row.rest.map((x: number) => x / length)) as [number, number, number, number];
@@ -886,12 +882,12 @@ export function readCouplings(value: unknown): Coupling[] | undefined {
       continue;
     }
     const gears = Array.isArray(row.gears) && row.gears.length === 2 ? row.gears.map(readGearRef) : null;
-    if (!finite(row.ratio) || row.ratio === 0 || !gears || gears.some((gear) => gear === null)) continue;
-    const seat = Array.isArray(row.seat) && row.seat.every(finite) ? (row.seat as number[]) : undefined;
+    if (!isNumber(row.ratio) || row.ratio === 0 || !gears || gears.some((gear) => gear === null)) continue;
+    const seat = Array.isArray(row.seat) && row.seat.every(isNumber) ? (row.seat as number[]) : undefined;
     let carrier: Coupling["carrier"];
     if (row.carrier !== undefined) {
       const raw = row.carrier as Record<string, unknown> | null;
-      if (!raw || typeof raw !== "object" || typeof raw.body !== "string" || !raw.body || typeof raw.name !== "string" || !finite(raw.ratio)) continue;
+      if (!raw || typeof raw !== "object" || typeof raw.body !== "string" || !raw.body || typeof raw.name !== "string" || !isNumber(raw.ratio)) continue;
       carrier = { body: raw.body, name: raw.name, ratio: raw.ratio };
     }
     const rack = row.rack === "driver" || row.rack === "driven" ? row.rack : undefined;
@@ -984,13 +980,13 @@ const USES: readonly JointUse[] = ["hinge", "slide", "fixed"];
 /** A declared coupling row as a file keeps it, or null when damaged. */
 function readDeclared(row: Record<string, unknown>): Coupling | null {
   const kind = DECLARED_KINDS.find((one) => one === row.kind);
-  if (!kind || !finite(row.ratio) || row.ratio === 0) return null;
+  if (!kind || !isNumber(row.ratio) || row.ratio === 0) return null;
   const names = Array.isArray(row.names) && row.names.length === 2 && row.names.every((name) => typeof name === "string") ? [row.names[0], row.names[1]] as [string, string] : null;
   const on = Array.isArray(row.on) && row.on.length === 2 && row.on.every((use) => USES.includes(use as JointUse)) ? [row.on[0], row.on[1]] as [JointUse, JointUse] : null;
   if (!names || !on) return null;
   const out: Coupling = { driver: row.driver as string, driven: row.driven as string, ratio: row.ratio, kind, names, on };
   if (kind === "winch") {
-    if (!finite(row.radius) || row.radius <= 0 || (row.wind !== "in" && row.wind !== "out")) return null;
+    if (!isNumber(row.radius) || row.radius <= 0 || (row.wind !== "in" && row.wind !== "out")) return null;
     out.radius = row.radius; out.wind = row.wind;
   }
   if (kind === "ratchet") {
@@ -999,7 +995,7 @@ function readDeclared(row: Record<string, unknown>): Coupling | null {
     if (row.click !== undefined) {
       const raw = row.click as Record<string, unknown> | null;
       if (!raw || typeof raw !== "object" || typeof raw.object !== "string" || !raw.object || typeof raw.name !== "string") return null;
-      if (!Number.isInteger(raw.teeth) || (raw.teeth as number) < 6 || (raw.teeth as number) > 200 || ![raw.tip, raw.root, raw.arm, raw.zero, raw.phase, raw.lift].every(finite) || (raw.sense !== 1 && raw.sense !== -1)) return null;
+      if (!Number.isInteger(raw.teeth) || (raw.teeth as number) < 6 || (raw.teeth as number) > 200 || ![raw.tip, raw.root, raw.arm, raw.zero, raw.phase, raw.lift].every(isNumber) || (raw.sense !== 1 && raw.sense !== -1)) return null;
       const [tip, root, arm, phase] = [raw.tip, raw.root, raw.arm, raw.phase] as number[];
       if (!(tip! > root! && root! > 0 && arm! > 0 && phase! >= 0 && phase! < 360 / (raw.teeth as number))) return null;
       out.click = { object: raw.object, name: raw.name, teeth: raw.teeth as number, tip: tip!, root: root!, arm: arm!, sense: raw.sense, zero: raw.zero as number, phase: phase!, lift: raw.lift as number };

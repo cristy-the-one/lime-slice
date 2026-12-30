@@ -28,6 +28,7 @@ import type { Curve3D, Curve3DSegment, DraftNeutral, EdgePick, FilletContinuity,
 import { drillDown, isGlobalFrame, planePoint, readNamedPlane, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
 import { SET_ORIGIN_MEMBER, SET_ORIGIN_NOTHING } from "../model-set-origin.ts";
+import { readPoint } from "../values.ts";
 
 export { SET_ORIGIN_FITS, SET_ORIGIN_MEMBER, SET_ORIGIN_NOTHING } from "../model-set-origin.ts";
 
@@ -247,11 +248,6 @@ function readNurbsMetaField(piece: Record<string, unknown>): { weights?: number[
   return { ...(weights ? { weights } : {}), ...(degree !== undefined ? { degree } : {}), ...(knots ? { knots } : {}), ...(mults ? { mults } : {}) };
 }
 
-function vec3Of(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
-  return [value[0] as number, value[1] as number, value[2] as number];
-}
-
 function readContinuityField(value: unknown, what: string): SurfaceContinuity | undefined | { reason: string } {
   if (value === undefined) return undefined;
   if (value === "g0" || value === "g1" || value === "g2") return value;
@@ -320,49 +316,49 @@ function readCurve3DField(value: unknown, ctx: BakeContext): Curve3D | { reason:
   const raw = value as Record<string, unknown>;
   if (raw.kind === "polyline") {
     if (!Array.isArray(raw.points) || raw.points.length < 2) return { reason: "A polyline spine needs at least 2 points." };
-    const points = raw.points.map(vec3Of);
+    const points = raw.points.map(readPoint);
     if (points.some((p) => !p)) return { reason: "Polyline spine points are [x, y, z]." };
     return { kind: "polyline", points: points as Vec3[], ...(raw.closed === true ? { closed: true as const } : {}) };
   }
   if (raw.kind === "spline") {
     if (!Array.isArray(raw.through) || raw.through.length < 2) return { reason: "A spline spine needs at least 2 points." };
-    const through = raw.through.map(vec3Of);
+    const through = raw.through.map(readPoint);
     if (through.some((p) => !p)) return { reason: "Spline spine points are [x, y, z]." };
     return { kind: "spline", through: through as Vec3[], ...(raw.closed === true ? { closed: true as const } : {}) };
   }
   if (raw.kind === "nurbs") {
     if (!Array.isArray(raw.poles) || raw.poles.length < 2) return { reason: "A NURBS spine needs at least 2 poles." };
-    const poles = raw.poles.map(vec3Of);
+    const poles = raw.poles.map(readPoint);
     if (poles.some((p) => !p)) return { reason: "NURBS spine poles are [x, y, z]." };
     const meta = readNurbsMetaField(raw);
     if ("reason" in meta) return meta;
     return { kind: "nurbs", poles: poles as Vec3[], ...meta, ...(raw.closed === true ? { closed: true as const } : {}) };
   }
   if (raw.kind === "segments") {
-    const start = vec3Of(raw.start);
+    const start = readPoint(raw.start);
     if (!start) return { reason: "A segments spine starts at [x, y, z]." };
     if (!Array.isArray(raw.segments) || raw.segments.length < 1) return { reason: "A segments spine needs at least 1 segment." };
     const segments: Curve3DSegment[] = [];
     for (const item of raw.segments) {
       if (!item || typeof item !== "object") return { reason: "A spine segment is incomplete." };
       const seg = item as Record<string, unknown>;
-      const to = vec3Of(seg.to);
+      const to = readPoint(seg.to);
       if (!to) return { reason: "A spine segment ends at [x, y, z]." };
       if (seg.kind === "line") segments.push({ kind: "line", to });
       else if (seg.kind === "arc") {
-        const through = vec3Of(seg.through);
+        const through = readPoint(seg.through);
         if (!through) return { reason: "An arc spine segment needs through: [x, y, z]." };
         segments.push({ kind: "arc", through, to });
       } else if (seg.kind === "spline") {
         if (!Array.isArray(seg.through) || seg.through.length < 1) return { reason: "A spline spine segment needs through points." };
-        const through = seg.through.map(vec3Of);
+        const through = seg.through.map(readPoint);
         if (through.some((p) => !p)) return { reason: "Spline spine segment points are [x, y, z]." };
         segments.push({ kind: "spline", through: through as Vec3[], to });
       } else if (seg.kind === "nurbs") {
         let poles: Vec3[] | undefined;
         if (seg.poles !== undefined) {
           if (!Array.isArray(seg.poles)) return { reason: "NURBS spine segment poles must be [x, y, z][]." };
-          const parsed = seg.poles.map(vec3Of);
+          const parsed = seg.poles.map(readPoint);
           if (parsed.some((p) => !p)) return { reason: "NURBS spine segment poles are [x, y, z]." };
           poles = parsed as Vec3[];
         }
@@ -402,7 +398,7 @@ function readSheetSpecField(value: unknown, ctx: BakeContext): SheetSpec | { rea
   }
   let dir: Vec3 | undefined;
   if (raw.dir !== undefined) {
-    const v = vec3Of(raw.dir);
+    const v = readPoint(raw.dir);
     if (!v || Math.hypot(v[0], v[1], v[2]) < 1e-9) return { reason: "dir must be a non-zero [x, y, z] vector." };
     dir = v;
   }
@@ -415,7 +411,7 @@ function readSheetSpecField(value: unknown, ctx: BakeContext): SheetSpec | { rea
   }
   let axisOrigin: Vec3 | undefined;
   if (raw.axisOrigin !== undefined) {
-    const v = vec3Of(raw.axisOrigin);
+    const v = readPoint(raw.axisOrigin);
     if (!v) return { reason: "axisOrigin must be [x, y, z]." };
     axisOrigin = v;
   }
@@ -449,7 +445,7 @@ function readSweepModeField(value: unknown, ctx: BakeContext): SweepMode | { rea
   const raw = value as Record<string, unknown>;
   if (raw.kind === "correctedFrenet" || raw.kind === "frenet" || raw.kind === "through") return { kind: raw.kind };
   if (raw.kind === "fixedBinormal") {
-    const dir = vec3Of(raw.dir);
+    const dir = readPoint(raw.dir);
     if (!dir) return { reason: "fixedBinormal needs dir: [x, y, z]." };
     return { kind: "fixedBinormal", dir };
   }
@@ -495,7 +491,7 @@ export function readLoftBoundaryField(value: unknown): LoftBoundary | { reason: 
   }
   if (raw.kind === "normal") return { kind: "normal", ...(tension !== undefined ? { tension } : {}) };
   if (raw.kind === "tangent") {
-    const dir = vec3Of(raw.dir);
+    const dir = readPoint(raw.dir);
     if (!dir || Math.hypot(...dir) < 1e-9) return { reason: "Loft tangent boundary needs a non-zero dir [x, y, z]." };
     return { kind: "tangent", dir, ...(tension !== undefined ? { tension } : {}) };
   }
@@ -509,7 +505,7 @@ export function readSection(value: unknown): LoftSection | { reason: string } {
   if (!value || typeof value !== "object") return { reason: "A section is an object with origin and a radius or a profile." };
   const spec = value as Record<string, unknown>;
   if (spec.apex !== undefined) {
-    const apex = vec3Of(spec.apex);
+    const apex = readPoint(spec.apex);
     if (!apex) return { reason: "A point apex section needs apex: [x, y, z]." };
     return { origin: [...apex] as Vec3, turn: [0, 0, 0], apex };
   }
@@ -564,8 +560,8 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
   // frame, whatever frame the call's other numbers are typed in; toSolidOp leaves them as they are.
   if (kind === "setOrigin") {
     if (ctx.member) return { reason: SET_ORIGIN_MEMBER };
-    const point = vec3Of(spec.point);
-    const turn = spec.turn === undefined ? [0, 0, 0] as Vec3 : vec3Of(spec.turn);
+    const point = readPoint(spec.point);
+    const turn = spec.turn === undefined ? [0, 0, 0] as Vec3 : readPoint(spec.turn);
     if (!point || !turn) return { reason: "Set origin takes point [x, y, z], in the part's own frame, and turn [x, y, z] in degrees." };
     if (point.every((value) => value === 0) && turn.every((value) => value === 0)) return { reason: SET_ORIGIN_NOTHING };
     const op: ModelOp = { kind: "setOrigin", point: [...point], turn: [...turn] };
@@ -922,9 +918,9 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     const picked = resolveEdges(spec, ctx);
     if ("reason" in picked) return picked;
     if (picked.some(isEdgeStep)) return { reason: "An edge move needs its edges picked one by one, by index or select." };
-    const offset = vec3Of(spec.offset);
+    const offset = readPoint(spec.offset);
     if (!offset || Math.hypot(...offset) === 0) return { reason: "An edge move needs an offset [x, y, z] in millimetres, not all 0." };
-    const stay = spec.stay === undefined ? undefined : vec3Of(spec.stay);
+    const stay = spec.stay === undefined ? undefined : readPoint(spec.stay);
     if (spec.stay !== undefined && !stay) return { reason: "stay is the end of the edge that keeps its place: [x, y, z] in millimetres." };
     if (stay && picked.length !== 1) return { reason: "Tilt one edge at a time." };
     const made = moveEdgesOp(picked as number[], offset, spec.settle === true, stay ?? undefined);
@@ -933,7 +929,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
   if (kind === "turnFace") {
     const face = bakedFace(spec.face, ctx);
     if (typeof face !== "number") return face;
-    const [point, axis] = [vec3Of(spec.point), vec3Of(spec.axis)];
+    const [point, axis] = [readPoint(spec.point), readPoint(spec.axis)];
     if (!point || !axis || Math.hypot(...axis) === 0) return { reason: "A face turns about a line in it: give point [x, y, z] and axis [x, y, z]." };
     if (typeof spec.deg !== "number" || !Number.isFinite(spec.deg) || spec.deg === 0) return { reason: "A face turn needs deg, an angle other than 0." };
     const made = turnFaceOp(face, point, axis, spec.deg, spec.settle === true);
@@ -942,7 +938,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
   if (kind === "moveFeature") {
     const face = bakedFace(spec.face, ctx);
     if (typeof face !== "number") return face;
-    const offset = vec3Of(spec.offset);
+    const offset = readPoint(spec.offset);
     if (!offset || Math.hypot(...offset) === 0) return { reason: "Moving a hole, pocket or boss needs an offset [x, y, z] in millimetres, not all 0." };
     const made = moveFeatureOp(face, offset, spec.settle === true);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
@@ -1076,7 +1072,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if ("reason" in curve) return curve;
     let direction: Vec3 | undefined;
     if (spec.direction !== undefined) {
-      const v = vec3Of(spec.direction);
+      const v = readPoint(spec.direction);
       if (!v || Math.hypot(v[0], v[1], v[2]) < 1e-9) return { reason: "splitFace direction must be a non-zero [x, y, z] vector." };
       direction = v;
     }
@@ -1099,7 +1095,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (spec.points !== undefined) {
       if (!Array.isArray(spec.points)) return { reason: "A patch guide point is [x, y, z] in millimetres." };
       for (const raw of spec.points) {
-        const point = vec3Of(raw);
+        const point = readPoint(raw);
         if (!point) return { reason: "A patch guide point is [x, y, z] in millimetres." };
         points.push(point);
       }
@@ -1148,7 +1144,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
       if (!Array.isArray(raw)) return { reason: "Every row of this surface needs the same number of poles." };
       const row: Vec3[] = [];
       for (const point of raw) {
-        const pole = vec3Of(point);
+        const pole = readPoint(point);
         if (!pole) return { reason: "A pole on this surface is not a number." };
         row.push(pole);
       }

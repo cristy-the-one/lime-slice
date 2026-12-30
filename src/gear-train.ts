@@ -13,6 +13,7 @@ import type { Vec3 } from "./model-tree.ts";
 import { setReachTrain, turnInAssembly } from "./pose.ts";
 import { followTurn, setLoopTurn } from "./pose-loops.ts";
 import { clickGeometry, clickLift, clickRefusal, faceMiddle } from "./ratchet-click.ts";
+import { cross, dot, sub } from "./vec.ts";
 
 /** A gear's centre may sit this far from its hinge's line, mm. */
 const ON_AXIS_MM = 0.05;
@@ -39,8 +40,6 @@ export interface Found {
   locked: TrainLock[];
 }
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const unit = (v: Vec3): Vec3 => {
   const n = Math.hypot(...v);
   return n > 0 ? [v[0] / n, v[1] / n, v[2] / n] : [0, 0, 0];
@@ -78,8 +77,6 @@ function slideLine(assembly: Assembly, poses: ReadonlyMap<string, Affine>, body:
   return unit(turnDir(pose, member.joint.axis));
 }
 
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
 /**
  * The sentence for two gears whose axes are not parallel and whose teeth may reach each other (their bounding spheres
  * meet): bevel gears and worms are not covered (docs/plan-gear-kinds.md, stage 4). Null when the axes are parallel or
@@ -89,7 +86,7 @@ export function crossedSentence(a: WorldGear, b: WorldGear): string | null {
   const cos = Math.abs(dot(a.axis, b.axis));
   if (cos >= PARALLEL) return null;
   const reach = (gear: WorldGear) => Math.hypot(gearReach(gear), gear.thickness / 2);
-  if (Math.hypot(...minus(a.centre, b.centre)) > reach(a) + reach(b)) return null;
+  if (Math.hypot(...sub(a.centre, b.centre)) > reach(a) + reach(b)) return null;
   const degrees = Math.round((Math.acos(Math.min(1, cos)) * 180) / Math.PI);
   return `${a.label} and ${b.label} are not coupled: their axes cross at ${degrees}°, and bevel gears and worms are not covered.`;
 }
@@ -103,7 +100,7 @@ export function crossedNotes(gears: readonly WorldGear[], start: string): string
 /** Whether `gear`'s centre lies on `line`, the axes parallel. */
 function onLine(gear: WorldGear, line: { axis: Vec3; point: Vec3 } | null): boolean {
   if (!line || Math.abs(dot(line.axis, gear.axis)) < PARALLEL) return false;
-  const along = minus(gear.centre, line.point);
+  const along = sub(gear.centre, line.point);
   const t = dot(along, line.axis);
   return Math.hypot(along[0] - t * line.axis[0], along[1] - t * line.axis[1], along[2] - t * line.axis[2]) <= ON_AXIS_MM;
 }
@@ -150,7 +147,7 @@ export function findCouplings(assembly: Assembly, gears: readonly WorldGear[], p
   const offAxis = (gear: WorldGear, body: string): boolean => {
     const line = hingeLine(assembly, poses, body);
     if (!line) return false;
-    const along = minus(gear.centre, line.point);
+    const along = sub(gear.centre, line.point);
     const t = dot(along, line.axis);
     const off = Math.hypot(along[0] - t * line.axis[0], along[1] - t * line.axis[1], along[2] - t * line.axis[2]);
     return Math.abs(dot(line.axis, gear.axis)) < PARALLEL || off > ON_AXIS_MM;
@@ -836,7 +833,7 @@ export function declareCoupling(assembly: Assembly, poses: ReadonlyMap<string, A
     const drum = line(a.body), load = memberOf(assembly, b.body), pose = poses.get(b.body);
     if (!drum || !pose || load?.joint?.kind !== "slide") return { reason: `${nameA} or ${nameB} has no pose.` };
     const along = unit(turnDir(pose, load.joint.axis));
-    const gap = minus(drum.point, applyPose(pose, load.joint.pivot));
+    const gap = sub(drum.point, applyPose(pose, load.joint.pivot));
     const off = gap.map((v, i) => v - dot(gap, drum.axis) * drum.axis[i]!) as Vec3;
     const toward = dot(off, along);
     if (Math.abs(toward) < 1e-6 * Math.max(1, Math.hypot(...off))) return { reason: `${nameB}'s slide does not run toward ${nameA} or away from it, so a cord from the drum cannot pull it.` };
@@ -853,7 +850,7 @@ export function declareCoupling(assembly: Assembly, poses: ReadonlyMap<string, A
     if (useB === "hinge") {
       const carrier = line(b.body);
       if (!carrier || Math.abs(dot(wheel.axis, carrier.axis)) < PARALLEL) return { reason: `${nameB} does not turn on ${nameA}'s axis: a ratchet's click sits on a part that turns on the wheel's own axis, or on the frame.` };
-      const along = minus(wheel.point, carrier.point);
+      const along = sub(wheel.point, carrier.point);
       const t = dot(along, carrier.axis);
       if (Math.hypot(along[0] - t * carrier.axis[0], along[1] - t * carrier.axis[1], along[2] - t * carrier.axis[2]) > ON_AXIS_MM) return { reason: `${nameB} does not turn on ${nameA}'s axis: a ratchet's click sits on a part that turns on the wheel's own axis, or on the frame.` };
       ratio = Math.sign(dot(wheel.axis, carrier.axis)) || 1;
@@ -871,7 +868,7 @@ export function declareCoupling(assembly: Assembly, poses: ReadonlyMap<string, A
       const hinge = line(spec.click);
       if (!hinge || Math.abs(dot(hinge.axis, wheel.axis)) < PARALLEL) return { reason: `${clickName}'s hinge is not parallel to ${nameA}'s axis: a click must swing flat against the wheel.` };
       // The click's arm from where its hinge stands: horology puts the pivot on the tangent through the face's middle.
-      const out = minus(hinge.point, wheel.point);
+      const out = sub(hinge.point, wheel.point);
       const axial = dot(out, wheel.axis);
       const radial = out.map((v, i) => v - axial * wheel.axis[i]!) as Vec3;
       const reach = Math.hypot(...radial), middle = faceMiddle(spec.tip, spec.root);
@@ -890,7 +887,7 @@ export function declareCoupling(assembly: Assembly, poses: ReadonlyMap<string, A
         const noseDir = toward.map((v, i) => v * Math.cos(along) - side[i]! * Math.sin(along)) as Vec3;
         const nose = wheel.point.map((v, i) => v + axial * wheel.axis[i]! + geometry.nose[0] * noseDir[i]!) as Vec3;
         // The click lies on the nose's side of the line from the wheel's axis through its pivot, or it is the other hand.
-        if (dot(minus(spec.clickCentre, hinge.point), side) * dot(minus(nose, hinge.point), side) <= 0) return { reason: `${clickName} points the wrong way for ${nameA} to run free turning ${free === 1 ? "forward" : "back"}: choose the other way, or mirror the click.` };
+        if (dot(sub(spec.clickCentre, hinge.point), side) * dot(sub(nose, hinge.point), side) <= 0) return { reason: `${clickName} points the wrong way for ${nameA} to run free turning ${free === 1 ? "forward" : "back"}: choose the other way, or mirror the click.` };
       }
       const sense: 1 | -1 = dot(hinge.axis, normal) > 0 ? 1 : -1;
       const angle = click.joint.angle ?? 0;
@@ -1004,7 +1001,7 @@ const IDENTITY: Affine = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
 function coaxial(gear: WorldGear, others: readonly WorldGear[]): boolean {
   return others.some((other) => {
     if (Math.abs(dot(gear.axis, other.axis)) < PARALLEL) return false;
-    const along = minus(gear.centre, other.centre);
+    const along = sub(gear.centre, other.centre);
     const t = dot(along, other.axis);
     const onAxis = Math.hypot(along[0] - t * other.axis[0], along[1] - t * other.axis[1], along[2] - t * other.axis[2]) <= ON_AXIS_MM;
     return onAxis && Math.abs(t) >= (gear.thickness + other.thickness) / 2 - 1e-6;

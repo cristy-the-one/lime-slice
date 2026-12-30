@@ -23,6 +23,8 @@ import { movingDensityOf, type PartMaterial } from "./part-material.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { bearingFrictionArmMm, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
 import { loopPathIds } from "./pose-loops.ts";
+import { cross, dot, sub } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 export type Vec3 = [number, number, number];
 export const N_MM = 1e6;
@@ -192,9 +194,6 @@ export interface RatchetLink { wheel: number; part: number; free: number; ratio:
 
 export type Refusal = { reason: string };
 
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 /** `u` turned by `a` radians about the unit axis `n` (Rodrigues). */
 export function turnVec(u: Vec3, n: Vec3, a: number): Vec3 {
@@ -391,124 +390,32 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     if (given !== 1) return { reason: "A drive is a torque or a weight: give one of them." };
   }
 
-  if (tied.size) {
-    const followerIds = new Set(loopFollowers(assembly, tied).map((row) => row.id));
-    const driveInLoop = !!driveBody && tied.has(driveBody.object);
-    const made = reducedLoop(assembly, bodies, massPieces, inputs, nameOf, g, driveInLoop ? drive : undefined, driveInLoop ? driveBody : undefined);
-    if ("reason" in made) return made;
-    const coords: Coord[] = made.coords;
-    const outside = bodyIds.filter((id) => !tied.has(id) && !followerIds.has(id));
-    const driveOutside = drive && driveBody && !driveInLoop ? driveBody : undefined;
-    const order = driveOutside ? [driveOutside.object, ...outside.filter((id) => id !== driveOutside.object)] : outside;
-    for (const id of order) {
-      const lead = bodies[bodyIndex.get(id)!]!;
-      if (lead.coord >= 0) continue;
-      const train = trainScales(assembly, id, 0);
-      if (train.locked) return { reason: train.locked.reason };
-      const c = coords.length;
-      const coord: Coord = { lead: id, name: lead.name, unit: lead.kind === "hinge" ? "rad" : "mm", inertia: 0, friction: 0, viscous: 0, torque: 0, lo: -Infinity, hi: Infinity, bodies: [] };
-      const fromDeg = (kind: Body["kind"]) => (kind === "hinge" ? DEG : 1);
-      for (const [other, s] of train.scales) {
-        if ((train.groups?.get(other) ?? 0) !== 0) continue;
-        if (tied.has(other) || followerIds.has(other)) continue;
-        const k = bodyIndex.get(other);
-        if (k === undefined) continue;
-        const body = bodies[k]!;
-        body.coord = c;
-        body.scale = (s * fromDeg(body.kind)) / fromDeg(lead.kind);
-        coord.bodies.push(k);
-      }
-      if (coord.bodies.length) coords.push(coord);
-    }
-    if (drive && driveOutside) {
-      if (drive.torqueNmm !== undefined) {
-        if (driveOutside.kind !== "hinge" || driveOutside.coord < 0) return { reason: `${driveOutside.name} slides: a torque drives a hinge. Give a weight, or drive its drum.` };
-        coords[driveOutside.coord]!.torque += driveOutside.scale * drive.torqueNmm * N_MM;
-      } else if (drive.radiusMm !== undefined) {
-        return { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
-      } else {
-        const weight = driveOutside.kind === "slide" ? driveOutside : undefined;
-        if (!weight) return { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
-        notes.push(`The weight is ${weight.name}, taken as ${drive.weightG} g in place of its solid's ${round(weight.massG, 1)} g, on an inextensible, massless cord; it does not swing.`);
-        weight.massG = drive.weightG!;
-        weight.drives = true;
-      }
-    }
-    const loopBearings: BearingFrictionReport[] = [];
-    for (const body of bodies) {
-      if (body.coord <= 0 || body.kind !== "hinge") continue;
-      let load = body.massG + (body.cord?.massG ?? 0);
-      for (const row of assembly.couplings ?? []) {
-        if (row.kind === "winch" && row.driver === body.object) {
-          const weight = bodies[bodyIndex.get(row.driven) ?? -1];
-          if (weight) load += weight.massG;
-        }
-      }
-      body.pinLoadG = load;
-      const fr = hingeFrictionTorque(assembly, body, load, inputs, bearingById, nameOf, g);
-      body.pinFriction = fr.torque;
-      loopBearings.push(...fr.seats);
-    }
-    for (let c = 1; c < coords.length; c += 1) {
-      const coord = coords[c]!;
-      for (const k of coord.bodies) {
-        const body = bodies[k]!;
-        const s = body.scale;
-        coord.inertia += s * s * (body.kind === "hinge" ? body.inertiaGmm2 + (body.cord ? body.cord.massG * body.cord.radiusMm ** 2 : 0) : body.massG);
-        coord.friction += Math.abs(s) * body.pinFriction;
-        if (body.kind === "hinge") coord.viscous += s * s * (inputs.viscous ?? 0) * N_MM;
-        const rate = jointRate(body);
-        for (const limit of [body.min, body.max]) {
-          if (limit === undefined || rate === 0) continue;
-          const at = (limit - body.start) / rate;
-          if (limit === body.min ? rate > 0 : rate < 0) coord.lo = Math.max(coord.lo, at);
-          else coord.hi = Math.min(coord.hi, at);
-        }
-      }
-      if (!(coord.inertia > 0)) return { reason: `${coord.name} has no mass to move: its parts weigh nothing at this density.` };
-    }
-    const elements: Element[] = [];
-    const ratchets: RatchetLink[] = [];
-    const n = coords.length;
-    for (const [c, coord] of coords.entries()) if (Number.isFinite(coord.lo) || Number.isFinite(coord.hi)) elements.push(limitElement(c, coord, n));
-    for (const row of assembly.couplings ?? []) {
-      const driver = bodies[bodyIndex.get(row.driver) ?? -1];
-      const driven = bodies[bodyIndex.get(row.driven) ?? -1];
-      if (!driver || driver.coord < 0 || (driven && driven.coord < 0)) continue;
-      if (row.kind === "ratchet") {
-        const element = ratchetElement(row, bodies, bodyIndex, n, nameOf);
-        if ("reason" in element) return element;
-        elements.push(element);
-        ratchets.push({ wheel: bodyIndex.get(row.driver)!, part: bodyIndex.get(row.driven) ?? -1, free: row.free ?? 1, ratio: row.ratio || 1, name: couplingNames(row).join(" and ") });
-      }
-      if (row.kind === "clutch") {
-        const capacity = (inputs.clutchNmm ?? 5) * N_MM;
-        elements.push(clutchElement(row, bodies, bodyIndex, n, capacity));
-        notes.push(`The clutch between ${couplingNames(row).join(" and ")} slips above ${inputs.clutchNmm ?? 5} N·mm${inputs.clutchNmm === undefined ? " (a guess for a printed friction fit: give clutch)" : ""}.`);
-      }
-    }
-    notes.push(...made.notes);
-    return { coords, bodies, elements, restitution: inputs.restitution, notes, loop: made.loop, ...(ratchets.length ? { ratchets } : {}), ...(loopBearings.length ? { bearings: loopBearings } : {}) };
-  }
+  // The loop's own coordinate comes first; the trains outside it are theirs, one each.
+  const tiedRun = tied.size > 0;
+  const inLoop = new Set([...tied, ...(tiedRun ? loopFollowers(assembly, tied).map((row) => row.id) : [])]);
+  const driveInLoop = !!driveBody && tied.has(driveBody.object);
+  const made = tiedRun ? reducedLoop(assembly, bodies, massPieces, inputs, nameOf, g, driveInLoop ? drive : undefined, driveInLoop ? driveBody : undefined) : null;
+  if (made && "reason" in made) return made;
 
   // Coordinates: each rigid train once, its lead the drive's body or its first body.
-  const order = driveBody ? [driveBody.object, ...bodyIds.filter((id) => id !== driveBody!.object)] : bodyIds;
-  const coords: Coord[] = [];
-  for (const id of order) {
+  const coords: Coord[] = made ? made.coords : [];
+  const first = coords.length;
+  const outside = bodyIds.filter((id) => !inLoop.has(id));
+  const driveOutside = driveInLoop ? undefined : driveBody;
+  for (const id of driveOutside ? [driveOutside.object, ...outside.filter((id) => id !== driveOutside.object)] : outside) {
     const lead = bodies[bodyIndex.get(id)!]!;
     if (lead.coord >= 0) continue;
     const train = trainScales(assembly, id, 0);
     if (train.locked) return { reason: train.locked.reason };
-    const c = coords.length;
     const coord: Coord = { lead: id, name: lead.name, unit: lead.kind === "hinge" ? "rad" : "mm", inertia: 0, friction: 0, viscous: 0, torque: 0, lo: -Infinity, hi: Infinity, bodies: [] };
+    // trainScales gives degrees and mm; a coordinate is in radians or mm.
+    const fromDeg = (kind: Body["kind"]) => (kind === "hinge" ? DEG : 1);
     for (const [other, s] of train.scales) {
-      if ((train.groups?.get(other) ?? 0) !== 0) continue;
+      if ((train.groups?.get(other) ?? 0) !== 0 || inLoop.has(other)) continue;
       const k = bodyIndex.get(other);
       if (k === undefined) continue;
       const body = bodies[k]!;
-      // trainScales gives degrees and mm; a coordinate is in radians or mm.
-      const fromDeg = (kind: Body["kind"]) => (kind === "hinge" ? DEG : 1);
-      body.coord = c;
+      body.coord = coords.length;
       body.scale = (s * fromDeg(body.kind)) / fromDeg(lead.kind);
       coord.bodies.push(k);
     }
@@ -516,42 +423,50 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
   }
 
   // The drive's load: a weight on a winch or on a cord, or a torque.
-  if (drive && driveBody) {
+  if (drive && driveOutside) {
+    const hang = (weight: Body) => {
+      notes.push(`The weight is ${weight.name}, taken as ${drive.weightG} g in place of its solid's ${roundTo(weight.massG, 1)} g, on an inextensible, massless cord; it does not swing.`);
+      weight.massG = drive.weightG!;
+      weight.drives = true;
+    };
+    const uncoupled = { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
     if (drive.torqueNmm !== undefined) {
-      if (driveBody.kind !== "hinge") return { reason: `${driveBody.name} slides: a torque drives a hinge. Give a weight, or drive its drum.` };
-      coords[driveBody.coord]!.torque += driveBody.scale * drive.torqueNmm * N_MM;
+      if (driveOutside.kind !== "hinge") return { reason: `${driveOutside.name} slides: a torque drives a hinge. Give a weight, or drive its drum.` };
+      coords[driveOutside.coord]!.torque += driveOutside.scale * drive.torqueNmm * N_MM;
+    } else if (made) {
+      if (drive.radiusMm !== undefined || driveOutside.kind !== "slide") return uncoupled;
+      hang(driveOutside);
     } else if (drive.radiusMm !== undefined) {
-      if (driveBody.kind !== "hinge") return { reason: `${driveBody.name} slides: a cord round a radius needs a hinge.` };
+      if (driveOutside.kind !== "hinge") return { reason: `${driveOutside.name} slides: a cord round a radius needs a hinge.` };
       // A drum with a declared winch: the radius is a what-if on that winch, not a second weight. The weight's slide
       // moves radius/declared radius as far for each drum turn and weighs the drive's grams; nothing else changes.
-      const winch = (assembly.couplings ?? []).find((row) => row.kind === "winch" && row.driver === driveBody!.object);
+      const winch = (assembly.couplings ?? []).find((row) => row.kind === "winch" && row.driver === driveOutside.object);
       const slide = winch ? bodies[bodyIndex.get(winch.driven) ?? -1] : undefined;
-      if (winch && slide && slide.kind === "slide" && slide.coord === driveBody.coord) {
+      if (winch && slide && slide.kind === "slide" && slide.coord === driveOutside.coord) {
         const declared = winch.radius ?? (Math.abs(winch.ratio) * 360) / (2 * Math.PI);
         slide.scale *= drive.radiusMm / declared;
-        notes.push(`The weight is ${slide.name}, taken as ${drive.weightG} g in place of its solid's ${round(slide.massG, 1)} g, on its winch with the drum's radius taken as ${drive.radiusMm} mm in place of the declared ${round(declared, 3)} mm for this run (the cord winds the winch's way${drive.dir !== undefined ? "; dir is not used" : ""}). The animation keys still follow the declared winch, so there the weight moves as on a ${round(declared, 3)} mm drum.`);
+        notes.push(`The weight is ${slide.name}, taken as ${drive.weightG} g in place of its solid's ${roundTo(slide.massG, 1)} g, on its winch with the drum's radius taken as ${drive.radiusMm} mm in place of the declared ${roundTo(declared, 3)} mm for this run (the cord winds the winch's way${drive.dir !== undefined ? "; dir is not used" : ""}). The animation keys still follow the declared winch, so there the weight moves as on a ${roundTo(declared, 3)} mm drum.`);
         slide.massG = drive.weightG!;
         slide.drives = true;
       } else {
-        driveBody.cord = { massG: drive.weightG!, radiusMm: drive.radiusMm, dir: drive.dir ?? 1 };
-        driveBody.drives = true;
-        notes.push(`The weight, ${drive.weightG} g, hangs on a cord round a ${drive.radiusMm} mm drum on ${driveBody.name}: a point mass on an inextensible cord, with no part of its own.`);
+        driveOutside.cord = { massG: drive.weightG!, radiusMm: drive.radiusMm, dir: drive.dir ?? 1 };
+        driveOutside.drives = true;
+        notes.push(`The weight, ${drive.weightG} g, hangs on a cord round a ${drive.radiusMm} mm drum on ${driveOutside.name}: a point mass on an inextensible cord, with no part of its own.`);
       }
     } else {
       // A winch the body is coupled by: the weight is its slide body.
-      const winch = (assembly.couplings ?? []).find((row) => row.kind === "winch" && (row.driver === driveBody!.object || row.driven === driveBody!.object));
-      const weight = winch ? bodies[bodyIndex.get(winch.driven) ?? -1] : driveBody.kind === "slide" ? driveBody : undefined;
-      if (!weight || weight.kind !== "slide") return { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
-      notes.push(`The weight is ${weight.name}, taken as ${drive.weightG} g in place of its solid's ${round(weight.massG, 1)} g, on an inextensible, massless cord; it does not swing.`);
-      weight.massG = drive.weightG!;
-      weight.drives = true;
+      const winch = (assembly.couplings ?? []).find((row) => row.kind === "winch" && (row.driver === driveOutside.object || row.driven === driveOutside.object));
+      const weight = winch ? bodies[bodyIndex.get(winch.driven) ?? -1] : driveOutside.kind === "slide" ? driveOutside : undefined;
+      if (!weight || weight.kind !== "slide") return uncoupled;
+      hang(weight);
     }
   }
 
   // Pins (or seated bearings): Coulomb torque μ r N, or rolling friction Σ μb F arm/2 when seated on bearings.
   const bearingReports: BearingFrictionReport[] = [];
   for (const body of bodies) {
-    if (body.kind !== "hinge") continue;
+    // The loop weighs its own pins.
+    if (body.kind !== "hinge" || (made && body.coord <= 0)) continue;
     let load = body.massG + (body.cord?.massG ?? 0);
     for (const row of assembly.couplings ?? []) {
       if (row.kind === "winch" && row.driver === body.object) {
@@ -564,7 +479,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     body.pinFriction = fr.torque;
     bearingReports.push(...fr.seats);
   }
-  for (const [c, coord] of coords.entries()) {
+  for (const coord of coords.slice(first)) {
     for (const k of coord.bodies) {
       const body = bodies[k]!;
       const s = body.scale;
@@ -581,13 +496,14 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       }
     }
     if (!(coord.inertia > 0)) return { reason: `${coord.name} has no mass to move: its parts weigh nothing at this density.` };
-    void c;
   }
 
   const elements: Element[] = [];
   const ratchets: RatchetLink[] = [];
   for (const [c, coord] of coords.entries()) if (Number.isFinite(coord.lo) || Number.isFinite(coord.hi)) elements.push(limitElement(c, coord, coords.length));
   for (const row of assembly.couplings ?? []) {
+    const [driver, other] = [row.driver, row.driven].map((id) => bodies[bodyIndex.get(id) ?? -1]);
+    if (made && (!driver || driver.coord < 0 || (other && other.coord < 0))) continue;
     if (row.kind === "ratchet") {
       const element = ratchetElement(row, bodies, bodyIndex, coords.length, nameOf);
       if ("reason" in element) return element;
@@ -600,8 +516,9 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       notes.push(`The clutch between ${couplingNames(row).join(" and ")} slips above ${inputs.clutchNmm ?? 5} N·mm${inputs.clutchNmm === undefined ? " (a guess for a printed friction fit: give clutch)" : ""}.`);
     }
   }
-  if (assembly.couplings?.some((row) => row.click)) notes.push("A click counts with the part it sits on; its own swing, its spring and its drop into each notch are left out.");
-  return { coords, bodies, elements, restitution: inputs.restitution, notes, ...(ratchets.length ? { ratchets } : {}), ...(bearingReports.length ? { bearings: bearingReports } : {}) };
+  if (made) notes.push(...made.notes);
+  else if (assembly.couplings?.some((row) => row.click)) notes.push("A click counts with the part it sits on; its own swing, its spring and its drop into each notch are left out.");
+  return { coords, bodies, elements, restitution: inputs.restitution, notes, ...(made ? { loop: made.loop } : {}), ...(ratchets.length ? { ratchets } : {}), ...(bearingReports.length ? { bearings: bearingReports } : {}) };
 }
 
 /**
@@ -663,8 +580,6 @@ export function driveSense(system: System, q: ArrayLike<number>, c: number, name
   if (free) return { reason: `The drive turns the ratchet between ${free} its free way: its click lets the drive run, so nothing reaches ${nameOf(c)}. Reverse the drive (or the cord's winding), or the ratchet's free way.` };
   return { sense: 0 };
 }
-
-const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
 
 /** A coordinate's joint limits as stops. */
 function limitElement(c: number, coord: Coord, n: number): Element {

@@ -8,6 +8,7 @@
  * corners of its hull, not the inner corner.
  */
 import type { Box, Vec3 } from "./measure.ts";
+import { turn2 } from "./vec.ts";
 
 export type Pt = readonly [number, number];
 export type SnapAxis = "x" | "y" | "z";
@@ -91,10 +92,6 @@ export function footprintOf(positions: ArrayLike<number>, matrix?: { m: ArrayLik
   return { box: { min, max }, ...outline(hullOf(xs, ys, count)) };
 }
 
-function cross(o: Pt, a: Pt, b: Pt): number {
-  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-}
-
 /** The convex hull, counter-clockwise, collinear points dropped. Points well inside the extreme octagon never reach the sort. */
 function hullOf(xs: Float64Array, ys: Float64Array, count: number): Pt[] {
   const pick = (score: (i: number) => number) => {
@@ -123,7 +120,7 @@ function hullOf(xs: Float64Array, ys: Float64Array, count: number): Pt[] {
   for (let i = 0; i < count; i++) {
     const p: Pt = [Math.round(xs[i]! * QUANT) / QUANT, Math.round(ys[i]! * QUANT) / QUANT];
     let inside = true;
-    for (let e = 0; e < 8 && inside; e++) if (cross(ring[e]!, ring[(e + 1) % 8]!, p) <= 1e-9) inside = false;
+    for (let e = 0; e < 8 && inside; e++) if (turn2(ring[e]!, ring[(e + 1) % 8]!, p) <= 1e-9) inside = false;
     if (!inside) keep.push(p);
   }
   keep.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -135,13 +132,13 @@ function hullOf(xs: Float64Array, ys: Float64Array, count: number): Pt[] {
   if (unique.length < 3) return unique;
   const lower: Pt[] = [];
   for (const p of unique) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) lower.pop();
+    while (lower.length >= 2 && turn2(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) lower.pop();
     lower.push(p);
   }
   const upper: Pt[] = [];
   for (let i = unique.length - 1; i >= 0; i--) {
     const p = unique[i]!;
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) upper.pop();
+    while (upper.length >= 2 && turn2(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) upper.pop();
     upper.push(p);
   }
   lower.pop();

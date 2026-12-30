@@ -16,6 +16,7 @@ import { springCoilGap, springForce, springPitch, springRootAt, type SpringParam
 import { springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
 import { GLASS } from "./part-colour.ts";
+import { roundTo } from "./values.ts";
 
 export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose" | "steps";
 
@@ -407,9 +408,6 @@ export function springGlbLine(rows: Iterable<SpringExportRow>, names: (id: strin
 
 /** The pose sheet's spring rows (docs/plan-spring.md S5, S7): each at the length it is exported at. */
 export function poseSheetSprings(rows: Iterable<SpringExportRow>, nameOf: (id: string) => string): PoseSheetSpring[] {
-  const round3 = (v: number) => Math.round(v * 1000) / 1000;
-  const round2 = (v: number) => Math.round(v * 100) / 100;
-  const round1 = (v: number) => Math.round(v * 10) / 10;
   return [...rows].map((row) => {
     const s = row.solved;
     const p = row.params;
@@ -427,21 +425,21 @@ export function poseSheetSprings(rows: Iterable<SpringExportRow>, nameOf: (id: s
       name: nameOf(s.spring),
       from: nameOf(s.from),
       to: nameOf(s.to),
-      lengthMm: round2(length),
-      freeLengthMm: round2(s.freeLength),
-      solidHeightMm: round2(s.solidHeight),
-      stopMm: round2(s.stopLength),
-      minLengthMm: round2(s.minLength),
-      pitchMm: round2(pitch),
-      coilGapMm: round2(coilGap),
-      travelLeftMm: round2(travelLeft),
-      rateNPerMm: round3(s.rate),
+      lengthMm: roundTo(length, 2),
+      freeLengthMm: roundTo(s.freeLength, 2),
+      solidHeightMm: roundTo(s.solidHeight, 2),
+      stopMm: roundTo(s.stopLength, 2),
+      minLengthMm: roundTo(s.minLength, 2),
+      pitchMm: roundTo(pitch, 2),
+      coilGapMm: roundTo(coilGap, 2),
+      travelLeftMm: roundTo(travelLeft, 2),
+      rateNPerMm: roundTo(s.rate, 3),
       rateFrom: s.rateFrom,
-      forceN: round1(force),
+      forceN: roundTo(force, 1),
       ...(s.solid ? { solid: true as const } : {}),
       ...(row.blocked ? { blocked: true as const } : {}),
-      ...(seatsApart ? { seatDistanceMm: round2(s.seatDistance) } : {}),
-      ...(s.freeGap > 1e-4 ? { freeGapMm: round2(s.freeGap) } : {}),
+      ...(seatsApart ? { seatDistanceMm: roundTo(s.seatDistance, 2) } : {}),
+      ...(s.freeGap > 1e-4 ? { freeGapMm: roundTo(s.freeGap, 2) } : {}),
       ...(length < s.minLength - 1e-6 ? { belowMin: true as const } : {}),
     };
   });

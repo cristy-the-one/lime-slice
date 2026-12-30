@@ -6,6 +6,7 @@
  * Shared by the window's Export dialog and the MCP server. No DOM, no Node.
  */
 import type { ColourFrom } from "./part-colour.ts";
+import { roundTo } from "./values.ts";
 
 export type Vec3 = [number, number, number];
 
@@ -37,11 +38,9 @@ export interface ExportTreeNode {
 /** The parts within this of the lowest point are on the seating plane. */
 export const SEATING_TOLERANCE_MM = 0.01;
 
-const mm = (value: number) => Math.round(value * 100) / 100 + 0;
-
 /** A box rounded to 0.01 mm. */
 export function roundBox(box: { min: readonly number[]; max: readonly number[] }): BoxMm {
-  return { min: [mm(box.min[0]!), mm(box.min[1]!), mm(box.min[2]!)], max: [mm(box.max[0]!), mm(box.max[1]!), mm(box.max[2]!)] };
+  return { min: [roundTo(box.min[0]!, 2), roundTo(box.min[1]!, 2), roundTo(box.min[2]!, 2)], max: [roundTo(box.max[0]!, 2), roundTo(box.max[1]!, 2), roundTo(box.max[2]!, 2)] };
 }
 
 /** The box around every box given, or null when none is. */
@@ -133,7 +132,7 @@ export function exportFacts(rows: readonly ExportPartInput[], units: string): Ex
 
 /** A number for a sentence: to 0.01 mm, a minus sign, at least one decimal unless it is 0. */
 function said(value: number): string {
-  const v = mm(value);
+  const v = roundTo(value, 2);
   if (v === 0) return "0";
   const text = Number.isInteger(v) ? v.toFixed(1) : String(v);
   return text.replace("-", "−");

@@ -13,6 +13,7 @@
 import { base64ToBytes, bytesToBase64 } from "../base64.ts";
 import { meshRecord, type ProjectMesh } from "../project-envelope.ts";
 import { fontById, isPenFont, isUserFont } from "./text-fonts.ts";
+import { isRecord } from "../values.ts";
 
 export { isUserFont, USER_FONT_PREFIX } from "./text-fonts.ts";
 
@@ -79,11 +80,10 @@ export interface FontUse {
 }
 
 type Row = Record<string, unknown>;
-const isRow = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Every lettering step of `op`, looking inside groups. */
 function eachLettering(op: unknown, visit: (step: Row) => void): void {
-  if (!isRow(op)) return;
+  if (!isRecord(op)) return;
   if (op.kind === "lettering") visit(op);
   if (op.kind === "group" && Array.isArray(op.steps)) for (const step of op.steps) eachLettering(step, visit);
 }
@@ -138,7 +138,7 @@ export function textsNeedingFonts(input: unknown): Record<string, unknown>[] {
 export function userFontIdsOf(op: unknown): string[] {
   const ids = new Set<string>();
   const walk = (value: unknown, depth: number) => {
-    if (!isRow(value) || depth > 6) return;
+    if (!isRecord(value) || depth > 6) return;
     if (value.kind === "lettering" || value.kind === "text") if (isUserFont(value.font)) ids.add(value.font);
     if (Array.isArray(value.steps)) for (const step of value.steps) walk(step, depth + 1);
     walk(value.op, depth + 1);
@@ -149,7 +149,7 @@ export function userFontIdsOf(op: unknown): string[] {
 }
 
 function readFont(reply: Record<string, unknown>, bytes: Uint8Array | undefined, from: UserFont["from"], face: number): UserFont {
-  const weight = isRow(reply.weight) ? { min: Number(reply.weight.min), default: Number(reply.weight.default), max: Number(reply.weight.max) } : null;
+  const weight = isRecord(reply.weight) ? { min: Number(reply.weight.min), default: Number(reply.weight.default), max: Number(reply.weight.max) } : null;
   return {
     id: String(reply.id),
     sha256: String(reply.sha256),

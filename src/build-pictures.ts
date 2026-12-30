@@ -7,6 +7,7 @@ import type { BuildStep } from "./build-steps.ts";
 import { posedBounds, type Affine } from "./model-space.ts";
 import { GLASS, glassRgb } from "./part-colour.ts";
 import type { Dir } from "./take-apart.ts";
+import { cross, dot } from "./vec.ts";
 
 export interface PicturePart {
   id: string;
@@ -30,9 +31,7 @@ const ARROW: readonly [number, number, number] = [214, 40, 40];
 /** What a part of glass covers of the rest: its near face and its far one, each as Pose draws it. */
 const THROUGH = 1 - (1 - GLASS.opacity) ** 2;
 
-const dot = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (a: Dir): Dir => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
-const cross = (a: Dir, b: Dir): Dir => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 interface Look { right: Dir; up: Dir; eye: Dir }
 /** From the front right and above, but from the side a part comes from, so that it is seen in front of the rest. */

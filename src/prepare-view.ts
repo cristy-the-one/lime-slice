@@ -8,14 +8,13 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { boundaryLoops, edgeRun, nearestOnLoop, regionSurface, stripSamples, type EdgeLoop, type FaceRegions, type LoopPos, type RegionSurface, type StripSpan } from "./edge-strip";
 import { mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
-import { syncBedGrid } from "./bed-grid";
+import { drawPrinter } from "./bed-grid";
 import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import { buildCutPlane, disposeTree, prepareFrame, splitDragAt, type PrintFrame } from "./cut-plane";
 import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, HANDLE_HALO_PX, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngleMinus, wheelNotch } from "./gizmo-math";
 import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { nudgeBrushRadius } from "./ui/brush-radius";
-import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
-import { createModifierScene } from "./modifier-scene";
+import { clampSplit, type SplitAxis } from "./split-at";
 import type { OverrideDocument } from "./overrides";
 import type { PlateBound } from "./plate";
 import { mountLightPools } from "./light-pool";
@@ -24,12 +23,12 @@ import { plateShading } from "./plate-shading";
 import { affineRows, type ContextPart } from "./model-context";
 import { shifted, snapMove, type Footprint, type Screen, type SnapAxis, type SnapHit, type SnapTarget } from "./place-snap";
 import { neighbourTargets, ownFootprint } from "./place-snap-scene";
-import { createReinforceVolumeScene, type ShownReinforceVolume } from "./reinforce-scene";
+import { createVolumeScene, seeThrough, type ShownReinforceVolume } from "./volume-scene";
 import type { ReinforceDisk } from "./reinforcement";
 import type { SeamDisk } from "./seam-paint";
 import type { PaintDisk, PaintKind, Vec3 } from "./support-paint";
-import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltArrowRun, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
-import { arrowHeading, beltArrowGeometry, planeLean } from "./belt-scene";
+import { beltArrowRun, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
+import { arrowHeading, beltArrowGeometry } from "./belt-scene";
 import { hexToThree, themeColors } from "./theme";
 import { hoverDrawer, mountHover } from "./hover";
 import { frameFactor } from "./frame-fit";
@@ -44,6 +43,7 @@ import { onMeasureChange } from "./measure-pref";
 import { grabAxisForKey, grabDegrees, grabIntent, nearerHit, type GrabAxis, type GrabIntent } from "./viewport-grab";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { mountTrackpadOrbit } from "./trackpad-orbit";
+import { roundTo } from "./values.ts";
 
 type Axis = "x" | "y" | "z";
 type ScaleAxis = Axis | "u";
@@ -216,6 +216,10 @@ export interface PrepareKeySlots {
   grabKey(handler: (ev: KeyboardEvent) => void): void;
 }
 
+/** Prepare's height ranges, and the volumes that change settings inside them. */
+const RANGE_SLAB = 0xf0a202;
+const MODIFIER_VOLUME = 0x2ec4b6;
+
 export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySlots): PrepareView {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   const dpr = () => window.devicePixelRatio || 1;
@@ -236,50 +240,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let colors = themeColors();
   renderer.setClearColor(hexToThree(colors.stage), 1);
 
-  const bed = new THREE.Group();
-  scene.add(bed);
-  const plateMat = new THREE.MeshBasicMaterial({
-    color: hexToThree(colors.bed),
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.4,
-    depthWrite: false,
-  });
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), plateMat);
-  plate.rotation.x = -Math.PI / 2;
-  scene.add(plate);
-  const bedEdge = new THREE.LineLoop(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.teal) }),
-  );
-  scene.add(bedEdge);
-  const volumeMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.teal), transparent: true, opacity: 0.4 });
+  const printer = drawPrinter(scene, colors, 0.4, -0.04);
   const checkMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.danger), depthTest: false, transparent: true, toneMapped: false });
   let checkLines: THREE.LineSegments | null = null;
-  const volume = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), volumeMat);
-  scene.add(volume);
-  const tiltMat = new THREE.MeshBasicMaterial({
-    color: hexToThree(colors.amber),
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: BELT_PLANE_FILL,
-    depthWrite: false,
-  });
-  const tilt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tiltMat);
-  const tiltEdge = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-0.5, -0.5, 0),
-      new THREE.Vector3(0.5, -0.5, 0),
-      new THREE.Vector3(0.5, 0.5, 0),
-      new THREE.Vector3(-0.5, 0.5, 0),
-    ]),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber), transparent: true, opacity: BELT_PLANE_EDGE, depthWrite: false }),
-  );
-  tiltEdge.raycast = () => undefined;
-  tilt.add(tiltEdge);
-  tilt.visible = false;
-  tilt.raycast = () => undefined;
-  scene.add(tilt);
   const contactMat = new THREE.MeshBasicMaterial({
     color: hexToThree(colors.teal),
     side: THREE.DoubleSide,
@@ -492,7 +455,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   scene.add(snapGroup);
   let scaleCb: ((deltaPercent: number) => number) | null = null;
   let scaleEndCb: (() => void) | null = null;
-  const modifiers = createModifierScene(frame);
+  const modifiers = createVolumeScene("modifiers", "y", { shaft: [2.4, 14, 12], head: [2.2, 6, 20], cube: 4 });
   scene.add(modifiers.group);
   let modifierDoc: OverrideDocument = { version: 1, ranges: [], volumes: [] };
   let modifierSelected: string | null = null;
@@ -503,7 +466,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let editModEndCb: (() => void) | null = null;
   let modDrag: { id: string; kind: "move" | "scale"; axis: Axis; last: number } | null = null;
 
-  const reinforceVols = createReinforceVolumeScene();
+  // In a group that copies the part's matrix, so they move, turn and scale with it.
+  const reinforceVols = createVolumeScene("reinforcement", "z", { shaft: [1.6, 10, 9], head: [1.8, 5, 15], cube: 3.2 });
+  reinforceVols.group.matrixAutoUpdate = false;
   scene.add(reinforceVols.group);
   let reinforceVolList: readonly ShownReinforceVolume[] = [];
   let reinforceVolSelected: number | null = null;
@@ -729,31 +694,13 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     const spanX = strip ? belt!.widthMm : bedX;
     const spanY = strip ? strip.lengthMm : bedY;
     bedSpan = { x: spanX, y: spanY };
-    syncBedGrid(bed, spanX, spanY, hexToThree(colors.line), hexToThree(colors.bedMinor));
-    plate.scale.set(spanX, spanY, 1);
-    plate.position.set(spanX / 2, -0.04, -spanY / 2);
-    volume.visible = !belt;
-    volume.scale.set(spanX, bedZ, spanY);
-    volume.position.set(spanX / 2, bedZ / 2, -spanY / 2);
-    const y = 0.08;
-    bedEdge.geometry.dispose();
-    bedEdge.geometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, y, 0),
-      new THREE.Vector3(spanX, y, 0),
-      new THREE.Vector3(spanX, y, -spanY),
-      new THREE.Vector3(0, y, -spanY),
-    ]);
     triad.position.set(0, 0.2, 0);
+    const boxes = plateEntries.length > 0 ? plateEntries : meshBounds ? [meshBounds] : [];
+    const top = boxes.length ? Math.max(...boxes.map((b) => b.max[2])) : null;
+    canvas.dataset.beltPlaneLean = printer.lay(spanX, spanY, bedZ, colors, belt && tiltPose(spanX, beltPlaneHeight(bedZ, top), belt.angleDeg));
+    canvas.dataset.belt = canvas.dataset.beltPlane = belt ? "1" : "0";
     if (belt && strip) {
       const runY = Math.min(spanY, bedY);
-      const boxes = plateEntries.length > 0 ? plateEntries : meshBounds ? [meshBounds] : [];
-      const top = boxes.length ? Math.max(...boxes.map((b) => b.max[2])) : null;
-      const pose = tiltPose(spanX, beltPlaneHeight(bedZ, top), belt.angleDeg);
-      tilt.visible = true;
-      tilt.scale.set(spanX, pose.slopeMm, 1);
-      tilt.rotation.set(pose.rotationX, 0, 0);
-      tilt.position.set(pose.x, pose.y, pose.z);
-      tilt.updateMatrixWorld(true);
       beltArrow.visible = true;
       beltArrow.geometry.dispose();
       const span = partSpan() ?? { minX: 0, maxX: spanX, minY: 0, maxY: runY };
@@ -762,21 +709,14 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       beltOutLabel.sprite.visible = true;
       beltOutLabel.sprite.position.set(arrowX + 6, 14, -beltArrowRun(span.minY, span.maxY).headY);
       canvas.dataset.beltOut = arrowHeading(beltArrow.geometry);
-      canvas.dataset.beltPlaneLean = planeLean(tilt);
-      canvas.dataset.belt = "1";
-      canvas.dataset.beltPlane = "1";
       canvas.dataset.beltCopies = String(belt.copies);
       canvas.dataset.beltAngle = String(belt.angleDeg);
       canvas.dataset.beltLength = strip.lengthMm.toFixed(1);
       canvas.dataset.beltUnlimited = strip.unlimited ? "1" : "0";
     } else {
-      tilt.visible = false;
       beltArrow.visible = false;
       beltOutLabel.sprite.visible = false;
       canvas.dataset.beltOut = "";
-      canvas.dataset.beltPlaneLean = "";
-      canvas.dataset.belt = "0";
-      canvas.dataset.beltPlane = "0";
       canvas.dataset.beltCopies = "0";
       canvas.dataset.beltAngle = "";
       canvas.dataset.beltLength = "";
@@ -849,7 +789,16 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     requestRender();
   }
   function syncModifiers() {
-    modifiers.sync(modifierDoc, modifierSelected, modifierTool, bedX, bedY);
+    const slabs = modifierDoc.ranges.map(({ zFrom, zTo }) => {
+      const low = Math.min(zFrom, zTo);
+      const height = Math.max(0.4, Math.max(zFrom, zTo) - low);
+      const slab = new THREE.Mesh(modifiers.box, seeThrough(RANGE_SLAB, 0.16));
+      slab.scale.set(Math.max(1, bedX - 4), height, Math.max(1, bedY - 4));
+      slab.position.copy(frame.toScene(bedX / 2, bedY / 2, low + height / 2));
+      slab.raycast = () => undefined;
+      return slab;
+    });
+    modifiers.sync(modifierDoc.volumes.map(({ id, kind, x, y, z, sx, sy, sz }) => ({ id, kind, selected: id === modifierSelected, size: [sx, sz, sy], at: frame.toScene(x, y, z), color: MODIFIER_VOLUME })), modifierTool, slabs);
     canvas.dataset.modifierRanges = String(modifierDoc.ranges.length);
     canvas.dataset.modifierVolumes = String(modifierDoc.volumes.length);
     canvas.dataset.modifierGizmo = modifierSelected ? modifierTool : "";
@@ -913,10 +862,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     reinforceVols.group.visible = !!mesh && reinforceVolList.length > 0;
     const hasSelected = reinforceVolList.some((v) => v.index === reinforceVolSelected);
     reinforceVols.sync(
-      reinforceVolList,
-      hasSelected ? reinforceVolSelected : null,
+      reinforceVolList.map(({ index, kind, size, center }) => ({ id: index, kind, selected: index === reinforceVolSelected, size: [...size], at: new THREE.Vector3(...center), color: hexToThree(colors.paintReinforce) })),
       reinforceVolTool,
-      hexToThree(colors.paintReinforce),
     );
     canvas.dataset.reinforceVolumes = String(reinforceVolList.length);
     canvas.dataset.reinforceGizmo = hasSelected ? reinforceVolTool : "";
@@ -966,7 +913,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   }
 
   function widgetAside() {
-    return !!brush || modifiers.handlePicks().length > 0 || reinforceVols.handlePicks().length > 0;
+    return !!brush || modifiers.holds() || reinforceVols.holds();
   }
 
   /** Turn's rings, drawn and free to take the pointer. */
@@ -1306,36 +1253,17 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return axisCoord(axis);
   }
 
-  function hitModifier(ev: PointerEvent, reuseRay = false): { id: string; kind: "move" | "scale"; axis: Axis } | { volumeId: string } | null {
-    const hPicks = modifiers.handlePicks();
-    const vPicks = modifiers.volumePicks();
-    if (hPicks.length === 0 && vPicks.length === 0) return null;
+  /** The modifier volume, or the handle of the selected one, under the pointer. */
+  function hitModifier(ev: PointerEvent, reuseRay = false) {
+    if (!modifiers.shown()) return null;
     if (!reuseRay) ndc(ev);
-    const handle = hPicks.length ? raycaster.intersectObjects(hPicks, false)[0] : undefined;
-    const kind = handle?.object.userData.modHandle as "move" | "scale" | undefined;
-    const axis = handle?.object.userData.axis as Axis | undefined;
-    if ((kind === "move" || kind === "scale") && (axis === "x" || axis === "y" || axis === "z") && modifierSelected) {
-      return { id: modifierSelected, kind, axis };
-    }
-    const body = vPicks.length ? raycaster.intersectObjects(vPicks, false)[0] : undefined;
-    const volumeId = body?.object.userData.volumeId;
-    if (typeof volumeId === "string") return { volumeId };
-    return null;
+    return modifiers.hit(raycaster);
   }
 
-  function hitReinforceVol(ev: PointerEvent, reuseRay = false): { index: number; kind: "move" | "scale"; axis: Axis } | { volumeIndex: number } | null {
+  function hitReinforceVol(ev: PointerEvent, reuseRay = false) {
     if (!mesh || reinforceVolList.length === 0) return null;
     if (!reuseRay) ndc(ev);
-    const handle = raycaster.intersectObjects(reinforceVols.handlePicks(), false)[0];
-    const kind = handle?.object.userData.reinforceHandle as "move" | "scale" | undefined;
-    const axis = handle?.object.userData.axis as Axis | undefined;
-    if ((kind === "move" || kind === "scale") && (axis === "x" || axis === "y" || axis === "z") && reinforceVolSelected !== null) {
-      return { index: reinforceVolSelected, kind, axis };
-    }
-    const body = raycaster.intersectObjects(reinforceVols.volumePicks(), false)[0];
-    const volumeIndex = body?.object.userData.reinforceIndex;
-    if (typeof volumeIndex === "number") return { volumeIndex };
-    return null;
+    return reinforceVols.hit(raycaster);
   }
 
   function axisCoordAtDir(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
@@ -2063,11 +1991,11 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     if (beginRingDrag(ev)) return;
     const handle = hitHandle(ev);
     const rVol = !handle ? hitReinforceVol(ev) : null;
-    if (rVol && "kind" in rVol) {
+    if (rVol && "kind" in rVol && reinforceVolSelected !== null) {
       const origin = reinforceVolOrigin();
       const dir = reinforceSceneAxis(rVol.axis);
       reinforceVolDrag = {
-        index: rVol.index,
+        index: reinforceVolSelected,
         kind: rVol.kind,
         axis: rVol.axis,
         last: origin ? axisCoordAtDir(origin, dir) ?? 0 : 0,
@@ -2080,8 +2008,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       return;
     }
     if (!handle && !brush && intent === "move" && beginGrab(ev, intent)) return;
-    if (rVol && "volumeIndex" in rVol && !brush) {
-      selectReinforceVolCb?.(rVol.volumeIndex);
+    if (rVol && "id" in rVol && !brush) {
+      selectReinforceVolCb?.(rVol.id as number);
       ev.preventDefault();
       ev.stopPropagation();
       return;
@@ -2113,8 +2041,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
         ev.stopPropagation();
         return;
       }
-      if (rVol && "volumeIndex" in rVol) {
-        selectReinforceVolCb?.(rVol.volumeIndex);
+      if (rVol && "id" in rVol) {
+        selectReinforceVolCb?.(rVol.id as number);
         ev.preventDefault();
         ev.stopPropagation();
         return;
@@ -2169,9 +2097,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       }
     }
     const mod = hitModifier(ev);
-    if (mod && "kind" in mod) {
+    if (mod && "kind" in mod && modifierSelected) {
       const origin = modifierOrigin();
-      modDrag = { id: mod.id, kind: mod.kind, axis: mod.axis, last: origin ? axisCoordAt(origin, mod.axis) ?? 0 : 0 };
+      modDrag = { id: modifierSelected, kind: mod.kind, axis: mod.axis, last: origin ? axisCoordAt(origin, mod.axis) ?? 0 : 0 };
       controls.enabled = false;
       canvas.setPointerCapture(ev.pointerId);
       editModStartCb?.();
@@ -2179,8 +2107,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       ev.stopPropagation();
       return;
     }
-    if (mod && "volumeId" in mod) {
-      selectModCb?.(mod.volumeId);
+    if (mod && "id" in mod) {
+      selectModCb?.(mod.id as string);
       ev.preventDefault();
       ev.stopPropagation();
       return;
@@ -2349,7 +2277,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       ];
       const raw = splitDragAt(raycaster.ray, split.axis, pivot, frame, camera.position);
       if (raw == null) return;
-      const at = roundSplit(clampSplit(raw, split.bounds, split.axis));
+      const at = roundTo(clampSplit(raw, split.bounds, split.axis), 1);
       if (Math.abs(at - split.at) < 0.05) return;
       split = { ...split, at };
       cutKey = "";
@@ -2615,16 +2543,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       rebuildCut();
     },
     setBedOpacity(opacity) {
-      const o = Math.min(1, Math.max(0, opacity));
-      const solid = o >= 0.999;
-      const transparent = !solid;
-      if (plateMat.transparent !== transparent || plateMat.depthWrite !== solid) {
-        plateMat.transparent = transparent;
-        plateMat.depthWrite = solid;
-        plateMat.needsUpdate = true;
-      }
-      plateMat.opacity = o;
-      plate.visible = o > 0.004;
+      printer.setOpacity(opacity);
       requestRender();
     },
     setMesh(part, frameCamera = false) {
@@ -2860,14 +2779,10 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       outline.recolor();
       renderer.setClearColor(hexToThree(colors.stage), 1);
       setHaloTint(handleHalo, colors.stage);
-      plateMat.color.setHex(hexToThree(colors.bed));
       material.color.setHex(hexToThree(colors.mesh));
-      (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
-      volumeMat.color.setHex(hexToThree(colors.teal));
+      printer.recolour(colors);
       checkMat.color.setHex(hexToThree(colors.danger));
-      tiltMat.color.setHex(hexToThree(colors.amber));
       contactMat.color.setHex(hexToThree(colors.teal));
-      (tiltEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
       (beltArrow.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
       beltOutLabel.paint(colors.amber);
       copyMat.color.setHex(hexToThree(colors.mesh));
@@ -2885,7 +2800,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       for (const [axis, mat] of scaleMats) mat.color.setHex(axis === "u" ? hexToThree(colors.teal) : axisHex(axis));
       edgeLineMat.color.setHex(hexToThree(colors.paintReinforce));
       stripMat.color.setHex(hexToThree(colors.paintReinforce));
-      bed.userData.gridKey = "";
+      printer.bed.userData.gridKey = "";
       layoutBed();
       syncPlateBounds();
       drawPaint();

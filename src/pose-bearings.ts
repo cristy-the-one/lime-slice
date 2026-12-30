@@ -19,6 +19,7 @@ import {
   type PoseOf,
 } from "./assembly.ts";
 import {
+    bearingInput,
   bearingKinematics,
   defaultBearingFrictionMu,
   isValidBearingFrictionMu,
@@ -26,8 +27,10 @@ import {
   type BearingKinematics,
   type BearingParams,
 } from "./model-bearing.ts";
+import { type PrimitiveSpec } from "./model-primitive.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { pathTo, type ModelTree, type Vec3 } from "./model-tree.ts";
+import { dot, unit } from "./vec.ts";
 
 export type BearingSpecOf = (id: string) => BearingParams | null;
 
@@ -78,15 +81,6 @@ export interface SolvedBearing {
 
 const RAD_TO_DEG = 180 / Math.PI;
 
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function unit(v: Vec3): Vec3 {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 1];
-}
-
 function round(value: number, places = 4): number {
   const k = 10 ** places;
   const r = Math.round(value * k) / k;
@@ -97,33 +91,18 @@ function round(value: number, places = 4): number {
 export function bearingParamsOfTree(tree: ModelTree | null | undefined): BearingParams | null {
   if (!tree) return null;
   const chain = pathTo(tree, tree.current);
-  let spec: Record<string, unknown> | null = null;
+  let spec: PrimitiveSpec | null = null;
   if (tree.root.kind === "primitive" && tree.root.solid.primitive === "part" && tree.root.solid.partKind === "bearing") {
-    spec = tree.root.solid as unknown as Record<string, unknown>;
+    spec = tree.root.solid;
   }
   for (const id of chain) {
     const op = tree.nodes.get(id)?.op;
     if (op?.kind === "root") {
-      spec = op.primitive === "part" && op.partKind === "bearing" ? (op as unknown as Record<string, unknown>) : null;
+      spec = op.primitive === "part" && op.partKind === "bearing" ? op : null;
     }
   }
   if (!spec) return null;
-  const resolved = resolveBearing({
-    rolling: typeof spec.rolling === "string" ? spec.rolling : undefined,
-    form: typeof spec.form === "string" ? spec.form : undefined,
-    nominal: typeof spec.nominal === "string" ? spec.nominal : undefined,
-    bore: typeof spec.bore === "number" ? spec.bore : undefined,
-    diameter: typeof spec.diameter === "number" ? spec.diameter : undefined,
-    width: typeof spec.height === "number" && spec.height > 0 ? spec.height : undefined,
-    variant: typeof spec.variant === "string" ? spec.variant : undefined,
-    shields: typeof spec.shields === "string" ? spec.shields : undefined,
-    cage: typeof spec.cage === "boolean" ? spec.cage : undefined,
-    elementCount: typeof spec.elementCount === "number" ? spec.elementCount : undefined,
-    elementDiameter: typeof spec.elementDiameter === "number" ? spec.elementDiameter : undefined,
-    elementLength: typeof spec.elementLength === "number" ? spec.elementLength : undefined,
-    clearance: typeof spec.clearance === "number" ? spec.clearance : undefined,
-    phase: typeof spec.phase === "number" ? spec.phase : undefined,
-  });
+  const resolved = resolveBearing(bearingInput(spec));
   return "reason" in resolved ? null : resolved;
 }
 
@@ -325,6 +304,56 @@ export function solveBearings(
     out.push(solveBearingSeat(assembly, seat, poses, params, names, unwrap));
   }
   return out;
+}
+
+/** A seated bearing as an export writes it: its cage turned on by the shaft, from the phase it was made at. */
+export interface TurnedBearing {
+  params: BearingParams;
+  phase: number;
+  cageAngleDeg: number;
+}
+
+/** Each seated bearing of `assembly`, by its part: as a frame solved them (`solved`), or as the poses put them. */
+export function turnedBearings(
+  assembly: Assembly,
+  poseOf: PoseOf,
+  bearingOf: BearingSpecOf,
+  names: (id: string) => string,
+  unwrap: ReadonlyMap<string, number> | undefined,
+  solved?: ReadonlyMap<string, { cageAngleDeg: number }>,
+): Map<string, TurnedBearing> {
+  const out = new Map<string, TurnedBearing>();
+  const put = (part: string, params: BearingParams, cageAngleDeg: number) => out.set(part, { params, phase: params.phase + cageAngleDeg, cageAngleDeg });
+  if (solved?.size) {
+    for (const { bearing } of assembly.bearings ?? []) {
+      const at = solved.get(bearing);
+      const params = bearingOf(bearing);
+      if (at && params) put(bearing, params, at.cageAngleDeg);
+    }
+  } else for (const row of solveBearings(assembly, poseOf, bearingOf, names, unwrap && new Map(unwrap))) put(row.bearing, row.params, row.cageAngleDeg);
+  return out;
+}
+
+/** The root a turned bearing's solid is built from. A catalogue roller's sizes come from its row. */
+export function turnedBearingRoot({ params: p, phase }: TurnedBearing): PrimitiveSpec {
+  const listed = p.rolling === "roller" && p.name !== "custom";
+  return {
+    primitive: "part",
+    partKind: "bearing",
+    rolling: p.rolling,
+    ...(p.form ? { form: p.form } : {}),
+    nominal: p.name,
+    height: listed ? 0 : p.width,
+    ...(listed ? {} : { bore: p.bore, diameter: p.outer, elementCount: p.elementCount, elementDiameter: p.elementDiameter, ...(p.elementLength !== undefined ? { elementLength: p.elementLength } : {}) }),
+    variant: p.variant,
+    ...(p.rolling === "ball" ? { shields: p.shields } : {}),
+    cage: p.cage,
+    phase,
+    origin: [0, 0, 0],
+    size: [0, 0, 0],
+    radius: 0,
+    turn: [0, 0, 0],
+  };
 }
 
 /** Next unused bearing seat id (`brg_1`, `brg_2`, ...) in `assembly`. */

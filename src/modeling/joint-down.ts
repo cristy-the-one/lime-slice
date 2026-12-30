@@ -5,6 +5,7 @@
  */
 import type { UV, Vec3 } from "./partition.ts";
 import { longestLine, readChain } from "./sketch-profile.ts";
+import { cross, dot, len } from "../vec.ts";
 
 /** A row-major 3×3 matrix, as the plate keeps an object's orientation. */
 export type Mat3 = [number, number, number, number, number, number, number, number, number];
@@ -30,11 +31,8 @@ export interface JointPlane {
 /** Float32 mesh coordinates of a 500 mm part are good to a few 1e-5 mm; a face is on its plane to this. */
 const ON_PLANE_MM = 1e-3;
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: Vec3): Vec3 => {
-  const l = length(a);
+  const l = len(a);
   return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
 };
 
@@ -51,7 +49,7 @@ export function jointFaces(positions: ArrayLike<number>, planes: readonly JointP
     const b: Vec3 = [positions[at + 3]!, positions[at + 4]!, positions[at + 5]!];
     const c: Vec3 = [positions[at + 6]!, positions[at + 7]!, positions[at + 8]!];
     const twice = cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
-    const area = length(twice) / 2;
+    const area = len(twice) / 2;
     if (area < 1e-12) continue;
     const facing = unit(twice);
     planes.forEach((plane, index) => {
@@ -76,7 +74,7 @@ export function jointFaces(positions: ArrayLike<number>, planes: readonly JointP
 function frameOf(up: Vec3, along: Vec3): Mat3 {
   const z = unit(up);
   let x = unit([along[0] - z[0] * dot(along, z), along[1] - z[1] * dot(along, z), along[2] - z[2] * dot(along, z)]);
-  if (length(x) < 0.5) x = unit(Math.abs(z[0]) < 0.9 ? cross(z, [1, 0, 0]) : cross(z, [0, 1, 0]));
+  if (len(x) < 0.5) x = unit(Math.abs(z[0]) < 0.9 ? cross(z, [1, 0, 0]) : cross(z, [0, 1, 0]));
   const y = cross(z, x);
   return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
 }

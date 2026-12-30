@@ -7,6 +7,7 @@ import { primitiveBox } from "../model-feasibility.ts";
 import type { ModelOp, ProfileLoop } from "../model-tree.ts";
 import { loopStartsOffCurve, sampleNurbsSegment } from "../sketch/nurbs-seg.ts";
 import { splinePoints } from "./sweep.ts";
+import { roundTo } from "../values.ts";
 
 type V3 = [number, number, number];
 export interface Box {
@@ -138,6 +139,26 @@ function loopPoints(loops: readonly ProfileLoop[]): [number, number][] {
   return out;
 }
 
+/** `box` grown to hold a guide, a spine or a sheet's curve: its points, its poles, and an arc's through point. */
+function curveBox(box: Box | null, curve: Extract<ModelOp, { kind: "sweep" }>["spine"] | Extract<ModelOp, { kind: "sheet" }>["curves"][number]): Box | null {
+  const over = (points: readonly V3[]) => points.reduce<Box | null>((held, p) => grow(held, p), box);
+  if (curve.kind === "polyline") return over(curve.points);
+  if (curve.kind === "spline") return over(curve.through);
+  if (curve.kind === "nurbs") return over(curve.poles);
+  if (curve.kind !== "segments") return box;
+  return over([curve.start, ...curve.segments.flatMap((seg) => [...(seg.kind === "arc" ? [seg.through] : seg.kind === "spline" ? seg.through : seg.kind === "nurbs" ? seg.poles ?? [] : []), seg.to])]);
+}
+
+/** `box` grown to hold one section of a loft or a sweep. */
+function sectionBox(box: Box | null, section: Extract<ModelOp, { kind: "loft" | "sweep" }>["sections"][number]): Box | null {
+  if (section.apex) return grow(box, section.apex);
+  const [u, v, w] = axes(section.turn);
+  if (!section.loops?.length && section.radius !== undefined) return circleBox(box, section.origin, w, Math.max(section.radius, section.radiusV ?? 0));
+  const outline = section.loops?.length ? loopPoints(section.loops) : reach(section.profile ?? [], section.smooth, section.corners);
+  for (const [pu, pv] of outline) box = grow(box, along(section.origin, [[u, pu], [v, pv]]));
+  return box;
+}
+
 /** The box of the tool a stored op applies, in the solid's frame, or null for an op with no tool of its own. */
 export function opBox(op: ModelOp): Box | null {
   switch (op.kind) {
@@ -208,57 +229,10 @@ export function opBox(op: ModelOp): Box | null {
       }
       return box;
     }
-    case "loft": {
-      let box: Box | null = null;
-      for (const section of op.sections) {
-        if (section.apex) {
-          box = grow(box, section.apex);
-          continue;
-        }
-        const [u, v, w] = axes(section.turn);
-        if (section.loops?.length) {
-          for (const [pu, pv] of loopPoints(section.loops)) box = grow(box, along(section.origin, [[u, pu], [v, pv]]));
-        } else if (section.radius !== undefined) box = circleBox(box, section.origin, w, Math.max(section.radius, section.radiusV ?? 0));
-        else for (const [pu, pv] of reach(section.profile ?? [], section.smooth, section.corners)) box = grow(box, along(section.origin, [[u, pu], [v, pv]]));
-      }
-      for (const g of op.guides ?? []) {
-        if (g.kind === "polyline") for (const p of g.points) box = grow(box, p);
-        else if (g.kind === "spline") for (const p of g.through) box = grow(box, p);
-        else if (g.kind === "nurbs") for (const p of g.poles) box = grow(box, p);
-        else if (g.kind === "segments") {
-          box = grow(box, g.start);
-          for (const seg of g.segments) {
-            if (seg.kind === "arc") box = grow(box, seg.through);
-            else if (seg.kind === "spline") for (const p of seg.through) box = grow(box, p);
-            else if (seg.kind === "nurbs" && seg.poles) for (const p of seg.poles) box = grow(box, p);
-            box = grow(box, seg.to);
-          }
-        }
-      }
-      return box;
-    }
+    case "loft":
     case "sweep": {
-      let box: Box | null = null;
-      for (const section of op.sections) {
-        const [u, v, w] = axes(section.turn);
-        if (section.loops?.length) {
-          for (const [pu, pv] of loopPoints(section.loops)) box = grow(box, along(section.origin, [[u, pu], [v, pv]]));
-        } else if (section.radius !== undefined) box = circleBox(box, section.origin, w, Math.max(section.radius, section.radiusV ?? 0));
-        else for (const [pu, pv] of reach(section.profile ?? [], section.smooth, section.corners)) box = grow(box, along(section.origin, [[u, pu], [v, pv]]));
-      }
-      const sp = op.spine;
-      if (sp.kind === "polyline") for (const p of sp.points) box = grow(box, p);
-      else if (sp.kind === "spline") for (const p of sp.through) box = grow(box, p);
-      else if (sp.kind === "nurbs") for (const p of sp.poles) box = grow(box, p);
-      else if (sp.kind === "segments") {
-        box = grow(box, sp.start);
-        for (const seg of sp.segments) {
-          if (seg.kind === "arc") box = grow(box, seg.through);
-          else if (seg.kind === "spline") for (const p of seg.through) box = grow(box, p);
-          else if (seg.kind === "nurbs" && seg.poles) for (const p of seg.poles) box = grow(box, p);
-          box = grow(box, seg.to);
-        }
-      }
+      let box = op.sections.reduce<Box | null>(sectionBox, null);
+      for (const curve of op.kind === "sweep" ? [op.spine] : op.guides ?? []) box = curveBox(box, curve);
       return box;
     }
     case "hole": {
@@ -274,24 +248,8 @@ export function opBox(op: ModelOp): Box | null {
       for (const step of op.steps) box = unionBox(box, opBox(step));
       return box;
     }
-    case "sheet": {
-      let box: Box | null = null;
-      for (const c of op.curves) {
-        if (c.kind === "polyline") for (const p of c.points) box = grow(box, p);
-        else if (c.kind === "spline") for (const p of c.through) box = grow(box, p);
-        else if (c.kind === "nurbs") for (const p of c.poles) box = grow(box, p);
-        else if (c.kind === "segments") {
-          box = grow(box, c.start);
-          for (const seg of c.segments) {
-            if (seg.kind === "arc") box = grow(box, seg.through);
-            else if (seg.kind === "spline") for (const p of seg.through) box = grow(box, p);
-            else if (seg.kind === "nurbs" && seg.poles) for (const p of seg.poles) box = grow(box, p);
-            box = grow(box, seg.to);
-          }
-        }
-      }
-      return box;
-    }
+    case "sheet":
+      return op.curves.reduce<Box | null>(curveBox, null);
     // --- S6. A NURBS sheet lies inside its poles' hull (weights are above 0), so their box holds it.
     case "nurbsSurface": {
       let box: Box | null = null;
@@ -329,8 +287,6 @@ export function boxPoint(box: Box, point: string): V3 | null {
   }
 }
 
-const round = (n: number) => Math.round(n * 1e6) / 1e6;
-
 /**
  * `value` with every anchor replaced by its point: an object with `anchor` (a step label, a batch label, or "part"),
  * `point` (default centre), and `offset`. `find` gives the box a label names, or null. Nested ops are walked too.
@@ -348,7 +304,7 @@ export function resolveAnchors(value: unknown, find: (label: string) => Box | nu
     if (!point) throw new AnchorError(`${path}.point is one of ${ANCHOR_POINTS.join(", ")}.`);
     const offset = Array.isArray(record.offset) ? record.offset : [0, 0, 0];
     if (offset.length !== 3 || !offset.every((n) => typeof n === "number" && Number.isFinite(n))) throw new AnchorError(`${path}.offset is [x, y, z] in millimetres.`);
-    return point.map((p, i) => round(p + (offset[i] as number)));
+    return point.map((p, i) => roundTo(p + (offset[i] as number), 6));
   }
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(record)) out[key] = resolveAnchors(child, find, `${path}.${key}`);

@@ -1,6 +1,6 @@
 # Plan: the beta, a calmer interface on less code
 
-Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. S0 to S7 are built (section 9) and ship as 10.0.0. S8 is not started. Section 7 has the decisions that are the owner's.
+Status: written 2026-12-29 against `main` at `4da9873f` (9.10.0). Work goes on `feature/beta`. S0 to S7 are built (section 9) and shipped as 10.0.0; S8 is built and ships as 10.1.0. Section 7 has the decisions that are the owner's.
 
 The owner on 2026-12-29: "do a review of how the interface is arranged. see how you can make it more efficient. Think: 'show, don't tell', 'compactable elements, organized hierarchically', 'colour/shades coded elements', 'less intrusive messages', 'coherent interface', 'what can be offered simply by the app should not require finicky messing with controls that are hard to use'... don't forget 'eye candy' ... less is more, so aim to simplify, target is to remove at least 25% of the codebase, without loosing features. this shall be a 'beta' of the main app. don't neglect the CI."
 
@@ -203,7 +203,7 @@ The work goes ahead with the first choice of each. All can be turned round later
 | S5 | Every field of a tool card is a row of `src/ui/model-cards.ts`; `src/model-fields.ts` says which field holds which number of a primitive, a gear or a part, for opening, reading and editing alike. `src/ui/dom.ts` has the small helpers all panels use | The card sheets of Split to print, Auto ribs and Stress still write their own markup, through those helpers |
 | S6 | A cool light from behind, a pool of light under each part in its colour, darker corners | Motion between stages |
 | S7 | One test harness for 420 files, shared helpers, the smoke list found by rule, and `e2e/` type-checked for the first time. The audit, below | |
-| S8 | | All of it |
+| S8 | One way for each thing in the engine, the server and the modelling code; below | What was left on purpose is named below |
 
 Pose's Turn stays shut on a part with no joint, as `docs/plan-rotation-gizmo.md` R6 decided; an earlier draft of section 1 said otherwise.
 
@@ -221,17 +221,17 @@ A row counts as a control. Prepare showed 4 of its 17 parts before and shows 15 
 
 ### What the 25 % looks like from here
 
-| Area | 9.10.0 | 10.0.0 | Change |
-|---|---:|---:|---:|
-| tools and CI | 6538 | 6635 | +1.5 % |
-| engine | 117954 | 117954 | 0.0 % |
-| tests: Rust | 101766 | 101766 | 0.0 % |
-| tests: browser | 55763 | 52896 | -5.1 % |
-| tests: TypeScript | 87081 | 82279 | -5.5 % |
-| MCP server | 31189 | 31185 | -0.0 % |
-| modelling and plate logic | 107675 | 107595 | -0.1 % |
-| interface | 66538 | 64691 | -2.8 % |
-| **total** | 574504 | 565001 | -1.7 % |
+| Area | 9.10.0 | 10.0.0 | 10.1.0 | Change |
+|---|---:|---:|---:|---:|
+| tools and CI | 6538 | 6635 | 6635 | +1.5 % |
+| engine | 117954 | 117954 | 113871 | -3.5 % |
+| tests: Rust | 101766 | 101766 | 101563 | -0.2 % |
+| tests: browser | 55763 | 52896 | 52896 | -5.1 % |
+| tests: TypeScript | 87081 | 82279 | 82335 | -5.5 % |
+| MCP server | 31189 | 31185 | 30422 | -2.5 % |
+| modelling and plate logic | 107675 | 107595 | 105845 | -1.7 % |
+| interface | 66538 | 64691 | 64583 | -2.9 % |
+| **total** | 574504 | 565001 | 558150 | -2.8 % |
 
 ### S5: how it was proven
 
@@ -252,6 +252,32 @@ A test runs code; that does not make it a repeat of another that runs the same c
 | Unit tests | 0 | 428 of 455 files run code no other file runs; the rest check recipes, footprints, skill texts and golden files |
 | Rust tests | 0 | no two of about 1 800 are over 85 % alike in their text. They were not put through the faults |
 
+### S8: what had two ways, and has one
+
+The audit looked for the same run of code in two places with names and numbers left out, over all of `crates/`, `mcp/` and `src/`, and each find was read before it was touched.
+
+| Where | What is one now |
+|---|---|
+| Everywhere | Points, vectors, rounding and clamping: 366 small helpers in 157 files are `src/vec.ts` and `src/values.ts` |
+| Modelling | One box tree and one closest point of a triangle (`src/modeling/box-tree.ts`) for ribs, frames, selectors and picks; one solver frame for loops and planted points; the evaluation of NURBS curves; the train sums of a run in time with and without a loop |
+| A part's own fields | `src/part-marks.ts`: what a part says of itself is listed once, and duplicate, split, undo, the project file and the server all copy by that list |
+| Recipes | Building a list of steps one by one, as one, or queued (`src/modeling/run-steps.ts`) is the same code in the app and the server; a plugin's fresh run and its rebuild are one run (`src/recipe/run-once.ts`); one reader and writer of the plugin file |
+| Engine, modeler | Each feature as a solid of its own or on a part was two builders and is one; the refusals of the mechanical parts are one list; fields, outlines and errors cross to C++ one way |
+| Engine, simulation | The buckling and the frequency planners share `modal.rs` |
+| Engine, slicer | One print tower for every calibration, one place where G-code moves are written, one reader of a G-code file's numbers |
+| Pictures | One printer drawing for Prepare and Preview, one scene for painted volumes, one PNG writer |
+
+**Left as it is, on purpose:** the lists of session methods and of operation fields, which are long but say each thing once; the second contact search, which is there for its speed; `crates/lime-recipe`, which lust compiles too; the panels of the interface, which S5 went through.
+
+**What a user can notice:** Undo over MCP gives back a part's open-sheet mark, pivot, parent link and joint limits, which it used to lose. A recipe that fails in the app says the same code the server says. A calibration request that is not valid names the line, and an unknown one is refused with 400.
+
+**How it was proven:** the released engine and the new one were put side by side.
+
+- **Slices.** The samples under every golden setting (54) and 1 560 slices with random settings, turned parts, the belt and Klipper: every G-code file is the same, byte for byte. So are 132 calibration prints.
+- **The modeler and the simulation.** The kernel suites' 9 866 requests were recorded and played to both engines, with 408 more from the stress, buckling, frequency and rib suites. The replies differ only where the released engine also differs from itself: dates, timings, the order in a file, and the last digits of a sum.
+- **Modelling and server code.** 286 351 calls of 1 676 functions with the same input on both sides: no answer differs, once dates, timings and temporary folders are left out. 57 600 evaluations of NURBS curves and 402 457 damaged G-code files read the same.
+- **The tests.** Two new ones: the box tree against looking at every triangle, and undo over MCP giving back all a part says of itself, which fails on 10.0.0.
+
 ### What became of the 25 %
 
-It was not reached, and the reason is now measured rather than guessed: there is very little that repeats. The code went down by 1.7 %. What is left to try is S8, the second ways of doing one thing in the engine, the server and the modelling code. A larger cut would have to come from tests that do catch something, or from features.
+It was not reached, and the reason is measured rather than guessed: there is very little that repeats. S0 to S7 took 1.7 % away and S8, which merged every repeat it found worth merging, 1.2 % more. A larger cut would have to come from tests that do catch something, or from features.

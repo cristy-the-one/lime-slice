@@ -14,6 +14,8 @@ import { pathSamples } from "./sweep.ts";
 import { textStrokes } from "./text.ts";
 import { originFromCentre, originFromCorner } from "./placement.ts";
 import { fontById, isOutlineFont, isPenFont, isUserFont, MAX_OUTLINE_CHARS, penFontOf, penVersionedId, STROKE_FONT, styleOf, styleRefusal, versionedId, type PenFont } from "./text-fonts.ts";
+import { apply3, direction } from "../vec.ts";
+import { isPoint, roundTo as roundToOf } from "../values.ts";
 
 type Vec3 = [number, number, number];
 export type BooleanKind = "cut" | "fuse" | "common";
@@ -163,15 +165,6 @@ export function cleanOp<T extends Record<string, unknown>>(op: T): Record<string
   return out;
 }
 
-function mulVec(m: Mat3, v: readonly number[]): Vec3 {
-  return [m[0] * v[0]! + m[1] * v[1]! + m[2] * v[2]!, m[3] * v[0]! + m[4] * v[1]! + m[5] * v[2]!, m[6] * v[0]! + m[7] * v[1]! + m[8] * v[2]!];
-}
-
-function unit(v: Vec3): Vec3 | null {
-  const length = Math.hypot(v[0], v[1], v[2]);
-  return length > 1e-9 ? [v[0] / length, v[1] / length, v[2] / length] : null;
-}
-
 /** A turn of `deg` degrees about `axis` (Rodrigues). */
 function axisTurn(axis: Vec3, deg: number): Mat3 {
   const [x, y, z] = axis;
@@ -213,7 +206,7 @@ const LOCAL_FLIP: Partial<Record<PrimitiveKind, Mat3>> = {
 export function movedSpec(spec: PrimitiveSpec, motion: Motion): PrimitiveSpec | { reason: string } {
   const mid = turnCentre(spec);
   const centre: Vec3 = [spec.origin[0] + mid[0], spec.origin[1] + mid[1], spec.origin[2] + mid[2]];
-  const moved = mulVec(motion.m, centre);
+  const moved = apply3(motion.m, centre);
   const at: Vec3 = [moved[0] + motion.t[0], moved[1] + motion.t[1], moved[2] + motion.t[2]];
   let turn: Vec3 = [0, 0, 0];
   if (spec.primitive !== "sphere") {
@@ -224,19 +217,14 @@ export function movedSpec(spec: PrimitiveSpec, motion: Motion): PrimitiveSpec | 
       r = matMul(r, flip);
     }
     const euler = orientEuler(r);
-    turn = [round6(euler.rx), round6(euler.ry), round6(euler.rz)];
+    turn = [roundToOf(euler.rx, 6), roundToOf(euler.ry, 6), roundToOf(euler.rz, 6)];
   }
-  return { ...spec, origin: [round6(at[0] - mid[0]), round6(at[1] - mid[1]), round6(at[2] - mid[2])], turn };
-}
-
-function round6(value: number): number {
-  const out = Math.round(value * 1e6) / 1e6;
-  return Object.is(out, -0) ? 0 : out;
+  return { ...spec, origin: [roundToOf(at[0] - mid[0], 6), roundToOf(at[1] - mid[1], 6), roundToOf(at[2] - mid[2], 6)], turn };
 }
 
 /** A direction typed in the workplane, in the part's frame. */
 function planeVector(plane: Workplane, v: Vec3): Vec3 {
-  return mulVec(framePose(plane).m, v);
+  return apply3(framePose(plane).m, v);
 }
 
 /** The motions a pattern makes, the first one the original in place. */
@@ -266,7 +254,7 @@ export function patternMotions(spec: Record<string, unknown>, plane: Workplane):
   const count = Math.round(numOr(polar.count, 0));
   if (count < 1) return { reason: "A pattern count is at least 1." };
   if (count > MAX_PIECES) return { reason: TOO_MANY_COPIES };
-  const axis = unit(planeVector(plane, readVec3(polar.axis, [0, 0, 1])));
+  const axis = direction(planeVector(plane, readVec3(polar.axis, [0, 0, 1])));
   if (!axis) return { reason: "The polar axis needs a direction." };
   const centre = planePoint(plane, readVec3(polar!.centre, [0, 0, 0]));
   const total = numOr(polar!.angleDeg, 360);
@@ -274,7 +262,7 @@ export function patternMotions(spec: Record<string, unknown>, plane: Workplane):
   const out: Motion[] = [];
   for (let i = 0; i < count; i += 1) {
     const m = axisTurn(axis, step * i);
-    const turned = mulVec(m, centre);
+    const turned = apply3(m, centre);
     out.push({ m, t: [centre[0] - turned[0], centre[1] - turned[1], centre[2] - turned[2]], reflect: false });
   }
   return out;
@@ -294,7 +282,7 @@ export function pathMotions(path: Record<string, unknown>, plane: Workplane): Mo
   const align = path.align !== false;
   return samples.map(({ point, tangent }) => {
     const m = align ? turnBetween(first.tangent, tangent) : ([1, 0, 0, 0, 1, 0, 0, 0, 1] as Mat3);
-    const turned = mulVec(m, first.point);
+    const turned = apply3(m, first.point);
     return { m, t: [point[0] - turned[0], point[1] - turned[1], point[2] - turned[2]] as Vec3, reflect: false };
   });
 }
@@ -302,10 +290,10 @@ export function pathMotions(path: Record<string, unknown>, plane: Workplane): Mo
 /** The smallest turn taking unit vector a onto unit vector b. */
 function turnBetween(a: Vec3, b: Vec3): Mat3 {
   const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const axis = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
+  const axis = direction([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
   if (!axis) {
     if (c > 0) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    const side = unit(Math.abs(a[0]) < 0.9 ? [0, -a[2], a[1]] : [-a[2], 0, a[0]])!;
+    const side = direction(Math.abs(a[0]) < 0.9 ? [0, -a[2], a[1]] : [-a[2], 0, a[0]])!;
     return axisTurn(side, 180);
   }
   return axisTurn(axis, (Math.acos(Math.max(-1, Math.min(1, c))) * 180) / Math.PI);
@@ -405,7 +393,7 @@ function roundLettering(spec: Record<string, unknown>, ctx: ExpandContext, round
   if (spec.wrap !== undefined && spec.wrap !== "wrap" && spec.wrap !== "project") return { reason: "wrap is wrap or project. Wrap keeps the letters' size on the surface; project pushes them onto it along the face's normal." };
   if (spec.wrap === "project" && !free) return { reason: "Project is for a sphere, a torus or a freeform face; a cylinder and a cone wrap at true size." };
   if (spec.point !== undefined && (!Array.isArray(spec.point) || spec.point.length !== 3 || !spec.point.every((n) => typeof n === "number" && Number.isFinite(n)))) return { reason: "point is [x, y, z]: a point on the face." };
-  const point = (spec.point === undefined ? round.point : (spec.point as Vec3)).map(round6) as Vec3;
+  const point = (spec.point === undefined ? round.point : (spec.point as Vec3)).map((v: number) => roundToOf(v, 6)) as Vec3;
   const op: BooleanKind = spec.op === "cut" ? "cut" : "fuse";
   const angle = numOr(spec.angleDeg, 0);
   const step: Record<string, unknown> = {
@@ -472,7 +460,7 @@ function letteringPiece(spec: Record<string, unknown>, frame: { plane: Workplane
   const step: Record<string, unknown> = {
     kind: "lettering",
     op,
-    origin: planePoint(frame.plane, [u0, v0, 0]).map(round6),
+    origin: planePoint(frame.plane, [u0, v0, 0]).map((v: number) => roundToOf(v, 6)),
     turn: [...frame.plane.turn],
     text,
     font: userId ?? (pen ? penVersionedId(pen) : versionedId(font!)),
@@ -496,7 +484,7 @@ export function mirrorMotion(spec: Record<string, unknown>, plane: Workplane): M
   let normal: Vec3;
   if (named === "x" || named === "y" || named === "z") normal = named === "x" ? [1, 0, 0] : named === "y" ? [0, 1, 0] : [0, 0, 1];
   else normal = readVec3(spec.normal, [0, 0, 0]);
-  const n = unit(planeVector(plane, normal));
+  const n = direction(planeVector(plane, normal));
   if (!n) return { reason: "A mirror needs plane x, y, or z, or a normal." };
   const o = planePoint(plane, readVec3(spec.origin, [0, 0, 0]));
   const m: Mat3 = [
@@ -1255,8 +1243,7 @@ export function pieceReport(reply: Record<string, unknown>, toPart: (p: Vec3) =>
   const boxOf = (row: unknown): (Box & Record<string, unknown>) | null => {
     if (!row || typeof row !== "object") return null;
     const { min, max } = row as { min?: unknown; max?: unknown };
-    const ok = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
-    return ok(min) && ok(max) ? { ...(row as Record<string, unknown>), min, max } : null;
+    return isPoint(min) && isPoint(max) ? { ...(row as Record<string, unknown>), min, max } : null;
   };
   const placed = (box: Box) => {
     const lo: Vec3 = [Infinity, Infinity, Infinity];
@@ -1268,8 +1255,7 @@ export function pieceReport(reply: Record<string, unknown>, toPart: (p: Vec3) =>
         hi[i] = Math.max(hi[i]!, p[i]!);
       }
     }
-    const r = (n: number) => Math.round(n * 100) / 100;
-    return { centre: lo.map((v, i) => r((v + hi[i]!) / 2)) as Vec3, size: lo.map((v, i) => r(hi[i]! - v)) as Vec3 };
+    return { centre: lo.map((v, i) => roundToOf((v + hi[i]!) / 2, 2)) as Vec3, size: lo.map((v, i) => roundToOf(hi[i]! - v, 2)) as Vec3 };
   };
   const voids = (Array.isArray(reply.voids) ? reply.voids : []).map(boxOf).filter((row) => row !== null).map((row) => placed(row));
   const pieces = (Array.isArray(reply.pieces) ? reply.pieces : []).map(boxOf).filter((row) => row !== null).map((row) => ({
@@ -1340,15 +1326,15 @@ function flipLoops(loops: unknown): unknown {
 function reflectPoint(value: unknown, motion: Motion): unknown {
   const point = readVec3(value, [Number.NaN, Number.NaN, Number.NaN]);
   if (!Number.isFinite(point[0])) return value;
-  const moved = mulVec(motion.m, point);
-  return [round6(moved[0] + motion.t[0]), round6(moved[1] + motion.t[1]), round6(moved[2] + motion.t[2])];
+  const moved = apply3(motion.m, point);
+  return [roundToOf(moved[0] + motion.t[0], 6), roundToOf(moved[1] + motion.t[1], 6), roundToOf(moved[2] + motion.t[2], 6)];
 }
 
 function reflectDir(value: unknown, motion: Motion): unknown {
   const point = readVec3(value, [Number.NaN, Number.NaN, Number.NaN]);
   if (!Number.isFinite(point[0])) return value;
-  const moved = mulVec(motion.m, point);
-  return [round6(moved[0]), round6(moved[1]), round6(moved[2])];
+  const moved = apply3(motion.m, point);
+  return [roundToOf(moved[0], 6), roundToOf(moved[1], 6), roundToOf(moved[2], 6)];
 }
 
 function reflectCurve(value: unknown, motion: Motion): unknown {
@@ -1392,15 +1378,15 @@ function mirroredSweep(raw: Record<string, unknown>, motion: Motion): Record<str
 export function movedFeature(raw: Record<string, unknown>, plane: { origin: Vec3; turn: Vec3 }, motion: Motion): { op: Record<string, unknown> } | { reason: string } {
   if (raw.kind === "sweep") return { op: mirroredSweep(raw, motion) };
   if (raw.upTo !== undefined) return { reason: "A repeated extrude cannot stop at a face. Give it a depth." };
-  const at = mulVec(motion.m, plane.origin);
+  const at = apply3(motion.m, plane.origin);
   let r = matMul(motion.m, eulerOrient(plane.turn[0], plane.turn[1], plane.turn[2]));
   if (motion.reflect) r = matMul(r, [-1, 0, 0, 0, 1, 0, 0, 0, 1]);
   const euler = orientEuler(r);
   const { face: _face, faceIndex: _faceIndex, from: _from, label: _label, ...rest } = raw;
   const moved: Record<string, unknown> = {
     ...rest,
-    origin: [round6(at[0] + motion.t[0]), round6(at[1] + motion.t[1]), round6(at[2] + motion.t[2])],
-    turn: [round6(euler.rx), round6(euler.ry), round6(euler.rz)],
+    origin: [roundToOf(at[0] + motion.t[0], 6), roundToOf(at[1] + motion.t[1], 6), roundToOf(at[2] + motion.t[2], 6)],
+    turn: [roundToOf(euler.rx, 6), roundToOf(euler.ry, 6), roundToOf(euler.rz, 6)],
   };
   if (!motion.reflect) return { op: moved };
   if (Array.isArray(moved.profile)) moved.profile = moved.profile.map(flipU);

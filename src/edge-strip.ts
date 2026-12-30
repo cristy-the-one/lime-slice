@@ -1,5 +1,6 @@
 import { faceNormal, tableSize, vertexIds } from "./mesh-edges.ts";
 import { STROKE_STEP_R, type Vec3 } from "./support-paint.ts";
+import { add, dot, len as length, lerp, scale, sub } from "./vec.ts";
 
 /** The Prepare outline's crease angle: faces that bend more than this are different regions. */
 export const REGION_THRESHOLD_DEG = 25;
@@ -106,17 +107,11 @@ export interface EdgeLoop {
 }
 
 const at = (p: Float32Array, v: number): Vec3 => [p[v * 3]!, p[v * 3 + 1]!, p[v * 3 + 2]!];
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
 const distance = (a: Vec3, b: Vec3) => length(sub(a, b));
 const unit = (a: Vec3): Vec3 => {
   const len = length(a);
   return len > 1e-12 ? scale(a, 1 / len) : [0, 0, 0];
 };
-const lerp = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 export function boundaryLoops(positions: Float32Array, regions: FaceRegions, region: number): EdgeLoop[] {
   const { twin } = regions;

@@ -11,6 +11,7 @@
  */
 
 import { inPlaneAxes } from "./plane-axes.ts";
+import { add, cross, dot, scale, sub } from "./vec.ts";
 
 // Lives in ./plane-axes.ts, which loads with the app (workplanes use it), so they need not load this module.
 export { inPlaneAxes };
@@ -354,26 +355,6 @@ function dominant(v: Vec3): number {
 /** Components a rounding step away from zero are zero, so an untilted axis stays exactly that axis. */
 function clean(v: Vec3): Vec3 {
   return v.map((value) => (Math.abs(value) < 1e-12 ? 0 : value)) as Vec3;
-}
-
-function add(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function scale(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 function unit(a: Vec3): Vec3 {

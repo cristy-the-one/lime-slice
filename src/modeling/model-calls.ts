@@ -25,6 +25,7 @@ import { edgeGeometry, faceRows } from "./solid-geometry.ts";
 import { typedView } from "./typed-view.ts";
 import { neighboursStay } from "../push-pull.ts";
 import { roundedBox, toolBox, toolBoxExact, toolMmOf, type ToolBox } from "./placement.ts";
+import { roundTo } from "../values.ts";
 
 /** A solid as the Model calls read it: its fingerprint, mesh, face and edge rows, edge polylines and box. */
 export type SolidView = NonNullable<ReturnType<typeof solidView>>;
@@ -372,19 +373,17 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
 /** Where a move went when the place asked for would break the part, in the frame the offset was typed in; how far a face turned; or how far each face moved. `along`: the edge only goes along one face, and `shortMm` is what is missing there. */
 export type Settled = { offset: number[]; shortMm: number; along?: true } | { deg: number; shortDeg: number } | { distances: number[]; shortMm: number };
 
-const clean = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
-
 /** An offset the engine answers in the solid's frame, in the frame ops are typed in. */
 function offsetIn(offset: unknown, pose: Affine): number[] | null {
-  return Array.isArray(offset) ? turnOffset(pose, offset as number[]).map(clean) : null;
+  return Array.isArray(offset) ? turnOffset(pose, offset as number[]).map((v: number) => roundTo(v, 4)) : null;
 }
 
 export function settledPlace(reply: Record<string, unknown>, pose: Affine): Settled | null {
   const { offset, shortMm, along, deg, shortDeg, distances } = (reply.settled ?? {}) as { offset?: unknown; shortMm?: unknown; along?: unknown; deg?: unknown; shortDeg?: unknown; distances?: unknown };
-  if (Array.isArray(distances) && typeof shortMm === "number") return { distances: (distances as number[]).map(clean), shortMm: clean(shortMm) };
-  if (typeof deg === "number" && typeof shortDeg === "number") return { deg: clean(deg), shortDeg: clean(shortDeg) };
+  if (Array.isArray(distances) && typeof shortMm === "number") return { distances: (distances as number[]).map((v: number) => roundTo(v, 4)), shortMm: roundTo(shortMm, 4) };
+  if (typeof deg === "number" && typeof shortDeg === "number") return { deg: roundTo(deg, 4), shortDeg: roundTo(shortDeg, 4) };
   const place = offsetIn(offset, pose);
-  return place && typeof shortMm === "number" ? { offset: place, shortMm: clean(shortMm * poseScale(pose)), ...(along === true ? { along: true as const } : {}) } : null;
+  return place && typeof shortMm === "number" ? { offset: place, shortMm: roundTo(shortMm * poseScale(pose), 4), ...(along === true ? { along: true as const } : {}) } : null;
 }
 
 /** Steps the kernel settles or names more of: what it did is what is stored and answered. */

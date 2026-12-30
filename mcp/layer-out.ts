@@ -1,12 +1,12 @@
 /**
  * Layer paths as a file in the workspace. Coordinates stay in millimetres.
  */
-import { deflateSync } from "node:zlib";
 
 import { colorForPath, colorForReading, readsStress, type ColorMode } from "../src/colors.ts";
 import { cellPieces, type StressCells } from "../src/sim/stress-cells.ts";
 import { decodePaths, type PreviewPath } from "../src/preview-wire.ts";
 import type { PathColumns } from "../src/preview-wire.ts";
+import { pngFromRgb } from "./render.ts";
 
 /** Keep sampling in the part frame; only drawing adds the sliced bed offset. */
 type LayerPath = PreviewPath & { offset?: readonly [number, number] };
@@ -72,33 +72,6 @@ function hex(color: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-
-/** A top view of the layer. `longEdge` is pixels on the longer side. */
 /**
  * A sliced stress result to colour by: its cells, which plate objects it is
  * of, and the layer's height, for each bead's middle.
@@ -109,6 +82,7 @@ export interface LayerStress {
   layerZ: number;
 }
 
+/** A top view of the layer. `longEdge` is pixels on the longer side. */
 export function pathsPng(paths: readonly LayerPath[], longEdge: number, colourBy: ColorMode, stress?: LayerStress): Uint8Array {
   const edge = Math.max(32, Math.min(1024, Math.round(longEdge)));
   const width = edge;
@@ -172,24 +146,5 @@ export function pathsPng(paths: readonly LayerPath[], longEdge: number, colourBy
     const color = hex(colorForPath(path.kind, colourBy, path.toughness, path.effectiveSpeed));
     for (let i = 1; i < path.pts.length; i += 1) line(px(...path.pts[i - 1]!), px(...path.pts[i]!), color);
   }
-  const raw = new Uint8Array((width * 3 + 1) * height);
-  for (let y = 0; y < height; y += 1) {
-    const row = y * (width * 3 + 1);
-    raw.set(rgb.subarray(y * width * 3, (y + 1) * width * 3), row + 1);
-  }
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  const signature = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const parts = [signature, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
-  const png = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    png.set(part, offset);
-    offset += part.length;
-  }
-  return png;
+  return pngFromRgb(rgb, width, height);
 }

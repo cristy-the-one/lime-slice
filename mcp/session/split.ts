@@ -2,6 +2,7 @@
  * Split to print: partition ops, pieces, fit coupons, and the piece exports.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { pieceMarks } from "../../src/part-marks.ts";
 import { writeFileSync } from "node:fs";
 import { base64ToBytes } from "../../src/base64.ts";
 import { plainModelError } from "../../src/modeling/model-error.ts";
@@ -18,22 +19,23 @@ import { applyRequest, editRequest, exportRequest, probeRequest } from "../../sr
 import { boundsOf, readBroken, readBuilt, nodeHandle } from "../../src/modeling/model-calls.ts";
 import { pieceIsSheet, solidView } from "./sheet.ts";
 import { keptSide, splitKeep } from "../../src/modeling/part-reads.ts";
-import { applyPose, isIdentity, typedPoseOf, type Affine } from "../../src/model-space.ts";
+import { applyPose, copyPose, isIdentity, typedPoseOf } from "../../src/model-space.ts";
 import { keptSteps, newTree, opLabel, pathTo, renumberedSteps, reserveId, withChild, withNode, type PartitionModelOp, type ModelOp, type ModelTree } from "../../src/model-tree.ts";
-import type { PaintDisk } from "../../src/support-paint.ts";
 import { ARRANGE_GAP_MM, arrangedObjects, printedObjects } from "../../src/plate.ts";
 import { checkAgainstSlice, findingSummary, fixableEdges, readFinding, readHoldPatches, sliceCheckSummary, type Finding, type SlicedPose, transitionAngleLimit, transitionFindRequest, transitionBuild, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM, type TransitionFix } from "../../src/model-transition.ts";
 import { sequentialClearance } from "../../src/settings-rules.ts";
-import type { Workplane } from "../../src/workplane.ts";
+import { copyWorkplane } from "../../src/workplane.ts";
 import { printerTarget, targetPrinter } from "../../src/ui/machine-library.ts";
 import { stlBytes } from "../request.ts";
 import { cleanOp } from "../../src/modeling/compose.ts";
 import { assemblyOf, attached } from "../../src/assembly.ts";
 import { featureSolidInModel } from "../../src/model-features.ts";
 import { resolveWrite } from "../workspace.ts";
-import { CHORD, ModelRunaway, type PlateObject, SLICE_CHECK_MCP, STEP, UNKNOWN_OBJECT, joined, numberNotes, numbered, pinsOf, shownName } from "./shared.ts";
+import { CHORD, ModelRunaway, type PlateObject, SLICE_CHECK_MCP, STEP, UNKNOWN_OBJECT, copyStand, copyPaint, joined, noPaint, numberNotes, numbered, pinsOf, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
+import { roundTo } from "../../src/values.ts";
+import { type Point3 } from "../../src/vec.ts";
 
 function splitKeepMethod(this: Session, raw: unknown): "both" | "above" | "below" {
   return splitKeep(raw);
@@ -58,19 +60,12 @@ function keepOtherHalf(this: Session, obj: PlateObject, otherKey: string, other:
     bytes: new Uint8Array(),
     source: Float32Array.from(piece.positions),
     triangles: piece.positions.length / 9,
-    orient: [...obj.orient] as Mat3,
-    offset: { ...obj.offset },
-    modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
-    workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
+    ...copyStand(obj),
     tree: newTree(otherKey, { kind: "piece", tree: obj.tree?.key ?? otherKey, node }, "Split", piece.fingerprint),
     solid: piece,
     probes: new Map(),
     platedNode: null,
-    supportEdits: obj.supportEdits.map((entry) => structuredClone(entry)),
-    supportPaint: obj.supportPaint.map((disk) => ({ ...disk, p: [...disk.p] as PaintDisk["p"], n: [...disk.n] as PaintDisk["n"] })),
-    seamPaint: obj.seamPaint.map((disk) => structuredClone(disk)),
-    reinforcement: obj.reinforcement.map((region) => structuredClone(region)),
-    objectSettings: { ...obj.objectSettings },
+    ...copyPaint(obj),
     // The half has no STEP or build of its own until its first commit.
     brep: undefined,
     buildLog: undefined,
@@ -184,7 +179,7 @@ async function planTransition(this: Session, obj: PlateObject, spec: Record<stri
  * --- Print transitions, step 6b (plan decision 7). `finding` marked with what the latest slice saw hanging at its
  * edges, when that slice is still this plate as it is (the stamp `gcode_summary` reads); as it is otherwise.
  */
-function againstSlice(this: Session, obj: PlateObject, finding: Finding, build: readonly number[]): Finding {
+function againstSlice(this: Session, obj: PlateObject, finding: Finding, build: Point3): Finding {
   const job = this.latest;
   const wire = job?.wire;
   if (!job || !wire || this.staleReason(job) || !wire.partHold || !obj.solid) return finding;
@@ -302,11 +297,10 @@ async function probePartition(this: Session, obj: PlateObject, tree: ModelTree, 
   }
   if (reply.ok !== true) return refuse("kernel-refused", plainModelError(typeof reply.error === "string" ? reply.error : "This does not fit."));
   const parts = Array.isArray(reply.parts) ? (reply.parts as { volumeMm3?: unknown; min?: unknown; max?: unknown }[]) : [];
-  const mm = (value: number) => Math.round(value * 100) / 100;
   const pieces = parts.map((part, index) => {
     const corners = Array.isArray(part.min) && Array.isArray(part.max) ? [part.min as number[], part.max as number[]] : null;
     const placed = corners ? boundsOf([0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => applyPose(typedPoseOf(obj), [corners[k & 1]![0]!, corners[(k >> 1) & 1]![1]!, corners[(k >> 2) & 1]![2]!]))) : null;
-    return { part: index + 1, volumeMm3: mm(Number(part.volumeMm3)), ...(placed ? { min: placed.min.map(mm), max: placed.max.map(mm) } : {}) };
+    return { part: index + 1, volumeMm3: roundTo(Number(part.volumeMm3), 2), ...(placed ? { min: placed.min.map((v: number) => roundTo(v, 2)), max: placed.max.map((v: number) => roundTo(v, 2)) } : {}) };
   });
   obj.probes.set(probeKey(String(at), op), true);
   // The planner's sentences first (a count that does not fit, a wall too thin), then the kernel's.
@@ -419,21 +413,15 @@ function partitionPiece(this: Session, obj: PlateObject, entry: Record<string, u
     offset: { ...obj.offset },
     seatMm: obj.seatMm,
     stepTolerance: obj.stepTolerance,
-    modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
+    modelPose: copyPose(obj.modelPose),
     ...(obj.frame ? { frame: obj.frame } : {}),
-    workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
+    workplane: copyWorkplane(obj.workplane),
     tree: newTree(key, { kind: "piece", tree: obj.tree.key, node, index }, `Part ${index}`, solid.fingerprint),
     solid,
     probes: new Map(),
-    supportEdits: [],
-    supportPaint: [],
-    seamPaint: [],
-    reinforcement: [],
+    ...noPaint(),
     objectSettings: { ...obj.objectSettings },
-    ...(obj.dontPrint ? { dontPrint: true as const } : {}),
-    ...(obj.material !== undefined ? { material: obj.material } : {}),
-    ...(obj.glow ? { glow: obj.glow } : {}),
-    ...(obj.color ? { color: obj.color } : {}),
+    ...pieceMarks(obj),
     platedNode: null,
   });
   return id;

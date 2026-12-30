@@ -283,6 +283,27 @@ IMPLEMENT_STANDARD_RTTIEXT(LimeOcctLogPrinter, Message_Printer)
 
 namespace lime_occt {
 
+/// A boolean of `arguments` with `tools`: its inputs left alone, in parallel, and without a history nobody reads.
+template <class Boolean>
+static void set_up(Boolean& boolean, const NCollection_List<TopoDS_Shape>& arguments, const NCollection_List<TopoDS_Shape>& tools) {
+    boolean.SetArguments(arguments);
+    boolean.SetTools(tools);
+    boolean.SetNonDestructive(true);
+    boolean.SetRunParallel(true);
+    boolean.SetUseOBB(true);
+    boolean.SetToFillHistory(false);
+}
+
+/// `values` as Open CASCADE takes them, counted from 1.
+template <class T>
+static NCollection_Array1<T> array_of(const std::vector<T>& values) {
+    NCollection_Array1<T> out(1, static_cast<int>(values.size()));
+    for (size_t i = 0; i < values.size(); ++i) {
+        out.SetValue(static_cast<int>(i) + 1, values[i]);
+    }
+    return out;
+}
+
 std::string occt_log_path() {
     const char* bases[] = {std::getenv("LOCALAPPDATA"), std::getenv("TEMP"), std::getenv("TMPDIR"), std::getenv("TMP")};
     for (const char* base : bases) {
@@ -3248,6 +3269,25 @@ std::string blend_refusal(const TopoDS_Shape& shape, const std::vector<TopoDS_Ed
     return "";
 }
 
+/// Builds a fillet or a chamfer whose edges are in, within the deadline, and keeps it when it is a solid.
+bool finish_blend(BRepBuilderAPI_MakeShape& builder, const char* failed, TopoDS_Shape& built, double& volume, std::string& error) {
+    Handle(Message_ProgressIndicator) watch;
+    builder.Build(deadline_range(watch));
+    if (!builder.IsDone() || builder.Shape().IsNull()) {
+        error = past_deadline() ? deadline_message() : failed;
+        return false;
+    }
+    const TopoDS_Shape solid = as_solid(builder.Shape());
+    const double solid_volume = solid.IsNull() || !has_solid(solid) ? 0.0 : volume_of(solid);
+    if (!(solid_volume > 1e-6)) {
+        error = failed;
+        return false;
+    }
+    built = builder.Shape();
+    volume = solid_volume;
+    return true;
+}
+
 /// Build a fillet or chamfer on a copy. Every edge is added before the one Build, so corners blend together.
 bool blend_build(
     const TopoDS_Shape& current,
@@ -3272,41 +3312,13 @@ bool blend_build(
     }
     note_build();
     try {
-        TopoDS_Shape shape;
-        if (chamfer) {
-            BRepFilletAPI_MakeChamfer builder(current);
+        const auto blend = [&](auto builder) {
             for (const TopoDS_Edge& edge : edges) {
                 builder.Add(size, edge);
             }
-            Handle(Message_ProgressIndicator) watch;
-            builder.Build(deadline_range(watch));
-            if (!builder.IsDone() || builder.Shape().IsNull()) {
-                error = past_deadline() ? deadline_message() : failed;
-                return false;
-            }
-            shape = builder.Shape();
-        } else {
-            BRepFilletAPI_MakeFillet builder(current);
-            for (const TopoDS_Edge& edge : edges) {
-                builder.Add(size, edge);
-            }
-            Handle(Message_ProgressIndicator) watch;
-            builder.Build(deadline_range(watch));
-            if (!builder.IsDone() || builder.Shape().IsNull()) {
-                error = past_deadline() ? deadline_message() : failed;
-                return false;
-            }
-            shape = builder.Shape();
-        }
-        const TopoDS_Shape solid = as_solid(shape);
-        const double solid_volume = solid.IsNull() || !has_solid(solid) ? 0.0 : volume_of(solid);
-        if (!(solid_volume > 1e-6)) {
-            error = failed;
-            return false;
-        }
-        built = shape;
-        volume = solid_volume;
-        return true;
+            return finish_blend(builder, failed, built, volume, error);
+        };
+        return chamfer ? blend(BRepFilletAPI_MakeChamfer(current)) : blend(BRepFilletAPI_MakeFillet(current));
     } catch (const Standard_Failure&) {
         error = failed;
         return false;
@@ -3373,21 +3385,7 @@ bool chamfer2_build(
                 builder.Add(size, second, edges[i], faces[i]);
             }
         }
-        Handle(Message_ProgressIndicator) watch;
-        builder.Build(deadline_range(watch));
-        if (!builder.IsDone() || builder.Shape().IsNull()) {
-            error = past_deadline() ? deadline_message() : failed;
-            return false;
-        }
-        const TopoDS_Shape solid = as_solid(builder.Shape());
-        const double solid_volume = solid.IsNull() || !has_solid(solid) ? 0.0 : volume_of(solid);
-        if (!(solid_volume > 1e-6)) {
-            error = failed;
-            return false;
-        }
-        built = builder.Shape();
-        volume = solid_volume;
-        return true;
+        return finish_blend(builder, failed, built, volume, error);
     } catch (const Standard_Failure&) {
         error = failed;
         return false;
@@ -3423,21 +3421,7 @@ bool chamfer_angles_build(
             }
             builder.AddDA(sizes[i], angles_deg[i] * kPi / 180.0, edges[i], faces[i]);
         }
-        Handle(Message_ProgressIndicator) watch;
-        builder.Build(deadline_range(watch));
-        if (!builder.IsDone() || builder.Shape().IsNull()) {
-            error = past_deadline() ? deadline_message() : failed;
-            return false;
-        }
-        const TopoDS_Shape solid = as_solid(builder.Shape());
-        const double solid_volume = solid.IsNull() || !has_solid(solid) ? 0.0 : volume_of(solid);
-        if (!(solid_volume > 1e-6)) {
-            error = failed;
-            return false;
-        }
-        built = builder.Shape();
-        volume = solid_volume;
-        return true;
+        return finish_blend(builder, failed, built, volume, error);
     } catch (const Standard_Failure&) {
         error = failed;
         return false;
@@ -3739,12 +3723,7 @@ TopoDS_Shape build_lip_gusset(
         NCollection_List<TopoDS_Shape> args, tools;
         args.Append(sweep.Shape());
         tools.Append(side.Shape());
-        clipped.SetArguments(args);
-        clipped.SetTools(tools);
-        clipped.SetNonDestructive(true);
-        clipped.SetRunParallel(true);
-        clipped.SetUseOBB(true);
-        clipped.SetToFillHistory(false);
+        set_up(clipped, args, tools);
         clipped.Build();
     }
     if (!clipped.IsDone() || clipped.HasErrors() || clipped.Shape().IsNull()) {
@@ -3756,12 +3735,7 @@ TopoDS_Shape build_lip_gusset(
         NCollection_List<TopoDS_Shape> args, tools;
         args.Append(clipped.Shape());
         tools.Append(current);
-        left.SetArguments(args);
-        left.SetTools(tools);
-        left.SetNonDestructive(true);
-        left.SetRunParallel(true);
-        left.SetUseOBB(true);
-        left.SetToFillHistory(false);
+        set_up(left, args, tools);
         left.Build();
     }
     if (!left.IsDone() || left.HasErrors() || left.Shape().IsNull()) {
@@ -4859,28 +4833,14 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
         TDF_Tool::Entry(label, entry);
         return entry.ToCString();
     };
-    auto srgb_of = [](const Quantity_Color& qc, double out_rgb[3]) {
-        double r = 0, g = 0, b = 0;
-        qc.Values(r, g, b, Quantity_TOC_sRGB);
-        out_rgb[0] = r;
-        out_rgb[1] = g;
-        out_rgb[2] = b;
-    };
-    auto label_color = [&](const TDF_Label& label, double out_rgb[3]) -> bool {
+    // The colour of a label or of a shape, sRGB; false when it has none.
+    auto color_of = [&](const auto& what, double out_rgb[3]) -> bool {
         Quantity_Color qc;
-        if (colors->GetColor(label, XCAFDoc_ColorSurf, qc) || colors->GetColor(label, XCAFDoc_ColorGen, qc)) {
-            srgb_of(qc, out_rgb);
-            return true;
+        if (!colors->GetColor(what, XCAFDoc_ColorSurf, qc) && !colors->GetColor(what, XCAFDoc_ColorGen, qc)) {
+            return false;
         }
-        return false;
-    };
-    auto shape_color = [&](const TopoDS_Shape& shape, double out_rgb[3]) -> bool {
-        Quantity_Color qc;
-        if (colors->GetColor(shape, XCAFDoc_ColorSurf, qc) || colors->GetColor(shape, XCAFDoc_ColorGen, qc)) {
-            srgb_of(qc, out_rgb);
-            return true;
-        }
-        return false;
+        qc.Values(out_rgb[0], out_rgb[1], out_rgb[2], Quantity_TOC_sRGB);
+        return true;
     };
     // A product read once: its solids, and its colour, on its own shape or on each of its solids.
     auto product_of = [&](const TDF_Label& ref) -> std::string {
@@ -4889,14 +4849,14 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
         ProductInfo info;
         info.id = pid;
         info.name = label_name_of(ref);
-        info.has_color = label_color(ref, info.color);
+        info.has_color = color_of(ref, info.color);
         const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(ref);
         for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
             info.solids += 1;
             double rgb[3] = {0, 0, 0};
             if (info.has_color) {
                 info.colored_solids += 1;
-            } else if (shape_color(solid.Current(), rgb)) {
+            } else if (color_of(solid.Current(), rgb)) {
                 info.colored_solids += 1;
                 if (info.colored_solids == 1) std::memcpy(info.color, rgb, sizeof(rgb));
             }
@@ -4922,7 +4882,7 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
         info.pose[9] = t.X();
         info.pose[10] = t.Y();
         info.pose[11] = t.Z();
-        if (is_component && label_color(comp, info.color)) {
+        if (is_component && color_of(comp, info.color)) {
             info.has_color = true;
             info.color_on_instance = true;
         } else {
@@ -5202,12 +5162,7 @@ bool build_split(
             NCollection_List<TopoDS_Shape> tools;
             tools.Append(pieces[index]);
             BRepAlgoAPI_Fuse fuse;
-            fuse.SetArguments(objects);
-            fuse.SetTools(tools);
-            fuse.SetNonDestructive(true);
-            fuse.SetRunParallel(true);
-            fuse.SetUseOBB(true);
-            fuse.SetToFillHistory(false);
+            set_up(fuse, objects, tools);
             fuse.Build();
             if (!fuse.IsDone() || fuse.HasErrors() || fuse.Shape().IsNull()) {
                 join_error = "Open CASCADE did not join the split pieces";
@@ -5985,12 +5940,7 @@ void engrave_numbers(
         NCollection_List<TopoDS_Shape> arguments;
         arguments.Append(piece.shape);
         BRepAlgoAPI_Cut cut;
-        cut.SetArguments(arguments);
-        cut.SetTools(tools);
-        cut.SetNonDestructive(true);
-        cut.SetRunParallel(true);
-        cut.SetUseOBB(true);
-        cut.SetToFillHistory(false);
+        set_up(cut, arguments, tools);
         note_build();
         Handle(Message_ProgressIndicator) watch;
         cut.Build(deadline_range(watch));
@@ -6033,22 +5983,12 @@ TopoDS_Shape joint_boolean(const TopoDS_Shape& piece, const TopoDS_Shape& tool, 
     Handle(Message_ProgressIndicator) watch;
     if (fuse) {
         BRepAlgoAPI_Fuse op;
-        op.SetArguments(arguments);
-        op.SetTools(tools);
-        op.SetNonDestructive(true);
-        op.SetRunParallel(true);
-        op.SetUseOBB(true);
-        op.SetToFillHistory(false);
+        set_up(op, arguments, tools);
         op.Build(deadline_range(watch));
         return op.IsDone() && !op.HasErrors() ? whole_solid(op.Shape()) : TopoDS_Shape();
     }
     BRepAlgoAPI_Cut op;
-    op.SetArguments(arguments);
-    op.SetTools(tools);
-    op.SetNonDestructive(true);
-    op.SetRunParallel(true);
-    op.SetUseOBB(true);
-    op.SetToFillHistory(false);
+    set_up(op, arguments, tools);
     op.Build(deadline_range(watch));
     return op.IsDone() && !op.HasErrors() ? whole_solid(op.Shape()) : TopoDS_Shape();
 }
@@ -6576,12 +6516,7 @@ bool build_fit_coupon(const FitCoupon& coupon, FitCouponResult& made, std::strin
         NCollection_List<TopoDS_Shape> arguments;
         arguments.Append(plate);
         BRepAlgoAPI_Cut cut;
-        cut.SetArguments(arguments);
-        cut.SetTools(tools);
-        cut.SetNonDestructive(true);
-        cut.SetRunParallel(true);
-        cut.SetUseOBB(true);
-        cut.SetToFillHistory(false);
+        set_up(cut, arguments, tools);
         note_build();
         Handle(Message_ProgressIndicator) watch;
         cut.Build(deadline_range(watch));
@@ -7273,6 +7208,61 @@ std::string surface_at_json(const Held& held, const double* rays, int count, std
     return out.str();
 }
 
+namespace {
+
+/// A loft as one valid solid the right way out. `flat` is what to say when it has no volume.
+TopoDS_Shape closed_loft(TopoDS_Shape tool, const char* flat, std::string& error) {
+    if (!has_solid(tool)) {
+        error = "The loft did not close into a solid.";
+        return {};
+    }
+    tool = as_solid(tool);
+    SignedVolume props;
+    integrate(tool, props);
+    if (std::abs(props.Mass()) <= 1e-6) {
+        error = flat;
+        return {};
+    }
+    if (props.Mass() < 0.0) {
+        tool.Reverse();
+    }
+    if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
+        ShapeFix_Solid fix;
+        fix.Init(TopoDS::Solid(tool));
+        fix.Perform();
+        tool = fix.Solid();
+        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
+            error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
+            return {};
+        }
+    }
+    return tool;
+}
+
+/// The solid through `wires` in order, before it is combined with the part. Shared by an outline and each hole.
+TopoDS_Shape loft_wires(const std::vector<TopoDS_Wire>& wires, bool ruled, std::string& error) {
+    BRepOffsetAPI_ThruSections loft(true, ruled ? true : false, 1e-6);
+    loft.CheckCompatibility(true);
+    for (const TopoDS_Wire& wire : wires) {
+        loft.AddWire(wire);
+    }
+    TopoDS_Shape tool;
+    try {
+        loft.Build();
+        if (!loft.IsDone() || loft.Shape().IsNull()) {
+            error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
+            return {};
+        }
+        tool = loft.Shape();
+    } catch (const Standard_Failure&) {
+        error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
+        return {};
+    }
+    return closed_loft(tool, "The loft has no volume: its sections lie in one plane. Turn them so each section's plane crosses the way between them (W along the path).", error);
+}
+
+}  // namespace
+
 TopoDS_Shape build_loft(
     const TopoDS_Shape& current,
     double before,
@@ -7289,51 +7279,17 @@ TopoDS_Shape build_loft(
         error = "A loft takes at most 200 sections.";
         return {};
     }
-    TopoDS_Shape tool;
-    BRepOffsetAPI_ThruSections loft(true, ruled ? true : false, 1e-6);
-    loft.CheckCompatibility(true);
+    std::vector<TopoDS_Wire> wires;
     for (size_t i = 0; i < sections.size(); ++i) {
-        const TopoDS_Wire wire = section_wire(sections[i], error);
-        if (wire.IsNull()) {
+        wires.push_back(section_wire(sections[i], error));
+        if (wires.back().IsNull()) {
             error = "Section " + std::to_string(i) + ": " + (error.empty() ? std::string("it could not be built.") : error);
             return {};
         }
-        loft.AddWire(wire);
     }
-    try {
-        loft.Build();
-        if (!loft.IsDone() || loft.Shape().IsNull()) {
-            error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
-            return {};
-        }
-        tool = loft.Shape();
-    } catch (const Standard_Failure&) {
-        error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
+    const TopoDS_Shape tool = loft_wires(wires, ruled, error);
+    if (tool.IsNull()) {
         return {};
-    }
-    if (!has_solid(tool)) {
-        error = "The loft did not close into a solid.";
-        return {};
-    }
-    tool = as_solid(tool);
-    SignedVolume props;
-    integrate(tool, props);
-    if (std::abs(props.Mass()) <= 1e-6) {
-        error = "The loft has no volume: its sections lie in one plane. Turn them so each section's plane crosses the way between them (W along the path).";
-        return {};
-    }
-    if (props.Mass() < 0.0) {
-        tool.Reverse();
-    }
-    if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-        ShapeFix_Solid fix;
-        fix.Init(TopoDS::Solid(tool));
-        fix.Perform();
-        tool = fix.Solid();
-        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-            error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
-            return {};
-        }
     }
     return combine_profile(current, before, which, tool, "loft", volume, error);
 }
@@ -7943,6 +7899,21 @@ TopoDS_Shape build_extrude_extent(
         error);
 }
 
+/// `face` turned about `axis`, the right way out: a profile on the other side of its axis turns the solid inside out.
+static TopoDS_Shape revolved(const TopoDS_Face& face, const gp_Ax1& axis, double angle_deg, std::string& error) {
+    BRepPrimAPI_MakeRevol revol(face, axis, std::min(angle_deg, 360.0) * kPi / 180.0, true);
+    TopoDS_Shape tool = built(revol, "revolve", error);
+    if (tool.IsNull()) {
+        return {};
+    }
+    SignedVolume props;
+    integrate(tool, props);
+    if (props.Mass() < 0.0) {
+        tool.Reverse();
+    }
+    return tool;
+}
+
 TopoDS_Shape build_revolve(
     const TopoDS_Shape& current,
     double before,
@@ -7984,18 +7955,9 @@ TopoDS_Shape build_revolve(
         return {};
     }
     const gp_Vec along = gp_Vec(frame.u) * du + gp_Vec(frame.v) * dv;
-    const gp_Ax1 turn_axis(frame.at(axis[0], axis[1]), gp_Dir(along));
-    const double angle = std::min(angle_deg, 360.0) * kPi / 180.0;
-    BRepPrimAPI_MakeRevol revol(face, turn_axis, angle, true);
-    TopoDS_Shape tool = built(revol, "revolve", error);
+    const TopoDS_Shape tool = revolved(face, gp_Ax1(frame.at(axis[0], axis[1]), gp_Dir(along)), angle_deg, error);
     if (tool.IsNull()) {
         return {};
-    }
-    // A profile on the other side of its axis turns the solid inside out.
-    SignedVolume props;
-    integrate(tool, props);
-    if (props.Mass() < 0.0) {
-        tool.Reverse();
     }
     return combine_profile(current, before, which, tool, "revolve", volume, error);
 }
@@ -8769,52 +8731,6 @@ bool crosses_axis(const ProfileFrame& frame, const TopoDS_Face& face, const doub
     return lo < -kProfileMm && hi > kProfileMm;
 }
 
-/// The solid through `wires` in order, before it is combined with the part. Shared by an outline and each hole.
-TopoDS_Shape loft_wires(const std::vector<TopoDS_Wire>& wires, bool ruled, std::string& error) {
-    BRepOffsetAPI_ThruSections loft(true, ruled ? true : false, 1e-6);
-    loft.CheckCompatibility(true);
-    for (const TopoDS_Wire& wire : wires) {
-        loft.AddWire(wire);
-    }
-    TopoDS_Shape tool;
-    try {
-        loft.Build();
-        if (!loft.IsDone() || loft.Shape().IsNull()) {
-            error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
-            return {};
-        }
-        tool = loft.Shape();
-    } catch (const Standard_Failure&) {
-        error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
-        return {};
-    }
-    if (!has_solid(tool)) {
-        error = "The loft did not close into a solid.";
-        return {};
-    }
-    tool = as_solid(tool);
-    SignedVolume props;
-    integrate(tool, props);
-    if (std::abs(props.Mass()) <= 1e-6) {
-        error = "The loft has no volume: its sections lie in one plane. Turn them so each section's plane crosses the way between them (W along the path).";
-        return {};
-    }
-    if (props.Mass() < 0.0) {
-        tool.Reverse();
-    }
-    if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-        ShapeFix_Solid fix;
-        fix.Init(TopoDS::Solid(tool));
-        fix.Perform();
-        tool = fix.Solid();
-        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-            error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
-            return {};
-        }
-    }
-    return tool;
-}
-
 }  // namespace
 
 #ifdef LIME_OCCT_TEST_HOOKS
@@ -8977,20 +8893,10 @@ bool eval_nurbs_surface(
             }
         }
     }
-    const int nku = static_cast<int>(ku.size());
-    const int nkv = static_cast<int>(kv.size());
-    NCollection_Array1<double> uk(1, nku);
-    NCollection_Array1<int> um(1, nku);
-    NCollection_Array1<double> vk(1, nkv);
-    NCollection_Array1<int> vm(1, nkv);
-    for (int i = 0; i < nku; ++i) {
-        uk.SetValue(i + 1, ku[static_cast<size_t>(i)]);
-        um.SetValue(i + 1, mu[static_cast<size_t>(i)]);
-    }
-    for (int i = 0; i < nkv; ++i) {
-        vk.SetValue(i + 1, kv[static_cast<size_t>(i)]);
-        vm.SetValue(i + 1, mv[static_cast<size_t>(i)]);
-    }
+    const NCollection_Array1<double> uk = array_of(ku);
+    const NCollection_Array1<int> um = array_of(mu);
+    const NCollection_Array1<double> vk = array_of(kv);
+    const NCollection_Array1<int> vm = array_of(mv);
     Handle(Geom_BSplineSurface) surface;
     try {
         surface = has_weights
@@ -9641,17 +9547,9 @@ TopoDS_Shape build_revolve_loops(
         return {};
     }
     const gp_Vec along = gp_Vec(frame.u) * unit[2] + gp_Vec(frame.v) * unit[3];
-    const gp_Ax1 turn_axis(frame.at(axis[0], axis[1]), gp_Dir(along));
-    const double angle = std::min(angle_deg, 360.0) * kPi / 180.0;
-    BRepPrimAPI_MakeRevol revol(face, turn_axis, angle, true);
-    TopoDS_Shape tool = built(revol, "revolve", error);
+    const TopoDS_Shape tool = revolved(face, gp_Ax1(frame.at(axis[0], axis[1]), gp_Dir(along)), angle_deg, error);
     if (tool.IsNull()) {
         return {};
-    }
-    SignedVolume props;
-    integrate(tool, props);
-    if (props.Mass() < 0.0) {
-        tool.Reverse();
     }
     return combine_profile(current, before, which, tool, "revolve", volume, error);
 }
@@ -11635,34 +11533,7 @@ std::string face_loops_json(const TopoDS_Face& face, std::string& error) {
             if (i > 0) {
                 out << ',';
             }
-            out << "{\"start\":";
-            write_point(out, start);
-            out << ",\"segments\":[";
-            for (size_t s = 0; s < segs.size(); ++s) {
-                const LoopSeg& seg = segs[s];
-                if (s > 0) {
-                    out << ',';
-                }
-                const char* kind = seg.kind == 1 ? "arc" : seg.kind == 2 ? "spline" : "line";
-                out << "{\"kind\":\"" << kind << '"';
-                if (seg.kind == 1 && !seg.through.empty()) {
-                    out << ",\"through\":";
-                    write_point(out, seg.through[0]);
-                } else if (seg.kind == 2 && !seg.through.empty()) {
-                    out << ",\"through\":[";
-                    for (size_t p = 0; p < seg.through.size(); ++p) {
-                        if (p > 0) {
-                            out << ',';
-                        }
-                        write_point(out, seg.through[p]);
-                    }
-                    out << ']';
-                }
-                out << ",\"to\":";
-                write_point(out, seg.to);
-                out << '}';
-            }
-            out << "]}";
+            write_loop(out, start, segs);
         }
     } catch (const Standard_Failure&) {
         error = "Open CASCADE could not read this face's outline.";
@@ -11907,61 +11778,35 @@ SurfaceInspect surface_inspect(Held& held, double chord, bool want_curvature, bo
                 case GeomAbs_BezierSurface: kind_bezier += 1; break;
                 default: kind_other += 1; break;
             }
+            const auto weigh = [&](int u_degree, int v_degree, int poles, bool rational) {
+                max_u_deg = std::max(max_u_deg, u_degree);
+                max_v_deg = std::max(max_v_deg, v_degree);
+                max_poles = std::max(max_poles, poles);
+                if (rational) rational_faces += 1;
+                if (u_degree > 5 || v_degree > 5) high_deg_faces += 1;
+                if (poles > 400) heavy_faces += 1;
+            };
             if (kind == GeomAbs_BSplineSurface) {
                 const Handle(Geom_BSplineSurface) bs = surf.BSpline();
                 if (!bs.IsNull()) {
-                    const int ud = bs->UDegree();
-                    const int vd = bs->VDegree();
-                    const int poles = bs->NbUPoles() * bs->NbVPoles();
-                    max_u_deg = std::max(max_u_deg, ud);
-                    max_v_deg = std::max(max_v_deg, vd);
-                    max_poles = std::max(max_poles, poles);
                     max_u_spans = std::max(max_u_spans, std::max(0, bs->NbUKnots() - 1));
                     max_v_spans = std::max(max_v_spans, std::max(0, bs->NbVKnots() - 1));
-                    if (bs->IsURational() || bs->IsVRational()) rational_faces += 1;
-                    if (ud > 5 || vd > 5) high_deg_faces += 1;
-                    if (poles > 400) heavy_faces += 1;
+                    weigh(bs->UDegree(), bs->VDegree(), bs->NbUPoles() * bs->NbVPoles(), bs->IsURational() || bs->IsVRational());
                 }
             } else if (kind == GeomAbs_BezierSurface) {
                 const Handle(Geom_BezierSurface) bz = surf.Bezier();
                 if (!bz.IsNull()) {
-                    const int ud = bz->UDegree();
-                    const int vd = bz->VDegree();
-                    const int poles = bz->NbUPoles() * bz->NbVPoles();
-                    max_u_deg = std::max(max_u_deg, ud);
-                    max_v_deg = std::max(max_v_deg, vd);
-                    max_poles = std::max(max_poles, poles);
-                    if (bz->IsURational() || bz->IsVRational()) rational_faces += 1;
-                    if (ud > 5 || vd > 5) high_deg_faces += 1;
-                    if (poles > 400) heavy_faces += 1;
+                    weigh(bz->UDegree(), bz->VDegree(), bz->NbUPoles() * bz->NbVPoles(), bz->IsURational() || bz->IsVRational());
                 }
             } else if (kind == GeomAbs_SurfaceOfExtrusion || kind == GeomAbs_SurfaceOfRevolution) {
+                // Along V these are straight or round: only the curve they come from has a degree and poles.
                 const Handle(Adaptor3d_Curve) basis = surf.BasisCurve();
-                if (!basis.IsNull()) {
-                    const GeomAbs_CurveType btype = basis->GetType();
-                    if (btype == GeomAbs_BSplineCurve) {
-                        const Handle(Geom_BSplineCurve) bc = basis->BSpline();
-                        if (!bc.IsNull()) {
-                            const int deg = bc->Degree();
-                            const int poles = bc->NbPoles();
-                            max_u_deg = std::max(max_u_deg, deg);
-                            max_poles = std::max(max_poles, poles);
-                            if (bc->IsRational()) rational_faces += 1;
-                            if (deg > 5) high_deg_faces += 1;
-                            if (poles > 400) heavy_faces += 1;
-                        }
-                    } else if (btype == GeomAbs_BezierCurve) {
-                        const Handle(Geom_BezierCurve) bz = basis->Bezier();
-                        if (!bz.IsNull()) {
-                            const int deg = bz->Degree();
-                            const int poles = bz->NbPoles();
-                            max_u_deg = std::max(max_u_deg, deg);
-                            max_poles = std::max(max_poles, poles);
-                            if (bz->IsRational()) rational_faces += 1;
-                            if (deg > 5) high_deg_faces += 1;
-                            if (poles > 400) heavy_faces += 1;
-                        }
-                    }
+                if (!basis.IsNull() && basis->GetType() == GeomAbs_BSplineCurve) {
+                    const Handle(Geom_BSplineCurve) bc = basis->BSpline();
+                    if (!bc.IsNull()) weigh(bc->Degree(), 0, bc->NbPoles(), bc->IsRational());
+                } else if (!basis.IsNull() && basis->GetType() == GeomAbs_BezierCurve) {
+                    const Handle(Geom_BezierCurve) bz = basis->Bezier();
+                    if (!bz.IsNull()) weigh(bz->Degree(), 0, bz->NbPoles(), bz->IsRational());
                 }
             }
 
@@ -12279,6 +12124,19 @@ SurfaceInspect surface_inspect(Held& held, double chord, bool want_curvature, bo
     std::ostringstream js;
     js.imbue(std::locale::classic());
     js.precision(6);
+    const auto write_seams = [&js](const std::vector<SeamRow>& rows) {
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (i > 0) js << ',';
+            const SeamRow& r = rows[i];
+            js << "{\"edge\":" << r.edge
+               << ",\"faces\":[" << r.face_a << ',' << r.face_b << ']'
+               << ",\"kind\":\"" << r.kind << '"'
+               << ",\"gapMm\":" << r.gap_mm
+               << ",\"angleDeg\":" << r.angle_deg
+               << ",\"curvatureJump\":" << r.curvature_jump
+               << ",\"mid\":[" << r.mid.X() << ',' << r.mid.Y() << ',' << r.mid.Z() << "]}";
+        }
+    };
     js << "{\"continuity\":{"
        << "\"sharedEdges\":" << shared_total
        << ",\"g2\":" << cnt_g2
@@ -12289,29 +12147,9 @@ SurfaceInspect surface_inspect(Held& held, double chord, bool want_curvature, bo
        << ",\"worstSmoothAngleDeg\":" << worst_smooth_angle_deg
        << ",\"worstCurvatureJump\":" << worst_curvature_jump
        << ",\"notable\":[";
-    for (size_t i = 0; i < notable.size(); ++i) {
-        if (i > 0) js << ',';
-        const SeamRow& r = notable[i];
-        js << "{\"edge\":" << r.edge
-           << ",\"faces\":[" << r.face_a << ',' << r.face_b << ']'
-           << ",\"kind\":\"" << r.kind << '"'
-           << ",\"gapMm\":" << r.gap_mm
-           << ",\"angleDeg\":" << r.angle_deg
-           << ",\"curvatureJump\":" << r.curvature_jump
-           << ",\"mid\":[" << r.mid.X() << ',' << r.mid.Y() << ',' << r.mid.Z() << "]}";
-    }
+    write_seams(notable);
     js << "],\"edges\":[";
-    for (size_t i = 0; i < edges_all.size(); ++i) {
-        if (i > 0) js << ',';
-        const SeamRow& r = edges_all[i];
-        js << "{\"edge\":" << r.edge
-           << ",\"faces\":[" << r.face_a << ',' << r.face_b << ']'
-           << ",\"kind\":\"" << r.kind << '"'
-           << ",\"gapMm\":" << r.gap_mm
-           << ",\"angleDeg\":" << r.angle_deg
-           << ",\"curvatureJump\":" << r.curvature_jump
-           << ",\"mid\":[" << r.mid.X() << ',' << r.mid.Y() << ',' << r.mid.Z() << "]}";
-    }
+    write_seams(edges_all);
     js << "],\"sharpVertices\":[";
     for (size_t i = 0; i < sharp_vertices.size(); ++i) {
         if (i > 0) js << ',';
@@ -14518,31 +14356,7 @@ TopoDS_Shape build_loft_v2(
             }
             tool = ms.Solid();
         }
-        if (!has_solid(tool)) {
-            error = "The loft did not close into a solid.";
-            return {};
-        }
-        tool = as_solid(tool);
-        SignedVolume props;
-        integrate(tool, props);
-        if (std::abs(props.Mass()) <= 1e-6) {
-            error = "The loft has no volume.";
-            return {};
-        }
-        if (props.Mass() < 0.0) {
-            tool.Reverse();
-        }
-        if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-            ShapeFix_Solid fix;
-            fix.Init(TopoDS::Solid(tool));
-            fix.Perform();
-            tool = fix.Solid();
-            if (!BRepCheck_Analyzer(tool, true, true).IsValid()) {
-                error = "The loft twists through itself. Space the sections further apart, or make tight bends gentler.";
-                return {};
-            }
-        }
-        return tool;
+        return closed_loft(tool, "The loft has no volume.", error);
     };
 
     TopoDS_Shape tool = run_loft_chain(false, 0);
@@ -15587,13 +15401,7 @@ TopoDS_Shape build_split_face(
         NCollection_List<TopoDS_Shape> projected_tools;
         for (const TopoDS_Face& face : target_faces) {
             int added = 0;
-            if (has_dir) {
-                const gp_Vec dv(dir[0], dir[1], dir[2]);
-                if (dv.Magnitude() <= 1e-9) {
-                    error = "SplitFace projection direction cannot be zero.";
-                    return {};
-                }
-                const gp_Dir pd(dv);
+            const auto throw_along = [&](const gp_Dir& pd) {
                 for (int sign : {1, -1}) {
                     BRepProj_Projection proj(cw, face, sign > 0 ? pd : pd.Reversed());
                     for (; proj.More(); proj.Next()) {
@@ -15605,6 +15413,15 @@ TopoDS_Shape build_split_face(
                     }
                     if (added > 0) break;
                 }
+            };
+            if (has_dir) {
+                const gp_Vec dv(dir[0], dir[1], dir[2]);
+                if (dv.Magnitude() <= 1e-9) {
+                    error = "SplitFace projection direction cannot be zero.";
+                    return {};
+                }
+                const gp_Dir pd(dv);
+                throw_along(pd);
             } else {
                 try {
                     BRepOffsetAPI_NormalProjection np(face);
@@ -15619,17 +15436,7 @@ TopoDS_Shape build_split_face(
                 if (added == 0) {
                     const gp_Vec fn = average_shape_normal(face);
                     const gp_Dir pd(fn);
-                    for (int sign : {1, -1}) {
-                        BRepProj_Projection proj(cw, face, sign > 0 ? pd : pd.Reversed());
-                        for (; proj.More(); proj.Next()) {
-                            const TopoDS_Wire pw = proj.Current();
-                            if (!pw.IsNull()) {
-                                projected_tools.Append(pw);
-                                ++added;
-                            }
-                        }
-                        if (added > 0) break;
-                    }
+                    throw_along(pd);
                 }
             }
         }
@@ -16393,20 +16200,10 @@ TopoDS_Shape build_nurbs_surface(const TopoDS_Shape& current, const double* blob
     };
     if (!read_inserts(ninsert_u, "U", degree_u, ku, mu, insert_u)) return {};
     if (!read_inserts(ninsert_v, "V", degree_v, kv, mv, insert_v)) return {};
-    const int nku = static_cast<int>(ku.size());
-    const int nkv = static_cast<int>(kv.size());
-    NCollection_Array1<double> uk(1, nku);
-    NCollection_Array1<int> um(1, nku);
-    NCollection_Array1<double> vk(1, nkv);
-    NCollection_Array1<int> vm(1, nkv);
-    for (int i = 0; i < nku; ++i) {
-        uk.SetValue(i + 1, ku[static_cast<size_t>(i)]);
-        um.SetValue(i + 1, mu[static_cast<size_t>(i)]);
-    }
-    for (int i = 0; i < nkv; ++i) {
-        vk.SetValue(i + 1, kv[static_cast<size_t>(i)]);
-        vm.SetValue(i + 1, mv[static_cast<size_t>(i)]);
-    }
+    const NCollection_Array1<double> uk = array_of(ku);
+    const NCollection_Array1<int> um = array_of(mu);
+    const NCollection_Array1<double> vk = array_of(kv);
+    const NCollection_Array1<int> vm = array_of(mv);
     Handle(Geom_BSplineSurface) surface;
     try {
         surface = rational

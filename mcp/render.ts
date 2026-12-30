@@ -4,35 +4,10 @@ import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
 import { colourRgb, GLASS, glassRgb, paletteColour } from "../src/part-colour.ts";
 import { DIM_INK, drawDims, type DimRow, type DimSpec } from "./render-dims.ts";
+import { cross, dot } from "../src/vec.ts";
+import { pngOf } from "../src/png-rgba.ts";
 
 /** A small PNG of the mesh. The tool result is the file path, and the same pixels inline. */
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(data, 8);
-  const crc = crc32(out.subarray(4, 8 + data.length));
-  view.setUint32(8 + data.length, crc);
-  return out;
-}
 
 export const CAMERAS = ["front", "back", "left", "right", "top", "bottom", "iso"] as const;
 export type Camera = (typeof CAMERAS)[number];
@@ -61,12 +36,6 @@ function unit(v: Vec): Vec | null {
   const length = Math.hypot(v[0], v[1], v[2]);
   return length > 1e-9 && Number.isFinite(length) ? [v[0] / length, v[1] / length, v[2] / length] : null;
 }
-
-function cross(a: Vec, b: Vec): Vec {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function isCamera(value: unknown): value is Camera {
   return typeof value === "string" && (CAMERAS as readonly string[]).includes(value);
@@ -162,7 +131,7 @@ const SMOOTH_DEG = 35;
 
 export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec, longEdge = 768, ghost?: Float32Array, options: RenderOptions = {}): { png: Uint8Array; width: number; height: number; rgb?: Uint8Array; dims?: DimRow[] } {
   const { raw, width, height, transparent, rgbPixels, dimRows } = rasterize(positions, camera, longEdge, ghost, options, false);
-  const png = pngRows(raw, width, height, transparent);
+  const png = pngOf(width, height, transparent, deflateSync(raw));
   return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
 }
 
@@ -171,25 +140,7 @@ export function pngFromRgb(rgb: Uint8Array, width: number, height: number): Uint
   const stride = 3 * width;
   const rows = new Uint8Array((stride + 1) * height);
   for (let y = 0; y < height; y++) rows.set(rgb.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
-  return pngRows(rows, width, height, false);
-}
-
-function pngRows(raw: Uint8Array, width: number, height: number, transparent: boolean): Uint8Array {
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  ihdr[8] = 8;
-  ihdr[9] = transparent ? 6 : 2;
-  const signature = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const parts = [signature, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
-  const png = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    png.set(part, offset);
-    offset += part.length;
-  }
-  return png;
+  return pngOf(width, height, false, deflateSync(rows));
 }
 
 /** Opaque frames for GIF-only exports. Avoid a second pixel buffer and deflating a throwaway PNG. */

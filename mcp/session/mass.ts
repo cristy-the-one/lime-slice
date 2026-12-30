@@ -11,19 +11,15 @@ import { filamentGrams } from "../../src/estimate.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { shownName, type PlateObject } from "./shared.ts";
 import type { Session } from "../session.ts";
+import { readPoint, roundTo } from "../../src/values.ts";
 
 type Vec3 = [number, number, number];
 
 /** The kinds of bead a slice lays inside the part: what its printed mass is made of. Supports, skirt and brim are not. */
 const PART_BEADS = new Set(["wall", "outer", "inner", "thin-wall", "gap-fill", "infill", "sparse", "solid", "top", "bridge", "ironing"]);
 
-const mm = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
 const sig = (value: number) => Number(value.toPrecision(6)) + 0;
 const unit = (v: readonly number[]) => v.map((value) => Math.round(value * 1e6) / 1e6 + 0);
-
-function vec3(value: unknown): Vec3 | null {
-  return Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === "number" && Number.isFinite(v)) ? [value[0], value[1], value[2]] : null;
-}
 
 /** The part's mesh and the pose into model space it is weighed at: its solid if Model holds one, else its plate mesh on its seat. */
 function meshOf(part: PlateObject): { positions: Float32Array; pose: Affine } {
@@ -89,7 +85,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
   let line: { point: Vec3; axis: Vec3 } | null = null;
   if (about !== undefined && about !== "hinge") {
     const row = about && typeof about === "object" && !Array.isArray(about) ? about as Record<string, unknown> : {};
-    const point = vec3(row.point), axis = vec3(row.axis);
+    const point = readPoint(row.point), axis = readPoint(row.axis);
     if (!point || !axis) return refuse("bad-argument", 'about is "hinge" or {point, axis}, each three numbers in mm in the part\'s frame.');
     if (Math.hypot(...axis) === 0) return refuse("bad-argument", "The axis has no direction.");
     line = { point, axis };
@@ -134,7 +130,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
   const frame = obj.frame ?? "model";
   const toModel: Affine = frame === "part" ? obj.modelPose : IDENTITY_POSE;
   const fromModel = inversePose(toModel);
-  const point = (p: readonly number[]) => applyPose(fromModel, p).map(mm);
+  const point = (p: readonly number[]) => applyPose(fromModel, p).map((v: number) => roundTo(v, 4));
   const direction = (d: readonly number[]) => unit(turnDir(fromModel, d));
 
   const notes: string[] = [];
@@ -170,10 +166,10 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
       pointMm: point(axisLine.point),
       axis: direction(axisLine.axis),
       inertiaGmm2: sig(measured.inertiaGmm2),
-      leverMm: mm(measured.leverMm),
+      leverMm: roundTo(measured.leverMm, 4),
       ...("reason" in swung
         ? { noPeriod: swung.reason }
-        : { pendulum: { periodS: sig(swung.periodS), lengthMm: mm(swung.lengthMm), gravityMmS2: sig(swung.gravityMmS2), offRestDeg: Math.round(swung.offRestDeg * 100) / 100 + 0 } }),
+        : { pendulum: { periodS: sig(swung.periodS), lengthMm: roundTo(swung.lengthMm, 4), gravityMmS2: sig(swung.gravityMmS2), offRestDeg: Math.round(swung.offRestDeg * 100) / 100 + 0 } }),
     };
     if (!("reason" in swung)) {
       const tilted = Math.abs(swung.gravityMmS2 - G_MM_S2) > 1e-6 * G_MM_S2;
@@ -221,7 +217,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
     mass: { grams: sig(body.massG), source: "solid", densityGCm3: mixed ? sig((body.massG / body.volumeMm3) * 1000) : densityGCm3, from: typeof density === "number" ? "density" : mixed ? "material" : "filament" },
     frame,
     centreOfGravityMm: point(body.centreMm),
-    ...(frame === "part" ? { centreOfGravityModelMm: body.centreMm.map(mm) } : {}),
+    ...(frame === "part" ? { centreOfGravityModelMm: body.centreMm.map((v: number) => roundTo(v, 4)) } : {}),
     principalInertia: principalOf(body),
     ...(aboutReply ? { about: aboutReply } : {}),
     ...(slicedReply ? { sliced: slicedReply } : {}),

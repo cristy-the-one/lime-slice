@@ -5,6 +5,7 @@
  * The view tints each piece through the same profile in a shader (`CUT_TRACE_GLSL`), so the halves and the line agree.
  */
 import type { Vec3 } from "./model-tree.ts";
+import { type Point3, dot } from "./vec.ts";
 
 /** A shaped cut's profile: `points` in (A, W) from `origin`, ascending in A, swept along `sweep`. */
 export interface CutTrace {
@@ -27,8 +28,6 @@ export const TRACE_BOUNDS = 4;
 /** Far enough past any part that a profile's lead and tail reach past it. */
 const FAR_MM = 1e5;
 const EPS = 1e-9;
-
-const dot = (a: readonly number[], b: readonly number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 
 /** The profile's W at `a`: the shader's `cutTraceAt`, for tests and the CPU. Past either end, the end's W. */
 export function traceAt(trace: Pick<CutTrace, "points" | "period">, a: number): number {
@@ -183,7 +182,7 @@ export function traceSheet(trace: CutTrace, contour: ArrayLike<number>, margin: 
   let s0 = Infinity;
   let s1 = -Infinity;
   for (let i = 0; i + 2 < contour.length; i += 3) {
-    const rel = [contour[i]! - trace.origin[0], contour[i + 1]! - trace.origin[1], contour[i + 2]! - trace.origin[2]];
+    const rel: Point3 = [contour[i]! - trace.origin[0], contour[i + 1]! - trace.origin[1], contour[i + 2]! - trace.origin[2]];
     const a = dot(rel, trace.across);
     const s = dot(rel, trace.sweep);
     a0 = Math.min(a0, a);

@@ -10,13 +10,14 @@ import type { DragHandle, Vec3 } from "../model-drag.ts";
 import { revolveOp, type ProfilePlane } from "../model-request.ts";
 import { isSketchRevolveGroup, type BooleanKind, type GroupOp, type ModelOp, type RevolveOp } from "../model-tree.ts";
 import { loopStartsOffCurve, sampleNurbsSegment } from "./nurbs-seg.ts";
-import { arcFrom3, arcPoint, curveOf, dist, sampleSpline, unit } from "./geom.ts";
+import { arcFrom3, arcPoint, curveOf, sampleSpline, unit } from "./geom.ts";
 import type { ArcGeom, Pt } from "./geom.ts";
-import { emptySketch, sketchJson, type SketchData } from "./model.ts";
+import { sketchJson, type SketchData } from "./model.ts";
 import { toLoops, type ProfileLoop, type ProfileSegment, type Region } from "./regions.ts";
-import { chooseRegions, cycleMode, modeLabel, outlinesOf, regionsOfOutlines, resolveExtrudeMode, sampleLoop, sketchTouchesSolid, tooManyHoles, type ModeChoice, type ResolvedMode } from "./extrude.ts";
+import { chooseRegions, cycleMode, modeLabel, outlinesOf, regionsOfOutlines, resolveExtrudeMode, sampleLoop, sketchAgain, sketchTouchesSolid, tooManyHoles, type ModeChoice, type ResolvedMode } from "./extrude.ts";
 import type { RefSegment } from "./refs.ts";
-import { copyLoops, drawLoop, lineLoop } from "./loops.ts";
+import { copyLoops } from "./loops.ts";
+import { cross as cross3, direction, dist2, sub } from "../vec.ts";
 
 /** The kernel's full turn. Typing this snaps to it. */
 export const FULL_TURN = 360;
@@ -229,7 +230,7 @@ export function clipAxis(axis: RevolveAxis, box: { minU: number; maxU: number; m
 
 /** Dashes along `a` to `b`. Each pair is one dash, so a stroke list can draw the gaps. */
 export function dashSegment(a: Pt, b: Pt, dash: number, gap: number): [Pt, Pt][] {
-  const length = dist(a, b);
+  const length = dist2(a, b);
   if (!(length > 1e-6) || !(dash > 0)) return [];
   const ux = (b[0] - a[0]) / length;
   const uy = (b[1] - a[1]) / length;
@@ -294,20 +295,9 @@ export function featureRevolve(op: ModelOp): RevolveOp | null {
   return null;
 }
 
-/**
- * The sketch to draw again. A stored `sketch` is copied. Without one, the loops or the point
- * profile become lines and arcs on the op's plane.
- */
+/** The sketch to draw again, as `sketchForFeature` reads it. */
 export function sketchForRevolve(op: ModelOp): SketchData | null {
-  const revolve = featureRevolve(op);
-  if (!revolve) return null;
-  if (revolve.sketch) return sketchJson(revolve.sketch);
-  const plane = { origin: [...revolve.origin] as Vec3, turn: [...revolve.turn] as Vec3 };
-  const loops = revolve.loops ?? (revolve.profile ? [lineLoop(revolve.profile)] : null);
-  if (!loops || loops.length === 0) return null;
-  let sketch = emptySketch(plane);
-  for (const loop of loops) sketch = drawLoop(sketch, loop);
-  return sketch.entities.length > 0 ? sketch : null;
+  return sketchAgain(featureRevolve(op));
 }
 
 /** The angle and axis an edit opens with. A missing angle is a full turn. A missing axis is V. */
@@ -350,7 +340,7 @@ export function revolveRing(at: Vec3, origin: Vec3, dir: Vec3, angle: number, re
   const along = (at[0] - origin[0]) * d[0] + (at[1] - origin[1]) * d[1] + (at[2] - origin[2]) * d[2];
   const foot: Vec3 = [origin[0] + d[0] * along, origin[1] + d[1] * along, origin[2] + d[2] * along];
   const value = Number.isFinite(angle) ? angle : FULL_TURN;
-  const radial = unit3(sub3(at, foot)) ?? unit3(cross3(d, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]))!;
+  const radial = direction(sub(at, foot)) ?? direction(cross3(d, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]))!;
   // Turned right-handed about the axis by the angle, as the revolve's ghost turns its outline.
   const t = (value * Math.PI) / 180;
   const side = cross3(d, radial);
@@ -386,19 +376,6 @@ export function reachFromAxis(regions: readonly Region[], axis: RevolveAxis): nu
   return reach;
 }
 
-function sub3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function cross3(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function unit3(v: Vec3): Vec3 | null {
-  const length = Math.hypot(v[0], v[1], v[2]);
-  return length > 1e-9 ? [v[0] / length, v[1] / length, v[2] / length] : null;
-}
-
 /** The axis direction in the frame's space, for the ring. */
 export function axisWorld(frame: { u: Vec3; v: Vec3 }, axis: RevolveAxis): Vec3 {
   const d = axis.dir;
@@ -422,7 +399,7 @@ function oneRevolve(sketch: SketchData, region: Region, axis: RevolveAxis, angle
 function axisThrough(a: Pt, b: Pt, kind: AxisKind, entity?: number): RevolveAxis | null {
   const dir = unit([b[0] - a[0], b[1] - a[1]]);
   if (!dir) return null;
-  const axis: RevolveAxis = { origin: [a[0], a[1]], dir, kind, from: 0, to: dist(a, b) };
+  const axis: RevolveAxis = { origin: [a[0], a[1]], dir, kind, from: 0, to: dist2(a, b) };
   if (entity != null) axis.entity = entity;
   return axis;
 }
@@ -441,7 +418,7 @@ function distanceToAxis(axis: RevolveAxis, pt: Pt): number {
   if (along < axis.from || along > axis.to) {
     const end = along < axis.from ? axis.from : axis.to;
     const at: Pt = [axis.origin[0] + axis.dir[0] * end, axis.origin[1] + axis.dir[1] * end];
-    return dist(pt, at);
+    return dist2(pt, at);
   }
   return side;
 }

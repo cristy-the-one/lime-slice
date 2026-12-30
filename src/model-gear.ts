@@ -4,6 +4,8 @@
  * from `lime_recipe::gears` (true involute splines, the cutting rack's root fillet); the ghost here is the involute
  * sampled to a polyline with straight roots, close enough to see, and never sent anywhere.
  */
+import { polar } from "./vec.ts";
+
 
 export type BoreShape = "round" | "hex" | "d";
 
@@ -93,11 +95,10 @@ export function ringGhostOutline(gear: GearFields, perFlank = 6): [number, numbe
     up.push([rho, Math.max(half(rho), 0)]);
   }
   const out: [number, number][] = [];
-  const at = (rho: number, angle: number): [number, number] => [rho * Math.cos(angle), rho * Math.sin(angle)];
   for (let k = 0; k < z; k += 1) {
     const c = (((gear.phaseDeg ?? 0) + (360 * (k + 0.5)) / z) * Math.PI) / 180;
-    for (const [rho, a] of up) out.push(at(rho, c - a));
-    for (let i = up.length - 1; i >= 0; i -= 1) out.push(at(up[i]![0], c + up[i]![1]));
+    for (const [rho, a] of up) out.push(polar(rho, c - a));
+    for (let i = up.length - 1; i >= 0; i -= 1) out.push(polar(up[i]![0], c + up[i]![1]));
   }
   return out;
 }
@@ -186,11 +187,10 @@ export function gearGhostOutline(gear: GearFields, perFlank = 6): [number, numbe
     up.push([rho, Math.max(half(rho), 0)]);
   }
   const out: [number, number][] = [];
-  const at = (rho: number, angle: number): [number, number] => [rho * Math.cos(angle), rho * Math.sin(angle)];
   for (let k = 0; k < z; k += 1) {
     const c = (((gear.phaseDeg ?? 0) + (360 * k) / z) * Math.PI) / 180;
-    for (const [rho, a] of up) out.push(at(rho, c - a));
-    for (let i = up.length - 1; i >= 0; i -= 1) out.push(at(up[i]![0], c + up[i]![1]));
+    for (const [rho, a] of up) out.push(polar(rho, c - a));
+    for (let i = up.length - 1; i >= 0; i -= 1) out.push(polar(up[i]![0], c + up[i]![1]));
   }
   return out;
 }

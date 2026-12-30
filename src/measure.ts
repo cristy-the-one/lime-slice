@@ -5,6 +5,8 @@
  *
  * Everything here is in print millimetres, Z up, unless it says pixels.
  */
+import { turn2 } from "./vec.ts";
+
 
 export type Vec3 = readonly [number, number, number];
 
@@ -304,11 +306,10 @@ export function sameBox(a: Box | null, b: Box | null): boolean {
 export type Point = readonly [number, number];
 
 function crosses(a: Point, b: Point, c: Point, d: Point): boolean {
-  const side = (p: Point, q: Point, r: Point) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-  const s1 = side(a, b, c);
-  const s2 = side(a, b, d);
-  const s3 = side(c, d, a);
-  const s4 = side(c, d, b);
+  const s1 = turn2(a, b, c);
+  const s2 = turn2(a, b, d);
+  const s3 = turn2(c, d, a);
+  const s4 = turn2(c, d, b);
   return s1 * s2 <= 0 && s3 * s4 <= 0 && !(s1 === 0 && s2 === 0);
 }
 

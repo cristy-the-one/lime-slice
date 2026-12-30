@@ -26,6 +26,7 @@
  */
 import { bridgeDelivery, bridgeFeatures, bridgeReceipts } from "./bridge-client.ts";
 import type { BridgeLeftOut } from "../src/bridge.ts";
+import { isNumber } from "../src/values.ts";
 
 export const RECEIPT_WAIT_MS = 1500;
 /** A snapshot the window took but never answered for this long counts as lost: the window went away. */
@@ -56,8 +57,7 @@ function parkedRows(row: Receipt): TandemParked[] {
   return row.parked.flatMap((raw): TandemParked[] => {
     const item = raw as { object?: unknown; name?: unknown; offset?: { x?: unknown; y?: unknown; z?: unknown } } | null;
     const offset = item?.offset;
-    const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-    if (!item || typeof item.object !== "string" || typeof item.name !== "string" || !offset || !finite(offset.x) || !finite(offset.y) || !finite(offset.z)) return [];
+    if (!item || typeof item.object !== "string" || typeof item.name !== "string" || !offset || !isNumber(offset.x) || !isNumber(offset.y) || !isNumber(offset.z)) return [];
     return [{ object: item.object, name: item.name, offset: { x: offset.x, y: offset.y, z: offset.z } }];
   });
 }

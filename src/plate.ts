@@ -13,12 +13,12 @@
  * A split half stays in the selected object's place instead.
  * Duplicate copies the selected object only.
  */
-import type { ChainLink, JointLimits } from "./chain.ts";
 import { packMesh, unpackMesh, type PackedMesh } from "./mesh-pack.ts";
 import { meshKeyHex } from "./slice-action.ts";
 import type { PartMaterial } from "./part-material.ts";
 import { isGlow } from "./part-colour.ts";
-import { copyLimits, saneChains } from "./chain.ts";
+import { saneChains } from "./chain.ts";
+import { copyMarks, type PartMarks, pieceMarks } from "./part-marks.ts";
 import { layFlatMatrix } from "./bed-rest.ts";
 import type { SavedTree } from "./model-tree-file.ts";
 import { cloneStudy } from "./sim/study-data.ts";
@@ -34,7 +34,7 @@ import {
   type ReinforceRegion,
   type WireReinforceRegion,
 } from "./reinforcement.ts";
-import { seamRequestFields, type SeamDisk, type SeamWireDisk } from "./seam-paint.ts";
+import { seamRequestFields, type SeamDisk } from "./seam-paint.ts";
 import { paintRequestFields, type PaintDisk, type WireDisk } from "./support-paint.ts";
 import {
   boundsOf,
@@ -47,6 +47,7 @@ import {
   type MeshShift,
   type RigidPose,
 } from "./mesh-place.ts";
+import { roundTo } from "./values.ts";
 
 /** Id `migrations[1]` gives the single object in a version 1 file. */
 export const PRIMARY_OBJECT_ID = "part";
@@ -82,7 +83,8 @@ export interface PlateObjectSettings {
   speed?: number;
 }
 
-export interface PlateFileObject {
+/** A part in a project file. Its marks (`PartMarks`) are saved as they are. */
+export interface PlateFileObject extends PartMarks {
   id: string;
   name: string;
   mesh: {
@@ -130,33 +132,10 @@ export interface PlateFileObject {
   workplane?: Workplane;
   /** Optional: how far the mesh was lowered onto Z = 0 when it was read. Omitted while unknown. */
   meshSeatMm?: number;
-  /**
-   * Optional stress study. Omitted when the object has none. A slice drops it;
-   * an older app ignores the key and drops it on the next save.
-   */
-  sim?: ObjectStudy;
-  /** Pivot in the source frame. Omitted for the bounds centre. An older app ignores it and drops it on the next save. */
-  pivot?: [number, number, number];
-  /** Parent link through pivots. Omitted when the part is free. An older app ignores it and drops it on the next save. */
-  chain?: ChainLink;
-  /** Inverse-kinematics limits, degrees. Omitted when the joint is free. */
-  jointLimits?: JointLimits;
-  /** --- Organic surfaces S4: an open sheet (`PlateObject.sheet`). Omitted for a solid. Such a project is version 5. */
-  sheet?: true;
-  /** A part of glass, drawn see-through in Pose (`PlateObject.glass`). Omitted otherwise; an older app ignores it and drops it on the next save. */
-  glass?: true;
-  /** Light emitted in raytraced views. Absent when off. */
-  glow?: number;
-  /** The part's display colour, `#rrggbb` (`PlateObject.color`). Omitted when it has none; an older app ignores it and drops it on the next save. */
-  color?: string;
-  /** "Don't print" (`PlateObject.dontPrint`). Omitted when the part prints; an older app ignores it and prints the part. */
-  dontPrint?: true;
-  /** What the part is made of (`PlateObject.material`). Omitted for the filament; an older app ignores it and weighs it as filament. */
-  material?: PartMaterial;
 }
 
 /** One solid on the plate. Geometry stays in the session, not in the undo JSON. */
-export interface PlateObject {
+export interface PlateObject extends PartMarks {
   id: string;
   name: string;
   fileName: string;
@@ -185,40 +164,6 @@ export interface PlateObject {
   frame?: ObjectFrame;
   /** Local U, V, W frame, in the object's own frame, so it moves with `modelPose`. Absent is the global frame. The plate never reads it. */
   workplane?: Workplane;
-  /** Stress study. Absent until Stress writes one. The slice never reads it. */
-  sim?: ObjectStudy;
-  /** Pivot in the source frame. Absent means the bounds centre, the point rotate and scale already use. */
-  pivot?: [number, number, number];
-  /** Parent in a pivot chain. Absent when this object is free. */
-  chain?: ChainLink;
-  /** Inverse-kinematics limits, degrees. Absent when the joint is free. */
-  jointLimits?: JointLimits;
-  /**
-   * --- Organic surfaces S4: this object's mesh is an open sheet, not a solid (the kernel's verdict when Model put the
-   * mesh here; see src/model-sheet.ts). Slice and Export stop on it. Duplicate and Split shells carry it; Close holes
-   * clears it only when no edge is left open. Saved with the project.
-   */
-  sheet?: true;
-  /** This part is glass: Pose, renders and animation frames draw it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
-  glass?: true;
-  /** Raytrace emission in the part's colour, from zero (off, omitted) to 100. */
-  glow?: number;
-  /**
-   * The part's display colour, `#rrggbb` sRGB (docs/plan-kicad-parts.md D1, D2): Pose, renders, animation frames and every
-   * export draw or write it, unless a call or a kept animation colours the part itself (D3). Drawing only, the slice
-   * never reads it. Absent takes the palette (`src/part-colour.ts`). Saved with the project.
-   */
-  color?: string;
-  /**
-   * "Don't print": the part stays in the project, in Model and in Pose, and is left out of the slice, the print-layout
-   * files, the bed checks and Arrange. Absent prints. Read it through `printedObjects`, never by itself.
-   */
-  dontPrint?: true;
-  /**
-   * What the part is made of, for its weight (docs/plan-build-wins.md, W3): mass, balance and a run in time. The slice
-   * never reads it. Absent is the selected filament. Read it through `densityOf` (`src/part-material.ts`).
-   */
-  material?: PartMaterial;
 }
 
 export interface PlateState {
@@ -227,35 +172,11 @@ export interface PlateState {
 }
 
 /** Placement of the selected object, written into an undo snap. */
-export interface PlateSnapObject {
-  id: string;
-  name: string;
-  fileName: string;
+export interface PlateSnapObject extends Omit<PlateObject, "bytes" | "sourcePos" | "orient" | "supportPaint" | "seamPaint" | "reinforcement"> {
   orient: number[];
-  partScale: number;
-  centered: boolean;
-  offset: MeshShift;
-  stepTolerance: number;
-  supportEdits: EditEntry[];
   supportPaint: PaintDisk[];
   seamPaint: SeamDisk[];
   reinforcement?: ReinforceRegion[];
-  settings: PlateObjectSettings;
-  brep?: ArrayBuffer;
-  modelTree?: string;
-  modelPose?: Affine;
-  frame?: ObjectFrame;
-  workplane?: Workplane;
-  sim?: ObjectStudy;
-  pivot?: [number, number, number];
-  chain?: ChainLink;
-  jointLimits?: JointLimits;
-  sheet?: true;
-  glass?: true;
-  glow?: number;
-  color?: string;
-  dontPrint?: true;
-  material?: PartMaterial;
 }
 
 export interface PlateSnap {
@@ -363,32 +284,33 @@ export function modelPoseOf(obj: { modelPose?: Affine }): Affine {
   return obj.modelPose ?? IDENTITY_POSE;
 }
 
-/** The plate with object `id` keeping `plane`, in its own frame. The global frame is not stored. */
-/** The plate with object `id`'s stress study replaced. Null removes it. The solid is unchanged. */
-export function withStudy(plate: PlateState, id: string, study: ObjectStudy | null): PlateState {
+/** The plate with a copy of object `id` that `change` has written to. */
+function changed(plate: PlateState, id: string, change: (next: PlateObject) => void): PlateState {
   return {
     ...plate,
     objects: plate.objects.map((obj) => {
       if (obj.id !== id) return obj;
       const next = { ...obj };
-      if (!study) delete next.sim;
-      else next.sim = cloneStudy(study);
+      change(next);
       return next;
     }),
   };
 }
 
+/** The plate with object `id`'s stress study replaced. Null removes it. The solid is unchanged. */
+export function withStudy(plate: PlateState, id: string, study: ObjectStudy | null): PlateState {
+  return changed(plate, id, (next) => {
+    if (study) next.sim = cloneStudy(study);
+    else delete next.sim;
+  });
+}
+
+/** The plate with object `id` keeping `plane`, in its own frame. The global frame is not stored. */
 export function withWorkplane(plate: PlateState, id: string, plane: Workplane | undefined): PlateState {
-  return {
-    ...plate,
-    objects: plate.objects.map((obj) => {
-      if (obj.id !== id) return obj;
-      const next = { ...obj };
-      if (!plane || isGlobalFrame(plane)) delete next.workplane;
-      else next.workplane = copyWorkplane(plane);
-      return next;
-    }),
-  };
+  return changed(plate, id, (next) => {
+    if (plane && !isGlobalFrame(plane)) next.workplane = copyWorkplane(plane);
+    else delete next.workplane;
+  });
 }
 
 /** The object's plate mesh into model space: up to its CAD frame by its seat, then its pose. An unknown seat counts as 0. */
@@ -399,16 +321,10 @@ export function meshToModel(obj: PlateObject): Affine {
 
 /** The plate with object `id` at `pose` in model space. Identity drops the key. The plate pose and the mesh stay. */
 export function withModelPose(plate: PlateState, id: string, pose: Affine): PlateState {
-  return {
-    ...plate,
-    objects: plate.objects.map((obj) => {
-      if (obj.id !== id) return obj;
-      const next = { ...obj };
-      if (isIdentity(pose)) delete next.modelPose;
-      else next.modelPose = pose;
-      return next;
-    }),
-  };
+  return changed(plate, id, (next) => {
+    if (isIdentity(pose)) delete next.modelPose;
+    else next.modelPose = pose;
+  });
 }
 
 /**
@@ -416,16 +332,10 @@ export function withModelPose(plate: PlateState, id: string, pose: Affine): Plat
  * it: `"part"` is kept, `"model"` drops the key. The poses, the plate pose and the mesh stay.
  */
 export function withFrame(plate: PlateState, id: string, frame: ObjectFrame): PlateState {
-  return {
-    ...plate,
-    objects: plate.objects.map((obj) => {
-      if (obj.id !== id) return obj;
-      const next = { ...obj };
-      if (frame === "part") next.frame = "part";
-      else delete next.frame;
-      return next;
-    }),
-  };
+  return changed(plate, id, (next) => {
+    if (frame === "part") next.frame = "part";
+    else delete next.frame;
+  });
 }
 
 /** Every object whose mesh is `token` gets `brep`. Undefined removes it. */
@@ -593,7 +503,7 @@ export interface PlateRequestObject {
   settings?: PlateObjectSettings;
   supportEdits?: EditEntry["edit"][];
   supportPaint?: WireDisk[];
-  seamPaint?: SeamWireDisk[];
+  seamPaint?: SeamDisk[];
   reinforcement?: WireReinforceRegion[];
 }
 
@@ -792,17 +702,9 @@ export function addedCopy(plate: PlateState): PlateState | null {
     settings: { ...source.settings },
     brep: source.brep ? source.brep.slice(0) : undefined,
     modelPose: duplicatePose(modelPoseOf(source), boxUnder(boundsOf(source.sourcePos), meshToModel(source))),
-    ...(source.pivot ? { pivot: [...source.pivot] as [number, number, number] } : {}),
-    ...(source.glass ? { glass: true as const } : {}),
-    ...(source.glow ? { glow: source.glow } : {}),
-    ...(source.color ? { color: source.color } : {}),
-    ...(source.dontPrint ? { dontPrint: true as const } : {}),
-    ...(source.material !== undefined ? { material: source.material } : {}),
-    ...(source.jointLimits ? { jointLimits: copyLimits(source.jointLimits) } : {}),
-    ...(source.frame ? { frame: source.frame } : {}),
     // Kept in the part's own frame, the workplane moves over with the copy's pose.
     ...(source.workplane ? { workplane: copyWorkplane(source.workplane) } : {}),
-    ...(source.sim ? { sim: cloneStudy(source.sim) } : {}),
+    ...copyMarks(source),
   };
   // The copy's edits are its own, so Model opens a tree of its own for it.
   delete copy.modelTree;
@@ -945,11 +847,7 @@ export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | 
     ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
     ...(parent.frame ? { frame: parent.frame } : {}),
     ...(parent.workplane ? { workplane: copyWorkplane(parent.workplane) } : {}),
-    ...(parent.dontPrint ? { dontPrint: true as const } : {}),
-    ...(parent.material !== undefined ? { material: parent.material } : {}),
-    ...(parent.glow ? { glow: parent.glow } : {}),
-    // A piece of a coloured part is the same colour (docs/plan-kicad-parts.md, section 3).
-    ...(parent.color ? { color: parent.color } : {}),
+    ...pieceMarks(parent),
   };
   hold(draft);
   return { objects: [...plate.objects, draft], selectedId: parent.id };
@@ -1066,6 +964,15 @@ export function withSelectedPose(plate: PlateState, pose: SelectedPose): PlateSt
   return changed ? { ...plate, objects } : plate;
 }
 
+/** Where a part sits in Model, copied, each only when it is not the usual: no move, model space, the global frame. */
+function inModel(from: Pick<PlateObject, "modelPose" | "frame" | "workplane">): Pick<PlateObject, "modelPose" | "frame" | "workplane"> {
+  return {
+    ...(from.modelPose && !isIdentity(from.modelPose) ? { modelPose: from.modelPose } : {}),
+    ...(from.frame === "part" ? { frame: from.frame } : {}),
+    ...(from.workplane && !isGlobalFrame(from.workplane) ? { workplane: copyWorkplane(from.workplane) } : {}),
+  };
+}
+
 export function snapPlate(plate: PlateState): PlateSnap {
   for (const obj of plate.objects) hold(obj);
   return {
@@ -1087,19 +994,8 @@ export function snapPlate(plate: PlateState): PlateSnap {
       // A STEP buffer is never written in place, so every step shares it.
       brep: obj.brep,
       modelTree: obj.modelTree,
-      ...(obj.modelPose ? { modelPose: obj.modelPose } : {}),
-      ...(obj.frame ? { frame: obj.frame } : {}),
-      ...(obj.workplane ? { workplane: copyWorkplane(obj.workplane) } : {}),
-      ...(obj.sim ? { sim: cloneStudy(obj.sim) } : {}),
-      ...(obj.pivot ? { pivot: [...obj.pivot] as [number, number, number] } : {}),
-      ...(obj.chain ? { chain: { parent: obj.chain.parent, offset: [...obj.chain.offset] as [number, number, number], turn: [...obj.chain.turn] as Mat3 } } : {}),
-      ...(obj.jointLimits ? { jointLimits: { ...(obj.jointLimits.x ? { x: [...obj.jointLimits.x] as [number, number] } : {}), ...(obj.jointLimits.y ? { y: [...obj.jointLimits.y] as [number, number] } : {}), ...(obj.jointLimits.z ? { z: [...obj.jointLimits.z] as [number, number] } : {}) } } : {}),
-      ...(obj.sheet ? { sheet: true as const } : {}),
-      ...(obj.glass ? { glass: true as const } : {}),
-      ...(obj.glow ? { glow: obj.glow } : {}),
-      ...(obj.color ? { color: obj.color } : {}),
-      ...(obj.dontPrint ? { dontPrint: true as const } : {}),
-      ...(obj.material !== undefined ? { material: obj.material } : {}),
+      ...inModel(obj),
+      ...copyMarks(obj),
     })),
   };
 }
@@ -1128,19 +1024,8 @@ export function revivePlate(snap: PlateSnap): PlateState | null {
       settings: { ...row.settings },
       brep: row.brep,
       modelTree: row.modelTree,
-      ...(row.modelPose ? { modelPose: row.modelPose } : {}),
-      ...(row.frame ? { frame: row.frame } : {}),
-      ...(row.workplane ? { workplane: copyWorkplane(row.workplane) } : {}),
-      ...(row.sim ? { sim: cloneStudy(row.sim) } : {}),
-      ...(row.pivot ? { pivot: [...row.pivot] as [number, number, number] } : {}),
-      ...(row.chain ? { chain: { parent: row.chain.parent, offset: [...row.chain.offset] as [number, number, number], turn: [...row.chain.turn] as Mat3 } } : {}),
-      ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
-      ...(row.sheet ? { sheet: true as const } : {}),
-      ...(row.glass ? { glass: true as const } : {}),
-      ...(row.glow ? { glow: row.glow } : {}),
-      ...(row.color ? { color: row.color } : {}),
-      ...(row.dontPrint ? { dontPrint: true as const } : {}),
-      ...(row.material !== undefined ? { material: row.material } : {}),
+      ...inModel(row),
+      ...copyMarks(row),
     });
   }
   const selectedId = objects.some((obj) => obj.id === snap.selectedId) ? snap.selectedId : objects[0]?.id ?? null;
@@ -1167,19 +1052,8 @@ export function assemblePlate(rows: Array<PlateFileObject & { bytes: ArrayBuffer
       reinforcement: (row.reinforcement ?? []).map((reg) => structuredClone(reg)),
       settings: { ...(row.settings ?? {}) },
       brep: row.brepBytes,
-      ...(row.modelPose && !isIdentity(row.modelPose) ? { modelPose: row.modelPose } : {}),
-      ...(row.frame === "part" ? { frame: row.frame } : {}),
-      ...(row.workplane && !isGlobalFrame(row.workplane) ? { workplane: copyWorkplane(row.workplane) } : {}),
-      ...(row.sim ? { sim: cloneStudy(row.sim) } : {}),
-      ...(row.pivot ? { pivot: [...row.pivot] as [number, number, number] } : {}),
-      ...(row.chain ? { chain: { parent: row.chain.parent, offset: [...row.chain.offset] as [number, number, number], turn: [...row.chain.turn] as Mat3 } } : {}),
-      ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
-      ...(row.sheet ? { sheet: true as const } : {}),
-      ...(row.glass ? { glass: true as const } : {}),
-      ...(row.glow ? { glow: row.glow } : {}),
-      ...(row.color ? { color: row.color } : {}),
-      ...(row.dontPrint ? { dontPrint: true as const } : {}),
-      ...(row.material !== undefined ? { material: row.material } : {}),
+      ...inModel(row),
+      ...copyMarks(row),
     };
     if (row.meshSeatMm !== undefined) setMeshSeat(row.bytes, row.meshSeatMm);
     // A Model step's mesh was saved as an STL already lowered, so reading it says 0; from a file before seats, Model learns it again.
@@ -1338,9 +1212,9 @@ export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: numb
       ...obj,
       centered: false,
       offset: {
-        x: round3(applied.x + (move.minX - part.bounds.min[0])),
-        y: round3(applied.y + (move.minY - part.bounds.min[1])),
-        z: round3(applied.z),
+        x: roundTo(applied.x + (move.minX - part.bounds.min[0]), 3),
+        y: roundTo(applied.y + (move.minY - part.bounds.min[1]), 3),
+        z: roundTo(applied.z, 3),
       },
     };
   });
@@ -1466,8 +1340,8 @@ export function parkClear(incoming: PlateObject, existing: readonly PlateObject[
     ...incoming,
     centered: false,
     offset: {
-      x: round3(spot.minX - parked.min[0]),
-      y: round3(spot.minY - parked.min[1]),
+      x: roundTo(spot.minX - parked.min[0], 3),
+      y: roundTo(spot.minY - parked.min[1], 3),
       z: incoming.centered ? 0 : incoming.offset.z,
     },
   };
@@ -1485,10 +1359,10 @@ function clearSpot(
 ): { minX: number; minY: number } {
   const candidates: { minX: number; minY: number }[] = [{ minX: edge, minY: edge }];
   for (const box of obstacles) {
-    candidates.push({ minX: round3(box.max[0] + gap), minY: round3(Math.max(edge, box.min[1])) });
-    candidates.push({ minX: round3(Math.max(edge, box.min[0])), minY: round3(box.max[1] + gap) });
+    candidates.push({ minX: roundTo(box.max[0] + gap, 3), minY: roundTo(Math.max(edge, box.min[1]), 3) });
+    candidates.push({ minX: roundTo(Math.max(edge, box.min[0]), 3), minY: roundTo(box.max[1] + gap, 3) });
     // A new row starts at the edge margin, also when the object above it stands closer to the side than that.
-    if (edge > 0) candidates.push({ minX: edge, minY: round3(box.max[1] + gap) });
+    if (edge > 0) candidates.push({ minX: edge, minY: roundTo(box.max[1] + gap, 3) });
   }
   candidates.sort((a, b) => a.minY - b.minY || a.minX - b.minX);
   // First a spot that keeps the margin, then one that is at least on the bed, then anywhere clear.
@@ -1500,7 +1374,7 @@ function clearSpot(
   if (anywhere[0]) return anywhere[0];
   let maxX = 0;
   for (const box of obstacles) maxX = Math.max(maxX, box.max[0]);
-  return { minX: round3(Math.max(edge, maxX + gap)), minY: edge };
+  return { minX: roundTo(Math.max(edge, maxX + gap), 3), minY: edge };
 }
 
 /** Whether a box at `spot` lies on the bed, `edge` off its sides, its front and its back. */
@@ -1579,10 +1453,7 @@ export function replaceWithShells(plate: PlateState, id: string, worlds: readonl
       ...(isIdentity(bedToModel) ? {} : { modelPose: bedToModel }),
       // A shell of an open sheet is a piece of that sheet.
       ...(parent.sheet ? { sheet: true as const } : {}),
-      ...(parent.dontPrint ? { dontPrint: true as const } : {}),
-      ...(parent.material !== undefined ? { material: parent.material } : {}),
-      ...(parent.glow ? { glow: parent.glow } : {}),
-      ...(parent.color ? { color: parent.color } : {}),
+      ...pieceMarks(parent),
     };
     setMeshSeat(piece.bytes, 0);
     hold(piece);
@@ -1640,11 +1511,9 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
       settings: { ...parent.settings },
       ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
       ...(parent.frame ? { frame: parent.frame } : {}),
-      ...(parent.dontPrint ? { dontPrint: true as const } : {}),
-      ...(parent.material !== undefined ? { material: parent.material } : {}),
-      ...(parent.glow ? { glow: parent.glow } : {}),
+      ...pieceMarks(parent),
       // A piece opened from an import takes its solid's colour; Separate keeps the part's own (milestone 1).
-      ...(piece.color ?? parent.color ? { color: piece.color ?? parent.color } : {}),
+      ...(piece.color ? { color: piece.color } : {}),
     };
     setMeshSeat(piece.bytes, piece.seatMm);
     hold(draft);
@@ -1680,10 +1549,6 @@ function nextObjectName(objects: { name: string }[], base: string): string {
     candidate = `${base} ${n}`;
   }
   return candidate;
-}
-
-function round3(value: number): number {
-  return Math.round(value * 1000) / 1000;
 }
 
 export function placedBounds(obj: PlateObject, bedX: number, bedY: number): Bounds {

@@ -6,19 +6,18 @@
 import type { Assembly, PoseOf } from "./assembly.ts";
 import { firstContact, pairClearance, type ContactPart } from "./contact.ts";
 import { animationRig, sampleAnimation, type AnimationPart, type PoseKey } from "./pose-anim.ts";
+import { isRecord } from "./values.ts";
 
 /** The animation calls that read the rig. */
 export const RIG_READ_TOOLS: ReadonlySet<string> = new Set(["rig_contact", "rig_clearance", "rig_angle"]);
 
 export type RigReadReply = { ok: true; result: Record<string, unknown> } | { ok: false; error: string };
 
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-
 /** The assembly posed as a key at time 0 with `pose` ({rest?, set?}) would pose it. */
 function posedAt(pose: unknown, assembly: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[]): Assembly | string {
-  if (pose !== undefined && !record(pose)) return "pose is a Pose: {rest, set}.";
+  if (pose !== undefined && !isRecord(pose)) return "pose is a Pose: {rest, set}.";
   const given = (pose ?? {}) as { rest?: unknown; set?: unknown };
-  if (given.set !== undefined && !record(given.set)) return "A pose's set maps member names to aims.";
+  if (given.set !== undefined && !isRecord(given.set)) return "A pose's set maps member names to aims.";
   const key: PoseKey = { t: 0, ...(given.rest === true ? { rest: true } : {}), set: (given.set ?? {}) as PoseKey["set"] };
   const sampled = sampleAnimation({ fps: 4, keys: [key] }, assembly, poseOf, parts, { interference: false });
   if ("issues" in sampled) return sampled.issues.map((issue) => issue.reason).join("; ");

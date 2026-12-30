@@ -10,7 +10,7 @@
  * `{sketch, object?}` and `{face, object?, insetMm?}` (read again each run) or `{loops, origin?, turn?}` (as given);
  * `{data}` is read once and kept as its loops, so the project needs no file.
  */
-import { pointTriangleDistance } from "../modeling/frames.ts";
+import { faceGaps } from "../modeling/frames.ts";
 import { frameOf } from "../modeling/sections.ts";
 import type { FaceRow } from "../modeling/solid-geometry.ts";
 import { readLoopsField } from "../modeling/bake.ts";
@@ -21,6 +21,7 @@ import { typedDir, typedPoint } from "../modeling/typed-view.ts";
 import type { ModelTree, ProfileLoop, Vec2 } from "../model-tree.ts";
 import type { Workplane } from "../workplane.ts";
 import type { RecipeReply } from "./host.ts";
+import { isRecord } from "../values.ts";
 
 type Vec3 = [number, number, number];
 type Body = Record<string, unknown>;
@@ -81,10 +82,6 @@ const roundV = (v: readonly number[]): Vec3 => [round(v[0]!), round(v[1]!), roun
 function vec3(value: unknown): Vec3 | null {
   if (!Array.isArray(value) || value.length < 3 || !value.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) return null;
   return [value[0], value[1], value[2]];
-}
-
-function isRecord(value: unknown): value is Body {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function unit(v: Vec3): Vec3 | null {
@@ -282,15 +279,7 @@ function acrossFace(set: FaceSet, face: FaceRow, p: Vec3): number {
     }
     return Math.sqrt(sum);
   }
-  let best = Infinity;
-  const count = Math.min(triangles.length, Math.floor(positions.length / 9));
-  for (let tri = 0; tri < count; tri += 1) {
-    if (triangles[tri] !== face.index) continue;
-    const at = tri * 9;
-    const d = pointTriangleDistance(p, [positions[at]!, positions[at + 1]!, positions[at + 2]!], [positions[at + 3]!, positions[at + 4]!, positions[at + 5]!], [positions[at + 6]!, positions[at + 7]!, positions[at + 8]!]);
-    if (d < best) best = d;
-  }
-  return best;
+  return faceGaps(p, { positions, triangles }, new Set([face.index])).get(face.index) ?? Infinity;
 }
 
 /** Even-odd nesting of sampled loops: each outer with the holes directly inside it, and the net area. */

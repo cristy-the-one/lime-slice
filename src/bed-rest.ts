@@ -223,23 +223,25 @@ function quickHull(pts: Float32Array): Float32Array | null {
     const inward = (uy * vz - uz * vy) * (cx - pts[a * 3]) + (uz * vx - ux * vz) * (cy - pts[a * 3 + 1]) + (ux * vy - uy * vx) * (cz - pts[a * 3 + 2]);
     start.push(inward > 0 ? make(a, c, b) : make(a, b, c));
   }
-  for (let i = 0; i < n; i++) {
+  /** Point `i` to the face of `among` it stands farthest above; one above none is inside. */
+  const give = (i: number, among: readonly HullFace[]) => {
     let owner: HullFace | null = null;
     let ownerDist = eps;
-    for (const f of start) {
+    for (const f of among) {
       const d = above(f, i);
       if (d > ownerDist) {
         ownerDist = d;
         owner = f;
       }
     }
-    if (!owner) continue;
+    if (!owner) return;
     owner.out.push(i);
     if (ownerDist > owner.farDist) {
       owner.farDist = ownerDist;
       owner.far = i;
     }
-  }
+  };
+  for (let i = 0; i < n; i++) give(i, start);
 
   const pending: number[] = [];
   for (let id = 0; id < faces.length; id++) if (faces[id].out.length) pending.push(id);
@@ -282,22 +284,7 @@ function quickHull(pts: Float32Array): Float32Array | null {
       fresh.push(faces.length - 1);
     }
     for (const p of orphans) {
-      let owner: HullFace | null = null;
-      let ownerDist = eps;
-      for (const id of fresh) {
-        const f = faces[id];
-        const d = above(f, p);
-        if (d > ownerDist) {
-          ownerDist = d;
-          owner = f;
-        }
-      }
-      if (!owner) continue;
-      owner.out.push(p);
-      if (ownerDist > owner.farDist) {
-        owner.farDist = ownerDist;
-        owner.far = p;
-      }
+      give(p, fresh.map((id) => faces[id]));
     }
     for (const id of fresh) if (faces[id].out.length) pending.push(id);
   }

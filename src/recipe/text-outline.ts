@@ -8,6 +8,7 @@
  */
 import type { Vec2 } from "../model-tree.ts";
 import type { RecipeReply } from "./host.ts";
+import { roundTo } from "../values.ts";
 
 type Body = Record<string, unknown>;
 
@@ -16,8 +17,6 @@ const STEP_MM = 0.1;
 
 /** The fields of the call that the engine's layout reads. */
 const LAYOUT_FIELDS = ["text", "font", "style", "height", "spacing", "lineSpacing", "align", "angleDeg", "weight", "strokeWidth"] as const;
-
-const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** The most segments one loop of `extrude` takes (`loops` in mcp/schema.ts). */
 const MAX_LOOP_SEGMENTS = 190;
@@ -78,8 +77,8 @@ function simpler(ring: Vec2[], scale: number): Vec2[] {
 function polyLoop(pts: Vec2[]): Body {
   const first = pts[0]!;
   return {
-    start: [round(first[0]), round(first[1])],
-    segments: [...pts.slice(1), first].map((p) => ({ kind: "line", to: [round(p[0]), round(p[1])] })),
+    start: [roundTo(first[0], 4), roundTo(first[1], 4)],
+    segments: [...pts.slice(1), first].map((p) => ({ kind: "line", to: [roundTo(p[0], 4), roundTo(p[1], 4)] })),
   };
 }
 
@@ -102,7 +101,7 @@ export async function answerTextOutline(args: Body, layout: (request: Body) => P
   const loops: Body[] = [];
   for (const face of reply.faces as { loops?: unknown }[]) {
     if (!Array.isArray(face.loops) || face.loops.length === 0) continue;
-    const rings = (face.loops as Vec2[][]).map((ring) => simpler(ring.map((p) => [round(p[0]), round(p[1])] as Vec2), args.height as number));
+    const rings = (face.loops as Vec2[][]).map((ring) => simpler(ring.map((p) => [roundTo(p[0], 4), roundTo(p[1], 4)] as Vec2), args.height as number));
     regions.push({ outer: rings[0]!, holes: rings.slice(1) });
     for (const ring of rings) loops.push(polyLoop(ring));
   }
@@ -113,7 +112,7 @@ export async function answerTextOutline(args: Body, layout: (request: Body) => P
     turn: [0, 0, 0],
     loops,
     regions,
-    areaMm2: round(typeof reply.inkMm2 === "number" ? reply.inkMm2 : 0),
+    areaMm2: roundTo(typeof reply.inkMm2 === "number" ? reply.inkMm2 : 0, 4),
   };
   return { ok: true, result: { ok: true, font: reply.font, letters: regions.length, sections: [row] } };
 }

@@ -1,7 +1,6 @@
 /** Small helpers and constants the sketch modules share. */
 import { type IconNode } from "lucide";
 import { keyOf, chordGlyphs } from "../../ui/commands";
-import { type Vec3 } from "../../sketch/model";
 import { type SketchFrame } from "../../sketch/frame";
 import { type EditButton, type MakeButton } from "../../sketch/reasons";
 import { type RevolveAxis } from "../../sketch/revolve";
@@ -27,20 +26,6 @@ export function ghostSpan(distance: number, depth2: number | null): { from: numb
   if (depth2 != null && depth2 > 0 && Math.abs(depth2 - Math.abs(distance)) <= 1e-4) return { from: -Math.abs(distance), to: Math.abs(distance) };
   if (depth2 != null && depth2 > 0) return distance >= 0 ? { from: -depth2, to: distance } : { from: distance, to: depth2 };
   return distance >= 0 ? { from: 0, to: distance } : { from: distance, to: 0 };
-}
-
-export function add3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-
-export function scale3(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k];
-}
-
-export function unit3(value: Vec3): Vec3 | null {
-  const length = Math.hypot(value[0], value[1], value[2]);
-  if (!(length > 1e-9)) return null;
-  return [value[0] / length, value[1] / length, value[2] / length];
 }
 
 /** H1: the status line and the chooser's first line while Start on a face waits for the face. */

@@ -1,7 +1,7 @@
 import { mountPreviewPaint, type PreviewPaint } from "./preview-paint";
 import * as THREE from "three";
 import { previewContours, type SlicedSolid } from "./preview-contours";
-import { syncBedGrid } from "./bed-grid";
+import { drawPrinter, syncBedGrid } from "./bed-grid";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
 import { mountTurnPoint } from "./turn-point";
@@ -12,12 +12,11 @@ import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-pla
 import { arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngleMinus } from "./gizmo-math";
 import { RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import type { GizmoRing, RotationGizmo } from "./rotation-gizmo";
-import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
+import { clampSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, roundBead, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
 import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
 import { aimSection, anchor, clampOffset, normalize, sectionReach, sectionRings, threeClip, type SectionRing, type SectionSpec, type Vec3 } from "./section-plane";
-import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
-import { planeLean } from "./belt-scene";
+import { beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import type { CoverageGap, TiltedGap } from "./support-edits";
@@ -29,6 +28,7 @@ import { mountMeasureOverlay } from "./measure-overlay";
 import { onMeasureChange } from "./measure-pref";
 import { downscaleRgba, encodeRgbaPng, rgbaIsBlank } from "./png-rgba";
 import { THUMB_MAX_BYTES, THUMB_MAX_EDGE } from "./project-thumb";
+import { roundTo } from "./values.ts";
 
 export interface PreviewBuffers extends PreviewGeometry {
   solids: readonly (SlicedSolid | null)[];
@@ -182,50 +182,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   let bedOff: [number, number] = [0, 0];
   canvas.dataset.bedOffset = "0.000,0.000";
   canvas.dataset.layerUp = "0.0000,1.0000,0.0000";
-  const bed = new THREE.Group();
-  scene.add(bed);
-  const bedPlateMat = new THREE.MeshBasicMaterial({
-    color: hexToThree(colors.bed),
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.4,
-    depthWrite: false,
-  });
-  const bedPlate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), bedPlateMat);
-  bedPlate.rotation.x = -Math.PI / 2;
-  scene.add(bedPlate);
-  const bedEdge = new THREE.LineLoop(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.teal) }),
-  );
-  scene.add(bedEdge);
-  const volume = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.teal), transparent: true, opacity: 0.35 }),
-  );
-  scene.add(volume);
-  const tiltMat = new THREE.MeshBasicMaterial({
-    color: hexToThree(colors.amber),
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: BELT_PLANE_FILL,
-    depthWrite: false,
-  });
-  const tilt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tiltMat);
-  const tiltEdge = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-0.5, -0.5, 0),
-      new THREE.Vector3(0.5, -0.5, 0),
-      new THREE.Vector3(0.5, 0.5, 0),
-      new THREE.Vector3(-0.5, 0.5, 0),
-    ]),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber), transparent: true, opacity: BELT_PLANE_EDGE, depthWrite: false }),
-  );
-  tiltEdge.raycast = () => undefined;
-  tilt.add(tiltEdge);
-  tilt.visible = false;
-  tilt.raycast = () => undefined;
-  scene.add(tilt);
+  const printer = drawPrinter(scene, colors, 0.35, -0.05);
+  const { bed } = printer;
   let bedX = 220;
   let bedY = 220;
   let bedZ = 250;
@@ -673,34 +631,9 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   function placeBed(span: number, centerX = 0, centerY = 0) {
     const plate = plateSpan();
     const size = Math.max(plate.x, plate.y, span);
-    syncBedGrid(bed, plate.x, plate.y, hexToThree(colors.line), hexToThree(colors.bedMinor), centerX, centerY);
-    bedPlate.scale.set(plate.x, plate.y, 1);
-    bedPlate.position.set(plate.x / 2 - centerX, -0.05, -(plate.y / 2 - centerY));
-    bedEdge.geometry.dispose();
-    bedEdge.geometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-centerX, 0.08, centerY),
-      new THREE.Vector3(plate.x - centerX, 0.08, centerY),
-      new THREE.Vector3(plate.x - centerX, 0.08, -(plate.y - centerY)),
-      new THREE.Vector3(-centerX, 0.08, -(plate.y - centerY)),
-    ]);
-    volume.visible = !belt;
-    volume.scale.set(plate.x, bedZ, plate.y);
-    volume.position.set(plate.x / 2 - centerX, bedZ / 2, -(plate.y / 2 - centerY));
-    if (belt) {
-      const pose = tiltPose(plate.x, beltPlaneHeight(bedZ, model ? model.max[2] : null), belt.angleDeg);
-      tilt.visible = true;
-      tilt.scale.set(plate.x, pose.slopeMm, 1);
-      tilt.rotation.set(pose.rotationX, 0, 0);
-      tilt.position.set(pose.x - centerX, pose.y, pose.z + centerY);
-      canvas.dataset.belt = "1";
-      canvas.dataset.beltPlane = "1";
-      canvas.dataset.beltPlaneLean = planeLean(tilt);
-    } else {
-      canvas.dataset.beltPlaneLean = "";
-      tilt.visible = false;
-      canvas.dataset.belt = "0";
-      canvas.dataset.beltPlane = "0";
-    }
+    const lean = belt && tiltPose(plate.x, beltPlaneHeight(bedZ, model ? model.max[2] : null), belt.angleDeg);
+    canvas.dataset.beltPlaneLean = printer.lay(plate.x, plate.y, bedZ, colors, lean, [centerX, centerY]);
+    canvas.dataset.belt = canvas.dataset.beltPlane = belt ? "1" : "0";
     return size;
   }
 
@@ -1140,7 +1073,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     ray.origin.sub(previewShift.position);
     const raw = splitDragAt(ray, planeSpec.axis, pivot, previewFrame(origin.cx, origin.cy), camera.position);
     if (raw == null) return;
-    const at = roundSplit(clampSplit(raw, bounds, planeSpec.axis));
+    const at = roundTo(clampSplit(raw, bounds, planeSpec.axis), 1);
     if (Math.abs(at - planeSpec.at) < 0.05) return;
     planeSpec = { ...planeSpec, at };
     placePlane();
@@ -1434,7 +1367,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       planeCb = cb;
     },
     setBedOpacity(opacity) {
-      applyPlateOpacity(bedPlateMat, bedPlate, opacity);
+      printer.setOpacity(opacity);
       requestRender();
     },
     setSection(spec) {
@@ -1457,17 +1390,13 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       cursorMat.color.setHex(hexToThree(colors.amber));
       paintHandle(sectionRig.arrowMat, hexToThree(colors.amber), arrowHot);
       setHaloTint(sectionRig.arrowHalo, colors.stage);
-      bedPlateMat.color.setHex(hexToThree(colors.bed));
       ghostMat.color.setHex(hexToThree(colors.mesh));
       (sectionRig.sheet.material as THREE.MeshBasicMaterial).color.setHex(hexToThree(colors.sheet));
       const sheetEdge = sectionRig.sheet.children[0] as THREE.LineLoop;
       (sheetEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.sheet));
       ringsKey = "";
-      (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
+      printer.recolour(colors);
       (playLine.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
-      (volume.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
-      tiltMat.color.setHex(hexToThree(colors.amber));
-      (tiltEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
       support.recolor(colors);
       bed.userData.gridKey = "";
       placeBed(Math.max(plateSpan().x, plateSpan().y), bed.userData.cx ?? 0, bed.userData.cy ?? 0);
@@ -2064,19 +1993,6 @@ function sameSection(a: SectionSpec | null, b: SectionSpec | null) {
     && Math.abs(a.normal[0] - b.normal[0]) < 1e-4
     && Math.abs(a.normal[1] - b.normal[1]) < 1e-4
     && Math.abs(a.normal[2] - b.normal[2]) < 1e-4;
-}
-
-function applyPlateOpacity(mat: THREE.MeshBasicMaterial, mesh: THREE.Object3D, opacity: number) {
-  const o = Math.min(1, Math.max(0, opacity));
-  const solid = o >= 0.999;
-  const transparent = !solid;
-  if (mat.transparent !== transparent || mat.depthWrite !== solid) {
-    mat.transparent = transparent;
-    mat.depthWrite = solid;
-    mat.needsUpdate = true;
-  }
-  mat.opacity = o;
-  mesh.visible = o > 0.004;
 }
 
 function buildSectionRig() {

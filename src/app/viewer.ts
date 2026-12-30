@@ -34,7 +34,7 @@ import { paintRailStage, syncSection } from "../ui/chrome";
 import { clampPartPercent } from "../gizmo-math";
 import { freshPreviewMode, gizmoNudge, viewportPending } from "../ui/preview-ux";
 import { FLAT_PAD_CSS, fitFlatView, frameFlatView, mapFlat, panFlat, unmapFlat, wheelKind, wheelZoomFactor, zoomFlat, type FlatView, type XyBounds } from "../ui/flat-view";
-import { type AxisBounds, type SplitSync, splitOutside, nextSplitAt, roundSplit, clampSplit } from "../split-at";
+import { type AxisBounds, type SplitSync, splitOutside, nextSplitAt, clampSplit } from "../split-at";
 import { NOTHING_PRINTS, nothingPrints, plateUnionBounds, printedObjects, prints, selectedObject } from "../plate";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { contactReadout, endTurn, heldOrient, turnTo } from "./bed-rest";
@@ -42,6 +42,7 @@ import { type Box, unionBox } from "../measure";
 import { mountMeasureOverlay, type MeasureOverlay } from "../measure-overlay";
 import { measureOn, onMeasureChange } from "../measure-pref";
 import { type Vec3, sectionAxis, sectionReach, type SectionSpec, keepsPoint, clipPolyline, layerCut } from "../section-plane";
+import { roundTo } from "../values.ts";
 
 export function paintLegend() {
   const legend = document.querySelector("#legend");
@@ -646,7 +647,7 @@ export function realignSplit(reason: SplitSync) {
 export function commitSplit(at: number) {
   noteEdit();
   const bounds = placedAxisBounds();
-  state.atMm = bounds ? roundSplit(clampSplit(at, bounds, state.axis)) : roundSplit(at);
+  state.atMm = bounds ? roundTo(clampSplit(at, bounds, state.axis), 1) : roundTo(at, 1);
   state.splitCustom = true;
   syncSplitField(true);
   const node = document.querySelector("#resolved");

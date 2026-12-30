@@ -13,6 +13,7 @@ import { addCircle, emptySketch, sketchJson, type Pt, type SketchData } from "./
 import { loopSignedArea, toLoops, type ProfileLoop, type Region } from "./regions.ts";
 import { tooManyHoles, type ModeChoice, type ResolvedMode } from "./extrude.ts";
 import { copyLoop, drawLoop, lineLoop, sampleLoopPoints, sentence } from "./loops.ts";
+import { isRecord } from "../values.ts";
 
 export const COPLANAR_REFUSAL = "The shapes are all on one plane, so the loft has no volume. Pick a shape on another plane, at another height.";
 export const SECTIONS_REFUSAL = "A loft needs a second shape at another height. Click another sketch's card, or a flat face of the part.";
@@ -272,10 +273,6 @@ function ellipseLoop(radius: number, radiusV: number): EngineLoop {
     points.push([Math.cos(angle) * radius, Math.sin(angle) * radiusV]);
   }
   return lineLoop(points);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function pair(value: unknown): Vec2 | null {

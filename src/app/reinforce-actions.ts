@@ -24,16 +24,13 @@ import {
   REINFORCE_DEPTH_DEFAULT_MM,
   REINFORCE_DEPTH_MAX_MM,
   REINFORCE_DEPTH_MIN_MM,
-  reinforceDiskFromHit,
-  reinforceInMeshFrame,
-  reinforceStrokeTakes,
   scaleReinforceVolume,
   totalReinforceDisks,
   volumeInMeshFrame,
   type ReinforceDisk,
 } from "../reinforcement";
-import type { Vec3 } from "../support-paint";
-import type { ShownReinforceVolume } from "../reinforce-scene";
+import { strokeTakes, inMeshFrame, diskAt, type Vec3 } from "../support-paint";
+import type { ShownReinforceVolume } from "../volume-scene";
 import type { BrushHooks } from "../prepare-view";
 import { pushToast } from "../ui/toasts";
 
@@ -83,7 +80,7 @@ export function drawReinforce() {
   const source = state.sourcePos;
   const frame = source ? sourceFrame(source, state.partScale) : null;
   const disks = allReinforceDisks(state.reinforcement);
-  fx.prepare?.setReinforcePaint(frame ? disks.map((d) => reinforceInMeshFrame(d, frame)) : []);
+  fx.prepare?.setReinforcePaint(frame ? disks.map((d) => inMeshFrame(d, frame)) : []);
 
   const volumes: ShownReinforceVolume[] = [];
   if (frame) {
@@ -131,8 +128,8 @@ export function reinforceStroke(
     hit(point, normal) {
       const placed = state.placed;
       if (!placed || !state.sourcePos) return;
-      const disk = reinforceDiskFromHit(point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
-      if (!reinforceStrokeTakes(last, disk)) return;
+      const disk = diskAt(point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
+      if (!strokeTakes(last, disk)) return;
       const idx = currentReinforceIndex();
       const added = addDiskToRegion(state.reinforcement, idx, disk, defaults);
       if (added.regions === state.reinforcement) {
@@ -177,7 +174,7 @@ export function addReinforceStrip(
   const before = state.reinforcement;
   beginEdit();
   for (const hit of hits) {
-    const disk = reinforceDiskFromHit(hit.point, hit.normal, radius, placed.pose, frame);
+    const disk = diskAt(hit.point, hit.normal, radius, placed.pose, frame);
     const added = addDiskToRegion(state.reinforcement, currentReinforceIndex(), disk, defaults);
     if (added.regions === state.reinforcement) {
       warnFull();

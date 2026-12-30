@@ -3,12 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use lime_slice_core::{
-    cancel_all, flow_from_request, keep_support_bases, mesh_preview_tol, pareto_request,
-    pressure_advance_from_request, retract_from_request, slice_payload_watched, strategy_card,
-    temperature_from_request, FlowCalibRequest, GcodeText, Job, PaCalibRequest, PayloadError,
-    Progress, RetractCalibRequest, SliceCache, SliceRequest, Status, TempCalibRequest, Watch,
-};
+use lime_slice_core::{calibration_json, cancel_all, keep_support_bases, mesh_preview_tol, pareto_request, slice_payload_watched, strategy_card, GcodeText, Job, PayloadError, Progress, SliceCache, SliceRequest, Status, Watch};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 use tauri::Emitter;
@@ -471,48 +466,28 @@ fn base64_decode(data: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())
 }
 
+async fn calibrate(kind: &'static str, payload: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || calibration_json(kind, &payload)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn calibrate_retract(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let req: RetractCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let response = retract_from_request(&req)?;
-        serde_json::to_string(&response).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    calibrate("retract", payload).await
 }
 
 #[tauri::command]
 async fn calibrate_temp(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let req: TempCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let response = temperature_from_request(&req)?;
-        serde_json::to_string(&response).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    calibrate("temp", payload).await
 }
 
 #[tauri::command]
 async fn calibrate_flow(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let req: FlowCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let response = flow_from_request(&req)?;
-        serde_json::to_string(&response).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    calibrate("flow", payload).await
 }
 
 #[tauri::command]
 async fn calibrate_pa(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let req: PaCalibRequest = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
-        let response = pressure_advance_from_request(&req)?;
-        serde_json::to_string(&response).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    calibrate("pa", payload).await
 }
 
 /// Native frame unless the user (or `LIME_SLICE_CUSTOM_TITLEBAR`) asked for the custom titlebar.

@@ -9,21 +9,17 @@ use super::ffi::{
     lime_tree_blend,
     lime_tree_boolean,
     lime_tree_chamfer2,
-    lime_tree_extrude,
-    lime_tree_extrude_extent,
     lime_tree_draft,
     lime_tree_face_extrude,
     lime_tree_fillet_v2,
     lime_tree_hole,
     lime_tree_join,
-    lime_tree_loft,
     lime_tree_delete_faces,
     lime_tree_face_total,
     lime_tree_move_edges,
     lime_tree_move_faces,
     lime_tree_move_feature,
     lime_tree_turn_face,
-    lime_tree_revolve,
     lime_tree_scale,
     lime_tree_set_origin,
     lime_tree_shell,
@@ -35,9 +31,9 @@ use super::ffi::{
 use super::group::{build_combined, build_group};
 use super::joints::{joined_of, keep_built, stored_joints, Joined};
 use super::k1::{
-    build_blend_shape, build_k1_loops, build_loft_v2_shape, build_nurbs_shape, build_patch_shape, build_replace_face_shape,
-    build_sew_shape, build_sheet_shape, build_split_face_shape, build_sweep_shape, build_thicken_shape,
-    build_trim_split_shape, k1_has_loops, loft_needs_v2, push_shape, NurbsSurfaceSpec,
+    build_blend_shape, build_replace_face_shape,
+    build_sew_shape, build_split_face_shape, build_thicken_shape,
+    build_trim_split_shape,
 };
 use super::ops::{FaceMove, FacePick, FilletContinuity, Neutral, Op, Primitive};
 use super::outcome::Failure;
@@ -72,6 +68,24 @@ pub(super) struct Built {
     pub(super) sides: Vec<Value>,
     /// I19–I20: what a combined group or an extrude of cells did, sent in the reply as it is. None for any other op.
     pub(super) report: Option<(&'static str, Value)>,
+}
+
+impl Built {
+    /// The step as it is stored and its solid, with nothing more to say.
+    pub(super) fn of(op: Op, kept: Shape) -> Built {
+        Built {
+            op,
+            kept,
+            other: None,
+            pieces: Vec::new(),
+            pins: None,
+            numbered: None,
+            joined: None,
+            skipped: 0,
+            sides: Vec::new(),
+            report: None,
+        }
+    }
 }
 
 /// Why `build` refused. `failed_step` is set for a group, counting from 1.
@@ -130,10 +144,6 @@ pub(super) fn build(
 ) -> Result<Built, BuildFail> {
     // A fuse records its plain and retried volumes for this step's probe. Drop the previous step's first.
     unsafe { lime_fuse_trace_clear() };
-    // K1: loops build on their own path. An empty `loops` stays on the arms below, unchanged.
-    if k1_has_loops(&resolved.op) {
-        return build_k1_loops(from, resolved);
-    }
     let Resolved { op, picks } = resolved;
     // --- A1 group: built here, so the match below stays the single-op arms. ---
     if matches!(op, Op::Group { .. }) {
@@ -330,16 +340,8 @@ pub(super) fn build(
                 .collect();
             return match built {
                 Ok(kept) => Ok(Built {
-                    op,
-                    kept,
-                    other: None,
-                    pieces: Vec::new(),
-                    pins: None,
-                    numbered: None,
-                    joined: None,
-                    skipped: 0,
                     sides,
-                    report: None,
+                    ..Built::of(op, kept)
                 }),
                 Err(message) => Err(BuildFail::plain(message)),
             };
@@ -398,18 +400,7 @@ pub(super) fn build(
                 })
             };
             return match built {
-                Ok(kept) => Ok(Built {
-                    op,
-                    kept,
-                    other: None,
-                    pieces: Vec::new(),
-                    pins: None,
-                    numbered: None,
-                    joined: None,
-                    skipped: 0,
-                    sides: Vec::new(),
-                    report: None,
-                }),
+                Ok(kept) => Ok(Built::of(op, kept)),
                 Err(message) => Err(BuildFail {
                     message,
                     max_mm: probe.then_some(max_mm),
@@ -438,18 +429,7 @@ pub(super) fn build(
                 )
             });
             return match built {
-                Ok(kept) => Ok(Built {
-                    op,
-                    kept,
-                    other: None,
-                    pieces: Vec::new(),
-                    pins: None,
-                    numbered: None,
-                    joined: None,
-                    skipped: 0,
-                    sides: Vec::new(),
-                    report: None,
-                }),
+                Ok(kept) => Ok(Built::of(op, kept)),
                 Err(message) => Err(BuildFail {
                     message,
                     max_mm: probe.then_some(max_mm),
@@ -472,200 +452,12 @@ pub(super) fn build(
             }
             Shape::primitive(solid)
         }
-        Op::Extrude {
-            op: which,
-            origin,
-            turn,
-            profile,
-            depth,
-            symmetric,
-            smooth,
-            corners,
-            // K3. None of these: the plain extrude, the same call as before. Loops take the path above.
-            depth2,
-            draft_deg,
-            up_to,
-            ..
-        } => {
-            let mut p = vec![
-                origin[0],
-                origin[1],
-                origin[2],
-                turn[0],
-                turn[1],
-                turn[2],
-                *depth,
-                f64::from(u8::from(*symmetric)),
-            ];
-            push_shape(&mut p, *smooth, corners);
-            let points: Vec<f64> = profile.iter().flatten().copied().collect();
-            if depth2.is_none() && draft_deg.is_none() && up_to.is_none() {
-                Shape::made(|error| unsafe {
-                    lime_tree_extrude(
-                        from.raw(),
-                        which.name().as_ptr(),
-                        p.as_ptr(),
-                        points.as_ptr(),
-                        profile.len() as c_int,
-                        error,
-                    )
-                })
-            } else {
-                let face = picks.first().copied().unwrap_or(-1);
-                let mut flags = 0;
-                if depth2.is_some() {
-                    flags |= 1;
-                }
-                if draft_deg.is_some() {
-                    flags |= 2;
-                }
-                if up_to.is_some() {
-                    flags |= 4;
-                }
-                let depth2 = depth2.unwrap_or(0.0);
-                let draft_deg = draft_deg.unwrap_or(0.0);
-                Shape::made(|error| unsafe {
-                    lime_tree_extrude_extent(
-                        from.raw(),
-                        which.name().as_ptr(),
-                        p.as_ptr(),
-                        points.as_ptr(),
-                        profile.len() as c_int,
-                        depth2,
-                        draft_deg,
-                        face,
-                        flags,
-                        error,
-                    )
-                })
-            }
-        }
-        Op::Revolve {
-            op: which,
-            origin,
-            turn,
-            profile,
-            axis_origin,
-            axis_dir,
-            angle_deg,
-            smooth,
-            corners,
-            loops: _,
-        } => {
-            let [au, av] = axis_origin.unwrap_or([0.0, 0.0]);
-            let [du, dv] = axis_dir.unwrap_or([0.0, 1.0]);
-            let mut p = vec![
-                origin[0],
-                origin[1],
-                origin[2],
-                turn[0],
-                turn[1],
-                turn[2],
-                au,
-                av,
-                du,
-                dv,
-                angle_deg.unwrap_or(360.0),
-            ];
-            push_shape(&mut p, *smooth, corners);
-            let points: Vec<f64> = profile.iter().flatten().copied().collect();
-            Shape::made(|error| unsafe {
-                lime_tree_revolve(
-                    from.raw(),
-                    which.name().as_ptr(),
-                    p.as_ptr(),
-                    points.as_ptr(),
-                    profile.len() as c_int,
-                    error,
-                )
+        Op::Extrude { .. } | Op::Revolve { .. } | Op::Loft { .. } | Op::Sweep { .. } | Op::Sheet { .. } | Op::Patch { .. } | Op::NurbsSurface { .. } => {
+            Shape::feature_on(Some(from), &op, &picks).map(|(shape, cells)| {
+                report = cells.map(|cells| ("cells", cells));
+                shape
             })
         }
-        Op::Loft {
-            op: which,
-            sections,
-            ruled,
-            guides,
-            start_condition,
-            end_condition,
-            closed,
-            smoothing,
-            max_degree,
-        } => {
-            if loft_needs_v2(
-                sections,
-                guides,
-                start_condition.as_ref(),
-                end_condition.as_ref(),
-                *closed,
-                *smoothing,
-                *max_degree,
-            ) {
-                build_loft_v2_shape(
-                    Some(from),
-                    *which,
-                    sections,
-                    *ruled,
-                    guides,
-                    start_condition.as_ref(),
-                    end_condition.as_ref(),
-                    *closed,
-                    *smoothing,
-                    *max_degree,
-                )
-            } else {
-                let mut head = Vec::with_capacity(sections.len() * 11);
-                let mut data = Vec::new();
-                for section in sections {
-                    head.extend_from_slice(&section.origin);
-                    head.extend_from_slice(&section.turn);
-                    head.push(section.radius.unwrap_or(0.0));
-                    head.push(section.radius_v.unwrap_or(0.0));
-                    head.push(f64::from(u8::from(section.smooth)));
-                    head.push(section.profile.len() as f64);
-                    head.push(section.corners.len() as f64);
-                    data.extend(section.profile.iter().flatten().copied());
-                    data.extend(section.corners.iter().map(|&c| f64::from(c)));
-                }
-                Shape::made(|error| unsafe {
-                    lime_tree_loft(
-                        from.raw(),
-                        which.name().as_ptr(),
-                        head.as_ptr(),
-                        sections.len() as c_int,
-                        data.as_ptr(),
-                        c_int::from(*ruled),
-                        error,
-                    )
-                })
-            }
-        }
-        Op::Sweep {
-            op: which,
-            sections,
-            spine,
-            mode,
-            transition,
-            scale,
-            twist_deg,
-            aux_spine,
-            cap_start,
-            cap_end,
-            cap_length,
-        } => build_sweep_shape(
-            Some(from),
-            *which,
-            sections,
-            spine,
-            mode.as_ref(),
-            *transition,
-            scale,
-            *twist_deg,
-            aux_spine.as_deref(),
-            *cap_start,
-            *cap_end,
-            *cap_length,
-            &picks,
-        ),
         Op::Shell { thickness, .. } => Shape::made(|error| unsafe {
             lime_tree_shell(
                 from.raw(),
@@ -893,7 +685,6 @@ pub(super) fn build(
             })
         }
         // --- Organic surfaces S4: Open Sheets & Surface-to-Solid Workflow.
-        Op::Sheet { spec } => build_sheet_shape(Some(from), spec),
         Op::Sew {
             tolerance,
             make_solid,
@@ -918,12 +709,6 @@ pub(super) fn build(
         Op::SplitFace {
             curve, direction, ..
         } => build_split_face_shape(from, &picks, curve, *direction),
-        Op::Patch {
-            boundaries,
-            guides,
-            points,
-            tolerance,
-        } => build_patch_shape(Some(from), boundaries, guides, points, *tolerance),
         Op::BlendSurface {
             a,
             b,
@@ -932,53 +717,16 @@ pub(super) fn build(
             tension_b,
             tolerance,
         } => build_blend_shape(from, a, b, *continuity, *tension_a, *tension_b, *tolerance),
-        Op::NurbsSurface {
-            poles,
-            weights,
-            degree_u,
-            degree_v,
-            knots_u,
-            mults_u,
-            knots_v,
-            mults_v,
-            periodic_u,
-            periodic_v,
-            insert_u,
-            insert_v,
-            elevate_u,
-            elevate_v,
-        } => build_nurbs_shape(
-            Some(from),
-            &NurbsSurfaceSpec {
-                poles,
-                weights,
-                degree_u: *degree_u,
-                degree_v: *degree_v,
-                knots_u,
-                knots_v,
-                mults_u,
-                mults_v,
-                periodic_u: *periodic_u,
-                periodic_v: *periodic_v,
-                insert_u,
-                insert_v,
-                elevate_u: *elevate_u,
-                elevate_v: *elevate_v,
-            },
-        ),
     };
     match kept {
         Ok(kept) => Ok(Built {
-            op: stored.unwrap_or(op),
-            kept,
             other,
             pieces,
             pins,
             numbered,
             joined,
-            skipped: 0,
-            sides: Vec::new(),
             report,
+            ..Built::of(stored.unwrap_or(op), kept)
         }),
         Err(message) => Err(BuildFail::plain(message)),
     }

@@ -20,6 +20,8 @@ import {
   type Vec3,
 } from "../src/sim/study.ts";
 import { refuse } from "./refusals.ts";
+import { len } from "../src/vec.ts";
+import { isNumber } from "../src/values.ts";
 
 export const SWEEP_CAP = 16;
 export const SWEEP_REFUSAL = "A sweep takes up to 16 variants.";
@@ -88,16 +90,8 @@ export function elementRefusal(element: unknown): string | null {
   return `${String(element)} is not in this version.`;
 }
 
-export function axisLength(axis: Vec3): number {
-  return Math.hypot(axis[0], axis[1], axis[2]);
-}
-
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function vec3(value: unknown): Vec3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(finite)) return null;
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isNumber)) return null;
   return [value[0], value[1], value[2]];
 }
 
@@ -122,7 +116,7 @@ export function readPatch(value: unknown): SweepPatch | string {
     patch.walls = row.walls as number;
   }
   if (row.infill !== undefined) {
-    if (!finite(row.infill) || row.infill < 0 || row.infill > 1) return "Infill is 0 to 1.";
+    if (!isNumber(row.infill) || row.infill < 0 || row.infill > 1) return "Infill is 0 to 1.";
     patch.infill = row.infill;
   }
   if (row.pattern !== undefined) {
@@ -132,7 +126,7 @@ export function readPatch(value: unknown): SweepPatch | string {
     patch.pattern = row.pattern as SimPatternName;
   }
   if (row.loadScale !== undefined) {
-    if (!finite(row.loadScale) || row.loadScale <= 0) return "The load scale has to be positive.";
+    if (!isNumber(row.loadScale) || row.loadScale <= 0) return "The load scale has to be positive.";
     patch.loadScale = row.loadScale;
   }
   return patch;
@@ -145,7 +139,7 @@ export function readLimits(value: unknown): ConstraintLimits | string {
   const out: ConstraintLimits = {};
   for (const key of ["maxDeflectionMm", "minSafetyFactor", "maxMassG", "minMassG"] as const) {
     if (row[key] === undefined) continue;
-    if (!finite(row[key]) || (row[key] as number) <= 0) return `${key} has to be positive.`;
+    if (!isNumber(row[key]) || (row[key] as number) <= 0) return `${key} has to be positive.`;
     out[key] = row[key] as number;
   }
   return out;
@@ -204,7 +198,7 @@ export function solverJob(request: SolverRequest): Record<string, unknown> | { r
   const beam = request.study.beam;
   if (!beam) return { reason: OPEN_MESH };
   if (!(beam.lengthMm > 0) || !(beam.widthMm > 0) || !(beam.heightMm > 0) || !(request.study.edgeMm > 0)) return { reason: BEAM_SIZE };
-  if (axisLength(request.study.buildAxis) <= 1e-12) return { reason: ZERO_AXIS };
+  if (len(request.study.buildAxis) <= 1e-12) return { reason: ZERO_AXIS };
   const scale = request.loadScale ?? 1;
   if (!(scale > 0)) return { reason: "The load scale has to be positive." };
   return {

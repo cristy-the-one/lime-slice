@@ -5,6 +5,7 @@
  * them ran the recipe. What differs between the two (how a step is probed and applied, how a tree folds) comes through
  * a port.
  */
+import type { Box } from "./anchors.ts";
 import { latticeLoops, cellExtent } from "./cells.ts";
 import { cleanOp, COMBINE_BOTH, COMBINE_KIND, expand, featureCopies, isComposite, shortenedBoxes, TOUCH_TRIM, type ExpandContext, type Piece } from "./compose.ts";
 import { readLoopsField } from "./bake.ts";
@@ -169,8 +170,8 @@ export interface GroupPort {
   fold(before: NodeId, firstPiece: NodeId, group: GroupOp): Promise<NodeId | Record<string, unknown> | null>;
   /** Back to `before`, with `firstPiece` and what grew under it gone; a sentence when the engine refused. */
   back(before: NodeId, firstPiece: NodeId): Promise<string | null>;
-  /** The group probed, then applied, within `budgetMs`. */
-  probeApply(baked: BakedStep, budgetMs: number): Promise<{ probed: Record<string, unknown>; done: Record<string, unknown> }>;
+  /** A step probed, then applied, within `budgetMs`: the kernel keeps the probe's build, so it is built once. `unmeshed`: without its mesh, the boxes of its fuse tools. */
+  probeApply(baked: BakedStep, budgetMs?: number, unmeshed?: readonly Box[]): Promise<{ probed: Record<string, unknown>; done: Record<string, unknown> }>;
   /** The time one model call may take. */
   budgetMs: number;
 }
@@ -229,23 +230,13 @@ export function combineOf(steps: readonly ModelOp[]): "cut" | "fuse" | { reason:
 }
 
 /** What building a pattern in one boolean needs of the part it runs on. */
-export interface CombinedPort {
-  pose(): Affine;
-  context(): ExpandContext;
-  profilePlane(spec: Record<string, unknown>): { origin: [number, number, number]; turn: [number, number, number] } | { reason: string };
-  pieceOf(raw: Record<string, unknown>): Piece | { reason: string };
+export interface CombinedPort extends Pick<CompositePort, "pose" | "context" | "profilePlane" | "pieceOf">, Pick<GroupPort, "back" | "probeApply" | "budgetMs"> {
   /** A repeated feature's copy, as typed, as the step it stores. */
   bakeCopy(copy: Record<string, unknown>): ModelOp | { reason: string };
   /** The part's mesh, in the solid's frame, and its volume, now. */
   solid(): { positions: ArrayLike<number>; volumeMm3: number } | null;
   /** The step the part is at. */
   current(): NodeId;
-  /** The group probed, then applied, within `budgetMs`. */
-  probeApply(baked: BakedStep, budgetMs: number): Promise<{ probed: Record<string, unknown>; done: Record<string, unknown> }>;
-  /** Back to `before`, with `node` gone; a sentence when the engine refused. */
-  back(before: NodeId, node: NodeId): Promise<string | null>;
-  /** The time one model call may take. */
-  budgetMs: number;
   /** Each step with the links it keeps, by its place in the expansion. */
   linked?(steps: ModelOp[]): ModelOp[];
 }

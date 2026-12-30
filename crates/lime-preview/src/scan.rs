@@ -178,56 +178,102 @@ impl<'a> Scan<'a> {
     }
 
     fn parse_file(&mut self) {
-        if !self.eat(b'{') {
+        let read = self.eat(b'{')
+            && self.each_field(256, |scan, key| match key {
+                "thumbnail" => scan.parse_thumbnail(),
+                "summary" => scan.parse_summary(),
+                "version" => scan.parse_version(),
+                "mesh" => scan.parse_mesh(MeshSlot::Top),
+                "placement" => scan.parse_placement(PlaceSlot::Top),
+                "objects" => scan.parse_objects(),
+                _ => scan.skip_value(),
+            });
+        if !read {
             self.incomplete = true;
-            return;
         }
+    }
+
+    /// The fields of an object whose brace is eaten: `field` gets each key and reads its value. False when it does not read.
+    fn each_field(&mut self, key_max: usize, mut field: impl FnMut(&mut Self, &str) -> bool) -> bool {
         loop {
-            if self.timed_out() || !self.skip_ws() {
-                self.incomplete = true;
-                return;
-            }
-            if self.eat(b'}') {
-                return;
-            }
-            let key = match self.parse_string(256) {
-                Some(Text::Kept(key)) => key,
-                _ => {
-                    self.incomplete = true;
-                    return;
-                }
-            };
-            if !self.eat(b':') {
-                self.incomplete = true;
-                return;
-            }
-            let ok = match key.as_str() {
-                "thumbnail" => self.parse_thumbnail(),
-                "summary" => self.parse_summary(),
-                "version" => self.parse_version(),
-                "mesh" => self.parse_mesh(MeshSlot::Top),
-                "placement" => self.parse_placement(PlaceSlot::Top),
-                "objects" => self.parse_objects(),
-                _ => self.skip_value(),
-            };
-            if !ok {
-                self.incomplete = true;
-                return;
-            }
             if !self.skip_ws() {
-                self.incomplete = true;
-                return;
-            }
-            if self.peek() == Some(b',') {
-                self.at += 1;
-                continue;
+                return false;
             }
             if self.eat(b'}') {
-                return;
+                return true;
             }
-            self.incomplete = true;
-            return;
+            let Some(Text::Kept(key)) = self.parse_string(key_max) else {
+                return false;
+            };
+            if !self.eat(b':') || !field(self, &key) || !self.finish_field() {
+                return false;
+            }
         }
+    }
+
+    /// The items of an array whose bracket is eaten, each read by `item`.
+    fn each_item(&mut self, mut item: impl FnMut(&mut Self) -> bool) -> bool {
+        loop {
+            if !self.skip_ws() {
+                return false;
+            }
+            if self.eat(b']') {
+                return true;
+            }
+            if !item(self) || !self.finish_field() {
+                return false;
+            }
+        }
+    }
+
+    /// A string into `into`, which keeps what it has when the string is longer than `max`.
+    fn parse_text(&mut self, max: usize, into: &mut String) -> bool {
+        let read = self.parse_string(max);
+        let ok = read.is_some();
+        if let Some(Text::Kept(text)) = read {
+            *into = text;
+        }
+        ok
+    }
+
+    fn parse_maybe_text(&mut self, max: usize, into: &mut Option<String>) -> bool {
+        let read = self.parse_string(max);
+        let ok = read.is_some();
+        if let Some(Text::Kept(text)) = read {
+            *into = Some(text);
+        }
+        ok
+    }
+
+    /// A string the file is told apart by: one too long to keep leaves the reading incomplete.
+    fn parse_whole_text(&mut self, max: usize, into: &mut String) -> bool {
+        match self.parse_string(max) {
+            Some(Text::Kept(text)) => *into = text,
+            Some(Text::Skipped) => self.incomplete = true,
+            None => return false,
+        }
+        true
+    }
+
+    /// A number, kept when `usable` says so.
+    fn parse_if(&mut self, into: &mut Option<f64>, usable: impl Fn(f64) -> bool) -> bool {
+        let read = self.parse_number();
+        if let Some(n) = read.filter(|&n| usable(n)) {
+            *into = Some(n);
+        }
+        read.is_some()
+    }
+
+    /// `null` in place of a value; None when something else stands there.
+    fn parse_null(&mut self) -> Option<bool> {
+        if !self.skip_ws() {
+            return Some(false);
+        }
+        if self.peek() != Some(b'n') {
+            return None;
+        }
+        self.at += 1;
+        Some(self.consume("ull"))
     }
 
     fn parse_version(&mut self) -> bool {
@@ -245,92 +291,29 @@ impl<'a> Scan<'a> {
         if !self.eat(b'{') {
             return self.skip_value();
         }
-        let mut format = String::new();
-        let mut width = None;
-        let mut height = None;
-        let mut data = String::new();
-        let mut mesh_hash = String::new();
-        let mut generated_by = None;
-        let mut created_at = None;
-        loop {
-            if !self.skip_ws() {
-                return false;
+        let [mut format, mut data, mut mesh_hash] = [const { String::new() }; 3];
+        let [mut generated_by, mut created_at] = [None, None];
+        let [mut width, mut height] = [None, None];
+        let read = self.each_field(64, |scan, key| match key {
+            "format" => scan.parse_text(16, &mut format),
+            "width" => {
+                width = scan.parse_number();
+                width.is_some()
             }
-            if self.eat(b'}') {
-                break;
+            "height" => {
+                height = scan.parse_number();
+                height.is_some()
             }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "format" => match self.parse_string(16) {
-                    Some(Text::Kept(text)) => {
-                        format = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "width" => {
-                    width = self.parse_number();
-                    width.is_some()
-                }
-                "height" => {
-                    height = self.parse_number();
-                    height.is_some()
-                }
-                "data" => match self.parse_string(base64_cap()) {
-                    Some(Text::Kept(text)) => {
-                        data = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "meshHash" => match self.parse_string(64) {
-                    Some(Text::Kept(text)) => {
-                        mesh_hash = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "generatedBy" => match self.parse_string(80) {
-                    Some(Text::Kept(text)) => {
-                        generated_by = Some(text);
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "createdAt" => match self.parse_string(40) {
-                    Some(Text::Kept(text)) => {
-                        created_at = Some(text);
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
+            "data" => scan.parse_text(base64_cap(), &mut data),
+            "meshHash" => scan.parse_text(64, &mut mesh_hash),
+            "generatedBy" => scan.parse_maybe_text(80, &mut generated_by),
+            "createdAt" => scan.parse_maybe_text(40, &mut created_at),
+            _ => scan.skip_value(),
+        });
+        if read {
+            self.thumbnail = thumbnail_from(format, width, height, data, mesh_hash, generated_by, created_at);
         }
-        self.thumbnail = thumbnail_from(
-            format,
-            width,
-            height,
-            data,
-            mesh_hash,
-            generated_by,
-            created_at,
-        );
-        true
+        read
     }
 
     fn parse_summary(&mut self) -> bool {
@@ -345,125 +328,43 @@ impl<'a> Scan<'a> {
             sliced_seconds: None,
             grams: None,
         };
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "name" => match self.parse_label() {
-                    Some(value) => {
-                        summary.name = value;
-                        true
-                    }
-                    None => false,
-                },
-                "printer" => match self.parse_label() {
-                    Some(value) => {
-                        summary.printer = value;
-                        true
-                    }
-                    None => false,
-                },
-                "objectCount" => {
-                    if let Some(n) = self.parse_number() {
-                        if n.fract() == 0.0 && (1.0..100_001.0).contains(&n) {
-                            summary.object_count = Some(n as u32);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                "layerHeight" => {
-                    if let Some(n) = self.parse_number() {
-                        if n.is_finite() && n > 0.0 && n <= 100.0 {
-                            summary.layer_height = Some(n);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                "slicedSeconds" => {
-                    if let Some(n) = self.parse_number() {
-                        if n.is_finite() && (0.0..=1e9).contains(&n) {
-                            summary.sliced_seconds = Some(n);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                "grams" => {
-                    if let Some(n) = self.parse_number() {
-                        if n.is_finite() && (0.0..=1e9).contains(&n) {
-                            summary.grams = Some(n);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
-        }
-        if !summary.is_empty() {
+        let mut count = None;
+        let read = self.each_field(64, |scan, key| match key {
+            "name" => scan.parse_label(&mut summary.name),
+            "printer" => scan.parse_label(&mut summary.printer),
+            "objectCount" => scan.parse_if(&mut count, |n| n.fract() == 0.0 && (1.0..100_001.0).contains(&n)),
+            "layerHeight" => scan.parse_if(&mut summary.layer_height, |n| n.is_finite() && n > 0.0 && n <= 100.0),
+            "slicedSeconds" => scan.parse_if(&mut summary.sliced_seconds, |n| (0.0..=1e9).contains(&n)),
+            "grams" => scan.parse_if(&mut summary.grams, |n| (0.0..=1e9).contains(&n)),
+            _ => scan.skip_value(),
+        });
+        summary.object_count = count.map(|n| n as u32);
+        if read && !summary.is_empty() {
             self.summary = Some(summary);
         }
-        true
+        read
     }
 
-    /// `Some(None)` is a string with nothing usable. `None` is not a string.
-    fn parse_label(&mut self) -> Option<Option<String>> {
-        match self.parse_string(SHORT_STRING) {
-            Some(Text::Kept(text)) => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    Some(None)
-                } else {
-                    Some(Some(trimmed.chars().take(240).collect()))
-                }
-            }
-            Some(Text::Skipped) => Some(None),
-            None => None,
-        }
+    /// A name to show: trimmed and cut to length, None when nothing is left of it.
+    fn parse_label(&mut self, into: &mut Option<String>) -> bool {
+        let mut text = String::new();
+        let ok = self.parse_text(SHORT_STRING, &mut text);
+        let trimmed = text.trim();
+        *into = (!trimmed.is_empty()).then(|| trimmed.chars().take(240).collect());
+        ok
     }
 
     fn parse_objects(&mut self) -> bool {
         if !self.eat(b'[') {
             return self.skip_value();
         }
-        loop {
-            if !self.skip_ws() {
+        self.each_item(|scan| {
+            if scan.objects.len() >= MAX_OBJECTS {
+                scan.incomplete = true;
                 return false;
             }
-            if self.eat(b']') {
-                return true;
-            }
-            if self.objects.len() >= MAX_OBJECTS {
-                self.incomplete = true;
-                return false;
-            }
-            if !self.parse_object() {
-                return false;
-            }
-            if !self.finish_field() {
-                return false;
-            }
-        }
+            scan.parse_object()
+        })
     }
 
     fn parse_object(&mut self) -> bool {
@@ -471,163 +372,60 @@ impl<'a> Scan<'a> {
             return self.skip_value();
         }
         let mut obj = Obj::new();
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "id" => match self.parse_string(SHORT_STRING) {
-                    Some(Text::Kept(text)) => {
-                        obj.id = text;
-                        true
-                    }
-                    Some(Text::Skipped) => {
-                        self.incomplete = true;
-                        true
-                    }
-                    None => false,
-                },
-                "name" => match self.parse_string(SHORT_STRING) {
-                    Some(Text::Kept(text)) => {
-                        obj.name = text;
-                        true
-                    }
-                    Some(Text::Skipped) => {
-                        self.incomplete = true;
-                        true
-                    }
-                    None => false,
-                },
-                "mesh" => self.parse_mesh(MeshSlot::Object(&mut obj)),
-                "brep" => self.parse_brep(&mut obj),
-                "placement" => self.parse_placement(PlaceSlot::Object(&mut obj)),
-                "settings" => self.parse_settings(&mut obj),
-                "supportPaint" => self.parse_count_array(&mut obj.paint),
-                "seamPaint" => self.parse_count_array(&mut obj.seam),
-                "reinforcement" => self.parse_reinforcement(&mut obj),
-                "modelTree" => self.parse_present(&mut obj.model_tree),
-                "modelPose" => self.parse_pose(&mut obj),
-                "workplane" => self.parse_workplane(&mut obj),
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
+        let read = self.each_field(64, |scan, key| match key {
+            "id" => scan.parse_whole_text(SHORT_STRING, &mut obj.id),
+            "name" => scan.parse_whole_text(SHORT_STRING, &mut obj.name),
+            "mesh" => scan.parse_mesh(MeshSlot::Object(&mut obj)),
+            "brep" => scan.parse_brep(&mut obj),
+            "placement" => scan.parse_placement(PlaceSlot::Object(&mut obj)),
+            "settings" => scan.parse_settings(&mut obj),
+            "supportPaint" => scan.parse_count_array(&mut obj.paint),
+            "seamPaint" => scan.parse_count_array(&mut obj.seam),
+            "reinforcement" => scan.parse_reinforcement(&mut obj),
+            "modelTree" => scan.parse_present(&mut obj.model_tree),
+            "modelPose" => scan.parse_pose(&mut obj),
+            "workplane" => scan.parse_workplane(&mut obj),
+            _ => scan.skip_value(),
+        });
+        if read {
+            self.objects.push(obj);
         }
-        self.objects.push(obj);
-        true
+        read
     }
 
     fn parse_mesh(&mut self, slot: MeshSlot<'_>) -> bool {
         if !self.eat(b'{') {
             return self.skip_value();
         }
-        let mut name = String::new();
-        let mut hash = String::new();
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "name" => match self.parse_string(SHORT_STRING) {
-                    Some(Text::Kept(text)) => {
-                        name = text;
-                        true
-                    }
-                    Some(Text::Skipped) => {
-                        self.incomplete = true;
-                        true
-                    }
-                    None => false,
-                },
-                "hash" => match self.parse_string(64) {
-                    Some(Text::Kept(text)) => {
-                        hash = text;
-                        true
-                    }
-                    Some(Text::Skipped) => {
-                        self.incomplete = true;
-                        true
-                    }
-                    None => false,
-                },
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
-        }
+        let [mut name, mut hash] = [const { String::new() }; 2];
+        let read = self.each_field(64, |scan, key| match key {
+            "name" => scan.parse_whole_text(SHORT_STRING, &mut name),
+            "hash" => scan.parse_whole_text(64, &mut hash),
+            _ => scan.skip_value(),
+        });
         match slot {
+            _ if !read => {}
             MeshSlot::Top => self.top_mesh = Some(TopMesh { hash }),
             MeshSlot::Object(obj) => {
                 obj.mesh_name = name;
                 obj.mesh_hash = hash;
             }
         }
-        true
+        read
     }
 
     fn parse_brep(&mut self, obj: &mut Obj) -> bool {
-        if !self.skip_ws() {
-            return false;
-        }
-        if self.eat(b'n') {
-            return self.consume("ull");
+        if let Some(read) = self.parse_null() {
+            return read;
         }
         if !self.eat(b'{') {
             return self.skip_value();
         }
         obj.brep = true;
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                return true;
-            }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = if key == "hash" {
-                match self.parse_string(64) {
-                    Some(Text::Kept(text)) => {
-                        obj.brep_hash = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                }
-            } else {
-                self.skip_value()
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
-        }
+        self.each_field(64, |scan, key| match key {
+            "hash" => scan.parse_text(64, &mut obj.brep_hash),
+            _ => scan.skip_value(),
+        })
     }
 
     fn parse_placement(&mut self, slot: PlaceSlot<'_>) -> bool {
@@ -642,46 +440,27 @@ impl<'a> Scan<'a> {
             offset: [f64::NAN; 3],
         };
         let mut saw_centered = false;
-        loop {
-            if !self.skip_ws() {
-                return false;
+        let read = self.each_field(64, |scan, key| match key {
+            "scale" => {
+                place.scale = scan.parse_number().unwrap_or(f64::NAN);
+                place.scale.is_finite()
             }
-            if self.eat(b'}') {
-                break;
+            "centered" => {
+                saw_centered = true;
+                let read = scan.parse_bool();
+                place.centered = read.unwrap_or(place.centered);
+                read.is_some()
             }
-            let key = match self.parse_string(64) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
+            "stepTolerance" => {
+                place.step_tolerance = scan.parse_number().unwrap_or(f64::NAN);
+                place.step_tolerance.is_finite()
             }
-            let ok = match key.as_str() {
-                "scale" => {
-                    place.scale = self.parse_number().unwrap_or(f64::NAN);
-                    place.scale.is_finite()
-                }
-                "centered" => {
-                    saw_centered = true;
-                    match self.parse_bool() {
-                        Some(value) => {
-                            place.centered = value;
-                            true
-                        }
-                        None => false,
-                    }
-                }
-                "stepTolerance" => {
-                    place.step_tolerance = self.parse_number().unwrap_or(f64::NAN);
-                    place.step_tolerance.is_finite()
-                }
-                "orient" => self.parse_nine(&mut place.orient),
-                "offset" => self.parse_offset(&mut place.offset),
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
+            "orient" => scan.parse_nine(&mut place.orient),
+            "offset" => scan.parse_offset(&mut place.offset),
+            _ => scan.skip_value(),
+        });
+        if !read {
+            return false;
         }
         if !saw_centered || !place.complete() {
             self.incomplete = true;
@@ -694,10 +473,8 @@ impl<'a> Scan<'a> {
         true
     }
 
-    fn parse_nine(&mut self, into: &mut [f64; 9]) -> bool {
-        if !self.eat(b'[') {
-            return self.skip_value();
-        }
+    /// As many numbers as `into` holds, of an array whose bracket is eaten, and its end.
+    fn numbers(&mut self, into: &mut [f64]) -> bool {
         for (index, slot) in into.iter_mut().enumerate() {
             if index > 0 && !self.eat(b',') {
                 return false;
@@ -710,51 +487,31 @@ impl<'a> Scan<'a> {
         self.eat(b']')
     }
 
+    fn parse_nine(&mut self, into: &mut [f64; 9]) -> bool {
+        if !self.eat(b'[') {
+            return self.skip_value();
+        }
+        self.numbers(into)
+    }
+
     fn parse_offset(&mut self, into: &mut [f64; 3]) -> bool {
         if !self.eat(b'{') {
             return self.skip_value();
         }
         let mut saw = [false; 3];
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(8) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
+        let read = self.each_field(8, |scan, key| {
+            let Some(index) = ["x", "y", "z"].iter().position(|axis| *axis == key) else {
+                return scan.skip_value();
             };
-            if !self.eat(b':') {
-                return false;
-            }
-            let index = match key.as_str() {
-                "x" => 0,
-                "y" => 1,
-                "z" => 2,
-                _ => {
-                    if !self.skip_value() || !self.finish_field() {
-                        return false;
-                    }
-                    continue;
-                }
-            };
-            match self.parse_number() {
-                Some(n) => {
-                    into[index] = n;
-                    saw[index] = true;
-                }
-                None => return false,
-            }
-            if !self.finish_field() {
-                return false;
-            }
-        }
-        if !saw.iter().all(|flag| *flag) {
+            let read = scan.parse_number();
+            into[index] = read.unwrap_or(into[index]);
+            saw[index] = read.is_some();
+            read.is_some()
+        });
+        if read && saw != [true; 3] {
             self.incomplete = true;
         }
-        true
+        read
     }
 
     fn parse_settings(&mut self, obj: &mut Obj) -> bool {
@@ -786,39 +543,21 @@ impl<'a> Scan<'a> {
             return self.skip_value();
         }
         let mut count = 0usize;
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b']') {
-                *into = count;
-                return true;
-            }
-            if !self.skip_value() {
-                return false;
-            }
+        let read = self.each_item(|scan| {
             count = count.saturating_add(1);
-            if !self.finish_field() {
-                return false;
-            }
+            scan.skip_value()
+        });
+        if read {
+            *into = count;
         }
+        read
     }
 
     fn parse_reinforcement(&mut self, obj: &mut Obj) -> bool {
         if !self.eat(b'[') {
             return self.skip_value();
         }
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b']') {
-                return true;
-            }
-            if !self.reinforcement_item(obj) || !self.finish_field() {
-                return false;
-            }
-        }
+        self.each_item(|scan| scan.reinforcement_item(obj))
     }
 
     /// A paint region with no disks does not count. Any other region does.
@@ -828,107 +567,47 @@ impl<'a> Scan<'a> {
         }
         let mut kind = String::new();
         let mut disks = 0usize;
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(32) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "kind" => match self.parse_string(32) {
-                    Some(Text::Kept(text)) => {
-                        kind = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "disks" => self.parse_count_array(&mut disks),
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
-        }
+        let read = self.each_field(32, |scan, key| match key {
+            "kind" => scan.parse_text(32, &mut kind),
+            "disks" => scan.parse_count_array(&mut disks),
+            _ => scan.skip_value(),
+        });
         // A paint region with no disks is dropped, the same as `dropEmptyReinforce`. Any other kind counts.
-        if kind == "paint" {
-            if disks > 0 {
-                obj.reinforce = true;
-            }
-        } else if !kind.is_empty() {
+        if read && (if kind == "paint" { disks > 0 } else { !kind.is_empty() }) {
             obj.reinforce = true;
         }
-        true
+        read
     }
 
     fn parse_present(&mut self, flag: &mut bool) -> bool {
-        if !self.skip_ws() {
-            return false;
-        }
-        if self.peek() == Some(b'n') {
-            self.at += 1;
-            return self.consume("ull");
+        if let Some(read) = self.parse_null() {
+            return read;
         }
         *flag = true;
         self.skip_value()
     }
 
     fn parse_pose(&mut self, obj: &mut Obj) -> bool {
-        if !self.skip_ws() {
-            return false;
-        }
-        if self.peek() == Some(b'n') {
-            self.at += 1;
-            return self.consume("ull");
+        if let Some(read) = self.parse_null() {
+            return read;
         }
         if !self.eat(b'{') {
             return self.skip_value();
         }
         let mut m = [f64::NAN; 9];
         let mut t = [f64::NAN; 3];
-        let mut saw_m = false;
-        let mut saw_t = false;
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(8) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "m" => {
-                    saw_m = self.parse_nine(&mut m);
-                    saw_m
-                }
-                "t" => {
-                    saw_t = self.parse_vec3(&mut t);
-                    saw_t
-                }
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
+        let read = self.each_field(8, |scan, key| match key {
+            "m" => scan.parse_nine(&mut m),
+            "t" => scan.parse_vec3(&mut t),
+            _ => scan.skip_value(),
+        });
+        if !read {
+            return false;
         }
-        if saw_m && saw_t && m.iter().all(|n| n.is_finite()) && t.iter().all(|n| n.is_finite()) {
+        // A number that was not there is not finite.
+        if m.iter().chain(&t).all(|n| n.is_finite()) {
             obj.pose_set = true;
-            let identity_m = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-            obj.pose_identity = m == identity_m && t == [0.0, 0.0, 0.0];
+            obj.pose_identity = m == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] && t == [0.0; 3];
         } else {
             self.incomplete = true;
         }
@@ -936,28 +615,12 @@ impl<'a> Scan<'a> {
     }
 
     fn parse_vec3(&mut self, into: &mut [f64; 3]) -> bool {
-        if !self.eat(b'[') {
-            return false;
-        }
-        for (index, slot) in into.iter_mut().enumerate() {
-            if index > 0 && !self.eat(b',') {
-                return false;
-            }
-            match self.parse_number() {
-                Some(n) => *slot = n,
-                None => return false,
-            }
-        }
-        self.eat(b']')
+        self.eat(b'[') && self.numbers(into)
     }
 
     fn parse_workplane(&mut self, obj: &mut Obj) -> bool {
-        if !self.skip_ws() {
-            return false;
-        }
-        if self.peek() == Some(b'n') {
-            self.at += 1;
-            return self.consume("ull");
+        if let Some(read) = self.parse_null() {
+            return read;
         }
         if !self.eat(b'{') {
             obj.workplane = true;
@@ -966,53 +629,17 @@ impl<'a> Scan<'a> {
         let mut source = String::new();
         let mut origin = [f64::NAN; 3];
         let mut turn = [f64::NAN; 3];
-        let mut saw_origin = false;
-        let mut saw_turn = false;
-        loop {
-            if !self.skip_ws() {
-                return false;
-            }
-            if self.eat(b'}') {
-                break;
-            }
-            let key = match self.parse_string(16) {
-                Some(Text::Kept(key)) => key,
-                _ => return false,
-            };
-            if !self.eat(b':') {
-                return false;
-            }
-            let ok = match key.as_str() {
-                "source" => match self.parse_string(16) {
-                    Some(Text::Kept(text)) => {
-                        source = text;
-                        true
-                    }
-                    Some(Text::Skipped) => true,
-                    None => false,
-                },
-                "origin" => {
-                    saw_origin = self.parse_vec3(&mut origin);
-                    saw_origin
-                }
-                "turn" => {
-                    saw_turn = self.parse_vec3(&mut turn);
-                    saw_turn
-                }
-                _ => self.skip_value(),
-            };
-            if !ok || !self.finish_field() {
-                return false;
-            }
+        let read = self.each_field(16, |scan, key| match key {
+            "source" => scan.parse_text(16, &mut source),
+            "origin" => scan.parse_vec3(&mut origin),
+            "turn" => scan.parse_vec3(&mut turn),
+            _ => scan.skip_value(),
+        });
+        if read {
+            // A global frame is not stored, so it does not make the file a plate.
+            obj.workplane = !(source == "global" && origin == [0.0; 3] && turn == [0.0; 3]);
         }
-        let global = source == "global"
-            && saw_origin
-            && saw_turn
-            && origin == [0.0, 0.0, 0.0]
-            && turn == [0.0, 0.0, 0.0];
-        // A global frame is not stored, so it does not make the file a plate.
-        obj.workplane = !global;
-        true
+        read
     }
 
     /// After a field value, a comma continues the object or array. A closer ends it,

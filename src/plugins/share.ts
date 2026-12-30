@@ -24,25 +24,21 @@ import { carriedData } from "../recipe/plugin-data.ts";
 import { isPickValue } from "../recipe/picks.ts";
 import { MEMBER_LIST_MAX, memberParamsProblem, readMemberList } from "../anim-members.ts";
 import type { PluginValue } from "../model-tree.ts";
+import { isSlug, headerFields, frontMatter, DESCRIPTION_MAX, closingFence, AUTHOR_MAX, LESSON_MAX, TITLE_MAX } from "../plugin-file.ts";
+import { lfOnly } from "../values.ts";
 
 export const SHARE_SUFFIX = ".lime-plugin.rs";
 
-export const TITLE_MAX = 60;
-export const DESCRIPTION_MAX = 280;
-export const AUTHOR_MAX = 60;
 /** A parameter's label, and each of a choice's options. */
 export const LABEL_MAX = 60;
 /** A parameter's help line: as long as a description. */
 export const HELP_MAX = 280;
 export const UNIT_MAX = 12;
-export const LESSON_MAX = 200;
 /** What one shared file may bring besides the plugin. */
 export const PRESETS_MAX = 50;
 export const LESSONS_MAX = 50;
 export const PARAMS_MAX = 64;
 
-const FENCE = "//! ---";
-const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 const ABOUT = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,59}$/;
 /** Characters that make text read in another order than it runs ("Trojan source"); rustc denies them too. */
 const BIDI = /[‪-‮⁦-⁩]/;
@@ -68,34 +64,11 @@ export function exportName(id: string, version: number): string {
 // Its own file, so the app's drop handler can ask without loading the plugin code.
 export { isPluginFileName } from "./file-name.ts";
 
-function lf(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
-/** The header's line range: the index of the closing fence, or -1. */
-function closingFence(lines: readonly string[]): number {
-  if (lines[0]?.trim() !== FENCE) return -1;
-  return lines.findIndex((line, i) => i > 0 && line.trim() === FENCE);
-}
-
-/** The raw `key: value` lines of the header, uncut, as they are in the file. */
-export function rawHeader(text: string): Map<string, string> | null {
-  const lines = lf(text).split("\n");
-  const end = closingFence(lines);
-  if (end < 0) return null;
-  const fields = new Map<string, string>();
-  for (const line of lines.slice(1, end)) {
-    const m = /^\/\/!\s?([a-z0-9-]+):\s?(.*)$/.exec(line);
-    if (m) fields.set(m[1]!, m[2]!.trim());
-  }
-  return fields;
-}
-
 /** The file with the sharing lines (`presets`, `lessons`) taken out of its header: the library's file. */
 export function withoutShareLines(text: string): string {
-  const lines = lf(text).split("\n");
+  const lines = lfOnly(text).split("\n");
   const end = closingFence(lines);
-  if (end < 0) return lf(text);
+  if (end < 0) return lines.join("\n");
   const head = lines.slice(0, end).filter((line, i) => i === 0 || !/^\/\/!\s?(presets|lessons):/.test(line));
   return [...head, ...lines.slice(end)].join("\n");
 }
@@ -105,7 +78,7 @@ export function withoutShareLines(text: string): string {
  * is untouched, so the hash in the header still names it.
  */
 export function exportText(fileText: string, presets: Readonly<Record<string, SharedPreset>>, lessons: readonly SharedLesson[]): string {
-  const lines = lf(withoutShareLines(fileText)).split("\n");
+  const lines = withoutShareLines(fileText).split("\n");
   const end = closingFence(lines);
   if (end < 0) return lines.join("\n");
   const extra: string[] = [];
@@ -154,13 +127,6 @@ export interface ImportFile {
   body: string;
 }
 
-/** The body after the header, as the hash covers it. */
-export function bodyOf(text: string): string | null {
-  const lines = lf(text).split("\n");
-  const end = closingFence(lines);
-  return end < 0 ? null : lines.slice(end + 1).join("\n");
-}
-
 function tooLong(what: string, text: string, max: number): string | null {
   if ([...text].length <= max) return null;
   return `Its ${what} is ${[...text].length} characters; a plugin's ${what} is at most ${max}. It was not imported: plugin text is shown as data, and text that long is not a ${what}.`;
@@ -185,7 +151,7 @@ export function apiProblem(api: string, have: readonly [number, number]): string
 
 /** D11.4: the first line that brings in another file or crate, with its number, or null. */
 export function oneFileProblem(body: string): string | null {
-  const lines = codeOnly(lf(body)).split("\n");
+  const lines = codeOnly(lfOnly(body)).split("\n");
   const bad = lines.findIndex((line) => /^\s*(mod\s+\w+\s*;|#\s*\[\s*path\b|extern\s+crate\s+(?!lime_recipe\b))/.test(line));
   if (bad < 0) return null;
   return `Line ${bad + 1} brings in another file or crate; a plugin is one file against lime_recipe, so it was not imported.`;
@@ -196,16 +162,17 @@ export function oneFileProblem(body: string): string | null {
  * code. `have` is this app's recipe API; `sha256` hashes the body (Node's; the app hashes with Web Crypto after).
  */
 export function checkImport(raw: string, have: readonly [number, number], sha256: (body: string) => string = () => ""): ImportFile | { reason: string } {
-  const text = lf(raw);
+  const text = lfOnly(raw);
   if (BIDI.test(text)) {
     const line = text.split("\n").findIndex((row) => BIDI.test(row)) + 1;
     return { reason: `Line ${line} holds an invisible text-direction character, which can make code read differently than it runs. It was not imported.` };
   }
-  const fields = rawHeader(text);
-  if (!fields) return { reason: "This is not a plugin file: a plugin starts with a //! --- header that names it. Export one from the Plugins panel, or keep a recipe as a plugin first." };
+  const read = frontMatter(text);
+  if ("reason" in read) return { reason: "This is not a plugin file: a plugin starts with a //! --- header that names it. Export one from the Plugins panel, or keep a recipe as a plugin first." };
+  const { fields, body } = read;
   if (fields.has("ingredient") && !fields.has("plugin")) return { reason: "This file is an ingredient, not a plugin. A plugin that imports it carries its own copy; import that plugin instead." };
   const id = fields.get("plugin") ?? "";
-  if (!SLUG.test(id)) return { reason: `Its id "${id.slice(0, 60)}" is not lower-case letters, digits and dashes (at most 48), so it was not imported.` };
+  if (!isSlug(id)) return { reason: `Its id "${id.slice(0, 60)}" is not lower-case letters, digits and dashes (at most 48), so it was not imported.` };
   for (const [what, key, max] of [["title", "title", TITLE_MAX], ["description", "description", DESCRIPTION_MAX], ["author", "author", AUTHOR_MAX], ["made-by line", "made-by", AUTHOR_MAX]] as const) {
     const problem = tooLong(what, fields.get(key) ?? "", max);
     if (problem) return { reason: problem };
@@ -240,7 +207,6 @@ export function checkImport(raw: string, have: readonly [number, number], sha256
   const api = fields.get("api") ?? "1.0";
   const apiWhy = apiProblem(api, have);
   if (apiWhy) return { reason: apiWhy };
-  const body = bodyOf(text) ?? "";
   const outside = oneFileProblem(body);
   if (outside) return { reason: outside };
   const presets: Record<string, SharedPreset> = {};
@@ -255,7 +221,7 @@ export function checkImport(raw: string, have: readonly [number, number], sha256
     const entries = Object.entries(parsed as Record<string, unknown>);
     if (entries.length > PRESETS_MAX) return { reason: `It brings ${entries.length} presets; a shared plugin brings at most ${PRESETS_MAX}. It was not imported.` };
     for (const [name, row] of entries) {
-      if (!SLUG.test(name)) return { reason: `Its preset "${name.slice(0, 40)}" is not named in lower-case letters, digits and dashes. It was not imported.` };
+      if (!isSlug(name)) return { reason: `Its preset "${name.slice(0, 40)}" is not named in lower-case letters, digits and dashes. It was not imported.` };
       const values = (row as { params?: unknown } | null)?.params;
       if (!values || typeof values !== "object" || Array.isArray(values)) return { reason: `Its preset ${name} has no values. It was not imported.` };
       const kept = Object.entries(values as Record<string, unknown>).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && [...v].length <= HELP_MAX) || (isPickValue(v) && JSON.stringify(v).length <= 20_000));
@@ -325,7 +291,7 @@ export function clashOf(id: string, sha256: string, version: number, library: (i
 
 /** The header with another id and title: a plugin kept beside a clash as `<id>-2`, titled "<title> (2)". */
 export function renamed(text: string, id: string, title: string): string {
-  return lf(text).replace(/^\/\/!\s?plugin:.*$/m, `//! plugin: ${id}`).replace(/^\/\/!\s?title:.*$/m, `//! title: ${title.slice(0, TITLE_MAX)}`);
+  return lfOnly(text).replace(/^\/\/!\s?plugin:.*$/m, `//! plugin: ${id}`).replace(/^\/\/!\s?title:.*$/m, `//! title: ${title.slice(0, TITLE_MAX)}`);
 }
 
 /** The title a plugin kept beside a clash takes: `Flange (2)` for `flange-2`. */
@@ -377,10 +343,10 @@ export function mergeLessons(existing: string | null, lessons: readonly SharedLe
 
 /** The version a replacing import takes: the file's own, or above what the library had, so the old one is kept as vN. */
 export function replacedVersion(text: string, above: number): string {
-  const fields = rawHeader(text);
+  const fields = headerFields(text);
   const own = Math.max(1, Math.floor(Number(fields?.get("version")) || 1));
-  if (own > above) return lf(text);
-  return lf(text).replace(/^\/\/!\s?version:.*$/m, `//! version: ${above + 1}`);
+  if (own > above) return lfOnly(text);
+  return lfOnly(text).replace(/^\/\/!\s?version:.*$/m, `//! version: ${above + 1}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -403,7 +369,7 @@ export function readMarks(text: string | null | undefined): Record<string, Impor
     const out: Record<string, ImportMark> = {};
     for (const [id, row] of Object.entries(parsed as Record<string, unknown>)) {
       const r = row as Partial<ImportMark> | null;
-      if (SLUG.test(id) && r && typeof r.sha256 === "string") out[id] = { sha256: r.sha256, from: r.from === "project" || r.from === "mcp" ? r.from : "file", at: String(r.at ?? "") };
+      if (isSlug(id) && r && typeof r.sha256 === "string") out[id] = { sha256: r.sha256, from: r.from === "project" || r.from === "mcp" ? r.from : "file", at: String(r.at ?? "") };
     }
     return out;
   } catch {

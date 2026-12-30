@@ -46,6 +46,8 @@ import {
 import { pathTo, type ModelTree, type Vec3 } from "./model-tree.ts";
 import type { ContactAsk } from "./contact.ts";
 import { MESH_TOLERANCE_MM } from "./interference.ts";
+import { cross, dot, unit } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 export type SpringSpecOf = (objectId: string) => SpringParams | null;
 
@@ -119,49 +121,28 @@ export function springSolidWords(solved: Pick<SolvedSpring, "spring" | "stopLeng
   return `${names(solved.spring)}${springStopWords(solved)}`;
 }
 
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
-}
-
-function round1(v: number): number {
-  return Math.round(v * 10) / 10;
-}
-
-function dot3(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross3(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function norm3(v: Vec3): Vec3 {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 1];
-}
-
 /** Deterministic unit vector orthogonal to unit vector `axis`. */
 function orthoX(axis: Vec3): Vec3 {
   const ref: Vec3 = Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-  return norm3(cross3(ref, axis));
+  return unit(cross(ref, axis));
 }
 
 /** Rotate unit vector `v` by the smallest rotation taking unit vector `from` to unit vector `to`. */
 function rotateShortestArc(v: Vec3, from: Vec3, to: Vec3): Vec3 {
-  const c = dot3(from, to);
+  const c = dot(from, to);
   if (c > 1 - 1e-12) return v;
   if (c < -1 + 1e-12) {
     // 180° flip about an axis orthogonal to `from` (keeps `v` orthogonal to `to`).
     const perp = orthoX(from);
-    const d = dot3(v, perp);
-    return norm3([2 * d * perp[0] - v[0], 2 * d * perp[1] - v[1], 2 * d * perp[2] - v[2]]);
+    const d = dot(v, perp);
+    return unit([2 * d * perp[0] - v[0], 2 * d * perp[1] - v[1], 2 * d * perp[2] - v[2]]);
   }
-  const k = cross3(from, to);
+  const k = cross(from, to);
   // Rodrigues formula with sin(theta)*axis = k and cos(theta) = c:
   // v' = v*c + (k x v) + k * ((k . v) / (1 + c))
-  const kv = cross3(k, v);
-  const s = dot3(k, v) / (1 + c);
-  return norm3([
+  const kv = cross(k, v);
+  const s = dot(k, v) / (1 + c);
+  return unit([
     v[0] * c + kv[0] + k[0] * s,
     v[1] * c + kv[1] + k[1] * s,
     v[2] * c + kv[2] + k[2] * s,
@@ -230,9 +211,9 @@ function computeOneSpring(
     ? rotateShortestArc(row.basis.x, row.basis.axis, curAxis)
     : orthoX(curAxis);
   // Re-orthogonalize against curAxis to avoid drift.
-  const proj = dot3(curX, curAxis);
-  const xOrth = norm3([curX[0] - proj * curAxis[0], curX[1] - proj * curAxis[1], curX[2] - proj * curAxis[2]]);
-  const yOrth = norm3(cross3(curAxis, xOrth));
+  const proj = dot(curX, curAxis);
+  const xOrth = unit([curX[0] - proj * curAxis[0], curX[1] - proj * curAxis[1], curX[2] - proj * curAxis[2]]);
+  const yOrth = unit(cross(curAxis, xOrth));
 
   const localPose: Affine = { m: basisMatrix(xOrth, yOrth, curAxis), t: row.from.at };
   const worldPose = thenPose(localPose, fromWorld);
@@ -782,17 +763,17 @@ export function springReply(solved: SolvedSpring, names: (id: string) => string)
     object: names(solved.spring),
     from: names(solved.from),
     to: names(solved.to),
-    length: round2(solved.length),
-    freeLength: round2(solved.freeLength),
-    solidHeight: round2(solved.solidHeight),
-    stopMm: round2(solved.stopLength),
-    minLength: round2(solved.minLength),
-    pitch: round2(solved.pitch),
-    coilGap: round2(solved.coilGap),
-    travelLeft: round2(solved.travelLeft),
-    force: round1(solved.force),
+    length: roundTo(solved.length, 2),
+    freeLength: roundTo(solved.freeLength, 2),
+    solidHeight: roundTo(solved.solidHeight, 2),
+    stopMm: roundTo(solved.stopLength, 2),
+    minLength: roundTo(solved.minLength, 2),
+    pitch: roundTo(solved.pitch, 2),
+    coilGap: roundTo(solved.coilGap, 2),
+    travelLeft: roundTo(solved.travelLeft, 2),
+    force: roundTo(solved.force, 1),
     rateFrom: solved.rateFrom,
-    ...(solved.freeGap > 1e-4 ? { freeGap: round2(solved.freeGap) } : {}),
+    ...(solved.freeGap > 1e-4 ? { freeGap: roundTo(solved.freeGap, 2) } : {}),
     ...(solved.belowMin ? { belowMin: true } : {}),
   };
 }
@@ -911,9 +892,9 @@ export function seatedSpringMesh(tree: ModelTree | null | undefined, length: num
 
 /** Acute angle in degrees between the spring's axis and a picked seat face normal (0° = square). */
 export function seatTiltDeg(springAxis: Vec3, faceNormal: Vec3): number {
-  const a = norm3(springAxis);
-  const n = norm3(faceNormal);
-  const cos = Math.min(1, Math.abs(dot3(a, n)));
+  const a = unit(springAxis);
+  const n = unit(faceNormal);
+  const cos = Math.min(1, Math.abs(dot(a, n)));
   return (Math.acos(cos) * 180) / Math.PI;
 }
 

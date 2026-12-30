@@ -56,6 +56,8 @@ import { PARAM_NAME } from "./modeling/expr.ts";
 import { provenanceOf, type Provenance } from "./recipe/provenance.ts";
 import type { NodeId } from "./model-tree.ts";
 import { readAssemblies, type Assembly } from "./assembly.ts";
+import { type Point3, dot } from "./vec.ts";
+import { isNumber } from "./values.ts";
 
 /**
  * The newest version this app reads and writes. A save writes it only when the project holds something an older app
@@ -667,10 +669,10 @@ function readPlateExtras(doc: Record<string, unknown>): PlateExtras | string {
   extras.layerActions = actions;
   if (doc.printOrder === "sequential") {
     extras.printOrder = "sequential";
-    if (finite(doc.sequentialClearanceMm) && (doc.sequentialClearanceMm as number) > 0 && (doc.sequentialClearanceMm as number) <= 100) {
+    if (isNumber(doc.sequentialClearanceMm) && (doc.sequentialClearanceMm as number) > 0 && (doc.sequentialClearanceMm as number) <= 100) {
       extras.sequentialClearanceMm = doc.sequentialClearanceMm as number;
     }
-    if (finite(doc.sequentialGantryMm) && (doc.sequentialGantryMm as number) > 0 && (doc.sequentialGantryMm as number) <= 500) {
+    if (isNumber(doc.sequentialGantryMm) && (doc.sequentialGantryMm as number) > 0 && (doc.sequentialGantryMm as number) <= 500) {
       extras.sequentialGantryMm = doc.sequentialGantryMm as number;
     }
   }
@@ -830,7 +832,7 @@ function readPlateObject(value: unknown, verified: Map<string, ProjectMesh>): Pl
     if (!isGlobalFrame(plane)) object.workplane = plane;
   }
   if (row.meshSeatMm !== undefined) {
-    if (!finite(row.meshSeatMm)) return "This project's model space position is damaged.";
+    if (!isNumber(row.meshSeatMm)) return "This project's model space position is damaged.";
     object.meshSeatMm = row.meshSeatMm;
   }
   // A damaged study is left out, the way a damaged history is. The rest of the file still opens.
@@ -871,10 +873,9 @@ function readPlateObject(value: unknown, verified: Map<string, ProjectMesh>): Pl
 function readPose(value: unknown): Affine | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { m, t } = value as Record<string, unknown>;
-  if (!Array.isArray(m) || m.length !== 9 || !m.every(finite)) return null;
-  if (!Array.isArray(t) || t.length !== 3 || !t.every(finite)) return null;
-  const col = (c: number) => [m[c] as number, m[c + 3] as number, m[c + 6] as number];
-  const dot = (a: number[], b: number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+  if (!Array.isArray(m) || m.length !== 9 || !m.every(isNumber)) return null;
+  if (!Array.isArray(t) || t.length !== 3 || !t.every(isNumber)) return null;
+  const col = (c: number): Point3 => [m[c] as number, m[c + 3] as number, m[c + 6] as number];
   const [x, y, z] = [col(0), col(1), col(2)];
   const s2 = dot(x, x);
   const tol = 1e-6 * Math.max(s2, 1e-12);
@@ -922,7 +923,7 @@ function readPlacement(value: unknown): ProjectPlacement | string {
   const shift = offset as Record<string, unknown>;
   const scale = row.scale;
   const stepTolerance = row.stepTolerance;
-  if (typeof row.centered !== "boolean" || !finite(scale) || !finite(shift.x) || !finite(shift.y) || !finite(shift.z) || !finite(stepTolerance)) {
+  if (typeof row.centered !== "boolean" || !isNumber(scale) || !isNumber(shift.x) || !isNumber(shift.y) || !isNumber(shift.z) || !isNumber(stepTolerance)) {
     return "This project file is incomplete.";
   }
   return {
@@ -960,15 +961,15 @@ function readProfile(value: unknown): ProjectProfile | string {
   if (typeof row.name !== "string" || !row.name.trim()) return "This project file is incomplete.";
   const profile = { name: row.name } as ProjectProfile;
   for (const key of PROFILE_NUMBERS) {
-    if (!finite(row[key])) return "This project file is incomplete.";
+    if (!isNumber(row[key])) return "This project file is incomplete.";
     profile[key] = row[key] as number;
   }
   // Projects saved before the Klipper limits existed have none; a stored 0 is a real value.
   for (const key of Object.keys(KLIPPER_NUMBERS) as (keyof typeof KLIPPER_NUMBERS)[]) {
-    profile[key] = finite(row[key]) && (row[key] as number) >= 0 ? (row[key] as number) : KLIPPER_NUMBERS[key];
+    profile[key] = isNumber(row[key]) && (row[key] as number) >= 0 ? (row[key] as number) : KLIPPER_NUMBERS[key];
   }
   // A project that saved a fan saved all of it; a support fan it left out follows the fan.
-  if (finite(row.fanPercent)) Object.assign(profile, readFan(row, fanDefaults("")));
+  if (isNumber(row.fanPercent)) Object.assign(profile, readFan(row, fanDefaults("")));
   return profile;
 }
 
@@ -998,7 +999,7 @@ function readEdit(value: unknown): EditEntry | string {
     return { id: row.id, scope: row.scope, edit: { kind: "prune", sites } };
   }
   if (body.kind === "regrow") {
-    if (!finite(row.areaMm2)) return "This project file is incomplete.";
+    if (!isNumber(row.areaMm2)) return "This project file is incomplete.";
     const region = readRegion(body.region);
     const z = readPair(body.z);
     if (typeof region === "string") return region;
@@ -1009,7 +1010,7 @@ function readEdit(value: unknown): EditEntry | string {
     const count = body.count;
     if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > GROW_MAX) return "This project file is incomplete.";
     if (typeof row.tips !== "number" || !Number.isInteger(row.tips) || row.tips < 0) return "This project file is incomplete.";
-    if (body.spacing !== undefined && (!finite(body.spacing) || (body.spacing as number) < 0)) return "This project file is incomplete.";
+    if (body.spacing !== undefined && (!isNumber(body.spacing) || (body.spacing as number) < 0)) return "This project file is incomplete.";
     const sites = readSites(body.sites);
     if (typeof sites === "string") return sites;
     const spacing = body.spacing === undefined ? {} : { spacing: body.spacing as number };
@@ -1025,7 +1026,7 @@ function readSites(value: unknown): SiteSpec[] | string {
     if (!site || typeof site !== "object" || Array.isArray(site)) return "This project file is incomplete.";
     const row = site as Record<string, unknown>;
     const xy = readPair(row.xy);
-    if (!xy || !finite(row.z)) return "This project file is incomplete.";
+    if (!xy || !isNumber(row.z)) return "This project file is incomplete.";
     sites.push({ xy, z: row.z as number });
   }
   return sites;
@@ -1055,7 +1056,7 @@ function readLayerActions(value: unknown): LayerAction[] | string {
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return damaged;
     const row = item as Record<string, unknown>;
-    if (!finite(row.zMm) || row.zMm < 0) return damaged;
+    if (!isNumber(row.zMm) || row.zMm < 0) return damaged;
     if (row.note !== undefined && typeof row.note !== "string") return damaged;
     if (row.kind === "customGcode") {
       if (typeof row.gcode !== "string" || row.gcode.trim() === "") return damaged;
@@ -1069,12 +1070,8 @@ function readLayerActions(value: unknown): LayerAction[] | string {
 }
 
 function readPair(value: unknown): [number, number] | null {
-  if (!Array.isArray(value) || value.length !== 2 || !finite(value[0]) || !finite(value[1])) return null;
+  if (!Array.isArray(value) || value.length !== 2 || !isNumber(value[0]) || !isNumber(value[1])) return null;
   return [value[0], value[1]];
-}
-
-export function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }
 
 /** The largest font record a project carries, bytes: a font file or a pack of its letters. */

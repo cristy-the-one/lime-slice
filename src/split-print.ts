@@ -16,6 +16,8 @@ import { sectionLoops } from "./section-cap.ts";
 import { storedOrient, type OrientChoice } from "./modeling/joint-down.ts";
 import { chainPoints, chainRefusal, readChain, type Chain, type ChainSegment, type ProfileSlice } from "./modeling/sketch-profile.ts";
 import { thinTrace, type CutTrace } from "./cut-trace.ts";
+import { dot, sub } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 /** The status title: within `TITLE_LIMIT` (`src/sketch/hints.ts`), as every card's is. */
 export const SPLIT_PRINT_TITLE = "Split to print";
@@ -103,8 +105,6 @@ function dominant(v: Vec3): Axis {
   return a[0]! >= a[1]! && a[0]! >= a[2]! ? 0 : a[1]! >= a[2]! ? 1 : 2;
 }
 
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** Rounding dust off a number read back from a stored plane, so 166.66666666666669 shows as typed. */
 function tidy(value: number): number {
@@ -728,13 +728,13 @@ function placeShapedNow(
   };
   const auto = resolved.shift === "auto";
   const typed = resolved.shift === "auto" ? 0 : resolved.shift;
-  const shiftFields = (resolvedShift: number): Record<string, unknown> => (auto ? { shift: roundMm(resolvedShift), shiftAuto: true } : typed !== 0 ? { shift: typed } : {});
+  const shiftFields = (resolvedShift: number): Record<string, unknown> => (auto ? { shift: roundTo(resolvedShift, 6), shiftAuto: true } : typed !== 0 ? { shift: typed } : {});
   const name = `Cut ${at + 1}`;
   const info = (kind: ShapedInfo["kind"], shift: number, thinnest: number, note: string | null, handle: ShapedInfo["handle"], straight = false): ShapedInfo => ({
     kind,
     auto,
-    shift: roundMm(shift),
-    value: auto ? roundMm(shift) : typed,
+    shift: roundTo(shift, 6),
+    value: auto ? roundTo(shift, 6) : typed,
     thinnest,
     floor,
     note,
@@ -852,11 +852,6 @@ function keyNote(name: string, key: "tongue" | "dovetail", shortened: number | n
 
 function countOf(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
-}
-
-function roundMm(value: number): number {
-  const r = Math.round(value * 1e6) / 1e6;
-  return Object.is(r, -0) ? 0 : r;
 }
 
 function unitOf(a: Vec3): Vec3 {

@@ -16,6 +16,8 @@
  */
 import { mouldedDefaultRoot, mouldedDefaultWidth } from "./auto-ribs.ts";
 import { ribShape, type RibProfile, type RibShape } from "./rib-net.ts";
+import { add, cross, dot, len, scale as mul, sub } from "../vec.ts";
+import { roundTo } from "../values.ts";
 
 type V3 = [number, number, number];
 type P2 = [number, number];
@@ -113,19 +115,12 @@ export function mouldedOnly(process: string, plan: Record<string, unknown>, repo
   if (process === "moulded") plan.moulding = report;
 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V3): V3 | null => {
   const n = len(a);
   return n < 1e-12 ? null : mul(a, 1 / n);
 };
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
-const q4 = (n: number) => Math.round(n * 10000) / 10000;
-const r4 = (p: V3): V3 => [q4(p[0]), q4(p[1]), q4(p[2])];
+const r4 = (p: V3): V3 => [roundTo(p[0], 4), roundTo(p[1], 4), roundTo(p[2], 4)];
 
 /** The drafted section `RibProfile::default_drafted` builds: width at half height, 1° a side, root half the top. Not a new default. */
 export function defaultDraftedSection(width: number, height: number): MouldSection {
@@ -359,7 +354,7 @@ function closest(a0: V3, a1: V3, b0: V3, b1: V3): { dist: number; pa: V3; pb: V3
 const mid = (a: V3, b: V3): V3 => mul(add(a, b), 0.5);
 
 function rule(id: MouldRuleId, threshold: number | [number, number], worst: number | null, pass: boolean): MouldRule {
-  return { rule: id, threshold, worst: worst === null ? null : q4(worst), pass };
+  return { rule: id, threshold, worst: worst === null ? null : roundTo(worst, 4), pass };
 }
 
 /** How far a root-radius ratio sits inside the band. Negative when it is outside. */
@@ -464,11 +459,11 @@ export function mouldingReport(ribs: readonly MouldRib[], pull?: V3 | null, opti
   }
 
   const push = (ruleId: MouldFlagRule, rib: number, row: { value: number; at: MouldAt }, threshold: number) => {
-    flags.push({ rule: ruleId, rib, at: row.at, value: q4(row.value), threshold });
+    flags.push({ rule: ruleId, rib, at: row.at, value: roundTo(row.value, 4), threshold });
   };
   // The same rounding as the reported worst (`q4`): a ratio that prints on the limit is on the limit.
-  const past = (value: number, limit: number) => q4(value) > limit;
-  const under = (value: number, limit: number) => q4(value) < limit;
+  const past = (value: number, limit: number) => roundTo(value, 4) > limit;
+  const under = (value: number, limit: number) => roundTo(value, 4) < limit;
   for (const [rib, row] of baseOf) if (past(row.value, MOULD_ROOT_RATIO)) push("base", rib, row, MOULD_ROOT_RATIO);
   for (const [rib, row] of radiusOf) {
     if (under(row.value, MOULD_ROOT_RADIUS_MIN)) push("radius", rib, row, MOULD_ROOT_RADIUS_MIN);

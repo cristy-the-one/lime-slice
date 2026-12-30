@@ -16,10 +16,8 @@ import { dropRefusal } from "../../src/model-history.ts";
 import { crossEditRequest, exportRequest, gotoRequest, isBrep, keepSketch, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { SPRING_EXPORT_LINE, springExportForce, springExportLines, type SpringExportRow } from "../../src/pose-export.ts";
 import { springExportRowsOf, SpringSolids } from "./model.ts";
-import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
-import type { BearingParams } from "../../src/model-bearing.ts";
+import { bearingParamsOfTree, turnedBearings, turnedBearingRoot, type TurnedBearing } from "../../src/pose-bearings.ts";
 import type { FrameBearing } from "../../src/pose-anim.ts";
-import type { PrimitiveSpec } from "../../src/model-primitive.ts";
 import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling/model-calls.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
 import { historyReply, measureReply } from "../../src/modeling/part-reads.ts";
@@ -32,7 +30,7 @@ import { stlBytes } from "../request.ts";
 import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
 import { notClosedReason } from "../step-guard.ts";
 import { withExprs } from "../../src/modeling/params.ts";
-import { assemblyOf, exportParts } from "../../src/assembly.ts";
+import { assemblyOf, exportParts, stepAssembly } from "../../src/assembly.ts";
 import { resolveWrite } from "../workspace.ts";
 import { CHORD, ModelRunaway, type PlateObject, joined, modelSteps, numberNotes, numbered, shownName, stlFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -40,6 +38,7 @@ import { NEXT, refuse, refusePartReason } from "../refusals.ts";
 import { partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import { exportFacts, flatTreeOf, stepTreeOf } from "../../src/export-facts.ts";
 import { stepColourVerdict, stepLengthUnit, stepSolidStyles } from "../../src/step-text.ts";
+import { roundTo } from "../../src/values.ts";
 
 /** The whole table, in order. The first bad row refuses the set and changes nothing. */
 /** A history step from a handle (node_3), its label, or a composite edit's label (its last step). */
@@ -644,29 +643,14 @@ async function exportAssemblyStep(
   const springRows = springExportRowsOf(this, assembly, (id) => overrides?.poses?.get(id) ?? this.find(id)?.modelPose ?? IDENTITY_POSE);
   const springs = new SpringSolids(this, new Map());
   const bearingTempKeys: string[] = [];
-  const bearingOf = (id: string) => bearingParamsOfTree(this.find(id)?.tree);
-  const names = (id: string) => shownName(this.find(id)?.name ?? id);
-  const bearingMap = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
-  if (assembly.bearings?.length) {
-    if (overrides?.bearings?.size) {
-      for (const seat of assembly.bearings) {
-        const fb = overrides.bearings.get(seat.bearing);
-        const params = bearingOf(seat.bearing);
-        if (fb && params) bearingMap.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg, cageAngleDeg: fb.cageAngleDeg });
-      }
-    } else {
-      const solvedB = solveBearings(
-        assembly,
-        (id) => (overrides?.poses ? overrides.poses.get(id) : this.find(id)?.modelPose ?? IDENTITY_POSE),
-        bearingOf,
-        names,
-        new Map(this.bearingUnwrap),
-      );
-      for (const sb of solvedB) {
-        bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
-      }
-    }
-  }
+  const bearingMap = turnedBearings(
+    assembly,
+    (id) => (overrides?.poses ? overrides.poses.get(id) : this.find(id)?.modelPose ?? IDENTITY_POSE),
+    (id) => bearingParamsOfTree(this.find(id)?.tree),
+    (id) => shownName(this.find(id)?.name ?? id),
+    this.bearingUnwrap,
+    overrides?.bearings,
+  );
   try {
     return await writeAssemblyStep.call(this, assembly, name, flat, overrides, springRows, springs, bearingMap, bearingTempKeys);
   } finally {
@@ -685,11 +669,10 @@ async function writeAssemblyStep(
   overrides: { sampled?: boolean; poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string>; colourFrom?: ReadonlyMap<string, ColourFrom> } | undefined,
   springRows: ReadonlyMap<string, SpringExportRow>,
   springs: SpringSolids,
-  bearingMap: ReadonlyMap<string, { params: BearingParams; phase: number; cageAngleDeg: number }>,
+  bearingMap: ReadonlyMap<string, TurnedBearing>,
   bearingTempKeys: string[],
 ): Promise<Record<string, unknown>> {
   const parts = exportParts(assembly, (id) => partStem(this.find(id)?.name ?? ""));
-  const memberById = new Map(assembly.members.map((m) => [m.object, m]));
   const held: { part: PlateObject; name: string; key: string; node: NodeId; partKey: string; spring?: SpringExportRow; bearingPhase?: number }[] = [];
   for (const row of parts) {
     const part = this.find(row.object);
@@ -704,34 +687,7 @@ async function writeAssemblyStep(
     const brg = bearingMap.get(part.id);
     if (brg && Math.abs(brg.cageAngleDeg) > 1e-6) {
       const tempKey = `brg-step-${part.id}-${Date.now()}-${bearingTempKeys.length}`;
-      const p = brg.params;
-      const isCatalogueRoller = p.rolling === "roller" && p.name !== "custom";
-      const primitive: PrimitiveSpec = {
-        primitive: "part",
-        partKind: "bearing",
-        rolling: p.rolling,
-        ...(p.form ? { form: p.form } : {}),
-        nominal: p.name,
-        height: isCatalogueRoller ? 0 : p.width,
-        ...(isCatalogueRoller
-          ? {}
-          : {
-              bore: p.bore,
-              diameter: p.outer,
-              elementCount: p.elementCount,
-              elementDiameter: p.elementDiameter,
-              ...(p.elementLength !== undefined ? { elementLength: p.elementLength } : {}),
-            }),
-        variant: p.variant,
-        ...(p.rolling === "ball" ? { shields: p.shields } : {}),
-        cage: p.cage,
-        phase: brg.phase,
-        origin: [0, 0, 0],
-        size: [0, 0, 0],
-        radius: 0,
-        turn: [0, 0, 0],
-      };
-      const opened = await this.treeCall({ call: "open", key: tempKey, primitive, chordMm: part.stepTolerance || CHORD }, "open");
+      const opened = await this.treeCall({ call: "open", key: tempKey, primitive: turnedBearingRoot(brg), chordMm: part.stepTolerance || CHORD }, "open");
       if (typeof opened.error === "string") return refuse("kernel-refused", plainModelError(opened.error));
       bearingTempKeys.push(tempKey);
       held.push({ part, name: row.name, key: tempKey, node: 0, partKey: `bearing:${part.id}:${brg.phase.toFixed(3)}`, bearingPhase: brg.phase });
@@ -757,39 +713,12 @@ async function writeAssemblyStep(
     if (given) return { colour: given, from: overrides?.colourFrom?.get(row.part.id) ?? ("call" as ColourFrom) };
     return partColourOf({ part: row.part.color, index: memberAt.get(row.part.id) ?? 0 });
   });
-  let assemblySpec: import("../../src/model-request.ts").StepAssemblyExport | undefined;
-  let distinctParts = held.length;
-  const indexByObject = new Map(held.map((row, idx) => [row.part.id, idx]));
-  const parents = held.map((row) => {
-    const parentId = memberById.get(row.part.id)?.parent ?? null;
-    return parentId !== null ? (indexByObject.get(parentId) ?? -1) : -1;
-  });
-  if (!flat) {
-    const partIdByKey = new Map<string, number>();
-    const partNames: string[] = [];
-    const partIds: number[] = [];
-    for (const row of held) {
-      let pid = partIdByKey.get(row.partKey);
-      if (pid === undefined) {
-        pid = partNames.length;
-        partIdByKey.set(row.partKey, pid);
-        partNames.push(row.name);
-      }
-      partIds.push(pid);
-    }
-    distinctParts = partNames.length;
-    assemblySpec = {
-      name: assembly.name,
-      parents,
-      partIds,
-      partNames,
-      colors: colours.map((row) => row.colour),
-    };
-  }
+  const tree = stepAssembly(assembly, held.map((row, at) => ({ object: row.part.id, name: row.name, partKey: row.partKey, color: colours[at]!.colour })));
+  const distinctParts = flat ? held.length : tree.partNames.length;
   let reply: Record<string, unknown>;
   try {
     reply = await this.treeCall(
-      exportRequest(first.key, first.node, "step", rest, held.map((row) => row.name), poses, assemblySpec, flat ? colours.map((row) => row.colour) : undefined),
+      exportRequest(first.key, first.node, "step", rest, held.map((row) => row.name), poses, flat ? undefined : tree, flat ? colours.map((row) => row.colour) : undefined),
       "export",
     );
   } catch (err) {
@@ -834,18 +763,22 @@ async function writeAssemblyStep(
       const box = this.assembledBox(own.part);
       return { ...row, ...(own.part.solid ? { volumeMm3: own.part.solid.volumeMm3 } : {}), ...(box ? { assembledMm: box } : {}) };
     }),
-    tree: flat ? flatTreeOf(held) : stepTreeOf(assembly.name, held.map((row, at) => ({ name: row.name, parentIndex: parents[at]! }))),
+    tree: flat ? flatTreeOf(held) : stepTreeOf(assembly.name, held.map((row, at) => ({ name: row.name, parentIndex: tree.parents[at]! }))),
     colours: stepColourVerdict(styles),
     ...(styles.styled < styles.solids ? { uncolouredSolids: styles.solids - styles.styled } : {}),
     ...(styles.overriding ? { overridingStyles: styles.overriding } : {}),
     ...(facts.warnings.length ? { warnings: facts.warnings } : {}),
     ...springExportReply(this, springRows),
-    ...(bearingMap.size ? { bearings: [...bearingMap].map(([object, b]) => ({ object, name: shownName(this.find(object)?.name ?? object), phase: Math.round(b.phase * 1000) / 1000, cageAngleDeg: Math.round(b.cageAngleDeg * 1000) / 1000 })) } : {}),
+    ...bearingExportReply(bearingMap, (id) => shownName(this.find(id)?.name ?? id)),
     note: (flat
       ? "Each part is a named solid at its assembled pose, the root first. The print layout is unchanged."
       : `STEP AP242 assembly tree (${held.length} members, ${distinctParts} distinct ${distinctParts === 1 ? "part" : "parts"}), root first. The print layout is unchanged.`) + springExportNote(this, springRows),
   };
 }
+
+/** `bearings` for an export's reply: how far each seated bearing's cage was turned on. */
+export const bearingExportReply = (rows: ReadonlyMap<string, TurnedBearing>, names: (id: string) => string): Record<string, unknown> =>
+  rows.size ? { bearings: [...rows].map(([object, b]) => ({ object, name: names(object), phase: roundTo(b.phase, 3), cageAngleDeg: roundTo(b.cageAngleDeg, 3) })) } : {};
 
 /** `springs` for an assembly export's reply: each seated spring and the length it was written at. */
 export function springExportReply(s: Session, rows: ReadonlyMap<string, SpringExportRow>): { springs?: Record<string, unknown>[] } {

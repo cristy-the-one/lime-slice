@@ -9,6 +9,7 @@ import type { ParsedSolid } from "./model-reply.ts";
 import { cylinderJoint } from "./pose-cylinder.ts";
 import { cylinderKind, oppositeGap } from "./pose-loop-pick.ts";
 import { notePrintedScale, printedScaleOf } from "./printed-scale.ts";
+import { direction } from "./vec.ts";
 
 /** A Measure point snaps to a feature this close to the pointer on screen. */
 export const MEASURE_SNAP_PX = 10;
@@ -97,17 +98,12 @@ function sentence(parts: string[]): string {
   return parts.length === 0 ? "" : `${parts.join(". ")}.`;
 }
 
-function unit(v: Vec3): Vec3 | null {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : null;
-}
-
 function triNormal(pos: ArrayLike<number>, tri: number): Vec3 | null {
   const o = tri * 9;
   const ax = pos[o]!, ay = pos[o + 1]!, az = pos[o + 2]!;
   const bx = pos[o + 3]!, by = pos[o + 4]!, bz = pos[o + 5]!;
   const cx = pos[o + 6]!, cy = pos[o + 7]!, cz = pos[o + 8]!;
-  return unit([(by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)]);
+  return direction([(by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)], 1e-12);
 }
 
 function pointOnFace(solid: ParsedSolid, face: number): Vec3 | null {
@@ -122,7 +118,7 @@ function pointOnFace(solid: ParsedSolid, face: number): Vec3 | null {
 function faceNormalOf(solid: ParsedSolid, face: number): Vec3 | null {
   const given = solid.faces[face]?.normal;
   if (given) {
-    const n = unit(given);
+    const n = direction(given, 1e-12);
     if (n) return n;
   }
   for (let i = 0; i < solid.triangles.length; i += 1) {
@@ -228,8 +224,8 @@ export interface FaceAim {
 
 /** Two faces. Parallel faces lead with the distance. A mesh has the angle and no kernel distance. */
 export function pairSentence(a: FaceAim, b: FaceAim, opts: { distanceMm?: number }): string {
-  const an = unit(a.normal);
-  const bn = unit(b.normal);
+  const an = direction(a.normal, 1e-12);
+  const bn = direction(b.normal, 1e-12);
   if (!an || !bn) return opts.distanceMm != null ? `${mm(opts.distanceMm)} mm apart.` : "";
   const dot = an[0] * bn[0] + an[1] * bn[1] + an[2] * bn[2];
   const angle = (Math.acos(Math.min(1, Math.max(-1, dot))) * 180) / Math.PI;

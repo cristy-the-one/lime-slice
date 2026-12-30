@@ -3,13 +3,14 @@
  * lime_recipe crate, generated from its source. guide {kind} shows the technique lessons under seenInPractice.
  * The scan here is independent of the generator: a pub item it finds that the section omits fails this file.
  */
+import { LESSON_MAX } from "../src/plugin-file.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeEngine } from "./engine.ts";
-import { LESSON_MAX, SHIPPED_LESSONS } from "./nuggets.ts";
+import { SHIPPED_LESSONS } from "./nuggets.ts";
 import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
 import { annotationsFor, listedTools } from "./schema.ts";
 import { Session } from "./session.ts";

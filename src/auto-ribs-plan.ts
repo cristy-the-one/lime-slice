@@ -18,6 +18,8 @@ import type { RibWall, RibWallRequest } from "./modeling/rib-wall.ts";
 import type { Section } from "./modeling/auto-ribs.ts";
 import { defaultDraftedSection } from "./modeling/moulding.ts";
 import { meshOpening, notchRibs, ventPockets, type VentPocket } from "./modeling/vents.ts";
+import { cross, dot, len as norm, sub } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 export type V3 = [number, number, number];
 
@@ -143,11 +145,10 @@ export interface RibPlanResult {
 export function caseOutcomes(combined: number, bareMm: number, weights: readonly number[]): { factor: number; bareMm: number; ribbedMm: number }[] {
   if (weights.length < 2) return [];
   const top = Math.max(...weights.map((w) => (w > 0 ? w : 1)));
-  const round = (v: number) => Math.round(v * 1e6) / 1e6;
   return weights.map((w) => {
     const weight = w > 0 ? w : 1;
-    const factor = round(1 + (combined - 1) * (weight / top));
-    return { factor, bareMm, ribbedMm: factor > 0 ? round(bareMm / factor) : bareMm };
+    const factor = roundTo(1 + (combined - 1) * (weight / top), 6);
+    return { factor, bareMm, ribbedMm: factor > 0 ? roundTo(bareMm / factor, 6) : bareMm };
   });
 }
 
@@ -500,15 +501,10 @@ export interface FakeKnobs {
 }
 
 type V2 = [number, number];
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const norm = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V3): V3 => {
   const l = norm(a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
-const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** The wall's frame: its centre and its two longest directions in its plane, by power iteration (deterministic). */
 function wallFrame(vertices: V3[]): { c: V3; e1: V3; e2: V3 } {
@@ -640,13 +636,13 @@ function candidates(body: RibPlanBody): Candidate[] {
     for (const run of runs) {
       if (run.length < 2) continue;
       const kept = run.filter((s, i) => i === 0 || i === run.length - 1 || i % 4 === 0 || s.h !== run[i - 1]!.h || s.h !== run[i + 1]?.h);
-      const points = kept.map((s) => s.p.map(r3) as V3);
-      const heights = kept.slice(1).map((s, i) => r3(Math.min(s.h, kept[i]!.h)));
+      const points = kept.map((s) => s.p.map((v: number) => roundTo(v, 3)) as V3);
+      const heights = kept.slice(1).map((s, i) => roundTo(Math.min(s.h, kept[i]!.h), 3));
       let length = 0;
       for (let i = 1; i < points.length; i += 1) length += norm(sub(points[i]!, points[i - 1]!));
       if (length < body.rules.minLength) continue;
       const central = 1 - Math.min(1, Math.abs(fixed) / (half || 1));
-      out.push({ points, heights, lengthMm: r3(length), score: length * (0.25 + central), family: along });
+      out.push({ points, heights, lengthMm: roundTo(length, 3), score: length * (0.25 + central), family: along });
     }
   };
   for (let v = 0; v <= (v1 - v0) / 2; v += pitch) for (const w of v === 0 ? [0] : [v, -v]) if (w > v0 && w < v1) line(w, "u", u0, u1, (v1 - v0) / 2);
@@ -720,8 +716,8 @@ function notchPlanned(ribs: PlannedRib[], pockets: readonly VentPocket[]): { rib
         points,
         heights,
         sections: heights.map(() => rib.sections[0] ?? { profile: "straight" as const, width: rib.width }),
-        lengthMm: r3(length),
-        volumeMm3: r3(volumeOf(points, heights, rib.width)),
+        lengthMm: roundTo(length, 3),
+        volumeMm3: roundTo(volumeOf(points, heights, rib.width), 3),
       });
     }
     for (const pocket of cut.pockets) {
@@ -815,7 +811,7 @@ export function fakePlanSource(knobs: () => FakeKnobs = () => ({})): PlanSource 
       const totals = () => {
         let volume = 0;
         for (const rib of live.values()) volume += volumeOf(rib.points, rib.heights, width);
-        return { ribs: live.size, ribVolumeMm3: r3(volume), compliance: r3(1 / factor), stiffnessFactor: r3(factor) };
+        return { ribs: live.size, ribVolumeMm3: roundTo(volume, 3), compliance: roundTo(1 / factor, 3), stiffnessFactor: roundTo(factor, 3) };
       };
       const stage = (name: PlanStage, at: number) => {
         fraction = Math.max(fraction, at);
@@ -826,15 +822,15 @@ export function fakePlanSource(knobs: () => FakeKnobs = () => ({})): PlanSource 
         const now = live.get(id);
         const frequency = body.goal?.kind === "frequency";
         const buckling = body.goal?.kind === "buckling";
-        progress({ kind: "rib", change, id, points: now ? now.points.map((p) => [...p] as V3) : [], heights: now ? [...now.heights] : [], ...totals(), ...(frequency ? { frequencyFactor: r3(factor) } : {}), ...(buckling ? { bucklingFactor: r3(lambda) } : {}), fraction });
+        progress({ kind: "rib", change, id, points: now ? now.points.map((p) => [...p] as V3) : [], heights: now ? [...now.heights] : [], ...totals(), ...(frequency ? { frequencyFactor: roundTo(factor, 3) } : {}), ...(buckling ? { bucklingFactor: roundTo(lambda, 3) } : {}), fraction });
       };
       const result = (stopped: boolean, goalMet: boolean): RibPlanResult => {
         let ribs: PlannedRib[] = [...live.values()].map((row) => {
           let length = 0;
           for (let i = 1; i < row.points.length; i += 1) length += norm(sub(row.points[i]!, row.points[i - 1]!));
-          return { points: row.points, heights: row.heights, width, height: Math.max(...row.heights), sections: row.heights.map(() => (drafted ? { profile: "drafted" as const, width, draftDeg: 1, rootRadius: draftedRoot } : { profile, width })), lengthMm: r3(length), volumeMm3: r3(volumeOf(row.points, row.heights, width)), gain: 0.1 };
+          return { points: row.points, heights: row.heights, width, height: Math.max(...row.heights), sections: row.heights.map(() => (drafted ? { profile: "drafted" as const, width, draftDeg: 1, rootRadius: draftedRoot } : { profile, width })), lengthMm: roundTo(length, 3), volumeMm3: roundTo(volumeOf(row.points, row.heights, width), 3), gain: 0.1 };
         });
-        const vents = body.vent ? standInVents(body, ribs, r3(factor)) : undefined;
+        const vents = body.vent ? standInVents(body, ribs, roundTo(factor, 3)) : undefined;
         if (vents && vents.pockets.length > 0) {
           const cut = notchPlanned(ribs, vents.pockets);
           ribs = cut.ribs;
@@ -851,17 +847,17 @@ export function fakePlanSource(knobs: () => FakeKnobs = () => ({})): PlanSource 
           ribs,
           ribVolumeMm3: volume,
           bare: { compliance: 1, maxDeflectionMm: bareDeflection },
-          ribbed: { compliance: r3(1 / factor), maxDeflectionMm: r3(bareDeflection / factor) },
-          stiffnessFactor: r3(factor),
-          ...(frequency ? { frequencyHz: { bare: 100, ribbed: r3(100 * factor) }, frequencyFactor: r3(factor), notes: frequencyNotes(body) } : {}),
-          ...(buckling ? { bucklingFactor: { bare: 0.9, ribbed: r3(lambda) }, notes: bucklingNotes(0.9, r3(lambda), buckling.factor, ribs.length, stopped, goalMet) } : {}),
+          ribbed: { compliance: roundTo(1 / factor, 3), maxDeflectionMm: roundTo(bareDeflection / factor, 3) },
+          stiffnessFactor: roundTo(factor, 3),
+          ...(frequency ? { frequencyHz: { bare: 100, ribbed: roundTo(100 * factor, 3) }, frequencyFactor: roundTo(factor, 3), notes: frequencyNotes(body) } : {}),
+          ...(buckling ? { bucklingFactor: { bare: 0.9, ribbed: roundTo(lambda, 3) }, notes: bucklingNotes(0.9, roundTo(lambda, 3), buckling.factor, ribs.length, stopped, goalMet) } : {}),
           goalMet,
-          thickening: stopped ? null : { addedThicknessMm: 0.4, addedVolumeMm3: r3(volume * thin) },
-          grid: stopped ? null : { reached: true, pitchMm: Math.max(body.rules.minSpacing, 5), volumeMm3: r3(volume * gridShare), gridVolumeMm3: r3(volume * gridShare) },
+          thickening: stopped ? null : { addedThicknessMm: 0.4, addedVolumeMm3: roundTo(volume * thin, 3) },
+          grid: stopped ? null : { reached: true, pitchMm: Math.max(body.rules.minSpacing, 5), volumeMm3: roundTo(volume * gridShare, 3), gridVolumeMm3: roundTo(volume * gridShare, 3) },
           notBetterThanBaseline: !stopped && !!set.beatsNeither,
           stoppedEarly: stopped,
           ...(vents ? { vents } : {}),
-          ...perCaseOf(r3(factor), bareDeflection, body.caseWeights ?? []),
+          ...perCaseOf(roundTo(factor, 3), bareDeflection, body.caseWeights ?? []),
         };
       };
       const run = async (): Promise<PlanReply> => {
@@ -896,7 +892,7 @@ export function fakePlanSource(knobs: () => FakeKnobs = () => ({})): PlanSource 
           if (goal.kind === "budget" && totals().ribVolumeMm3 + volume > goal.volumeMm3) continue;
           const bump = 0.9 * (cand.lengthMm / longest) * (Math.max(...cand.heights) / tall) * 0.75 ** live.size;
           factor += bump;
-          if (goal.kind === "buckling") lambda = r3(lambda + bump);
+          if (goal.kind === "buckling") lambda = roundTo(lambda + bump, 3);
           live.set(id, { points: cand.points, heights: cand.heights });
           rib("added", id, 0.08 + (0.57 * live.size) / Math.max(1, Math.min(count, pool.length)));
           id += 1;
@@ -921,7 +917,7 @@ export function fakePlanSource(knobs: () => FakeKnobs = () => ({})): PlanSource 
         const last = Math.max(-1, ...live.keys());
         const row = live.get(last);
         if (goal.kind !== "frequency" && goal.kind !== "buckling" && row && row.heights.every((h) => h === tall)) {
-          row.heights = row.heights.map((h) => r3(h * 0.75));
+          row.heights = row.heights.map((h) => roundTo(h * 0.75, 3));
           rib("changed", last, 0.86);
         }
         await wait();

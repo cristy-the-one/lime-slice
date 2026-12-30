@@ -8,6 +8,7 @@
  * tessellated hole there is only a ring of corners.
  */
 import { faceNormal, sharpEdges, vertexIds, tableSize } from "./mesh-edges.ts";
+import { cross, dot } from "./vec.ts";
 
 export type Vec3 = readonly [number, number, number];
 /** In the order a nearer point of a later kind never wins. */
@@ -55,8 +56,6 @@ const MIN_CIRCLE_MM = 0.25;
 /** An open edge counts as a circle when it sweeps at least this far round: a STEP file often splits a ring in two. */
 const MIN_SWEEP_DEG = 170;
 
-const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 /**
  * The circle a polyline of x, y, z triples lies on, or null: three points spread along it fix the circle, every point
@@ -72,13 +71,13 @@ export function fitCircle(points: ArrayLike<number>): Circle | null {
   const c = at(Math.floor((2 * count) / 3));
   const u: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const v: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-  const w = cross3(u, v);
-  const w2 = dot3(w, w);
+  const w = cross(u, v);
+  const w2 = dot(w, w);
   if (!(w2 > 1e-12)) return null;
   // The centre sits in the plane of the three points, as far from `a` along u and v as the bisectors say.
-  const uu = dot3(u, u);
-  const vv = dot3(v, v);
-  const uv = dot3(u, v);
+  const uu = dot(u, u);
+  const vv = dot(v, v);
+  const uv = dot(u, v);
   const det = uu * vv - uv * uv;
   if (!(Math.abs(det) > 1e-12)) return null;
   const s = (0.5 * uu * vv - 0.5 * vv * uv) / det;
@@ -93,14 +92,14 @@ export function fitCircle(points: ArrayLike<number>): Circle | null {
   const e1: Vec3 = [first[0] - centre[0], first[1] - centre[1], first[2] - centre[2]];
   const e1l = Math.hypot(...e1);
   const x: Vec3 = [e1[0] / e1l, e1[1] / e1l, e1[2] / e1l];
-  const y = cross3(normal, x);
+  const y = cross(normal, x);
   let sweep = 0;
   let last = 0;
   for (let i = 0; i < count; i++) {
     const p = at(i);
     const d: Vec3 = [p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]];
-    if (Math.abs(Math.hypot(...d) - radius) > tol || Math.abs(dot3(d, normal)) > tol) return null;
-    const angle = Math.atan2(dot3(d, y), dot3(d, x));
+    if (Math.abs(Math.hypot(...d) - radius) > tol || Math.abs(dot(d, normal)) > tol) return null;
+    const angle = Math.atan2(dot(d, y), dot(d, x));
     let step = angle - last;
     if (step > Math.PI) step -= 2 * Math.PI;
     if (step < -Math.PI) step += 2 * Math.PI;
@@ -121,7 +120,7 @@ export function circlesOf(edges: readonly ArrayLike<number>[]): Circle[] {
       (known) =>
         Math.abs(known.radius - found.radius) < CIRCLE_FIT_MM &&
         Math.hypot(known.centre[0] - found.centre[0], known.centre[1] - found.centre[1], known.centre[2] - found.centre[2]) < CIRCLE_FIT_MM &&
-        Math.abs(dot3(known.normal, found.normal)) > 0.9999,
+        Math.abs(dot(known.normal, found.normal)) > 0.9999,
     );
     if (!same) out.push(found);
   }
@@ -268,7 +267,7 @@ export function nearestFeature(set: FeatureSet, p: Vec3, radius: number, face?: 
   }
   for (const circle of set.circles) {
     const rel: Vec3 = [p[0] - circle.centre[0], p[1] - circle.centre[1], p[2] - circle.centre[2]];
-    const lift = dot3(rel, circle.normal);
+    const lift = dot(rel, circle.normal);
     const flat: Vec3 = [rel[0] - lift * circle.normal[0], rel[1] - lift * circle.normal[1], rel[2] - lift * circle.normal[2]];
     const run = Math.hypot(flat[0], flat[1], flat[2]);
     if (!(run > 1e-9)) continue;

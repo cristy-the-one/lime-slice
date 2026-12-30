@@ -9,6 +9,7 @@ import { posedBounds, type Affine, type ObjectFrame } from "../model-space.ts";
 import { alignDelta, bedBox, isAlignRelation } from "../place-snap.ts";
 import { evaluate } from "./expr.ts";
 import { isPlainNumber } from "./params.ts";
+import { roundTo } from "../values.ts";
 
 /** The sentence for an object id that is not on the plate. */
 export const UNKNOWN_OBJECT = "That object is not on the plate. Call plate_list for the current handles.";
@@ -27,10 +28,9 @@ export function frameNote(frame: ObjectFrame): string {
  */
 export function frameWhere(modelPose: Affine | undefined, frame: ObjectFrame | undefined): string {
   if (!modelPose || (modelPose.t.every((v) => v === 0) && modelPose.m.every((v, i) => v === (i % 4 === 0 ? 1 : 0)))) return "";
-  const mm = (v: number) => Math.round(v * 100) / 100 + 0;
   const turn = orientEuler(modelPose.m as Mat3);
-  const moved = modelPose.t.some((v) => v !== 0) ? `moved by (${modelPose.t.map(mm).join(", ")})` : "";
-  const turned = [turn.rx, turn.ry, turn.rz].some((deg) => Math.abs(deg) > 1e-6) ? `turned (${[turn.rx, turn.ry, turn.rz].map(mm).join("°, ")}°)` : "";
+  const moved = modelPose.t.some((v) => v !== 0) ? `moved by (${modelPose.t.map((v: number) => roundTo(v, 2)).join(", ")})` : "";
+  const turned = [turn.rx, turn.ry, turn.rz].some((deg) => Math.abs(deg) > 1e-6) ? `turned (${[turn.rx, turn.ry, turn.rz].map((v: number) => roundTo(v, 2)).join("°, ")}°)` : "";
   const pose = [moved, turned].filter(Boolean).join(" and ");
   return frame === "part"
     ? ` Numbers are read in the part's own frame, where model_describe, faces_find and surface_at answer too; in the assembly the part is ${pose}.`
@@ -97,8 +97,7 @@ export function placeFree(part: FreePose, input: Record<string, unknown>, params
 export function assembledBox(positions: Float32Array | null | undefined, pose: Affine): { min: number[]; max: number[] } | null {
   const box = positions && positions.length >= 9 ? posedBounds(positions, pose) : null;
   if (!box) return null;
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
-  return { min: box.min.map(mm), max: box.max.map(mm) };
+  return { min: box.min.map((v: number) => roundTo(v, 2)), max: box.max.map((v: number) => roundTo(v, 2)) };
 }
 
 /** A part's place on the plate: the mesh it is placed from, its turn and scale, and where it stands. */

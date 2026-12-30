@@ -7,7 +7,7 @@ import { formatMm } from "./model-plane.ts";
 import { boreGhostOutline, gearGhostOutline, gearLabel, rackBack, rackGhostOutline, ringGhostOutline, ringRim, tipRadius, type GearFields } from "./model-gear.ts";
 import { holeDiameter, isShaftFit, partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
 import { resolveSpring, springMesh } from "./model-spring.ts";
-import { bearingGhostMesh, innerLandRadius, resolveBearing } from "./model-bearing.ts";
+import { bearingGhostMesh, bearingInput, innerLandRadius, resolveBearing } from "./model-bearing.ts";
 
 // Lives in ./model-space.ts, which loads with the app (the plate places solids with it), so it need not load this module.
 export { turnCentre } from "./model-solid-op.ts";
@@ -462,22 +462,7 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
     }
     case "part": {
       if (spec.partKind === "bearing") {
-        const res = resolveBearing({
-          rolling: spec.rolling,
-          form: spec.form,
-          elementLength: spec.elementLength,
-          nominal: spec.nominal,
-          bore: spec.bore,
-          diameter: spec.diameter,
-          width: spec.height > 0 ? spec.height : undefined,
-          variant: spec.variant,
-          shields: spec.shields,
-          cage: spec.cage,
-          elementCount: spec.elementCount,
-          elementDiameter: spec.elementDiameter,
-          clearance: spec.clearance,
-          phase: spec.phase,
-        });
+        const res = resolveBearing(bearingInput(spec));
         if ("reason" in res) break;
         const seatFit = spec.seat?.trim();
         if (seatFit && isShaftFit(seatFit)) {

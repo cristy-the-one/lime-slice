@@ -6,6 +6,8 @@
  * empty, so a slice without them keeps its bytes and its recipe key.
  * Layer height is not an override: the request has one `layerHeight`.
  */
+import { isNumber, roundTo } from "./values.ts";
+
 
 export const OVERRIDE_VERSION = 1;
 
@@ -156,9 +158,9 @@ export function replaceVolume(doc: OverrideDocument, volume: ModifierVolume): Ov
 
 export function moveVolume(volume: ModifierVolume, axis: AxisName, deltaMm: number): ModifierVolume {
   const next = { ...volume };
-  if (axis === "x") next.x = round3(volume.x + deltaMm);
-  else if (axis === "y") next.y = round3(volume.y + deltaMm);
-  else next.z = round3(volume.z + deltaMm);
+  if (axis === "x") next.x = roundTo(volume.x + deltaMm, 3);
+  else if (axis === "y") next.y = roundTo(volume.y + deltaMm, 3);
+  else next.z = roundTo(volume.z + deltaMm, 3);
   return next;
 }
 
@@ -186,21 +188,21 @@ export function volumeSizeAxis(kind: VolumeKind, field: VolumeSizeField): { labe
 
 /** The number the field shows. A radius field shows half the stored extent. */
 export function volumeSizeShown(kind: VolumeKind, field: VolumeSizeField, stored: number): number {
-  return round3(volumeSizeAxis(kind, field).radius ? stored / 2 : stored);
+  return roundTo(volumeSizeAxis(kind, field).radius ? stored / 2 : stored, 3);
 }
 
 /** The extent to store. A typed radius is doubled, and the engine floor stays 0.2 mm of full size. */
 export function volumeSizeStored(kind: VolumeKind, field: VolumeSizeField, typed: number): number {
   const full = volumeSizeAxis(kind, field).radius ? typed * 2 : typed;
-  return round3(Math.max(MIN_SIZE, full));
+  return roundTo(Math.max(MIN_SIZE, full), 3);
 }
 
 /** `deltaMm` is the change in full size. The center stays put. */
 export function scaleVolume(volume: ModifierVolume, axis: AxisName, deltaMm: number): ModifierVolume {
   const next = { ...volume };
-  if (axis === "x") next.sx = round3(Math.max(MIN_SIZE, volume.sx + deltaMm));
-  else if (axis === "y") next.sy = round3(Math.max(MIN_SIZE, volume.sy + deltaMm));
-  else next.sz = round3(Math.max(MIN_SIZE, volume.sz + deltaMm));
+  if (axis === "x") next.sx = roundTo(Math.max(MIN_SIZE, volume.sx + deltaMm), 3);
+  else if (axis === "y") next.sy = roundTo(Math.max(MIN_SIZE, volume.sy + deltaMm), 3);
+  else next.sz = roundTo(Math.max(MIN_SIZE, volume.sz + deltaMm), 3);
   return next;
 }
 
@@ -257,7 +259,7 @@ function readRange(value: unknown): HeightRange | string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "This project file is incomplete.";
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string" || !row.id) return "This project file is incomplete.";
-  if (!finite(row.zFrom) || !finite(row.zTo)) return "This project file is incomplete.";
+  if (!isNumber(row.zFrom) || !isNumber(row.zTo)) return "This project file is incomplete.";
   const override = readOverride(row.override);
   if (typeof override === "string") return override;
   return { id: row.id, zFrom: row.zFrom, zTo: row.zTo, override };
@@ -268,8 +270,8 @@ function readVolume(value: unknown): ModifierVolume | string {
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string" || !row.id) return "This project file is incomplete.";
   if (row.kind !== "box" && row.kind !== "cylinder" && row.kind !== "sphere") return "This project file is incomplete.";
-  if (!finite(row.x) || !finite(row.y) || !finite(row.z)) return "This project file is incomplete.";
-  if (!finite(row.sx) || !finite(row.sy) || !finite(row.sz) || row.sx < MIN_SIZE || row.sy < MIN_SIZE || row.sz < MIN_SIZE) {
+  if (!isNumber(row.x) || !isNumber(row.y) || !isNumber(row.z)) return "This project file is incomplete.";
+  if (!isNumber(row.sx) || !isNumber(row.sy) || !isNumber(row.sz) || row.sx < MIN_SIZE || row.sy < MIN_SIZE || row.sz < MIN_SIZE) {
     return "This project file is incomplete.";
   }
   const override = readOverride(row.override);
@@ -283,23 +285,19 @@ function readOverride(value: unknown): SettingOverride | string {
   if ("layerHeight" in row) return "Layer height is not an override. The slice has one layer height.";
   const override: SettingOverride = {};
   if (row.infill !== undefined) {
-    if (!finite(row.infill) || row.infill < 0 || row.infill > 1) return "This project file is incomplete.";
+    if (!isNumber(row.infill) || row.infill < 0 || row.infill > 1) return "This project file is incomplete.";
     override.infill = row.infill;
   }
   if (row.walls !== undefined) {
-    if (!finite(row.walls) || row.walls < 0 || row.walls > 20 || !Number.isInteger(row.walls)) return "This project file is incomplete.";
+    if (!isNumber(row.walls) || row.walls < 0 || row.walls > 20 || !Number.isInteger(row.walls)) return "This project file is incomplete.";
     // Files saved before the engine read walls allowed 0 to 20.
     override.walls = clampWalls(row.walls);
   }
   if (row.speed !== undefined) {
-    if (!finite(row.speed) || row.speed <= 0 || row.speed > 1000) return "This project file is incomplete.";
+    if (!isNumber(row.speed) || row.speed <= 0 || row.speed > 1000) return "This project file is incomplete.";
     override.speed = row.speed;
   }
   return override;
-}
-
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }
 
 export function clampWalls(value: number): number {
@@ -308,8 +306,4 @@ export function clampWalls(value: number): number {
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
-}
-
-function round3(value: number): number {
-  return Math.round(value * 1000) / 1000;
 }

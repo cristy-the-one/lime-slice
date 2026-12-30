@@ -23,13 +23,12 @@
 import { base64ToBytes, bytesToBase64Async } from "./base64.ts";
 import { through } from "./pack-bytes.ts";
 import { parseProjectDocWith, projectWire, type LimeProject, type Migration, type ModelSectionReader, type ProjectResult, migrations, PROJECT_VERSION } from "./project-envelope.ts";
+import { isRecord } from "./values.ts";
 
 export const ENCODING_GZIP = "gzip+base64";
 export const ENCODING_PLAIN = "base64";
 
 type Row = Record<string, unknown>;
-
-const isRow = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** True where the platform can compress and decompress gzip. */
 export function canCompress(): boolean {
@@ -41,7 +40,7 @@ export const gunzip = (bytes: Uint8Array) => through(bytes, new DecompressionStr
 
 /** The font records of a wire document, in file order: `fonts` maps a font's SHA-256 to a binary record. */
 function fontRecords(wire: Row): Row[] {
-  return isRow(wire.fonts) ? Object.values(wire.fonts).filter(isRow) : [];
+  return isRecord(wire.fonts) ? Object.values(wire.fonts).filter(isRecord) : [];
 }
 
 /** The lists of a wire document whose rows hold binary records. */
@@ -51,14 +50,14 @@ const HOLDERS = ["objects", "modelTools", "heldPieces"] as const;
 function binaryRecords(wire: Row): Row[] {
   const out: Row[] = [];
   const take = (value: unknown) => {
-    if (isRow(value)) out.push(value);
+    if (isRecord(value)) out.push(value);
   };
   const holders = HOLDERS.flatMap((key) => (Array.isArray(wire[key]) ? (wire[key] as unknown[]) : []));
   for (const holder of holders) {
-    if (!isRow(holder)) continue;
+    if (!isRecord(holder)) continue;
     take(holder.mesh);
     take(holder.brep);
-    if (isRow(holder.modelTree)) take(holder.modelTree.rootStep);
+    if (isRecord(holder.modelTree)) take(holder.modelTree.rootStep);
   }
   for (const record of fontRecords(wire)) take(record);
   return out;
@@ -99,20 +98,20 @@ export function prepareProject(project: LimeProject): PreparedProject {
     swaps.set(record, stand);
     sources.set(stand, bytesBase64);
   }
-  const replaced = (value: unknown) => (isRow(value) ? (swaps.get(value) ?? value) : value);
+  const replaced = (value: unknown) => (isRecord(value) ? (swaps.get(value) ?? value) : value);
   const swapHolder = (holder: unknown) => {
-    if (!isRow(holder)) return holder;
+    if (!isRecord(holder)) return holder;
     const next: Row = { ...holder };
     if ("mesh" in next) next.mesh = replaced(next.mesh);
     if ("brep" in next) next.brep = replaced(next.brep);
-    if (isRow(next.modelTree) && isRow(next.modelTree.rootStep)) next.modelTree = { ...next.modelTree, rootStep: replaced(next.modelTree.rootStep) };
+    if (isRecord(next.modelTree) && isRecord(next.modelTree.rootStep)) next.modelTree = { ...next.modelTree, rootStep: replaced(next.modelTree.rootStep) };
     return next;
   };
   for (const key of HOLDERS) {
     const rows = wire[key];
     if (Array.isArray(rows)) wire[key] = rows.map(swapHolder);
   }
-  if (isRow(wire.fonts)) wire.fonts = Object.fromEntries(Object.entries(wire.fonts).map(([key, record]) => [key, replaced(record)]));
+  if (isRecord(wire.fonts)) wire.fonts = Object.fromEntries(Object.entries(wire.fonts).map(([key, record]) => [key, replaced(record)]));
   // The stand-ins hold no bytes, so copying the document now is cheap, and nothing in it can change afterwards.
   const copy = structuredClone(wire);
   // A record two objects share is one record in the copy too (a clone keeps shared references), packed once.
@@ -296,7 +295,7 @@ export async function decodeProjectWith(
   } catch {
     return { ok: false, message: "This file is not a Lime Slice project." };
   }
-  if (!isRow(raw)) return { ok: false, message: "This file is not a Lime Slice project." };
+  if (!isRecord(raw)) return { ok: false, message: "This file is not a Lime Slice project." };
   // A file from a newer app is refused by its version, before anything in it is unpacked.
   if (typeof raw.version === "number" && raw.version > target) return parseProjectDocWith(raw, reader, steps, target);
   const refused = await inflateRecords(raw);

@@ -1,10 +1,11 @@
+import { type PluginParam, type PluginTarget } from "../src/plugin-file.ts";
 /**
  * Hints on a plugin being kept (nugget {action:"save", kind:"plugin"} and recipe_run {keep}). They are advice, never a
  * refusal: the save has happened. Each says what a person who runs the plugin would trip over and how to write it
  * so they do not. Reply data only, so tools/list does not grow. The rules are guide {kind:"recipes"}, "Writing a
  * plugin people can use".
  */
-import type { PluginParam, PluginTarget } from "./plugins.ts";
+
 
 /** The most parameters shown before "common first" is worth saying. */
 export const MANY_PARAMS = 12;

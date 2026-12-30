@@ -5,18 +5,15 @@
  */
 import { matMul, type Mat3, type MeshShift } from "./mesh-place.ts";
 import {
-  add3,
-  matVec,
   offsetKeepingPoint,
   pivotOrCentre,
   placedBox,
-  scale3,
   sourceToBedPoint,
-  sub3,
   transpose,
   centreOf,
   type Vec3,
 } from "./pivot.ts";
+import { add, apply3, scale, sub } from "./vec.ts";
 
 /** Legacy bed-chain limits, retained for project-file compatibility. */
 export interface JointLimits {
@@ -125,10 +122,10 @@ export function linkRefusal<T extends ChainObject>(objects: readonly T[], childI
 }
 
 export function linkBetween<T extends ChainObject>(parent: T, child: T, bed: BedSize): ChainLink {
-  const delta = sub3(pivotBed(child, bed), pivotBed(parent, bed));
+  const delta = sub(pivotBed(child, bed), pivotBed(parent, bed));
   return {
     parent: parent.id,
-    offset: matVec(transpose(parent.orient), delta),
+    offset: apply3(transpose(parent.orient), delta),
     turn: matMul(transpose(parent.orient), child.orient),
   };
 }
@@ -153,7 +150,7 @@ export function solveDescendants<T extends ChainObject>(objects: readonly T[], m
     const child = next[index.get(id)!]!;
     const parent = child.chain ? next[index.get(child.chain.parent)!] : undefined;
     if (!child.chain || !parent) continue;
-    const world = add3(pivotBed(parent, bed), matVec(parent.orient, child.chain.offset));
+    const world = add(pivotBed(parent, bed), apply3(parent.orient, child.chain.offset));
     const orient = matMul(parent.orient, child.chain.turn);
     next[index.get(id)!] = placeAt(child, orient, child.partScale, world, bed);
   }
@@ -248,7 +245,7 @@ export function scaledDescendants<T extends ChainObject>(objects: readonly T[], 
     const parentRatio = took.get(obj.chain.parent) ?? ratio;
     const partScale = Math.min(4, Math.max(0.1, obj.partScale * ratio));
     took.set(childId, obj.partScale > 0 ? partScale / obj.partScale : ratio);
-    next.set(childId, { ...obj, partScale, chain: { ...obj.chain, offset: scale3(obj.chain.offset, parentRatio) } });
+    next.set(childId, { ...obj, partScale, chain: { ...obj.chain, offset: scale(obj.chain.offset, parentRatio) } });
   }
   return objects.map((obj) => next.get(obj.id) ?? obj);
 }
@@ -361,7 +358,7 @@ export function duplicateChain<T extends ChainObject>(
     map.set(obj.id, idNext);
     const name = nameOf(obj.name, taken);
     taken.push(name);
-    const world = add3(pivotBed(obj, bed), [shift, 0, 0]);
+    const world = add(pivotBed(obj, bed), [shift, 0, 0]);
     const { chain: _old, ...rest } = obj;
     copies.push({
       ...rest,

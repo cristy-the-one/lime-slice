@@ -2,13 +2,14 @@
  * recipe_run's host (mcp/recipe.ts) against real lust, with a scripted stand-in for the session's calls.
  * Skips without lust (LIME_LUST, or lust on PATH); LIME_RECIPE_REQUIRED=1 (the CI job that builds lust) makes that a failure.
  */
+import { lfOnly } from "../src/values.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { applyAutoEdits, DEFAULT_LIMITS, featuresFromInterface, featuresFromUsage, findLust, lfOnly, lustFeatures, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { applyAutoEdits, DEFAULT_LIMITS, featuresFromInterface, featuresFromUsage, findLust, lustFeatures, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { optMode, zigFor } from "./recipe-opt.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));

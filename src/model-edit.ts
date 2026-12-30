@@ -15,13 +15,14 @@ import type { PrimitiveKind, PrimitiveSpec } from "./model-primitive.ts";
 import { PART_ROWS, PRIMITIVE_ROWS, fieldsFrom } from "./model-fields.ts";
 import { heatRow, isPartKind, isShaftFit, vRow, type PartKind } from "./model-part.ts";
 import { resolveSpring } from "./model-spring.ts";
-import { resolveBearing, type BearingRolling, type BearingForm } from "./model-bearing.ts";
+import { resolveBearing, type BearingRolling, type BearingForm, bearingInput } from "./model-bearing.ts";
 import { thenPose, type Affine } from "./model-space.ts";
 import { fromSolidOp } from "./model-solid-op.ts";
 import { storedEdgeStep } from "./model-edge-step.ts";
 import { draftOp } from "./model-request.ts";
 import { ROOT, isSketchExtrudeGroup, isSketchRevolveGroup, type DraftOp, type FilletContinuity, type JoinOp, childrenOf, childrenWithOp, isEdgeStep, opLabel, pathTo, renumberedSteps, toolUser, type BooleanKind, type EdgeFilter, type EdgeRef, type FaceRef, type Fingerprint, type ModelOp, type ModelTree, type NodeId, type Vec3 } from "./model-tree.ts";
 import { isSketchHoleGroup, sketchHolePanel } from "./sketch/holes.ts";
+import { dot } from "./vec.ts";
 
 /**
  * The steps that replay under an edit of `node`, oldest first: the shown branch below it. That is the path down to the
@@ -623,7 +624,7 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
 
 /** A stored bearing's sizes from its catalogue row and its own numbers, or null when they make none. */
 function storedBearing(spec: PrimitiveSpec) {
-  const res = resolveBearing({ ...spec, width: spec.height > 0 ? spec.height : undefined });
+  const res = resolveBearing(bearingInput(spec));
   return "reason" in res ? null : res;
 }
 
@@ -642,7 +643,6 @@ function splitFields(origin: Vec3, normal: Vec3, center: Vec3): Pick<EditPanel, 
   const flip = n[axis]! < 0;
   const base = AXES[axis]!.map((value) => (flip ? -value : value)) as Vec3;
   const [tiltA, tiltB] = tiltOf(base, n);
-  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const line: Vec3 = [...center];
   line[axis] = 0;
   const value = (dot(n, origin) - dot(n, line)) / n[axis]!;

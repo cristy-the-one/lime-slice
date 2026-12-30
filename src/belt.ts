@@ -3,6 +3,8 @@
  * Angle is the nozzle plane against the belt. Advance per layer is
  * `layerHeight / sin(angle)`, which is `layerHeight * √2` at 45°.
  */
+import { clamp, isNumber } from "./values.ts";
+
 
 export type PrinterKind = "cartesian" | "belt";
 export type BeltAxis = "x" | "y" | "z";
@@ -162,24 +164,16 @@ export function buildDirection(orient: readonly number[], belt: Pick<BeltSetting
  */
 export function coerceBelt(value: unknown, widthFallback: number): BeltSettings {
   const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  const angleDeg = finite(row.angleDeg) ? clamp(row.angleDeg, 10, 80) : 45;
+  const angleDeg = isNumber(row.angleDeg) ? clamp(row.angleDeg, 10, 80) : 45;
   const axis: BeltAxis = row.axis === "x" || row.axis === "y" || row.axis === "z" ? row.axis : "z";
   const direction: 1 | -1 = row.direction === -1 ? -1 : 1;
-  const widthMm = finite(row.widthMm) && row.widthMm > 0 ? clamp(row.widthMm, 10, 4000) : clamp(widthFallback, 10, 4000);
+  const widthMm = isNumber(row.widthMm) && row.widthMm > 0 ? clamp(row.widthMm, 10, 4000) : clamp(widthFallback, 10, 4000);
   let maxLengthMm: number | null = null;
-  if (row.maxLengthMm != null && finite(row.maxLengthMm) && row.maxLengthMm > 0) {
+  if (row.maxLengthMm != null && isNumber(row.maxLengthMm) && row.maxLengthMm > 0) {
     maxLengthMm = clamp(row.maxLengthMm, 10, 100000);
   }
-  const copies = finite(row.copies) ? Math.round(clamp(row.copies, 1, 24)) : 1;
-  const gapMm = finite(row.gapMm) && row.gapMm >= 0 ? clamp(row.gapMm, 0, 500) : 5;
-  const raftLayers = finite(row.raftLayers) && row.raftLayers > 0 ? Math.round(clamp(row.raftLayers, 1, 8)) : 0;
+  const copies = isNumber(row.copies) ? Math.round(clamp(row.copies, 1, 24)) : 1;
+  const gapMm = isNumber(row.gapMm) && row.gapMm >= 0 ? clamp(row.gapMm, 0, 500) : 5;
+  const raftLayers = isNumber(row.raftLayers) && row.raftLayers > 0 ? Math.round(clamp(row.raftLayers, 1, 8)) : 0;
   return { angleDeg, axis, direction, widthMm, maxLengthMm, copies, gapMm, raftLayers };
-}
-
-function clamp(value: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, value));
-}
-
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }

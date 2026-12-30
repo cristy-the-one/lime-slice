@@ -360,6 +360,41 @@ pub(crate) struct PreparedRib {
     factor: SmallFactor,
 }
 
+impl PreparedRib {
+    /// How far each of the web's own turns goes when the wall's dofs, `base` of them, move by `value`.
+    fn web_turns(&self, base: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
+        let free = &self.layout.free;
+        let mut rhs = vec![0.0; self.nf];
+        for (g, k) in &self.elements {
+            for i in 12..14 {
+                let fi = free[g[i] - base];
+                if fi == HELD {
+                    continue;
+                }
+                for j in 0..14 {
+                    if j < 12 {
+                        rhs[fi] -= k[i][j] * value(g[j]);
+                    } else {
+                        let fj = free[g[j] - base];
+                        if fj == HELD {
+                            rhs[fi] -= k[i][j] * self.layout.value[g[j] - base];
+                        }
+                    }
+                }
+            }
+        }
+        let psi_free = self.factor.solve(&rhs);
+        let m = self.layout.vertex.len();
+        let mut psi = self.layout.value.clone();
+        for k in 0..m {
+            if free[k] != HELD {
+                psi[k] = psi_free[free[k]];
+            }
+        }
+        psi
+    }
+}
+
 /// How much post-processing [`ShellModel::solve_forces`] performs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecoverMode {
@@ -398,6 +433,27 @@ struct ShellCore {
     shell_lift: Vec<f64>,
 }
 
+/// An element's stiffness from its facet's frame to the wall's: each 3 × 3 block Rᵀ K R.
+fn to_global(kl: &[[f64; 18]; 18], r: [[f64; 3]; 3]) -> [[f64; 18]; 18] {
+    let mut kg = [[0.0; 18]; 18];
+    for bi in 0..6 {
+        for bj in 0..6 {
+            let mut kr = [[0.0; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    kr[i][j] = (0..3).map(|q| kl[3 * bi + i][3 * bj + q] * r[q][j]).sum();
+                }
+            }
+            for i in 0..3 {
+                for j in 0..3 {
+                    kg[3 * bi + i][3 * bj + j] = (0..3).map(|q| r[q][i] * kr[q][j]).sum();
+                }
+            }
+        }
+    }
+    kg
+}
+
 impl ShellCore {
     fn element_local(&self, e: usize) -> (K9, K9) {
         let tri = &self.tris[e];
@@ -428,25 +484,7 @@ impl ShellCore {
                 }
             }
         }
-        let r = self.tris[e].frame.rows();
-        // Each 3 × 3 block: Rᵀ K R.
-        let mut kg = [[0.0; 18]; 18];
-        for bi in 0..6 {
-            for bj in 0..6 {
-                let mut kr = [[0.0; 3]; 3];
-                for i in 0..3 {
-                    for j in 0..3 {
-                        kr[i][j] = (0..3).map(|q| kl[3 * bi + i][3 * bj + q] * r[q][j]).sum();
-                    }
-                }
-                for i in 0..3 {
-                    for j in 0..3 {
-                        kg[3 * bi + i][3 * bj + j] = (0..3).map(|q| r[q][i] * kr[q][j]).sum();
-                    }
-                }
-            }
-        }
-        kg
+        to_global(&kl, self.tris[e].frame.rows())
     }
 
     fn assemble_shell(&mut self) {
@@ -1240,20 +1278,12 @@ impl ShellModel {
         self.solve_forces(forces, mode)
     }
 
-    fn solve_forces(
-        &mut self,
-        forces: &[Vec<f64>],
-        mode: RecoverMode,
-    ) -> Result<Vec<ShellResult>, SimError> {
-        let n = self.core.mesh.vertices.len();
-        let pivot_ratio = self.ensure_factor()?;
-        let symbolic = self.ensure_symbolic()?;
-        let started = Instant::now();
+    /// Each load on the free dofs, with what the held ones' own motion adds.
+    fn right_hand(&self, forces: &[Vec<f64>]) -> Mat<f64> {
         let free = self.pattern().n;
         let mut rhs = Mat::<f64>::zeros(free, forces.len());
         let shell_lift = &self.core.shell_lift;
         let rib_lift = &self.rib_lift;
-        let dof = &self.core.dof;
         for (c, f) in forces.iter().enumerate() {
             if rib_lift.is_empty() {
                 for d in 0..free {
@@ -1265,13 +1295,25 @@ impl ShellModel {
                     rhs[(d, c)] = shell + rib_lift[d];
                 }
             }
-            for i in 0..6 * n {
-                let d = dof[i];
+            for (i, &d) in self.core.dof.iter().enumerate().take(6 * self.core.mesh.vertices.len()) {
                 if d != HELD {
                     rhs[(d, c)] += f[i];
                 }
             }
         }
+        rhs
+    }
+
+    fn solve_forces(
+        &mut self,
+        forces: &[Vec<f64>],
+        mode: RecoverMode,
+    ) -> Result<Vec<ShellResult>, SimError> {
+        let n = self.core.mesh.vertices.len();
+        let pivot_ratio = self.ensure_factor()?;
+        let symbolic = self.ensure_symbolic()?;
+        let started = Instant::now();
+        let mut rhs = self.right_hand(forces);
         sparse::solve_in_place_with(
             &symbolic,
             &self.factor_values,
@@ -1595,34 +1637,7 @@ impl ShellModel {
                 result.rotation[v][k - 3]
             }
         };
-        let free = &prep.layout.free;
-        let mut rhs = vec![0.0; prep.nf];
-        for (g, k) in &prep.elements {
-            for i in 12..14 {
-                let fi = free[g[i] - base];
-                if fi == HELD {
-                    continue;
-                }
-                for j in 0..14 {
-                    if j < 12 {
-                        rhs[fi] -= k[i][j] * value(g[j]);
-                    } else {
-                        let fj = free[g[j] - base];
-                        if fj == HELD {
-                            rhs[fi] -= k[i][j] * prep.layout.value[g[j] - base];
-                        }
-                    }
-                }
-            }
-        }
-        let psi_free = prep.factor.solve(&rhs);
-        let m = prep.layout.vertex.len();
-        let mut psi = prep.layout.value.clone();
-        for k in 0..m {
-            if free[k] != HELD {
-                psi[k] = psi_free[free[k]];
-            }
-        }
+        let psi = prep.web_turns(base, value);
         let mut energy = 0.0;
         for (g, k) in &prep.elements {
             let x: [f64; 14] = std::array::from_fn(|q| {
@@ -1695,40 +1710,12 @@ impl ShellModel {
         let g = rib_ids(layout, pa, pb, 6 * core.mesh.vertices.len());
         let (a, b) = (layout.vertex[pa] as usize, layout.vertex[pb] as usize);
         let (xa, xb) = (core.mesh.vertices[a], core.mesh.vertices[b]);
-        let sign = match rib.side {
-            RibSide::Positive => 1.0,
-            RibSide::Negative => -1.0,
-            RibSide::Centered => 0.0,
-        };
         // Checked when the rib came in.
         let props = rib
             .section
             .properties(rib.height)
             .expect("a checked rib section");
-        // Both ends of one element stand on the same face: the triangle
-        // that contains the edge in the stored a → b order. A vertex in
-        // the middle of one face is not a crease and keeps its averaged
-        // normal, so a flat wall is unchanged. At a crease the foot is
-        // that face's normal; the web axis (set in `layout_of`) is the
-        // miter of the rib's own faces.
-        let on_edge = core.on_crease[a] || core.on_crease[b];
-        let face = if on_edge {
-            self.rib_face_normal(a as u32, b as u32)
-        } else {
-            [0.0; 3]
-        };
-        let end = |v: usize, psi: usize| {
-            let n = if core.on_crease[v] {
-                face
-            } else {
-                core.normals[v]
-            };
-            RibEnd {
-                foot: scale(n, sign * 0.5 * core.mesh.thickness[v]),
-                up_web: scale(n, sign * props.centroid),
-                lateral: layout.lateral[psi],
-            }
-        };
+        let (normals, ends) = self.rib_ends(layout, rib.side, props.centroid, (pa, pb));
         let axis = normalize(sub(xb, xa)).unwrap_or([1.0, 0.0, 0.0]);
         let (modulus, shear) = core.section.rib_moduli(axis);
         let section = BeamSection {
@@ -1736,18 +1723,8 @@ impl ShellModel {
             g: shear,
             props,
         };
-        let na = if core.on_crease[a] {
-            face
-        } else {
-            core.normals[a]
-        };
-        let nb = if core.on_crease[b] {
-            face
-        } else {
-            core.normals[b]
-        };
         // A mesh edge lies in the surface, so the mean normal is never along it.
-        let k = beam::rib_stiffness(xa, xb, add(na, nb), [end(a, pa), end(b, pb)], &section)
+        let k = beam::rib_stiffness(xa, xb, add(normals[0], normals[1]), ends, &section)
             .expect("a mesh edge is never along the surface normal");
         (g, k)
     }
@@ -1996,27 +1973,7 @@ impl ShellModel {
         let pivot_ratio = self.ensure_factor()?;
         let symbolic = self.ensure_symbolic()?;
         let started = Instant::now();
-        let free = self.pattern().n;
-        let mut rhs = Mat::<f64>::zeros(free, 1);
-        let shell_lift = &self.core.shell_lift;
-        let rib_lift = &self.rib_lift;
-        let dof = &self.core.dof;
-        if rib_lift.is_empty() {
-            for d in 0..free {
-                rhs[(d, 0)] = shell_lift[d];
-            }
-        } else {
-            for d in 0..free {
-                let shell = shell_lift.get(d).copied().unwrap_or(0.0);
-                rhs[(d, 0)] = shell + rib_lift[d];
-            }
-        }
-        for i in 0..6 * n {
-            let d = dof[i];
-            if d != HELD {
-                rhs[(d, 0)] += f[i];
-            }
-        }
+        let mut rhs = self.right_hand(std::slice::from_ref(&f));
         sparse::solve_in_place_with(
             &symbolic,
             &self.factor_values,
@@ -2098,6 +2055,36 @@ impl ShellModel {
         values[p] += m;
     }
 
+    /// The surface normals and the web's feet at a rib element's two ends.
+    ///
+    /// Both ends of one element stand on the same face: the triangle
+    /// that contains the edge in the stored a → b order. A vertex in
+    /// the middle of one face is not a crease and keeps its averaged
+    /// normal, so a flat wall is unchanged. At a crease the foot is
+    /// that face's normal; the web axis (set in `layout_of`) is the
+    /// miter of the rib's own faces.
+    fn rib_ends(&self, layout: &RibLayout, side: RibSide, centroid: f64, (pa, pb): (usize, usize)) -> ([[f64; 3]; 2], [RibEnd; 2]) {
+        let core = &self.core;
+        let sign = match side {
+            RibSide::Positive => 1.0,
+            RibSide::Negative => -1.0,
+            RibSide::Centered => 0.0,
+        };
+        let (a, b) = (layout.vertex[pa] as usize, layout.vertex[pb] as usize);
+        let face = if core.on_crease[a] || core.on_crease[b] {
+            self.rib_face_normal(a as u32, b as u32)
+        } else {
+            [0.0; 3]
+        };
+        let normals = [a, b].map(|v| if core.on_crease[v] { face } else { core.normals[v] });
+        let end = |n: [f64; 3], v: usize, psi: usize| RibEnd {
+            foot: scale(n, sign * 0.5 * core.mesh.thickness[v]),
+            up_web: scale(n, sign * centroid),
+            lateral: layout.lateral[psi],
+        };
+        (normals, [end(normals[0], a, pa), end(normals[1], b, pb)])
+    }
+
     /// Half the rib element's mass at each end, on the three translations
     /// of the section centroid, carried to the vertex dofs by the same map
     /// as the stiffness. No ρ I L on ψ.
@@ -2114,31 +2101,7 @@ impl ShellModel {
             .section
             .properties(rib.height)
             .expect("a checked rib section");
-        let sign = match rib.side {
-            RibSide::Positive => 1.0,
-            RibSide::Negative => -1.0,
-            RibSide::Centered => 0.0,
-        };
-        let on_edge = core.on_crease[a] || core.on_crease[b];
-        let face = if on_edge {
-            self.rib_face_normal(a as u32, b as u32)
-        } else {
-            [0.0; 3]
-        };
-        let end = |v: usize, psi: usize| {
-            let n = if core.on_crease[v] {
-                face
-            } else {
-                core.normals[v]
-            };
-            RibEnd {
-                foot: scale(n, sign * 0.5 * core.mesh.thickness[v]),
-                up_web: scale(n, sign * props.centroid),
-                lateral: layout.lateral[psi],
-            }
-            .map()
-        };
-        let maps = [end(a, pa), end(b, pb)];
+        let maps = self.rib_ends(layout, rib.side, props.centroid, (pa, pb)).1.map(|end| end.map());
         let m = density * props.area * len / 2.0;
         let blocks = [
             [ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[12]],
@@ -2330,25 +2293,7 @@ impl ShellModel {
                 }
             }
         }
-        let r = self.core.tris[e].frame.rows();
-        let mut kg = [[0.0; 18]; 18];
-        for bi in 0..6 {
-            for bj in 0..6 {
-                let mut kr = [[0.0; 3]; 3];
-                for i in 0..3 {
-                    for j in 0..3 {
-                        kr[i][j] = (0..3).map(|q| kl[3 * bi + i][3 * bj + q] * r[q][j]).sum();
-                    }
-                }
-                for i in 0..3 {
-                    for j in 0..3 {
-                        kg[3 * bi + i][3 * bj + j] =
-                            (0..3).map(|q| r[q][i] * kr[q][j]).sum();
-                    }
-                }
-            }
-        }
-        kg
+        to_global(&kl, self.core.tris[e].frame.rows())
     }
 
     /// A free-dof vector as a shell result, so a mode can feed the same
@@ -2486,34 +2431,7 @@ impl ShellModel {
                 0.0
             }
         };
-        let free = &prep.layout.free;
-        let mut rhs = vec![0.0; prep.nf];
-        for (g, k) in &prep.elements {
-            for i in 12..14 {
-                let fi = free[g[i] - base];
-                if fi == HELD {
-                    continue;
-                }
-                for j in 0..14 {
-                    if j < 12 {
-                        rhs[fi] -= k[i][j] * value(g[j]);
-                    } else {
-                        let fj = free[g[j] - base];
-                        if fj == HELD {
-                            rhs[fi] -= k[i][j] * prep.layout.value[g[j] - base];
-                        }
-                    }
-                }
-            }
-        }
-        let psi_free = prep.factor.solve(&rhs);
-        let m = prep.layout.vertex.len();
-        let mut psi = prep.layout.value.clone();
-        for k in 0..m {
-            if free[k] != HELD {
-                psi[k] = psi_free[free[k]];
-            }
-        }
+        let psi = prep.web_turns(base, value);
         let mut out = Vec::with_capacity(prep.elements.len());
         for (g, k) in &prep.elements {
             let x = std::array::from_fn(|q| {

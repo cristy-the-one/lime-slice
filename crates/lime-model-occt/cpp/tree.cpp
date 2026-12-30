@@ -145,6 +145,18 @@ void set_failure(char** out, const Standard_Failure& failure) {
     set_error(out, message);
 }
 
+/// How an entry point's `try` ends: the kernel's own words, or that it failed, in `error`, and `answer` returned. A
+/// macro, so the catch stays in the function whose LIME_CATCH_FAULTS it answers.
+#define LIME_REFUSE(error, answer)                  \
+    catch (const Standard_Failure& failure) {       \
+        set_failure(error, failure);                \
+        return answer;                              \
+    }                                               \
+    catch (...) {                                   \
+        set_error(error, "Open CASCADE failed");    \
+        return answer;                              \
+    }
+
 std::unique_ptr<LimeShape> hold(const TopoDS_Shape& shape, double volume) {
     auto out = std::make_unique<LimeShape>();
     out->held = hold_of(shape, volume);
@@ -780,6 +792,96 @@ void add_mesh_vertices(const TopoDS_Shape& shape, Bnd_Box& box) {
     }
 }
 
+const char* text_of(const char* text) { return text == nullptr ? "" : text; }
+
+/// The solid under a step, as the builders take it: nothing at all when the step starts one.
+struct Under {
+    explicit Under(const LimeShape* from) : volume(from == nullptr ? 0.0 : from->held.volume) {
+        if (from != nullptr) {
+            shape = from->held.shape;
+        }
+    }
+    TopoDS_Shape shape;
+    const double volume;
+};
+
+/// What a builder made of a step on `from`, held; or null, with its `message` or that the `step` left no solid.
+LimeShape* made_on(const LimeShape* from, const TopoDS_Shape& result, double volume, const std::string& step, const std::string& message, char** error, const Handle(BRepTools_History)& history = {}) {
+    if (!message.empty()) {
+        set_error(error, message);
+        return nullptr;
+    }
+    return adopt(result, volume, "The " + step + (from == nullptr ? " did not make a solid" : " removed the solid"), error, from, history).release();
+}
+
+/// One encode_loops blob, the whole of it. False with `error` when it is incomplete.
+bool read_loops(const double* loops, int loops_len, std::vector<ProfileLoop>& decoded, char** error) {
+    int used = 0;
+    std::string message;
+    if (decode_profile_loops(loops, loops_len, decoded, used, message) && used == loops_len) {
+        return true;
+    }
+    set_error(error, message.empty() ? "A loop is incomplete." : message);
+    return false;
+}
+
+/// K3's `flags`, as lime_tree_extrude takes them. With no solid there is no face to stop at, and the builder says so.
+bool read_extent(const LimeShape* from, double depth2, double draft_deg, int face, int flags, ExtrudeExtent& extent, char** error) {
+    extent.has_depth2 = (flags & 1) != 0;
+    extent.depth2 = depth2;
+    extent.has_draft = (flags & 2) != 0;
+    extent.draft_deg = draft_deg;
+    extent.has_up_to = (flags & 4) != 0;
+    if (!extent.has_up_to || from == nullptr) {
+        return true;
+    }
+    if (face < 0 || face >= from->held.faces.Extent()) {
+        set_error(error, "That face is not on this solid.");
+        return false;
+    }
+    extent.up_to = TopoDS::Face(from->held.faces(face + 1));
+    return true;
+}
+
+/// What building letters answers besides the shape. `how` is 1 for the direct build and 2 for the boolean build.
+struct Lettered {
+    double volume = 0.0;
+    int how = 0;
+    Handle(BRepTools_History) replaced;
+    std::string note;
+    std::string message;
+};
+
+LimeShape* lettered(const LimeShape* from, const TopoDS_Shape& result, const Lettered& made, int* path, char** note, char** error) {
+    if (!made.message.empty() || result.IsNull()) {
+        set_error(error, made.message.empty() ? "Open CASCADE did not build the text." : made.message);
+        return nullptr;
+    }
+    if (path != nullptr) {
+        *path = made.how;
+    }
+    if (note != nullptr && !made.note.empty()) {
+        *note = alloc(made.note);
+    }
+    return adopt(result, made.volume, "The text removed the solid", error, from, made.replaced).release();
+}
+
+/// The edges of `from` a step picked, by index. False with `error` when one is not there, or with `nothing` when none was.
+bool picked_edges(const LimeShape* from, const int* edges, int count, const std::string& nothing, std::vector<TopoDS_Edge>& found, char** error) {
+    for (int i = 0; i < count; ++i) {
+        if (edges[i] < 0 || edges[i] >= from->held.edges.Extent()) {
+            set_error(error, "That edge is not on this solid");
+            return false;
+        }
+        found.push_back(TopoDS::Edge(from->held.edges(edges[i] + 1)));
+    }
+    if (found.empty()) {
+        set_error(error, nothing);
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 struct LimeSkin;
@@ -799,13 +901,8 @@ LimeShape* lime_tree_primitive(const char* kind, const double* p, char** error) 
             return nullptr;
         }
         return adopt(made, volume_of(made), "Open CASCADE did not build the primitive", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// A compression spring solid (docs/plan-spring.md §2, option B): centreline on a cylinder swept with CorrectedFrenet.
@@ -829,13 +926,8 @@ LimeShape* lime_tree_spring(
             return nullptr;
         }
         return adopt(made, volume_of(made), "Open CASCADE did not build the spring", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Combines `count` shapes into one multi-solid compound without fusing them (docs/plan-bearings.md §2 B3).
@@ -859,13 +951,8 @@ LimeShape* lime_tree_compound(const LimeShape* const* shapes, int count, char** 
             volume += shapes[i]->held.volume;
         }
         return adopt(comp, volume, "Open CASCADE did not build the compound", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_read_step(const char* path, char** error) {
@@ -880,13 +967,8 @@ LimeShape* lime_tree_read_step(const char* path, char** error) {
         // Surfaces with no closed solid still open, to be measured; every edit on them is refused.
         const TopoDS_Shape solid = as_solid(shape);
         return hold(solid, volume_of(solid)).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// A solid `lime_tree_write_brep` wrote. `volume` is the one its step integrated, kept with the bytes; 0 integrates it.
@@ -996,7 +1078,7 @@ LimeShape* lime_tree_boolean(
     try {
         LIME_CATCH_FAULTS;
         std::string message;
-        const std::string which = op == nullptr ? "" : op;
+        const std::string which = text_of(op);
         double volume = 0.0;
         Handle(BRepTools_History) history;
         TopoDS_Shape result =
@@ -1009,13 +1091,8 @@ LimeShape* lime_tree_boolean(
             result = merge_same_domain(result, &history);
         }
         return adopt(result, volume, "The boolean removed the solid", error, from, history).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Another tree's solid, placed by `place` (the 3×3 turn row by row, then the move), combined with `from`.
@@ -1024,23 +1101,14 @@ LimeShape* lime_tree_join(const LimeShape* from, const LimeShape* tool, const ch
     try {
         LIME_CATCH_FAULTS;
         std::string message;
-        const std::string which = op == nullptr ? "" : op;
+        const std::string which = text_of(op);
         double volume = 0.0;
         Handle(BRepTools_History) history;
         const TopoDS_Shape result =
             build_join(from->held.shape, tool->held.shape, which, place, volume, message, &history, from->held.volume);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The boolean removed the solid", error, from, history).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        return made_on(from, result, volume, "boolean", message, error, history);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `p` is x, y, z, dx, dy, dz, radius, depth, through (0 or 1), counterbore (0 or 1), its radius, its depth.
@@ -1063,18 +1131,9 @@ LimeShape* lime_tree_hole(const LimeShape* from, const double* p, char** error) 
         hole.bore_radius = p[10];
         hole.bore_depth = p[11];
         const TopoDS_Shape cut = build_hole(from->held.shape, from->held.volume, hole, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(cut, volume, "The hole removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        return made_on(from, cut, volume, "hole", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Every index must be on `from` and listed once; the Rust side resolves picks before this.
@@ -1095,15 +1154,7 @@ LimeShape* lime_tree_blend(
             return nullptr;
         }
         std::vector<TopoDS_Edge> found;
-        for (int i = 0; i < count; ++i) {
-            if (edges[i] < 0 || edges[i] >= from->held.edges.Extent()) {
-                set_error(error, "That edge is not on this solid");
-                return nullptr;
-            }
-            found.push_back(TopoDS::Edge(from->held.edges(edges[i] + 1)));
-        }
-        if (found.empty()) {
-            set_error(error, std::string("Pick an edge to ") + (is_chamfer ? "chamfer." : "fillet."));
+        if (!picked_edges(from, edges, count, std::string("Pick an edge to ") + (is_chamfer ? "chamfer." : "fillet."), found, error)) {
             return nullptr;
         }
         std::string message;
@@ -1117,13 +1168,8 @@ LimeShape* lime_tree_blend(
             return nullptr;
         }
         return adopt(built, volume, blend_failed(is_chamfer, found.size()), error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Organic surfaces S3: variable-radius, G2 curvature-continuous, and conic-rho fillets.
@@ -1141,15 +1187,7 @@ LimeShape* lime_tree_fillet_v2(
     try {
         LIME_CATCH_FAULTS;
         std::vector<TopoDS_Edge> found;
-        for (int i = 0; i < count; ++i) {
-            if (edges[i] < 0 || edges[i] >= from->held.edges.Extent()) {
-                set_error(error, "That edge is not on this solid");
-                return nullptr;
-            }
-            found.push_back(TopoDS::Edge(from->held.edges(edges[i] + 1)));
-        }
-        if (found.empty()) {
-            set_error(error, "Pick an edge to fillet.");
+        if (!picked_edges(from, edges, count, "Pick an edge to fillet.", found, error)) {
             return nullptr;
         }
         FilletV2Spec spec;
@@ -1170,13 +1208,8 @@ LimeShape* lime_tree_fillet_v2(
             return nullptr;
         }
         return adopt(built, volume, blend_failed(false, found.size()), error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `faces[i]` is the face edge `i`'s first distance runs along. `mode` 1 is two distances, 2 a distance and an angle
@@ -1218,13 +1251,8 @@ LimeShape* lime_tree_chamfer2(
             return nullptr;
         }
         return adopt(built, volume, blend_failed(true, found.size()), error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Print transitions. Edge `i` chamfered `sizes[i]` along `faces[i]`, leaving it at `angles[i]` degrees.
@@ -1265,13 +1293,8 @@ LimeShape* lime_tree_transition_chamfer(
             return nullptr;
         }
         return adopt(built, volume, "The wedge removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Print transitions. `count` triangular prisms fused to `from`, or cut from it when `cut` is 1: `points` holds each
@@ -1289,18 +1312,9 @@ LimeShape* lime_tree_wedges(const LimeShape* from, const double* points, const d
         std::string message;
         double volume = 0.0;
         const TopoDS_Shape built = build_wedges(from->held.shape, triangles, pushes, cut == 1, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(built, volume, "The wedge removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        return made_on(from, built, volume, "wedge", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Print transitions, step 6. `count` stations along edge `edge`, 12 numbers each (`edge_stations` in kernel.cpp):
@@ -1470,13 +1484,8 @@ LimeShape* lime_tree_transition_tools(
         }
         *tools = piece.release();
         return kept.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Print transitions, step 6. The tangent chain through edge `edge`: the sharp edges of its convexity that run on
@@ -1618,13 +1627,8 @@ LimeShape* lime_tree_lip_gusset(
             return nullptr;
         }
         return adopt(piece, out[0], "Open CASCADE did not build the gusset", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Print transitions. How far face `index` reaches along the unit `dir` from `origin`: `out` gets the least and the
@@ -1793,13 +1797,8 @@ LimeShape* lime_tree_split(const LimeShape* from, const double* p, LimeShape** o
         }
         *other = piece.release();
         return out.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `p` is `count` planes of x, y, z, nx, ny, nz. `out` has room for 24 pieces; the pieces are in partition order, and
@@ -1987,13 +1986,8 @@ int lime_tree_partition(
             *pins = pin_held.release();
         }
         return static_cast<int>(made.size());
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return -1;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return -1;
     }
+    LIME_REFUSE(error, -1)
 }
 
 /// --- Split to print, the fit coupon. `size` is the plate's x, y, z; `holes` are x, z, radius, depth, teardrop for each;
@@ -2057,13 +2051,8 @@ int lime_tree_fit_coupon(
             *engraved = made.engraved;
         }
         return 0;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return -1;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return -1;
     }
+    LIME_REFUSE(error, -1)
 }
 
 /// --- Split to print, for tests. Each face's surface as JSON: a cylinder's radius, a point on its axis and the axis, read
@@ -2186,13 +2175,8 @@ LimeShape* lime_tree_scale(const LimeShape* from, double factor, char** error) {
         }
         const double volume = from->held.volume * factor * factor * factor;
         return adopt(scaled, volume, "Open CASCADE did not scale this solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Set origin (docs/plan-kicad-parts.md D7): `p` is the new origin x, y, z and the turn about X, Y and Z in degrees. The
@@ -2208,13 +2192,8 @@ LimeShape* lime_tree_set_origin(const LimeShape* from, const double* p, char** e
             return nullptr;
         }
         return adopt(moved, from->held.volume, "Open CASCADE did not move this solid", error, from, history).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Faces and edges the earlier steps left on one surface or curve become one (ShapeUpgrade_UnifySameDomain), so a fillet or
@@ -2225,332 +2204,92 @@ LimeShape* lime_tree_unify(const LimeShape* from, char** error) {
         Handle(BRepTools_History) history = new BRepTools_History();
         const TopoDS_Shape merged = merge_same_domain(from->held.shape, &history);
         return adopt(merged, volume_of(as_solid(merged)), "The merge removed the solid", error, from, history).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
-/// `p` is the plane's origin and turn, the depth, symmetric (0 or 1), then smooth, the corner count, and the corners.
-LimeShape* lime_tree_extrude(const LimeShape* from, const char* op, const double* p, const double* points, int count, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape result = build_extrude(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, profile_of(p, points, count, p + 8), p[6], p[7] != 0.0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
+// --- Steps that make their own tool: an extrude, a revolve, a loft. `from` is the solid the tool meets, or null when the
+// step starts one (K2): the tool is the solid then. `p` begins with the plane's origin and turn. An outline is a point
+// profile, or K1 `loops`, one encode_loops blob. ---
 
-// --- K3. A second depth, a draft angle, or a face to stop at. `p` is the same plane, depth, and symmetric
-// a plain extrude reads. `flags` bit 0 is depth2, bit 1 is draft, bit 2 is up to `face` (an index on `from`). ---
-LimeShape* lime_tree_extrude_extent(
+/// `p` goes on with the depth and symmetric (0 or 1), then, for a point profile, smooth, the corner count, and the
+/// corners. K3: `flags` bit 0 is depth2, bit 1 is draft, bit 2 is up to `face`, an index on `from`; 0 is a plain extrude.
+LimeShape* lime_tree_extrude(
     const LimeShape* from, const char* op, const double* p, const double* points, int count, double depth2, double draft_deg, int face, int flags, char** error) {
     try {
         LIME_CATCH_FAULTS;
+        const Under under(from);
         std::string message;
         double volume = 0.0;
         ExtrudeExtent extent;
-        extent.has_depth2 = (flags & 1) != 0;
-        extent.depth2 = depth2;
-        extent.has_draft = (flags & 2) != 0;
-        extent.draft_deg = draft_deg;
-        extent.has_up_to = (flags & 4) != 0;
-        if (extent.has_up_to) {
-            if (face < 0 || face >= from->held.faces.Extent()) {
-                set_error(error, "That face is not on this solid.");
-                return nullptr;
-            }
-            extent.up_to = TopoDS::Face(from->held.faces(face + 1));
-        }
-        const TopoDS_Shape result = build_extrude_extent(
-            from->held.shape,
-            from->held.volume,
-            op == nullptr ? "" : op,
-            profile_of(p, points, count, p + 8),
-            p[6],
-            p[7] != 0.0,
-            extent,
-            volume,
-            message);
-        if (!message.empty()) {
-            set_error(error, message);
+        if (!read_extent(from, depth2, draft_deg, face, flags, extent, error)) {
             return nullptr;
         }
-        return adopt(result, volume, "The extrude removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        const ProfileSpec profile = profile_of(p, points, count, p + 8);
+        const TopoDS_Shape result = flags == 0
+            ? build_extrude(under.shape, under.volume, text_of(op), profile, p[6], p[7] != 0.0, volume, message)
+            : build_extrude_extent(under.shape, under.volume, text_of(op), profile, p[6], p[7] != 0.0, extent, volume, message);
+        return made_on(from, result, volume, "extrude", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
-/// `p` is the plane's origin and turn, the axis's point (u, v) and direction (u, v), the angle in degrees, then smooth,
-/// the corner count, and the corners.
+LimeShape* lime_tree_extrude_loops(
+    const LimeShape* from, const char* op, const double* p, const double* loops, int loops_len, double depth2, double draft_deg, int face, int flags, char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        const Under under(from);
+        std::vector<ProfileLoop> decoded;
+        ExtrudeExtent extent;
+        if (!read_loops(loops, loops_len, decoded, error) || !read_extent(from, depth2, draft_deg, face, flags, extent, error)) {
+            return nullptr;
+        }
+        std::string message;
+        double volume = 0.0;
+        const TopoDS_Shape result = flags == 0
+            ? build_extrude_loops(under.shape, under.volume, text_of(op), p, p + 3, decoded, p[6], p[7] != 0.0, volume, message)
+            : build_extrude_loops_extent(under.shape, under.volume, text_of(op), p, p + 3, decoded, p[6], p[7] != 0.0, extent, volume, message);
+        return made_on(from, result, volume, "extrude", message, error);
+    }
+    LIME_REFUSE(error, nullptr)
+}
+
+/// `p` goes on with the axis's point (u, v) and direction (u, v) and the angle in degrees, then, for a point profile,
+/// smooth, the corner count, and the corners.
 LimeShape* lime_tree_revolve(const LimeShape* from, const char* op, const double* p, const double* points, int count, char** error) {
     try {
         LIME_CATCH_FAULTS;
+        const Under under(from);
         std::string message;
         double volume = 0.0;
-        const TopoDS_Shape result = build_revolve(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, profile_of(p, points, count, p + 11), p + 6, p[10], volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The revolve removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        const TopoDS_Shape result = build_revolve(under.shape, under.volume, text_of(op), profile_of(p, points, count, p + 11), p + 6, p[10], volume, message);
+        return made_on(from, result, volume, "revolve", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
-// --- K2 feature root. An extrude, revolve, or loft built against no solid. The tool is the solid. ---
-
-/// `p` is the plane's origin and turn, the depth, symmetric (0 or 1), then smooth, the corner count, and the corners.
-LimeShape* lime_tree_feature_extrude(const char* op, const double* p, const double* points, int count, char** error) {
+LimeShape* lime_tree_revolve_loops(const LimeShape* from, const char* op, const double* p, const double* loops, int loops_len, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape none;
-        const TopoDS_Shape result = build_extrude(
-            none, 0.0, op == nullptr ? "" : op, profile_of(p, points, count, p + 8), p[6], p[7] != 0.0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-// K3 on a feature root. `p` matches lime_tree_feature_extrude. There is no solid, so a face to stop at is not on one.
-LimeShape* lime_tree_feature_extrude_extent(
-    const char* op, const double* p, const double* points, int count, double depth2, double draft_deg, int flags, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::string message;
-        double volume = 0.0;
-        ExtrudeExtent extent;
-        extent.has_depth2 = (flags & 1) != 0;
-        extent.depth2 = depth2;
-        extent.has_draft = (flags & 2) != 0;
-        extent.draft_deg = draft_deg;
-        extent.has_up_to = (flags & 4) != 0;
-        const TopoDS_Shape none;
-        const TopoDS_Shape result = build_extrude_extent(
-            none, 0.0, op == nullptr ? "" : op, profile_of(p, points, count, p + 8), p[6], p[7] != 0.0, extent, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-/// `p` is the plane's origin and turn, the axis's point (u, v) and direction (u, v), the angle in degrees, then smooth,
-/// the corner count, and the corners.
-LimeShape* lime_tree_feature_revolve(const char* op, const double* p, const double* points, int count, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape none;
-        const TopoDS_Shape result = build_revolve(
-            none, 0.0, op == nullptr ? "" : op, profile_of(p, points, count, p + 11), p + 6, p[10], volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The revolve did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-/// `head` is 11 numbers a section, as `lime_tree_loft`. `data` is each section's points and corners.
-LimeShape* lime_tree_feature_loft(const char* op, const double* head, int count, const double* data, int ruled, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<LoftSection> sections;
-        size_t at = 0;
-        for (int s = 0; s < count; ++s) {
-            const double* h = head + 11 * static_cast<size_t>(s);
-            const int points = std::max(static_cast<int>(h[9]), 0);
-            const int corners = std::max(static_cast<int>(h[10]), 0);
-            LoftSection section;
-            for (int i = 0; i < 3; ++i) {
-                section.profile.origin[i] = h[i];
-                section.profile.turn[i] = h[3 + i];
-            }
-            section.radius = h[6];
-            section.radius_v = h[7];
-            section.profile.smooth = h[8] != 0.0;
-            section.profile.points.assign(data + at, data + at + 2 * static_cast<size_t>(points));
-            at += 2 * static_cast<size_t>(points);
-            for (int i = 0; i < corners; ++i) {
-                section.profile.corners.push_back(static_cast<int>(data[at + static_cast<size_t>(i)]));
-            }
-            at += static_cast<size_t>(corners);
-            sections.push_back(std::move(section));
-        }
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape none;
-        const TopoDS_Shape result = build_loft(none, 0.0, op == nullptr ? "" : op, sections, ruled != 0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The loft did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-// --- K1 loops on a K2 feature root. Built against no solid. The point-profile feature entry points above stay as they are. ---
-
-/// `p` is the plane's origin and turn, the depth, and symmetric (0 or 1). `loops` is one encode_loops blob.
-LimeShape* lime_tree_feature_extrude_loops(const char* op, const double* p, const double* loops, int loops_len, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
+        const Under under(from);
         std::vector<ProfileLoop> decoded;
-        int used = 0;
+        if (!read_loops(loops, loops_len, decoded, error)) {
+            return nullptr;
+        }
         std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
         double volume = 0.0;
-        const TopoDS_Shape none;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_extrude_loops(
-            none, 0.0, op == nullptr ? "" : op, origin, turn, decoded, p[6], p[7] != 0.0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        const TopoDS_Shape result = build_revolve_loops(under.shape, under.volume, text_of(op), p, p + 3, decoded, p + 6, p[10], volume, message);
+        return made_on(from, result, volume, "revolve", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
-// K3 on K1 loops as a feature root. `flags` matches lime_tree_extrude_extent; there is no solid, so no face to stop at.
-LimeShape* lime_tree_feature_extrude_loops_extent(
-    const char* op, const double* p, const double* loops, int loops_len, double depth2, double draft_deg, int flags, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<ProfileLoop> decoded;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
-        ExtrudeExtent extent;
-        extent.has_depth2 = (flags & 1) != 0;
-        extent.depth2 = depth2;
-        extent.has_draft = (flags & 2) != 0;
-        extent.draft_deg = draft_deg;
-        extent.has_up_to = (flags & 4) != 0;
-        double volume = 0.0;
-        const TopoDS_Shape none;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_extrude_loops_extent(
-            none, 0.0, op == nullptr ? "" : op, origin, turn, decoded, p[6], p[7] != 0.0, extent, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-/// `p` is the plane's origin and turn, the axis point (u, v) and direction (u, v), and the angle in degrees.
-LimeShape* lime_tree_feature_revolve_loops(const char* op, const double* p, const double* loops, int loops_len, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<ProfileLoop> decoded;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
-        double volume = 0.0;
-        const TopoDS_Shape none;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_revolve_loops(
-            none, 0.0, op == nullptr ? "" : op, origin, turn, decoded, p + 6, p[10], volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The revolve did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-/// Like `lime_tree_loft_loops`, against no solid. `loop_at[s]` is the blob index, or −1 for a radius or a profile.
-LimeShape* lime_tree_feature_loft_loops(
+/// `head` is 11 numbers a section: the plane's origin and turn, the radius, the radius along V, smooth, the point
+/// count, and the corner count. `data` is each section's u, v pairs and then its corners, one section after another.
+/// `loop_at[s]` is the index in `loops` where section s's blob starts, or −1 when that section uses a radius or a
+/// profile; null when none has loops.
+LimeShape* lime_tree_loft(
+    const LimeShape* from,
     const char* op,
     const double* head,
     int count,
@@ -2562,12 +2301,13 @@ LimeShape* lime_tree_feature_loft_loops(
     char** error) {
     try {
         LIME_CATCH_FAULTS;
+        const Under under(from);
         std::vector<LoftSection> sections;
         size_t at = 0;
         for (int s = 0; s < count; ++s) {
             const double* h = head + 11 * static_cast<size_t>(s);
-            const int points = std::max(static_cast<int>(h[9]), 0);
-            const int corners = std::max(static_cast<int>(h[10]), 0);
+            const size_t points = static_cast<size_t>(std::max(static_cast<int>(h[9]), 0));
+            const size_t corners = static_cast<size_t>(std::max(static_cast<int>(h[10]), 0));
             LoftSection section;
             for (int i = 0; i < 3; ++i) {
                 section.profile.origin[i] = h[i];
@@ -2576,23 +2316,19 @@ LimeShape* lime_tree_feature_loft_loops(
             section.radius = h[6];
             section.radius_v = h[7];
             section.profile.smooth = h[8] != 0.0;
-            if (data != nullptr && points > 0) {
-                section.profile.points.assign(data + at, data + at + 2 * static_cast<size_t>(points));
+            if (points > 0) {
+                section.profile.points.assign(data + at, data + at + 2 * points);
             }
-            at += 2 * static_cast<size_t>(points);
-            for (int i = 0; i < corners; ++i) {
-                section.profile.corners.push_back(static_cast<int>(data[at + static_cast<size_t>(i)]));
+            at += 2 * points;
+            for (size_t i = 0; i < corners; ++i) {
+                section.profile.corners.push_back(static_cast<int>(data[at + i]));
             }
-            at += static_cast<size_t>(corners);
+            at += corners;
             if (loop_at != nullptr && loop_at[s] >= 0) {
                 const int start = loop_at[s];
-                if (start >= loops_len) {
-                    set_error(error, "A loop is incomplete.");
-                    return nullptr;
-                }
                 int used = 0;
                 std::string message;
-                if (!decode_profile_loops(loops + start, loops_len - start, section.loops, used, message)) {
+                if (start >= loops_len || !decode_profile_loops(loops + start, loops_len - start, section.loops, used, message)) {
                     set_error(error, message.empty() ? "A loop is incomplete." : message);
                     return nullptr;
                 }
@@ -2601,96 +2337,12 @@ LimeShape* lime_tree_feature_loft_loops(
         }
         std::string message;
         double volume = 0.0;
-        const TopoDS_Shape none;
-        const TopoDS_Shape result = build_loft_loops(none, 0.0, op == nullptr ? "" : op, sections, ruled != 0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The loft did not make a solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        const TopoDS_Shape result = loop_at == nullptr
+            ? build_loft(under.shape, under.volume, text_of(op), sections, ruled != 0, volume, message)
+            : build_loft_loops(under.shape, under.volume, text_of(op), sections, ruled != 0, volume, message);
+        return made_on(from, result, volume, "loft", message, error);
     }
-}
-
-/// `head` is 11 numbers a section: the plane's origin and turn, the radius, the radius along V, smooth, the point
-/// count, and the corner count. `data` is each section's u, v pairs and then its corners, one section after another.
-LimeShape* lime_tree_loft(const LimeShape* from, const char* op, const double* head, int count, const double* data, int ruled, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<LoftSection> sections;
-        size_t at = 0;
-        for (int s = 0; s < count; ++s) {
-            const double* h = head + 11 * static_cast<size_t>(s);
-            const int points = std::max(static_cast<int>(h[9]), 0);
-            const int corners = std::max(static_cast<int>(h[10]), 0);
-            LoftSection section;
-            for (int i = 0; i < 3; ++i) {
-                section.profile.origin[i] = h[i];
-                section.profile.turn[i] = h[3 + i];
-            }
-            section.radius = h[6];
-            section.radius_v = h[7];
-            section.profile.smooth = h[8] != 0.0;
-            section.profile.points.assign(data + at, data + at + 2 * static_cast<size_t>(points));
-            at += 2 * static_cast<size_t>(points);
-            for (int i = 0; i < corners; ++i) {
-                section.profile.corners.push_back(static_cast<int>(data[at + static_cast<size_t>(i)]));
-            }
-            at += static_cast<size_t>(corners);
-            sections.push_back(std::move(section));
-        }
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape result = build_loft(from->held.shape, from->held.volume, op == nullptr ? "" : op, sections, ruled != 0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The loft removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-// --- K1 profile v2. The point-list entry points above are unchanged. ---
-
-/// `p` is the plane's origin and turn, the depth, and symmetric (0 or 1). `loops` is one encode_loops blob.
-LimeShape* lime_tree_extrude_loops(const LimeShape* from, const char* op, const double* p, const double* loops, int loops_len, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<ProfileLoop> decoded;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
-        double volume = 0.0;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_extrude_loops(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, origin, turn, decoded, p[6], p[7] != 0.0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Lettering on a flat face (cpp/text.cpp). `p` is the plane's origin and turn, then the depth; `data` is the laid-out letters.
@@ -2698,33 +2350,12 @@ LimeShape* lime_tree_extrude_loops(const LimeShape* from, const char* op, const 
 LimeShape* lime_tree_text(const LimeShape* from, int cut, const double* p, const double* data, int data_len, int* path, char** note_out, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        double volume = 0.0;
-        std::string message;
-        int how = 0;
-        Handle(BRepTools_History) replaced;
-        std::string note;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
+        Lettered made;
         const TopoDS_Shape result = build_lettering(
-            from->held.shape, from->held.volume, cut != 0, origin, turn, p[6], data, data_len, volume, how, replaced, note, message);
-        if (!message.empty() || result.IsNull()) {
-            set_error(error, message.empty() ? "Open CASCADE did not build the text." : message);
-            return nullptr;
-        }
-        if (path != nullptr) {
-            *path = how;
-        }
-        if (note_out != nullptr && !note.empty()) {
-            *note_out = alloc(note);
-        }
-        return adopt(result, volume, "The text removed the solid", error, from, replaced).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+            from->held.shape, from->held.volume, cut != 0, p, p + 3, p[6], data, data_len, made.volume, made.how, made.replaced, made.note, made.message);
+        return lettered(from, result, made, path, note_out, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Which face a point is on, for lettering on a cylinder or a cone (cpp/text.cpp): a JSON text, freed with lime_free_text.
@@ -2732,13 +2363,8 @@ char* lime_tree_text_face(const LimeShape* from, const double* point, char** err
     try {
         LIME_CATCH_FAULTS;
         return alloc(text_face_json(from->held.shape, point));
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Lettering on a cylinder or a cone. `p` is the anchor point, the depth, and 1 to force the boolean build; `data` is the
@@ -2746,32 +2372,12 @@ char* lime_tree_text_face(const LimeShape* from, const double* point, char** err
 LimeShape* lime_tree_text_curved(const LimeShape* from, int cut, const double* p, const double* data, int data_len, int* path, char** note_out, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        double volume = 0.0;
-        std::string message;
-        int how = 0;
-        Handle(BRepTools_History) replaced;
-        std::string note;
-        const double point[3] = {p[0], p[1], p[2]};
+        Lettered made;
         const TopoDS_Shape result = build_lettering_curved(
-            from->held.shape, from->held.volume, cut != 0, point, p[3], p[4] > 0.5, data, data_len, volume, how, replaced, note, message);
-        if (!message.empty() || result.IsNull()) {
-            set_error(error, message.empty() ? "Open CASCADE did not build the text." : message);
-            return nullptr;
-        }
-        if (path != nullptr) {
-            *path = how;
-        }
-        if (note_out != nullptr && !note.empty()) {
-            *note_out = alloc(note);
-        }
-        return adopt(result, volume, "The text removed the solid", error, from, replaced).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+            from->held.shape, from->held.volume, cut != 0, p, p[3], p[4] > 0.5, data, data_len, made.volume, made.how, made.replaced, made.note, made.message);
+        return lettered(from, result, made, path, note_out, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 // --- Text on a sphere, a torus or a freeform face (milestone 3), cpp/text.cpp. The face under a point, held while Rust lays the text out:
@@ -2789,13 +2395,8 @@ LimeSkin* lime_tree_skin_open(const LimeShape* from, const double* point, char**
             *info = alloc(described);
         }
         return reinterpret_cast<LimeSkin*>(skin);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// The surface's point, then Su, then Sv at (u, v) into `out` (9 numbers). 0 outside the surface.
@@ -2811,86 +2412,12 @@ void lime_tree_skin_free(LimeSkin* skin) {
 LimeShape* lime_tree_text_skin(const LimeShape* from, int cut, const double* p, const double* data, int data_len, int* path, char** note_out, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        double volume = 0.0;
-        std::string message;
-        int how = 0;
-        Handle(BRepTools_History) replaced;
-        std::string note;
-        const double point[3] = {p[0], p[1], p[2]};
+        Lettered made;
         const TopoDS_Shape result = build_lettering_skin(
-            from->held.shape, from->held.volume, cut != 0, point, p[3], p[4] > 0.5, data, data_len, volume, how, replaced, note, message);
-        if (!message.empty() || result.IsNull()) {
-            set_error(error, message.empty() ? "Open CASCADE did not build the text." : message);
-            return nullptr;
-        }
-        if (path != nullptr) {
-            *path = how;
-        }
-        if (note_out != nullptr && !note.empty()) {
-            *note_out = alloc(note);
-        }
-        return adopt(result, volume, "The text removed the solid", error, from, replaced).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+            from->held.shape, from->held.volume, cut != 0, p, p[3], p[4] > 0.5, data, data_len, made.volume, made.how, made.replaced, made.note, made.message);
+        return lettered(from, result, made, path, note_out, error);
     }
-}
-
-// K3 on K1 loops: a second depth, a draft, or a face to stop at, on an outline with arcs, splines, or holes. `p` and
-// `loops` match lime_tree_extrude_loops; `flags` matches lime_tree_extrude_extent.
-LimeShape* lime_tree_extrude_loops_extent(
-    const LimeShape* from,
-    const char* op,
-    const double* p,
-    const double* loops,
-    int loops_len,
-    double depth2,
-    double draft_deg,
-    int face,
-    int flags,
-    char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<ProfileLoop> decoded;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
-        ExtrudeExtent extent;
-        extent.has_depth2 = (flags & 1) != 0;
-        extent.depth2 = depth2;
-        extent.has_draft = (flags & 2) != 0;
-        extent.draft_deg = draft_deg;
-        extent.has_up_to = (flags & 4) != 0;
-        if (extent.has_up_to) {
-            if (face < 0 || face >= from->held.faces.Extent()) {
-                set_error(error, "That face is not on this solid.");
-                return nullptr;
-            }
-            extent.up_to = TopoDS::Face(from->held.faces(face + 1));
-        }
-        double volume = 0.0;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_extrude_loops_extent(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, origin, turn, decoded, p[6], p[7] != 0.0, extent, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// I20: cells, each outline in `loops` one cell, clipped to `clip` (an encode_loops blob, `clip_len` 0 for none), in
@@ -2915,33 +2442,25 @@ LimeShape* lime_tree_extrude_cells(
         LIME_CATCH_FAULTS;
         std::vector<ProfileLoop> decoded;
         std::vector<ProfileLoop> region;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
+        ExtrudeExtent extent;
+        if (!read_loops(loops, loops_len, decoded, error) || !read_extent(nullptr, depth2, draft_deg, -1, flags, extent, error)) {
             return nullptr;
         }
+        int used = 0;
+        std::string message;
         if (clip_len > 0 && (!decode_profile_loops(clip, clip_len, region, used, message) || used != clip_len)) {
             set_error(error, "The region to clip to: " + (message.empty() ? std::string("a loop is incomplete.") : message));
             return nullptr;
         }
-        ExtrudeExtent extent;
-        extent.has_depth2 = (flags & 1) != 0;
-        extent.depth2 = depth2;
-        extent.has_draft = (flags & 2) != 0;
-        extent.draft_deg = draft_deg;
-        extent.has_up_to = (flags & 4) != 0;
         double volume = 0.0;
         CellCounts made;
-        const TopoDS_Shape none;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
+        const Under under(from);
         const TopoDS_Shape result = build_extrude_cells(
-            from == nullptr ? none : from->held.shape,
-            from == nullptr ? 0.0 : from->held.volume,
-            op == nullptr ? "" : op,
-            origin,
-            turn,
+            under.shape,
+            under.volume,
+            text_of(op),
+            p,
+            p + 3,
             decoded,
             region,
             p[6],
@@ -2959,18 +2478,9 @@ LimeShape* lime_tree_extrude_cells(
         if (!made.first_failure.empty()) {
             set_error(note, made.first_failure);
         }
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The extrude removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+        return made_on(from, result, volume, "extrude", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// I19: `count` tools, each a solid built on its own, meet `from` in one boolean by `op`.
@@ -2986,19 +2496,10 @@ LimeShape* lime_tree_combine(const LimeShape* from, const char* op, const LimeSh
         double volume = 0.0;
         std::string message;
         const TopoDS_Shape result = combine_profile_tools(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, shapes, "batch", volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The batch removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
+            from->held.shape, from->held.volume, text_of(op), shapes, "batch", volume, message);
+        return made_on(from, result, volume, "batch", message, error);
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// A recipe's queued tools (docs/plan-native-recipes.md 7.1), as `lime_tree_combine`, with `missed[i]` set to 1 for
@@ -3016,7 +2517,7 @@ LimeShape* lime_tree_combine_checked(const LimeShape* from, const char* op, cons
         std::string message;
         std::vector<int> left;
         const TopoDS_Shape result = combine_tools_checked(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, shapes, merge != 0, volume, message, left);
+            from->held.shape, from->held.volume, text_of(op), shapes, merge != 0, volume, message, left);
         if (!message.empty()) {
             set_error(error, message);
             return nullptr;
@@ -3025,113 +2526,8 @@ LimeShape* lime_tree_combine_checked(const LimeShape* from, const char* op, cons
             missed[i] = left[static_cast<size_t>(i)];
         }
         return adopt(result, volume, "The batch removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
-}
-
-/// `p` is the plane's origin and turn, the axis point (u, v) and direction (u, v), and the angle in degrees.
-LimeShape* lime_tree_revolve_loops(const LimeShape* from, const char* op, const double* p, const double* loops, int loops_len, char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<ProfileLoop> decoded;
-        int used = 0;
-        std::string message;
-        if (!decode_profile_loops(loops, loops_len, decoded, used, message) || used != loops_len) {
-            set_error(error, message.empty() ? "A loop is incomplete." : message);
-            return nullptr;
-        }
-        double volume = 0.0;
-        const double origin[3] = {p[0], p[1], p[2]};
-        const double turn[3] = {p[3], p[4], p[5]};
-        const TopoDS_Shape result = build_revolve_loops(
-            from->held.shape, from->held.volume, op == nullptr ? "" : op, origin, turn, decoded, p + 6, p[10], volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The revolve removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
-}
-
-/// Like `lime_tree_loft`. `loop_at[s]` is the index in `loops` where section s's blob starts, or −1 when that section
-/// uses a radius or a profile. Each blob is one encode_loops value.
-LimeShape* lime_tree_loft_loops(
-    const LimeShape* from,
-    const char* op,
-    const double* head,
-    int count,
-    const double* data,
-    int ruled,
-    const int* loop_at,
-    const double* loops,
-    int loops_len,
-    char** error) {
-    try {
-        LIME_CATCH_FAULTS;
-        std::vector<LoftSection> sections;
-        size_t at = 0;
-        for (int s = 0; s < count; ++s) {
-            const double* h = head + 11 * static_cast<size_t>(s);
-            const int points = std::max(static_cast<int>(h[9]), 0);
-            const int corners = std::max(static_cast<int>(h[10]), 0);
-            LoftSection section;
-            for (int i = 0; i < 3; ++i) {
-                section.profile.origin[i] = h[i];
-                section.profile.turn[i] = h[3 + i];
-            }
-            section.radius = h[6];
-            section.radius_v = h[7];
-            section.profile.smooth = h[8] != 0.0;
-            if (data != nullptr && points > 0) {
-                section.profile.points.assign(data + at, data + at + 2 * static_cast<size_t>(points));
-            }
-            at += 2 * static_cast<size_t>(points);
-            for (int i = 0; i < corners; ++i) {
-                section.profile.corners.push_back(static_cast<int>(data[at + static_cast<size_t>(i)]));
-            }
-            at += static_cast<size_t>(corners);
-            if (loop_at != nullptr && loop_at[s] >= 0) {
-                const int start = loop_at[s];
-                if (start >= loops_len) {
-                    set_error(error, "A loop is incomplete.");
-                    return nullptr;
-                }
-                int used = 0;
-                std::string message;
-                if (!decode_profile_loops(loops + start, loops_len - start, section.loops, used, message)) {
-                    set_error(error, message.empty() ? "A loop is incomplete." : message);
-                    return nullptr;
-                }
-            }
-            sections.push_back(std::move(section));
-        }
-        std::string message;
-        double volume = 0.0;
-        const TopoDS_Shape result =
-            build_loft_loops(from->held.shape, from->held.volume, op == nullptr ? "" : op, sections, ruled != 0, volume, message);
-        if (!message.empty()) {
-            set_error(error, message);
-            return nullptr;
-        }
-        return adopt(result, volume, "The loft removed the solid", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
-    }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `piece_report` of the two shapes, for the caller to free. Null when there is nothing to report.
@@ -3165,13 +2561,8 @@ LimeShape* lime_tree_shell(const LimeShape* from, const int* faces, int count, d
             return nullptr;
         }
         return adopt(result, volume, "This wall is too thick for the part's smallest feature.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// The edges the op that built `shape` made or changed, as indexes, read through `out` while the shape lives.
@@ -3294,13 +2685,8 @@ int lime_tree_editable(const LimeShape* shape, char** error) {
         }
         set_error(error, message);
         return 0;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 void lime_tree_fingerprint(const LimeShape* shape, double* volume, int* faces, int* edges) {
@@ -3385,13 +2771,8 @@ Mesh* lime_tree_mesh(LimeShape* shape, double chord, int display, LimeMeshView* 
         view->edge_offsets_bytes = mesh->edge_offsets.size() * sizeof(uint32_t);
         view->meta = shape->held.about.c_str();
         return mesh.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 void lime_tree_mesh_free(Mesh* mesh) { delete mesh; }
@@ -3421,13 +2802,8 @@ SurfaceInspect* lime_tree_surface_inspect(
         view->iso_points_bytes = data->iso_points.size() * sizeof(float);
         view->meta = data->meta.c_str();
         return data.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 void lime_tree_surface_inspect_free(SurfaceInspect* data) { delete data; }
@@ -3561,13 +2937,8 @@ LimeShape* lime_tree_sweep(
             inherit_about(made->held, from->held);
         }
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Organic surfaces S3: Controlled Loft v2 (apex caps, guide rails, boundary tangency/curvature, closed periodic, degree cap).
@@ -3661,13 +3032,8 @@ LimeShape* lime_tree_loft_v2(
             inherit_about(made->held, from->held);
         }
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 // --- Organic surfaces S4: Open Sheets & Surface-to-Solid Workflow ---
@@ -3740,13 +3106,8 @@ LimeShape* lime_tree_sheet(
         auto made = hold(shape, 0.0);
         if (from != nullptr) inherit_about(made->held, from->held);
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_sew(
@@ -3788,13 +3149,8 @@ LimeShape* lime_tree_sew(
         if (out_promoted != nullptr) *out_promoted = promoted ? 1 : 0;
         if (out_naked != nullptr) *out_naked = naked;
         return hold(shape, volume).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Open in Model: a mesh's flat faces sewn as drawn (`build_sewn_flat_faces`). `report` takes 13 numbers: faces built,
@@ -3838,13 +3194,8 @@ LimeShape* lime_tree_sew_flat_faces(
             return nullptr;
         }
         return hold(shape, made.volume).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_thicken(
@@ -3863,13 +3214,43 @@ LimeShape* lime_tree_thicken(
             return nullptr;
         }
         return hold(shape, volume).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
+}
+
+/// The surface a step works with: `tool_shape`'s, moved to `place` when it has one, or a sheet built from its curves.
+/// Null, with `message` or else `failed` in it, when there is none.
+static TopoDS_Shape surface_for(
+    const LimeShape* from,
+    const LimeShape* tool_shape,
+    const double* place,
+    int sheet_mode,
+    const double* sheet_params,
+    const double* curves_blob,
+    int curves_len,
+    int curve_count,
+    const char* failed,
+    std::string& message) {
+    if (tool_shape == nullptr) {
+        SheetSpec spec;
+        TopoDS_Shape sheet;
+        if (decode_sheet_spec(sheet_mode, sheet_params, curves_blob, curves_len, curve_count, spec, message)) {
+            sheet = build_sheet(TopoDS_Shape(), &from->held, spec, message);
+            if (sheet.IsNull() && message.empty()) {
+                message = failed;
+            }
+        }
+        return sheet;
+    }
+    if (place == nullptr) {
+        return tool_shape->held.shape;
+    }
+    gp_Trsf trsf;
+    trsf.SetValues(
+        place[0], place[1], place[2], place[9],
+        place[3], place[4], place[5], place[10],
+        place[6], place[7], place[8], place[11]);
+    return BRepBuilderAPI_Transform(tool_shape->held.shape, trsf, true).Shape();
 }
 
 LimeShape* lime_tree_trim_split(
@@ -3887,28 +3268,10 @@ LimeShape* lime_tree_trim_split(
     try {
         LIME_CATCH_FAULTS;
         std::string message;
-        TopoDS_Shape cutter;
-        if (tool_shape != nullptr) {
-            cutter = tool_shape->held.shape;
-            if (place != nullptr) {
-                gp_Trsf trsf;
-                trsf.SetValues(
-                    place[0], place[1], place[2], place[9],
-                    place[3], place[4], place[5], place[10],
-                    place[6], place[7], place[8], place[11]);
-                cutter = BRepBuilderAPI_Transform(cutter, trsf, true).Shape();
-            }
-        } else {
-            SheetSpec spec;
-            if (!decode_sheet_spec(sheet_mode, sheet_params, curves_blob, curves_len, curve_count, spec, message)) {
-                set_error(error, message);
-                return nullptr;
-            }
-            cutter = build_sheet(TopoDS_Shape(), &from->held, spec, message);
-            if (cutter.IsNull()) {
-                set_error(error, message.empty() ? "Open CASCADE could not build the cutting surface." : message);
-                return nullptr;
-            }
+        const TopoDS_Shape cutter = surface_for(from, tool_shape, place, sheet_mode, sheet_params, curves_blob, curves_len, curve_count, "Open CASCADE could not build the cutting surface.", message);
+        if (cutter.IsNull()) {
+            set_error(error, message);
+            return nullptr;
         }
         TopoDS_Shape other_shape;
         double volume = 0.0;
@@ -3932,13 +3295,8 @@ LimeShape* lime_tree_trim_split(
             *other_out = hold(other_shape, other_vol).release();
         }
         return kept_out.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_replace_face(
@@ -3959,28 +3317,10 @@ LimeShape* lime_tree_replace_face(
             return nullptr;
         }
         std::string message;
-        TopoDS_Shape replacement;
-        if (tool_shape != nullptr) {
-            replacement = tool_shape->held.shape;
-            if (place != nullptr) {
-                gp_Trsf trsf;
-                trsf.SetValues(
-                    place[0], place[1], place[2], place[9],
-                    place[3], place[4], place[5], place[10],
-                    place[6], place[7], place[8], place[11]);
-                replacement = BRepBuilderAPI_Transform(replacement, trsf, true).Shape();
-            }
-        } else {
-            SheetSpec spec;
-            if (!decode_sheet_spec(sheet_mode, sheet_params, curves_blob, curves_len, curve_count, spec, message)) {
-                set_error(error, message);
-                return nullptr;
-            }
-            replacement = build_sheet(TopoDS_Shape(), &from->held, spec, message);
-            if (replacement.IsNull()) {
-                set_error(error, message.empty() ? "Open CASCADE could not build the replacement surface." : message);
-                return nullptr;
-            }
+        const TopoDS_Shape replacement = surface_for(from, tool_shape, place, sheet_mode, sheet_params, curves_blob, curves_len, curve_count, "Open CASCADE could not build the replacement surface.", message);
+        if (replacement.IsNull()) {
+            set_error(error, message);
+            return nullptr;
         }
         const TopoDS_Face target = TopoDS::Face(from->held.faces(face_index + 1));
         double volume = 0.0;
@@ -3990,13 +3330,8 @@ LimeShape* lime_tree_replace_face(
             return nullptr;
         }
         return adopt(out, volume, "Open CASCADE could not replace this face.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_split_face(
@@ -4047,13 +3382,8 @@ LimeShape* lime_tree_split_face(
             return hold(out, 0.0).release();
         }
         return adopt(out, volume, "Open CASCADE could not split this face.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 // --- Organic surfaces S5: Patch and BlendSurface. The blob is the one Rust `encode_surface_blob` writes.
@@ -4171,13 +3501,8 @@ LimeShape* lime_tree_patch(const LimeShape* from, const double* blob, int len, c
         auto made = hold(shape, 0.0);
         if (from != nullptr) inherit_about(made->held, from->held);
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_blend_surface(const LimeShape* from, const double* blob, int len, char** error) {
@@ -4202,13 +3527,8 @@ LimeShape* lime_tree_blend_surface(const LimeShape* from, const double* blob, in
         auto made = hold(shape, 0.0);
         inherit_about(made->held, from->held);
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 LimeShape* lime_tree_nurbs_surface(const LimeShape* from, const double* blob, int len, char** error) {
@@ -4224,13 +3544,8 @@ LimeShape* lime_tree_nurbs_surface(const LimeShape* from, const double* blob, in
         auto made = hold(shape, 0.0);
         if (from != nullptr) inherit_about(made->held, from->held);
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// 1 and `out` set, or 0 and `error` set.
@@ -4250,13 +3565,8 @@ int lime_tree_distance(
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// Exact BRepExtrema minimum distance between two shapes. Returns 1 with `out` set, or 0 with `error` set.
@@ -4277,13 +3587,8 @@ int lime_tree_shape_distance(
         }
         *out = dist.Value();
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 // --- K4: faceExtrude, moveFaces, faceLoops. Keep this block together. ---
@@ -4322,13 +3627,8 @@ LimeShape* lime_tree_face_extrude(
             return nullptr;
         }
         return adopt(result, volume, "Open CASCADE could not extrude this face.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `indexes` and `distances` are `count` faces of `from` and how far each moves along its outward normal. `settle` 1 goes
@@ -4398,13 +3698,8 @@ LimeShape* lime_tree_move_faces(
             made->slid = slid;
         }
         return made.release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// The flat `face` of `from` turned by `degrees` about the line through `point` along `axis`. `settle`, `placed` and
@@ -4436,13 +3731,8 @@ LimeShape* lime_tree_turn_face(
             return nullptr;
         }
         return adopt(result, volume, "Open CASCADE could not turn this face.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// The hole, pocket or boss `face` is part of, moved by `offset`. `what` gets its name, at most 15 letters.
@@ -4476,13 +3766,8 @@ LimeShape* lime_tree_move_feature(
             return nullptr;
         }
         return adopt(result, volume, "Open CASCADE could not move this.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// What `face` is part of, as JSON: `{faces, along, what}`. An error, the reason, when it is no hole, pocket or boss.
@@ -4512,13 +3797,8 @@ char* lime_tree_feature(const LimeShape* shape, int face, char** error) {
         }
         out << "]}";
         return alloc(out.str());
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 int lime_tree_face_total(const LimeShape* shape) { return shape->held.faces.Extent(); }
@@ -4552,13 +3832,8 @@ LimeShape* lime_tree_delete_faces(const LimeShape* from, const int* indexes, int
             }
         }
         return adopt(result, volume, "Open CASCADE could not delete this face.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `indexes` are `count` edges of `from`, moved together by `offset`, three numbers. `stay` is three numbers, the end of
@@ -4603,13 +3878,8 @@ LimeShape* lime_tree_move_edges(
             return nullptr;
         }
         return adopt(result, volume, "Open CASCADE could not move this edge.", error, from).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// `faces` are `count` faces of `from`. `pull` is three numbers. `neutral_face` below 0 is no face.
@@ -4710,13 +3980,8 @@ char* lime_tree_face_loops(const LimeShape* shape, int face, char** error) {
             return nullptr;
         }
         return alloc(text);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 // --- Recipe reads (I5–I7). Keep this block together. ---
@@ -4736,13 +4001,8 @@ char* lime_tree_face_region(const LimeShape* shape, int face, const double* fram
             return nullptr;
         }
         return alloc(text);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Exact ray hits on the solid already held. `rays` is origin and direction, six doubles a ray.
@@ -4756,13 +4016,8 @@ char* lime_tree_surface_at(const LimeShape* shape, const double* rays, int count
             return nullptr;
         }
         return alloc(text);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// I6: the solid cut by `plane` (origin, normal), in the frame `frame` (origin, U, V) on that plane.
@@ -4776,13 +4031,8 @@ char* lime_tree_section(const LimeShape* shape, const double* plane, const doubl
             return nullptr;
         }
         return alloc(text);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 // --- end recipe reads ---
 
@@ -4795,13 +4045,8 @@ int lime_tree_write_step(const LimeShape* shape, const char* path, char** error)
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// --- Split to print (D12). `count` solids written as one STEP file of free shapes, each a product named by the
@@ -4855,13 +4100,8 @@ int lime_tree_write_step_many(const LimeShape* const* shapes, const char* const*
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// --- Pose export E1. Writes a STEP AP242 assembly tree via XCAF: `part_count` distinct parts and `member_count`
@@ -4913,13 +4153,8 @@ int lime_tree_write_step_assembly(
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// --- Pose export E1. Reads a STEP assembly tree back via XCAF as JSON for kernel round-trip tests.
@@ -4933,13 +4168,8 @@ char* lime_tree_read_step_assembly(const char* path, char** error) {
             return nullptr;
         }
         return alloc(json);
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// --- Split to print (D12). The free shapes of a STEP file, up to `max`, each held on its own in `out`, and
@@ -4965,13 +4195,8 @@ int lime_tree_read_step_named(const char* path, LimeShape** out, int max, char**
         }
         *names = alloc(lines);
         return static_cast<int>(read.size());
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return -1;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return -1;
     }
+    LIME_REFUSE(error, -1)
 }
 
 /// --- Split to print. Each solid of `shape` held on its own, up to `max` of them, in the order the shape lists them;
@@ -5018,13 +4243,8 @@ LimeShape* lime_tree_test_place(const LimeShape* shape, int mirror, const double
             return hold(made, 0.0).release();
         }
         return adopt(made, volume_of(as_solid(made)), "Open CASCADE did not place the shape", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Debug builds only, for tests: the last Hermite patch or blend's own measure, as JSON (kernel.cpp note_last_fill).
@@ -5067,13 +4287,8 @@ LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
         }
         const TopoDS_Shape made = convert.Shape();
         return adopt(made, volume_of(as_solid(made)), "Open CASCADE did not convert the solid", error, nullptr).release();
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Debug builds only, for tests: how good the solid's mesh at `chord` is, as JSON text. `triangles`; `maxDeviationMm`,
@@ -5191,13 +4406,8 @@ char* lime_tree_test_mesh(LimeShape* shape, double chord, char** error) {
         out << "{\"areaOffPct\":" << worst_area << ",\"triangles\":" << triangles << ",\"maxDeviationMm\":" << deviation << ",\"minAngleDeg\":" << sharpest
             << ",\"slivers\":" << slivers << ",\"flat\":" << flat << ",\"unmeshed\":" << unmeshed << "}";
         return alloc(out.str());
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Debug builds only, for tests: the cheap checks of a text build against the exact ones, on the face nearest `point`, as JSON text.
@@ -5206,13 +4416,8 @@ char* lime_tree_test_text(const LimeShape* shape, const double* point, char** er
         LIME_CATCH_FAULTS;
         const double at[3] = {point[0], point[1], point[2]};
         return alloc(text_checks_json(shape->held.shape, at));
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return nullptr;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return nullptr;
     }
+    LIME_REFUSE(error, nullptr)
 }
 
 /// Debug builds only. `Geom_BSplineCurve::D0` at each parameter of the curve a profile NURBS edge is built from.
@@ -5238,13 +4443,8 @@ int lime_tree_eval_nurbs_curve(
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// Debug builds only. `Geom_BSplineSurface::D0` at each (u, v).
@@ -5289,13 +4489,8 @@ int lime_tree_eval_nurbs_surface(
             return 0;
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// Debug builds only, for tests: points on the surface `nurbsSurface` commits for `blob` (k1.rs encode_nurbs_blob), at
@@ -5322,13 +4517,8 @@ int lime_tree_eval_built_nurbs_surface(const double* blob, int len, const double
             out[i * 3 + 2] = point.Z();
         }
         return 1;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// Debug builds only: the solid's edges. `sameParameter` is how many are flagged same-parameter. `maxPcurveGapMm` is the
@@ -5413,13 +4603,8 @@ int lime_tree_test_fault(const LimeShape* shape, int nested, char** error) {
         }
         set_error(error, "The null edge did not fault");
         return 0;
-    } catch (const Standard_Failure& failure) {
-        set_failure(error, failure);
-        return 0;
-    } catch (...) {
-        set_error(error, "Open CASCADE failed");
-        return 0;
     }
+    LIME_REFUSE(error, 0)
 }
 
 /// Debug builds only, for tests: `timing_open` at a bridge entry point, outside any timer.

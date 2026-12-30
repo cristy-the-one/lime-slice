@@ -9,6 +9,7 @@
  */
 import { eulerOrient } from "../mesh-place.ts";
 import { primitiveBounds, turnCentre, type PrimitiveKind, type PrimitiveSpec } from "../model-primitive.ts";
+import { roundTo } from "../values.ts";
 
 type Vec3 = [number, number, number];
 export type ToolBox = { min: Vec3; max: Vec3 };
@@ -177,8 +178,7 @@ function add(box: ToolBox, p: Vec3): void {
 
 /** Rounded to a micrometre, with no −0, as a reply shows it. */
 function finish(box: ToolBox): ToolBox {
-  const r = (v: number) => Math.round(v * 1000) / 1000 + 0;
-  return { min: box.min.map(r) as Vec3, max: box.max.map(r) as Vec3 };
+  return { min: box.min.map((v: number) => roundTo(v, 3)) as Vec3, max: box.max.map((v: number) => roundTo(v, 3)) as Vec3 };
 }
 
 /** `toolBox` rounded to a micrometre for a reply. */

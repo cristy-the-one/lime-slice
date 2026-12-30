@@ -4,7 +4,8 @@
  * until the pointer has been still for `GHOST_PROBE_WAIT_MS`, the same pause as a typed number.
  */
 
-import { cross, scale, type Vec3 } from "../model-drag.ts";
+import { type Vec3 } from "../model-drag.ts";
+import { add, cross, dist, dot, scale, sub, turn2 } from "../vec.ts";
 
 export type { Vec3 };
 export type Pt = [number, number];
@@ -45,9 +46,9 @@ export function facePrism(
     const a = at(positions, base);
     const b = at(positions, base + 3);
     const c = at(positions, base + 6);
-    const A = move(a, off);
-    const B = move(b, off);
-    const C = move(c, off);
+    const A = add(a, off);
+    const B = add(b, off);
+    const C = add(c, off);
     if (positive) {
       pushTri(out, A, B, C);
       pushTri(out, a, c, b);
@@ -62,8 +63,8 @@ export function facePrism(
     for (let i = 0; i < loop.length; i += 1) {
       const a = loop[i]!;
       const b = loop[(i + 1) % loop.length]!;
-      const A = move(a, off);
-      const B = move(b, off);
+      const A = add(a, off);
+      const B = add(b, off);
       if (positive) pushQuad(out, a, b, B, A);
       else pushQuad(out, a, A, B, b);
     }
@@ -85,7 +86,7 @@ export function radialShift(positions: ArrayLike<number>, axisPoint: Vec3, axis:
     const along = dot(from, dir);
     const radial: Vec3 = [from[0] - dir[0] * along, from[1] - dir[1] * along, from[2] - dir[2] * along];
     const away = unit(radial);
-    const moved = away ? move(point, scale(away, delta)) : point;
+    const moved = away ? add(point, scale(away, delta)) : point;
     out.set(moved, i);
   }
   return out;
@@ -206,7 +207,7 @@ export function blendGhost(sides: readonly BlendSide[], radius: number, chamfer:
 }
 
 function chamferProfile(side: BlendSide, distance: number): Vec3[] {
-  return [add3(side.at, scale(side.w1, distance)), add3(side.at, scale(side.w2, distance))];
+  return [add(side.at, scale(side.w1, distance)), add(side.at, scale(side.w2, distance))];
 }
 
 /**
@@ -217,22 +218,18 @@ function filletProfile(side: BlendSide, radius: number, steps: number): Vec3[] {
   const cos = Math.max(-0.999999, Math.min(1, dot(side.n1, side.n2)));
   const sense = side.convex ? -1 : 1;
   const k = radius / (1 + cos);
-  const centre = add3(side.at, scale(add3(side.n1, side.n2), sense * k));
+  const centre = add(side.at, scale(add(side.n1, side.n2), sense * k));
   const angle = Math.acos(cos);
   const out: Vec3[] = [];
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
     const sin = Math.sin(angle);
     const dir: Vec3 = sin > 1e-9
-      ? add3(scale(side.n1, Math.sin((1 - t) * angle) / sin), scale(side.n2, Math.sin(t * angle) / sin))
+      ? add(scale(side.n1, Math.sin((1 - t) * angle) / sin), scale(side.n2, Math.sin(t * angle) / sin))
       : side.n1;
-    out.push(add3(centre, scale(dir, -sense * radius)));
+    out.push(add(centre, scale(dir, -sense * radius)));
   }
   return out;
-}
-
-function add3(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
 
 interface FlatMesh {
@@ -280,7 +277,7 @@ function isEar(points: Pt[], ring: number[], i0: number, i1: number, i2: number)
   const b = points[i1];
   const c = points[i2];
   if (!a || !b || !c) return false;
-  if (cross2(a, b, c) <= 1e-12) return false;
+  if (turn2(a, b, c) <= 1e-12) return false;
   for (const index of ring) {
     if (index === i0 || index === i1 || index === i2) continue;
     const p = points[index];
@@ -418,7 +415,7 @@ function placeOnAxis(point: Pt, angle: number, basis: AxisBasis): Vec3 {
   const along = rel[0] * basis.dir[0] + rel[1] * basis.dir[1];
   const radial: Pt = [rel[0] - basis.dir[0] * along, rel[1] - basis.dir[1] * along];
   const radius = Math.hypot(radial[0], radial[1]);
-  const centre = move(basis.origin, [
+  const centre = add(basis.origin, [
     basis.u[0] * basis.axisOrigin[0] + basis.v[0] * basis.axisOrigin[1] + basis.axis[0] * along,
     basis.u[1] * basis.axisOrigin[0] + basis.v[1] * basis.axisOrigin[1] + basis.axis[1] * along,
     basis.u[2] * basis.axisOrigin[0] + basis.v[2] * basis.axisOrigin[1] + basis.axis[2] * along,
@@ -476,16 +473,12 @@ export function loftGhost(rings: readonly (readonly Vec3[])[]): Float32Array {
   return soup(out);
 }
 
-function ringDistance(a: Vec3, b: Vec3): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-}
-
 function resampleRing(ring: readonly Vec3[], count: number): Vec3[] {
   if (ring.length === count) return ring.map((point) => [point[0], point[1], point[2]]);
   const spans: number[] = [];
   let total = 0;
   for (let i = 0; i < ring.length; i += 1) {
-    const span = ringDistance(ring[i]!, ring[(i + 1) % ring.length]!);
+    const span = dist(ring[i]!, ring[(i + 1) % ring.length]!);
     spans.push(span);
     total += span;
   }
@@ -524,7 +517,7 @@ function alignRing(prev: readonly Vec3[], ring: readonly Vec3[]): Vec3[] {
       for (let i = 0; i < count; i += 1) {
         const point = source[(i + shift) % count]!;
         spun.push([point[0], point[1], point[2]]);
-        score += ringDistance(point, prev[i]!);
+        score += dist(point, prev[i]!);
       }
       if (score < bestScore) {
         bestScore = score;
@@ -636,31 +629,23 @@ function area(ring: Pt[]): number {
   return sum / 2;
 }
 
-function cross2(a: Pt, b: Pt, c: Pt): number {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-}
-
 function inTri(p: Pt, a: Pt, b: Pt, c: Pt): boolean {
-  const c0 = cross2(a, b, p);
-  const c1 = cross2(b, c, p);
-  const c2 = cross2(c, a, p);
+  const c0 = turn2(a, b, p);
+  const c1 = turn2(b, c, p);
+  const c2 = turn2(c, a, p);
   return c0 >= -1e-12 && c1 >= -1e-12 && c2 >= -1e-12;
 }
 
 function properCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
-  const d1 = cross2(a, b, c);
-  const d2 = cross2(a, b, d);
-  const d3 = cross2(c, d, a);
-  const d4 = cross2(c, d, b);
+  const d1 = turn2(a, b, c);
+  const d2 = turn2(a, b, d);
+  const d3 = turn2(c, d, a);
+  const d4 = turn2(c, d, b);
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
 
 function at(positions: ArrayLike<number>, index: number): Vec3 {
   return [positions[index] ?? 0, positions[index + 1] ?? 0, positions[index + 2] ?? 0];
-}
-
-function move(point: Vec3, by: Vec3): Vec3 {
-  return [point[0] + by[0], point[1] + by[1], point[2] + by[2]];
 }
 
 function copy3(point: Vec3): Vec3 {
@@ -679,14 +664,6 @@ function unit2(v: Pt | undefined): Pt | null {
   const length = Math.hypot(v[0], v[1]);
   if (!(length > 1e-12)) return null;
   return [v[0] / length, v[1] / length];
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
 function dist2(a: Pt, b: Pt): number {

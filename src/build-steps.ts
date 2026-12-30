@@ -7,6 +7,7 @@ import { fitOf, type Assembly, type FitKind } from "./assembly.ts";
 import { posedBounds, type Affine } from "./model-space.ts";
 import type { PoseAnimation, PoseKey } from "./pose-anim.ts";
 import type { ApartAnswer, Dir } from "./take-apart.ts";
+import { roundTo } from "./values.ts";
 
 /** One part, or a group already put together, on its way in. */
 export interface BuildMove {
@@ -256,7 +257,7 @@ export function buildAnimation(steps: readonly BuildStep[], names: ReadonlyMap<s
     const key: PoseKey = { t: from, ...(hide.length ? { hide: hide.map(name) } : {}), ...(show.length ? { show: show.map(name) } : {}) };
     if (step.kind === "add") {
       const far = farOff(step, sizeMm);
-      const at = (mm: number) => Object.fromEntries(step.moves.flatMap((move) => move.parts.map((id) => [name(id), move.direction.map((v) => round(-v * mm)) as [number, number, number]])));
+      const at = (mm: number) => Object.fromEntries(step.moves.flatMap((move) => move.parts.map((id) => [name(id), move.direction.map((v) => roundTo(-v * mm, 3)) as [number, number, number]])));
       key.apart = at(far);
       // A group stood where it was put together until now: it jumps out in one frame, it does not drift there.
       if (step.moves[0]!.parts.length > 1) keys.push({ t: from - 1 / fps, apart: at(0) });
@@ -267,7 +268,6 @@ export function buildAnimation(steps: readonly BuildStep[], names: ReadonlyMap<s
   keys.push({ t: (steps.length * frames) / fps + DONE_S });
   return { animation: { fps, keys }, times };
 }
-const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
 
 /** Text as a Rust string. */
 const quoted = (text: string) => JSON.stringify(text).replace(/\\u([0-9a-f]{4})/gi, "\\u{$1}").replace(/\\[bf]/g, " ");

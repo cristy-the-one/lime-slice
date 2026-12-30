@@ -2,6 +2,8 @@
  * The part-cooling fan a filament carries and a slice sends on `printer`, the way it carries
  * its nozzle temperature. Percent of full fan, and whole layers.
  */
+import { isNumber } from "./values.ts";
+
 export interface FanSettings {
   /** The fan from the first layer it is on. */
   fanPercent: number;
@@ -64,13 +66,12 @@ export function withFan<T extends Partial<FanSettings>>(row: T, fan: FanSettings
 
 /** The fan stored on a filament or a project, each key that is missing or not a number taken from `fallback`. */
 export function readFan(row: Record<string, unknown>, fallback: FanSettings): FanSettings {
-  const num = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
   const out: FanSettings = {
-    fanPercent: num(row.fanPercent) ? fanPercentValue(row.fanPercent) : fallback.fanPercent,
-    overhangFanPercent: num(row.overhangFanPercent) ? fanPercentValue(row.overhangFanPercent) : fallback.overhangFanPercent,
-    fanOffLayers: num(row.fanOffLayers) ? fanLayersValue(row.fanOffLayers) : fallback.fanOffLayers,
+    fanPercent: isNumber(row.fanPercent) ? fanPercentValue(row.fanPercent) : fallback.fanPercent,
+    overhangFanPercent: isNumber(row.overhangFanPercent) ? fanPercentValue(row.overhangFanPercent) : fallback.overhangFanPercent,
+    fanOffLayers: isNumber(row.fanOffLayers) ? fanLayersValue(row.fanOffLayers) : fallback.fanOffLayers,
   };
-  if (num(row.supportFanPercent)) out.supportFanPercent = fanPercentValue(row.supportFanPercent);
+  if (isNumber(row.supportFanPercent)) out.supportFanPercent = fanPercentValue(row.supportFanPercent);
   return out;
 }
 

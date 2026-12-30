@@ -14,14 +14,15 @@
  * section 6). Refused in the app with a sentence, as the window has no place for them yet: a fit coupon (solid_new
  * {coupon}), model_place {until}, model_check {interference}, and the planners (model_probe {plan}).
  */
+import { type QueueResult, runInOne, runList, runQueue, type StepsPort } from "../modeling/run-steps.ts";
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
 import { usuallyBought } from "../bought-part.ts";
 import { COLOUR_REFUSAL, GLOW_REFUSAL, isGlow, readPartColour } from "../part-colour.ts";
 import { askedMaterial, FILAMENT, type PartMaterial } from "../part-material.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
-import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
-import { cleanOp, expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type Piece } from "../modeling/compose.ts";
+import { bakeCells } from "../modeling/composite-apply.ts";
+import { cleanOp, isComposite, primitiveFrom, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
 import { exactFrom } from "../model-reply.ts";
 import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, settledPlace, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
@@ -43,17 +44,18 @@ import { ID_MATRIX, type Mat3 } from "../mesh-place.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
 import { applyRequest, gotoRequest, joinOp, newSolidRequest, probeRequest } from "../model-request.ts";
-import { applyPose, IDENTITY_POSE, typedPoseOf, type Affine, type ObjectFrame } from "../model-space.ts";
-import { dropped, jumped, newTree, opLabel, pathTo, rechained, reserveId, withChild, withNode, type GroupOp, type ModelOp, type ModelTree, type NodeId, type PartitionModelOp } from "../model-tree.ts";
+import { applyPose, copyPose, IDENTITY_POSE, typedPoseOf, type Affine, type ObjectFrame } from "../model-space.ts";
+import { dropped, jumped, newTree, opLabel, pathTo, rechained, reserveId, withChild, withNode, type ModelOp, type ModelTree, type NodeId, type PartitionModelOp } from "../model-tree.ts";
 import { runEndingAt } from "../plugin-step.ts";
-import { GLOBAL_WORKPLANE, type Workplane } from "../workplane.ts";
+import { copyWorkplane, GLOBAL_WORKPLANE, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
 import { newOriginRefusal, ORIGIN_REFUSAL_RECIPE } from "../modeling/placement.ts";
 import { roundedCornersAsLoops } from "../modeling/profile-corners.ts";
 import type { RecipeCall, RecipeCallSite, RecipeReply } from "./host.ts";
 import { answerPick, sketchOutline, type PickReads } from "./picks.ts";
 import { answerTextOutline } from "./text-outline.ts";
-import { groupSkipsMesh, guardReadsBefore, liteSolid, queuedGuardAt, queueableOp, RecipeQueue } from "./queue.ts";
+import { liteSolid, queueableOp, RecipeQueue } from "./queue.ts";
+import { roundTo } from "../values.ts";
 
 type Body = Record<string, unknown>;
 
@@ -307,7 +309,7 @@ export class AppRecipeCalls {
       build: async (object, ops, groups) => {
         const p = this.addressable(object);
         if (!p) return { ok: false, reason: `${object} is not a part of this run.` };
-        return this.applyQueued(p, () => this.queue?.stopped() ?? null, ops.map((q) => ({ baked: this.bakedOps.get(q.op)!, label: typeof q.op.label === "string" ? q.op.label : undefined, ...(q.tool ? { box: q.tool.box } : {}) })), groups);
+        return this.applyQueued(p, () => this.queue?.stopped() ?? null, ops.map((q) => ({ op: this.bakedOps.get(q.op)!.op, label: typeof q.op.label === "string" ? q.op.label : undefined, ...(q.tool ? { box: q.tool.box } : {}) })), groups);
       },
       applyOne: (site) => this.answer(site),
       nameOf: (object) => this.parts.get(object)?.name,
@@ -315,81 +317,34 @@ export class AppRecipeCalls {
     return this.queue;
   }
 
-  /** Queued ops built as combined groups, then stored as sent, one step each (the MCP session's `applyQueued`). */
-  private async applyQueued(p: RunPart, stopped: () => string | null, ops: { baked: Baked; label?: string; box?: Box }[], groups: number[][]): Promise<{ ok: true } | { ok: false; reason: string; index?: number; stopped?: true }> {
-    const from = p.tree.current;
-    const added: NodeId[] = [];
-    const back = async () => {
-      if (added.length > 0) await this.back(p, from, added[0]!);
+  /** The run's queue of booleans, built and stored by the runner the MCP session's queue uses. */
+  private applyQueued(p: RunPart, stopped: () => string | null, ops: { op: ModelOp; label?: string; box?: Box }[], groups: number[][]): Promise<QueueResult> {
+    const { key } = p.tree;
+    const show = async (node: NodeId) => {
+      const reply = await this.engine.tree(key, node, gotoRequest(key, node, this.env.chordMm));
+      return typeof reply.error === "string" && reply.error ? null : reply;
     };
-    const stepsOf = groups.map((members) => members.map((i) => ops[i]!.baked.op));
-    /** The group before the one at hand, when it was built without a mesh (`groupSkipsMesh`). */
-    let bare: NodeId | null = null;
-    for (const [g, members] of groups.entries()) {
-      const why = stopped();
-      if (why) {
-        await back();
-        return { ok: false, reason: why, stopped: true };
-      }
-      const steps = stepsOf[g]!;
-      const combine = (steps[0] as { op?: "fuse" | "cut" }).op!;
-      const group: GroupOp = { kind: "group", label: `${steps.length} queued ${combine}s`, source: { kind: "queue", ops: steps.length }, steps, combine };
-      const baked: Baked = { op: group, typed: { kind: "queue", ops: steps.length } };
-      let before = p.solid;
-      // Only the last group's solid is shown: a group before it that the guards read no mesh of is built without one.
-      const unmeshed = groupSkipsMesh(stepsOf, g) ? members.flatMap((i) => (combine === "fuse" && ops[i]!.box ? [ops[i]!.box!] : [])) : undefined;
-      const probed = await this.probeBaked(p, baked, false);
-      const done = probed.ok === true ? await this.applyBaked(p, baked, {}, unmeshed) : probed;
-      const node = parseNode(done.node);
-      if (done.ok === true && node !== null) added.push(node);
-      const failedStep = typeof done.failedStep === "number" ? members[done.failedStep - 1] : undefined;
-      if (done.ok !== true) {
-        await back();
-        return { ok: false, reason: String(done.reason ?? "The queued boolean was refused."), ...(failedStep !== undefined ? { index: failedStep } : {}) };
-      }
-      const report = (done.combined ?? {}) as { failed?: { index: number; reason: string }[]; missed?: number[] };
-      const left = report.failed?.[0];
-      const missed = report.missed?.[0];
-      if (left || missed !== undefined) {
-        await back();
-        return { ok: false, reason: left ? left.reason : `The ${combine} does not change the part.`, index: members[left ? left.index : missed!]! };
-      }
-      // The solid before has no mesh when its group skipped it: it is meshed now (a goto of that step, and back) in
-      // the one case the guard reads it.
-      if (bare !== null && node !== null && guardReadsBefore(steps, p.solid)) {
-        const shown = await this.engine.tree(p.tree.key, bare, gotoRequest(p.tree.key, bare, this.env.chordMm));
-        const meshed = typeof shown.error === "string" && shown.error ? null : solidView(shown);
-        const again = await this.engine.tree(p.tree.key, node, gotoRequest(p.tree.key, node, this.env.chordMm));
-        if (!meshed || (typeof again.error === "string" && again.error)) {
-          await back();
-          return { ok: false, reason: "The step before a queued boolean could not be meshed for its check." };
-        }
-        before = meshed;
-      }
-      const guard = queuedGuardAt(steps, before, p.solid);
-      if (guard) {
-        await back();
-        return { ok: false, reason: guard.reason, ...(guard.index !== undefined ? { index: guard.index } : {}) };
-      }
-      bare = unmeshed !== undefined && node !== null && p.solid?.positions.length === 0 ? node : null;
-    }
-    const ids = ops.map(() => this.reserve(p));
-    const reply = await this.engine.tree(p.tree.key, p.tree.current, { call: "unfold", key: p.tree.key, from, last: added[added.length - 1], nodes: ids.map((id, i) => ({ id, op: ops[i]!.baked.op })) });
-    if (typeof reply.error === "string" && reply.error) {
-      await back();
-      return { ok: false, reason: plainModelError(reply.error) };
-    }
-    const tip = ids[ids.length - 1]!;
-    p.tree = rechained(p.tree, from, added, ops.map((row, i) => ({
-      id: ids[i]!,
-      op: row.baked.op,
-      label: row.label?.trim() ? row.label.trim().slice(0, 80) : opLabel(row.baked.op),
-      fingerprint: i === ops.length - 1 ? (p.solid?.fingerprint ?? null) : null,
-      builtWith: ids[0]!,
-    })));
-    if (p.solid) p.solid = { ...p.solid, id: tip };
-    if (p.body) p.body = { ...p.body, id: tip };
-    return { ok: true };
+    return runQueue({
+      ...this.stepsPort(p),
+      takeBack: async (to, first) => void (await this.back(p, to, first)),
+      unmeshed: () => p.solid?.positions.length === 0,
+      meshAt: async (bare, node) => {
+        const shown = await show(bare);
+        return (await show(node)) && shown ? solidView(shown) : null;
+      },
+      reserve: (count) => Array.from({ length: count }, () => this.reserve(p)),
+      unfold: async (from, last, nodes) => {
+        const reply = await this.engine.tree(key, p.tree.current, { call: "unfold", key, from, last, nodes });
+        return typeof reply.error === "string" && reply.error ? { code: "kernel-refused", reason: plainModelError(reply.error) } : null;
+      },
+      rechain: (from, added, rows) => {
+        const tip = rows[rows.length - 1]!;
+        tip.fingerprint = p.solid?.fingerprint ?? null;
+        p.tree = rechained(p.tree, from, added, rows);
+        if (p.solid) p.solid = { ...p.solid, id: tip.id };
+        if (p.body) p.body = { ...p.body, id: tip.id };
+      },
+    }, ops, groups, stopped);
   }
 
   private add(part: RunPart): RunPart {
@@ -841,12 +796,11 @@ export class AppRecipeCalls {
     const reply = await this.engine.tree(p.tree.key, p.tree.current, probeRequest(p.tree.key, p.tree.current, op));
     if (reply.ok !== true) return { ok: false, reason: plainModelError(typeof reply.error === "string" ? reply.error : "This does not fit.") };
     const parts = Array.isArray(reply.parts) ? (reply.parts as { volumeMm3?: unknown; min?: unknown; max?: unknown }[]) : [];
-    const mm = (value: number) => Math.round(value * 100) / 100;
     const pose = this.typed(p);
     const pieces = parts.map((part, index) => {
       const corners = Array.isArray(part.min) && Array.isArray(part.max) ? [part.min as number[], part.max as number[]] : null;
       const placed = corners ? boundsOf([0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => applyPose(pose, [corners[k & 1]![0]!, corners[(k >> 1) & 1]![1]!, corners[(k >> 2) & 1]![2]!]))) : null;
-      return { part: index + 1, volumeMm3: mm(Number(part.volumeMm3)), ...(placed ? { min: placed.min.map(mm), max: placed.max.map(mm) } : {}) };
+      return { part: index + 1, volumeMm3: roundTo(Number(part.volumeMm3), 2), ...(placed ? { min: placed.min.map((v: number) => roundTo(v, 2)), max: placed.max.map((v: number) => roundTo(v, 2)) } : {}) };
     });
     return { ok: true, reason: `This cut makes ${parts.length} pieces.`, parts: parts.length, pieces, ...(planned.length ? { notes: [...planned] } : {}) };
   }
@@ -967,9 +921,9 @@ export class AppRecipeCalls {
   /** What a piece cut off `p` takes of it: its poses, workplane and place, with its own mesh to place from. */
   private copyPlace(p: RunPart, solid: SolidView): Pick<RunPart, "modelPose" | "frame" | "workplane" | "place" | "start" | "firstReserved" | "groups" | "posed" | "placed" | "consumed"> {
     return {
-      modelPose: { m: [...p.modelPose.m] as Affine["m"], t: [...p.modelPose.t] as Affine["t"] },
+      modelPose: copyPose(p.modelPose),
       ...(p.frame ? { frame: p.frame } : {}),
-      workplane: { source: p.workplane.source, origin: [...p.workplane.origin] as Workplane["origin"], turn: [...p.workplane.turn] as Workplane["turn"] },
+      workplane: copyWorkplane(p.workplane),
       place: { source: Float32Array.from(solid.positions), orient: [...p.place.orient] as Mat3, scale: p.place.scale, centered: p.place.centered, offset: { ...p.place.offset } },
       start: 0,
       firstReserved: null,
@@ -1061,7 +1015,7 @@ export class AppRecipeCalls {
     if ("reason" in anchored) return { ok: false, reason: anchored.reason };
     const raw = anchored.op;
     if (isComposite(raw.kind)) {
-      const { checkpoints: _checkpoints, ...ran } = await this.applyMany(p, [raw], { label: typeof raw.label === "string" ? raw.label : undefined });
+      const { checkpoints: _checkpoints, ...ran } = await runList(this.stepsPort(p), [raw], { label: typeof raw.label === "string" ? raw.label : undefined });
       return ran;
     }
     if (args.probe !== true) {
@@ -1078,37 +1032,43 @@ export class AppRecipeCalls {
   private async applyBatch(p: RunPart, args: Body): Promise<Body> {
     const ops = Array.isArray(args.ops) ? (args.ops as Body[]) : [];
     if (ops.length === 0) return { ok: false, reason: "The batch needs at least one op." };
-    if (args.combine === "cut" || args.combine === "fuse") return this.applyCombined(p, ops, args.combine, typeof args.label === "string" ? args.label : undefined);
-    const { checkpoints: _checkpoints, ...ran } = await this.applyMany(p, ops, { label: typeof args.label === "string" ? args.label : undefined, onError: args.onError });
+    if (args.combine === "cut" || args.combine === "fuse") return runInOne(this.stepsPort(p), ops, args.combine, typeof args.label === "string" ? args.label : undefined);
+    const { checkpoints: _checkpoints, ...ran } = await runList(this.stepsPort(p), ops, { label: typeof args.label === "string" ? args.label : undefined, onError: args.onError });
     return ran;
   }
 
-  /** The port the shared composite runner applies a composite's pieces through. */
-  private compositePort(p: RunPart): CompositePort {
+  /** What running steps on `p` needs of this run (src/modeling/run-steps.ts): the same runner the MCP session uses. */
+  private stepsPort(p: RunPart): StepsPort {
+    const applied = async (baked: Baked, composite: boolean, unmeshed?: readonly Box[]) => {
+      const probed = await this.probeBaked(p, baked, false, composite);
+      return { probed, done: probed.ok === true ? await this.applyBaked(p, baked, {}, unmeshed) : probed };
+    };
+    const applyCopy = async (raw: Body) => {
+      const probed = await this.probe(p, raw);
+      return probed.ok === true ? this.apply(p, raw) : probed;
+    };
     return {
+      current: () => p.tree.current,
+      solid: () => p.solid,
       pose: () => this.typed(p),
       context: () => this.expand(p),
-      profilePlane: (spec) => {
-        const ctx = this.bakeContext(p);
-        return profilePlaneOf(spec, ctx);
-      },
+      profilePlane: (spec) => profilePlaneOf(spec, this.bakeContext(p)),
       pieceOf: (raw) => pieceOf(raw, this.typedPlane(p)),
-      applyCopy: async (copy) => {
-        const probed = await this.probe(p, copy);
-        return probed.ok === true ? this.apply(p, copy) : probed;
-      },
-      applyPiece: async (baked) => {
-        const probed = await this.probeBaked(p, baked, false, true);
-        const done = probed.ok === true ? await this.applyBaked(p, baked, {}) : probed;
-        return { probed, done };
-      },
       nodeOp: (node) => p.tree.nodes.get(node)?.op ?? undefined,
-    };
-  }
-
-  /** The port the shared group store folds a composite's pieces through. */
-  private groupPort(p: RunPart): GroupPort {
-    return {
+      anchored: (raw) => this.anchored(p, raw),
+      withFaceIndex: (raw) => this.withFaceIndex(p, raw),
+      bake: (raw) => this.bake(p, raw),
+      cells: (raw) => bakeCells(raw, this.expand(p), this.typed(p), async (face, insetMm, frame) => {
+        const { key, current } = p.tree;
+        const outline = await this.engine.tree(key, current, { call: "faceOutline", key, node: current, face, insetMm, chordMm: 0.05, frame });
+        if (typeof outline.error === "string" && outline.error) return { reason: plainModelError(outline.error) };
+        return Array.isArray(outline.loops) ? (outline.loops as never) : [];
+      }),
+      one: applyCopy,
+      applyCopy,
+      applyPiece: (baked) => applied(baked, true),
+      probeApply: (baked, _budgetMs, unmeshed) => applied(baked, false, unmeshed),
+      budgetMs: 0,
       fold: async (before, firstPiece, group) => {
         const tree = p.tree;
         if (!pathTo(tree, tree.current).includes(firstPiece)) return null;
@@ -1125,239 +1085,13 @@ export class AppRecipeCalls {
         }
         return node;
       },
-      back: (before, firstPiece) => this.back(p, before, firstPiece),
-      probeApply: async (baked) => {
-        const probed = await this.probeBaked(p, baked, false, false);
-        const done = probed.ok === true ? await this.applyBaked(p, baked, {}) : probed;
-        return { probed, done };
-      },
-      budgetMs: 0,
+      back: (to, first) => this.back(p, to, first),
+      rename: (node, label) => void (p.tree = withNode(p.tree, node, { label: label.trim().slice(0, 80) })),
+      rewind: async (to, first) => void (first !== null && (await this.back(p, to, first))),
+      oneUndo: (run) => void p.groups.push(run),
     };
   }
 
-  /**
-   * Several edits as one, as the session's applyMany runs them: each composite op expands to Boolean steps (one group
-   * node), an array of loops cells is one extrude, every step is probed then applied, in order. On a refusal,
-   * `rollback` takes the part back to where it started, `stop` leaves it at the last op that applied, and `skip` leaves
-   * the refused op out and carries on. A run of more than one step is one undo step.
-   */
-  private async applyMany(p: RunPart, raws: Body[], options: { label?: string; onError?: unknown }): Promise<Body> {
-    const mode = options.onError === "stop" || options.onError === "skip" ? options.onError : "rollback";
-    const start = p.tree.current;
-    const nodes: NodeId[] = [];
-    const checkpoints: (NodeId | null)[] = [];
-    const failures: Body[] = [];
-    let skipped = 0;
-    let touching = 0;
-    let touchingAt: string | undefined;
-    let made = 0;
-    const cellReports: Body[] = [];
-    const result = (body: Body) => ({ ...body, checkpoints });
-    const fail = async (failed: Body): Promise<Body> => {
-      if (mode === "rollback" && nodes.length > 0) {
-        await this.back(p, start, nodes[0]!);
-        return result({ ok: false, applied: 0, rolledBack: true, failed, node: nodeHandle(start) });
-      }
-      return result({ ok: false, applied: nodes.length, failed, ...(nodes.length ? { node: nodeHandle(nodes[nodes.length - 1]!) } : {}) });
-    };
-    for (let index = 0; index < raws.length; index += 1) {
-      const label = typeof raws[index]!.label === "string" && (raws[index]!.label as string).trim() ? (raws[index]!.label as string).trim() : undefined;
-      const before = p.tree.current;
-      const anchored = this.anchored(p, raws[index]!);
-      if ("reason" in anchored) {
-        const row = { index, ...(label ? { label } : {}), reason: anchored.reason };
-        if (mode !== "skip") return fail(row);
-        failures.push(row);
-        checkpoints.push(null);
-        continue;
-      }
-      const raw = this.withFaceIndex(p, anchored.op);
-      const ownNodes: NodeId[] = [];
-      const refuse = async (failed: Body): Promise<Body | null> => {
-        const row = { index, ...(label ? { label } : {}), ...failed };
-        if (mode !== "skip") return fail(row);
-        if (ownNodes.length > 0) {
-          await this.back(p, before, ownNodes[0]!);
-          nodes.splice(nodes.length - ownNodes.length, ownNodes.length);
-        }
-        failures.push(row);
-        checkpoints.push(null);
-        return null;
-      };
-      // --- I20. An array whose cell is loops is one extrude of cells: one step, one boolean.
-      if (isCellArray(raw)) {
-        if ((made += 1) > MAX_PIECES) return fail({ index, reason: `This makes more than ${MAX_PIECES} steps. Split it into smaller batches.` });
-        const tree = p.tree;
-        const baked = await bakeCells(raw, this.expand(p), this.typed(p), async (face, insetMm, frame) => {
-          const outline = await this.engine.tree(tree.key, tree.current, { call: "faceOutline", key: tree.key, node: tree.current, face, insetMm, chordMm: 0.05, frame });
-          if (typeof outline.error === "string" && outline.error) return { reason: plainModelError(outline.error) };
-          return Array.isArray(outline.loops) ? (outline.loops as never) : [];
-        });
-        let done: Body;
-        if ("reason" in baked) done = { ok: false, reason: baked.reason };
-        else {
-          const probed = await this.probeBaked(p, baked, false);
-          done = probed.ok === true ? await this.applyBaked(p, baked, {}) : probed;
-          const node = parseNode(done.node);
-          if (done.ok === true && label && node !== null) p.tree = withNode(p.tree, node, { label: label.slice(0, 80) });
-        }
-        if (done.ok !== true) {
-          const ended = await refuse({ reason: String(done.reason ?? "This array did not apply.") });
-          if (ended) return ended;
-          continue;
-        }
-        const node = parseNode(done.node);
-        if (node !== null) nodes.push(node);
-        if (done.cells && typeof done.cells === "object") cellReports.push({ index, ...(done.cells as Body) });
-        checkpoints.push(p.tree.current);
-        continue;
-      }
-      if (!runsAsComposite(raw)) {
-        if ((made += 1) > MAX_PIECES) return fail({ index, reason: `This makes more than ${MAX_PIECES} steps. Split it into smaller batches.` });
-        const probed = await this.probe(p, raw);
-        const done = probed.ok === true ? await this.apply(p, raw) : probed;
-        if (done.ok !== true) {
-          const ended = await refuse({ reason: String(done.reason ?? "This edit did not apply."), ...(done.where ? { where: done.where } : {}) });
-          if (ended) return ended;
-          continue;
-        }
-        const node = parseNode(done.node);
-        if (node !== null) nodes.push(node);
-        checkpoints.push(p.tree.current);
-        continue;
-      }
-      const context = this.expand(p);
-      const copies = featureCopies(raw, context.plane, (spec) => profilePlaneOf(spec, this.bakeContext(p)));
-      const expanded = copies === null ? expand(raw, context, (op) => pieceOf(op, this.typedPlane(p))) : copies;
-      const count = "reason" in expanded ? 0 : expanded.length;
-      if ((made += count) > MAX_PIECES) return fail({ index, reason: `This makes more than ${MAX_PIECES} steps. Split it into smaller batches.` });
-      // A pattern with combine: every copy in one boolean, one group, checked once (src/modeling/composite-apply.ts).
-      if (wantsCombine(raw)) {
-        const port = this.compositePort(p);
-        const combined = await runCombined(raw, {
-          pose: port.pose,
-          context: port.context,
-          profilePlane: port.profilePlane,
-          pieceOf: port.pieceOf,
-          bakeCopy: (copy) => {
-            const baked = this.bake(p, copy);
-            return "reason" in baked ? baked : baked.op;
-          },
-          solid: () => p.solid,
-          current: () => p.tree.current,
-          probeApply: this.groupPort(p).probeApply,
-          back: (from, node) => this.back(p, from, node),
-          budgetMs: 0,
-        }, label);
-        if ("refused" in combined) {
-          const ended = await refuse(combined.refused);
-          if (ended) return ended;
-          continue;
-        }
-        nodes.push(combined.node);
-        skipped += combined.skipped;
-        checkpoints.push(p.tree.current);
-        continue;
-      }
-      const ran = await runComposite(raw, this.compositePort(p));
-      ownNodes.push(...ran.ownNodes);
-      nodes.push(...ran.ownNodes);
-      if ("aborted" in ran) return fail({ index, reason: "The run was stopped." });
-      skipped += ran.skipped;
-      touching += ran.touching;
-      if (ran.touchingAt !== undefined) touchingAt ??= ran.touchingAt;
-      if ("refused" in ran) {
-        const ended = await refuse(ran.refused);
-        if (ended) return ended;
-        continue;
-      }
-      if (ownNodes.length > 0) {
-        const stored = await storeGroup(this.groupPort(p), before, ownNodes[0]!, ran.steps, label, raw);
-        if (stored.ok !== true) {
-          const ended = await refuse(stored.failed);
-          if (ended) return ended;
-          continue;
-        }
-        nodes.splice(nodes.length - ownNodes.length, ownNodes.length);
-        nodes.push(stored.node);
-      }
-      checkpoints.push(p.tree.current);
-    }
-    // --- A9. One group node is still one undo step, the same as a run of several pieces was. ---
-    const end = nodes[nodes.length - 1];
-    const storedGroup = nodes.some((id) => p.tree.nodes.get(id)?.op?.kind === "group");
-    if (end !== undefined && (nodes.length > 1 || storedGroup)) {
-      const endOp = p.tree.nodes.get(end)?.op;
-      const groupLabel = options.label ?? (endOp?.kind === "group" ? endOp.label : `${nodes.length} steps`);
-      p.groups.push({ start, end, label: groupLabel });
-    }
-    return result({
-      ok: failures.length === 0,
-      applied: nodes.length,
-      ...(failures.length ? { failures, note: `${failures.length} op${failures.length === 1 ? " was" : "s were"} refused and left out; the rest applied. Fix them and call model_build again: it reuses every op before the first one changed.` } : {}),
-      ...(skipped ? { skipped, missedNote: `${skipped} step${skipped === 1 ? "" : "s"} missed the solid and were left out.` } : {}),
-      ...(touching ? { leftOut: touching, leftOutNote: `${touching} step${touching === 1 ? "" : "s"} would have left pieces meeting only along an edge, even ${TOUCH_TRIM} mm shorter at each end, and ${touching === 1 ? "was" : "were"} left out. The first: ${touchingAt}` } : {}),
-      ...(nodes.length ? { first: nodeHandle(nodes[0]!), node: nodeHandle(nodes[nodes.length - 1]!) } : {}),
-      ...(cellReports.length ? { cells: cellReports.length === 1 ? cellReports[0] : cellReports } : {}),
-      ...(options.label ? { label: options.label } : {}),
-      fingerprint: p.solid?.fingerprint ?? null,
-      bounds: p.solid?.bounds ?? null,
-    });
-  }
-
-  /** I19, as the session builds it: every op a tool of one boolean, one step, the ops that do not fit listed. */
-  private async applyCombined(p: RunPart, raws: Body[], combine: "cut" | "fuse", label: string | undefined): Promise<Body> {
-    const failures: Body[] = [];
-    const steps: ModelOp[] = [];
-    const indexOf: number[] = [];
-    const kinds = new Set(["boolean", "extrude", "revolve", "loft"]);
-    for (const [index, raw] of raws.entries()) {
-      const anchored = this.anchored(p, raw);
-      if ("reason" in anchored) {
-        failures.push({ index, reason: anchored.reason });
-        continue;
-      }
-      const op = anchored.op;
-      if (isComposite(op.kind) || !kinds.has(String(op.kind))) {
-        failures.push({ index, reason: `A combined batch takes boolean, extrude, revolve, and loft ops; ${String(op.kind)} is not one. Apply it on its own.` });
-        continue;
-      }
-      const baked = this.bake(p, structuredClone(op));
-      if ("reason" in baked) {
-        failures.push({ index, reason: baked.reason });
-        continue;
-      }
-      if ((baked.op as { op?: unknown }).op !== combine) {
-        failures.push({ index, reason: `This batch combines ${combine}s; this op is a ${String((baked.op as { op?: unknown }).op)}.` });
-        continue;
-      }
-      steps.push(baked.op);
-      indexOf.push(index);
-    }
-    if (steps.length === 0) return { ok: false, applied: 0, failures, reason: "No op of the batch can be combined." };
-    const name = label?.trim() || `${steps.length} ${combine}s in one boolean`;
-    const group: GroupOp = { kind: "group", label: name.slice(0, 80), source: { kind: "batch", combine, ops: raws.length }, steps, combine };
-    const baked: Baked = { op: group, typed: { kind: "batch", combine, ops: raws.length } };
-    const probed = await this.probeBaked(p, baked, false);
-    const done = probed.ok === true ? await this.applyBaked(p, baked, {}) : probed;
-    if (done.ok === true && label?.trim()) {
-      const node = parseNode(done.node);
-      if (node !== null) p.tree = withNode(p.tree, node, { label: label.trim().slice(0, 80) });
-    }
-    if (done.ok !== true) return { ...done, applied: 0, ...(failures.length ? { failures } : {}) };
-    const report = (done.combined ?? {}) as { failed?: { index: number; reason: string }[] };
-    for (const row of report.failed ?? []) failures.push({ index: indexOf[row.index] ?? row.index, reason: row.reason });
-    failures.sort((a, b) => Number(a.index) - Number(b.index));
-    const { combined: _combined, ...rest } = done;
-    return {
-      ...rest,
-      applied: steps.length - (report.failed?.length ?? 0),
-      combined: steps.length,
-      ...(failures.length ? { failures, note: `${failures.length} op${failures.length === 1 ? " was" : "s were"} left out; the rest applied in one step.` } : {}),
-      fingerprint: p.solid?.fingerprint ?? null,
-      bounds: p.solid?.bounds ?? null,
-    };
-  }
 }
 
 /** A plain Boolean op typed in the part's workplane (`plane`, in model space), as a part-frame piece. */

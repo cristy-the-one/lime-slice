@@ -4,8 +4,8 @@
  */
 import { sheetPartNote } from "../model-sheet";
 import { forShow } from "../part-material.ts";
-import { bearingParamsOfTree, solveBearings } from "../pose-bearings.ts";
-import { bearingGhostMesh, type BearingParams } from "../model-bearing.ts";
+import { bearingParamsOfTree, turnedBearings } from "../pose-bearings.ts";
+import { bearingGhostMesh } from "../model-bearing.ts";
 import type { FrameBearing } from "../pose-anim.ts";
 import { spinBearingAnglesAt } from "../pose-spin.ts";
 import { currentBearingUnwrap } from "./pose.ts";
@@ -512,24 +512,10 @@ export function showExport(preset: ExportPreset = {}): void {
           ? [animatedGlb ? springGlbLine(springRows.values(), springName) : SPRING_EXPORT_LINE, ...springLines].map((line) => ` ${line}`).join("")
           : "";
 
-        const bearingRows = new Map<string, { params: BearingParams; phase: number }>();
-        if (exportAssembly.bearings?.length) {
-          const bearingOf = (id: string) => {
-            const obj = byId.get(id);
-            return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
-          };
-          if (frameBearings?.size) {
-            for (const seat of exportAssembly.bearings) {
-              const fb = frameBearings.get(seat.bearing);
-              const params = bearingOf(seat.bearing);
-              if (fb && params) bearingRows.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg });
-            }
-          } else {
-            for (const sb of solveBearings(exportAssembly, (id) => poses.get(id), bearingOf, springName, new Map(currentBearingUnwrap()))) {
-              bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg });
-            }
-          }
-        }
+        const bearingRows = turnedBearings(exportAssembly, (id) => poses.get(id), (id) => {
+          const obj = byId.get(id);
+          return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+        }, springName, currentBearingUnwrap(), frameBearings);
 
         const meshByPartKey = new Map<string, Float32Array>();
         const partKeyOf = (id: string): string => {

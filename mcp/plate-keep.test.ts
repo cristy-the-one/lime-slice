@@ -84,6 +84,24 @@ const text = (row: KeptRow) => [hex(row.bytes), hex(row.source), row.brep ? hex(
   }
   for (let n = 0; n < steps; n += 1) await call("plate_redo");
   assert.deepEqual(look(), states[3], "all the way down and up again");
+
+  // What a part says of itself, where it lies and what was painted on it: a step back gives each one back.
+  const part = session.objects[0]!;
+  const said = { sheet: true, glass: true, glow: 40, color: "#336699", dontPrint: true, material: "steel", pivot: [1, 2, 3], chain: { parent: "obj_2", offset: [4, 5, 6], turn: [1, 0, 0, 0, 1, 0, 0, 0, 1] }, jointLimits: { x: [-10, 20] } };
+  const paint = { kind: "block", p: [1, 2, 3], n: [0, 0, 1], r: 4 };
+  Object.assign(part, structuredClone(said), { supportPaint: [structuredClone(paint)], objectSettings: { walls: 5 } });
+  const lying = () => JSON.stringify([Object.fromEntries(Object.keys(said).map((key) => [key, part[key as keyof typeof part]])), part.orient, part.offset, part.modelPose, part.supportPaint, part.objectSettings]);
+  const full = lying();
+  session.remember("Marks");
+  {
+    for (const key of Object.keys(said)) delete part[key as keyof typeof part];
+    Object.assign(part, { orient: [0, -1, 0, 1, 0, 0, 0, 0, 1], offset: { x: 1, y: 2 }, supportPaint: [], objectSettings: {} });
+  }
+  assert.notEqual(lying(), full);
+  await call("plate_undo");
+  assert.equal(lying(), full, "undo");
+  await call("plate_redo");
+  assert.notEqual(lying(), full, "redo");
 }
 
 // --- Packing lets the bytes go: an autosave that kept them grew the server by the project at every save.

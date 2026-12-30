@@ -10,6 +10,8 @@ import { orientEuler } from "../mesh-place.ts";
 import { levelFrame } from "./frames.ts";
 import { axesOf, type Workplane } from "../workplane.ts";
 import { fanFrames, levelFrames, sectionMesh, type SectionFrame, type SectionLoop, type V3 } from "./mesh-section.ts";
+import { direction as directionOf } from "../vec.ts";
+import { readPoint } from "../values.ts";
 
 /** One plane to cut by: its origin and unit normal, and the frame its loops are written in. */
 export interface CutPlane {
@@ -22,16 +24,6 @@ export interface CutPlane {
 export const MAX_SECTION_POINTS = 100_000;
 
 const MAX_PLANES = 200;
-
-function vec(value: unknown): V3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
-  return [value[0], value[1], value[2]];
-}
-
-function unit(v: V3): V3 | null {
-  const length = Math.hypot(v[0], v[1], v[2]);
-  return length > 1e-12 ? [v[0] / length, v[1] / length, v[2] / length] : null;
-}
 
 /** The workplane whose U, V, W are a section frame's. */
 function planeOfFrame(frame: SectionFrame): Workplane {
@@ -51,9 +43,9 @@ export function cutPlanes(input: Record<string, unknown>): CutPlane[] | { reason
   if (input.planes !== undefined) {
     for (const [index, value] of (input.planes as unknown[]).entries()) {
       const row = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-      const origin = vec(row.origin);
-      const normal = vec(row.normal);
-      const direction = normal ? unit(normal) : null;
+      const origin = readPoint(row.origin);
+      const normal = readPoint(row.normal);
+      const direction = normal ? directionOf(normal, 1e-12) : null;
       if (!origin || !direction) return { reason: `planes[${index}] needs an origin and a normal with a length.` };
       const plane = levelFrame({ point: origin, normal: direction });
       out.push({ origin, normal: direction, plane });
@@ -63,8 +55,8 @@ export function cutPlanes(input: Record<string, unknown>): CutPlane[] | { reason
   let frames: SectionFrame[];
   if (input.fan !== undefined) {
     const fan = input.fan as Record<string, unknown>;
-    const point = vec(fan.axisPoint);
-    const dir = vec(fan.axisDir);
+    const point = readPoint(fan.axisPoint);
+    const dir = readPoint(fan.axisDir);
     const angles = Array.isArray(fan.anglesDeg) ? (fan.anglesDeg as unknown[]).filter((n): n is number => typeof n === "number" && Number.isFinite(n)) : [];
     if (!point || !dir || angles.length === 0) return { reason: "A fan needs axisPoint, axisDir, and anglesDeg." };
     const made = fanFrames(point, dir, angles);

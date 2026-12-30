@@ -17,6 +17,7 @@
  * no such place is left out of that cut, which is then straight.
  */
 import type { UV } from "./partition.ts";
+import { roundTo } from "../values.ts";
 
 /** A section in the cut's U and V: its outline and its holes. */
 export interface ShiftSection {
@@ -307,7 +308,7 @@ export function planZigzag(input: ZigzagInput): ZigzagPlan {
   let plain: number;
   if (input.shift === "auto") {
     const count = Math.min(MAX_CANDIDATES, Math.max(8, Math.ceil(pitch / SHIFT_STEP_MM)));
-    const tries = Array.from({ length: count }, (_, i) => round((pitch * i) / count));
+    const tries = Array.from({ length: count }, (_, i) => roundTo((pitch * i) / count, 6));
     const pick = autoPick(tries, (c) => wall(u0 + c).thinnest, AUTO_CAP_FLOORS * floor, (c) => Math.min(c, pitch - c));
     shift = pick.value;
     plain = pick.thinnest;
@@ -355,14 +356,9 @@ export function planZigzag(input: ZigzagInput): ZigzagPlan {
     }
   }
   points.push([to, level]);
-  out.chain = { start: [from, 0], chain: points.filter((p, i) => i === 0 || Math.abs(p[0] - points[i - 1]![0]) > 1e-9 || Math.abs(p[1] - points[i - 1]![1]) > 1e-9).map((to) => ({ kind: "line" as const, to: [round(to[0]), round(to[1])] as UV })) };
-  out.chain.start = [round(from), 0];
+  out.chain = { start: [from, 0], chain: points.filter((p, i) => i === 0 || Math.abs(p[0] - points[i - 1]![0]) > 1e-9 || Math.abs(p[1] - points[i - 1]![1]) > 1e-9).map((to) => ({ kind: "line" as const, to: [roundTo(to[0], 6), roundTo(to[1], 6)] as UV })) };
+  out.chain.start = [roundTo(from, 6), 0];
   return out;
-}
-
-function round(value: number): number {
-  const r = Math.round(value * 1e6) / 1e6;
-  return Object.is(r, -0) ? 0 : r;
 }
 
 // ---------------------------------------------------------------------------

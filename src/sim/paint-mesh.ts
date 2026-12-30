@@ -8,13 +8,11 @@
  */
 
 /** Corners the bridge is asked to paint, at most. A finer split stops here. */
+import { dist } from "../vec.ts";
+
 export const PAINT_CORNER_BUDGET = 600_000;
 
 type P = [number, number, number];
-
-function dist(a: P, b: P): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-}
 
 function mid(a: P, b: P): P {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];

@@ -16,6 +16,7 @@ import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, membersMatching } from "./anim-members.ts";
 import { mixColours, partColourOf } from "./part-colour.ts";
+import { isPoint, isRecord } from "./values.ts";
 
 export type Quaternion = [number, number, number, number];
 export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3; from?: string } };
@@ -64,8 +65,6 @@ export interface AnimationResult { frames: AnimationFrame[]; fps: number; durati
 type Value = { kind: "apart"; by: Vec3 } | { kind: "colour"; hex: string } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 /** `cut`: the value before it stands until its time, with nothing in between. */
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number; cut?: true };
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const finiteVec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const pointLerp = (a: Vec3, b: Vec3, t: number): Vec3 => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const normalize = (q: Quaternion): Quaternion => { const n = Math.hypot(...q); return q.map((v) => v / n) as Quaternion; };
@@ -136,7 +135,7 @@ function resolveAim(member: Member, aim: Aim, driven: string | null = null): Val
     if (member.parent === null) return "A root turns on the plate; it has no chain to reach with.";
     const from = aim.reach && "from" in aim.reach ? aim.reach.from : undefined;
     if (from !== undefined && (typeof from !== "string" || from.length === 0)) return "Reach stops at a part of this chain.";
-    return finiteVec(aim.reach?.at) && finiteVec(aim.reach?.to) ? { kind: "reach", at: aim.reach.at, to: aim.reach.to, ...(typeof from === "string" ? { from } : {}) } : "Reach needs two finite three-number points.";
+    return isPoint(aim.reach?.at) && isPoint(aim.reach?.to) ? { kind: "reach", at: aim.reach.at, to: aim.reach.to, ...(typeof from === "string" ? { from } : {}) } : "Reach needs two finite three-number points.";
   }
   if (!joint) return "This part has no movable joint.";
   if (joint.kind === "ball") {
@@ -323,7 +322,7 @@ export function sampleAnimation(animation: PoseAnimation, original: Assembly, po
  * worker can be made) runs it in slices; `sampleAnimation` runs it to the end. One body, so both answer the same.
  */
 export function* sampleAnimationSteps(animation: PoseAnimation, original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], options: SampleOptions = {}): Generator<SampleStep, SampleOutcome, void> {
-  if (!record(animation)) return { issues: [{ reason: "An animation must be an object." }] };
+  if (!isRecord(animation)) return { issues: [{ reason: "An animation must be an object." }] };
   const issues: AnimationIssue[] = [], warnings: AnimationWarning[] = [];
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
   const members = new Map(original.members.map((member) => [member.object, member]));
@@ -357,7 +356,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
   };
   if (animation.colors !== undefined) {
-    if (record(animation.colors)) addColors(animation.colors as Record<string, string>, -1, -1);
+    if (isRecord(animation.colors)) addColors(animation.colors as Record<string, string>, -1, -1);
     else issues.push({ reason: "The palette must map member names to colours." });
   }
   if (animation.background !== undefined && !isBackground(animation.background)) issues.push({ reason: BACKGROUND_REFUSAL });
@@ -379,7 +378,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   };
   const partCentre = (id: string): Vec3 | undefined => {
     const part = partById.get(id);
-    if (part?.centre && finiteVec(part.centre)) return part.centre;
+    if (part?.centre && isPoint(part.centre)) return part.centre;
     if (!part?.positions?.length) return undefined;
     const box = partBox(part.positions);
     return box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3;
@@ -387,7 +386,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   let end = 0;
   const holds: { start: number; end: number; line?: number }[] = [];
   // Each gear train has one lead, the body a key names, else the first in rig order; the rest of the train follows it.
-  const named = new Set(animation.keys.flatMap((key) => record(key) && record(key.set) ? Object.keys(key.set).flatMap((pattern) => rigGroup(rig, pattern).map((row) => row.object)) : []));
+  const named = new Set(animation.keys.flatMap((key) => isRecord(key) && isRecord(key.set) ? Object.keys(key.set).flatMap((pattern) => rigGroup(rig, pattern).map((row) => row.object)) : []));
   const followers = new Set<string>();
   for (const row of rig) {
     const train = trainOf(original, row.object);
@@ -397,27 +396,27 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   }
   const rigName = (id: string) => rig.find((row) => row.object === id)?.name ?? id;
   if (original.closures?.length) for (const id of loopFollowerIds(original, poseOf)) followers.add(id);
-  const keys = animation.keys.map((key) => ({ t: record(key) && typeof key.t === "number" ? key.t : 0, ...(record(key) && typeof key.line === "number" ? { line: key.line } : {}) } as AnimationResult["keys"][number]));
+  const keys = animation.keys.map((key) => ({ t: isRecord(key) && typeof key.t === "number" ? key.t : 0, ...(isRecord(key) && typeof key.line === "number" ? { line: key.line } : {}) } as AnimationResult["keys"][number]));
   animation.keys.forEach((key, index) => {
-    if (!record(key)) { issues.push({ reason: "Each key must be an object." }); return; }
+    if (!isRecord(key)) { issues.push({ reason: "Each key must be an object." }); return; }
     const issue = (reason: string) => issues.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason });
     if (!Number.isFinite(key.t) || key.t < 0 || !Number.isFinite(key.hold ?? 0) || (key.hold ?? 0) < 0 || (key.ease !== undefined && key.ease !== "linear" && key.ease !== "inOut")) { issue("A key needs a finite nonnegative time and hold, and a supported easing."); return; }
     end = Math.max(end, key.t + (key.hold ?? 0));
     if (key.hold) holds.push({ start: key.t, end: key.t + key.hold, ...(key.line !== undefined ? { line: key.line } : {}) });
     if (key.fade !== undefined && typeof key.fade !== "boolean") issue("fade is true or false.");
     if (key.colors !== undefined) {
-      if (record(key.colors)) addColors(key.colors as Record<string, string>, key.t, index, key);
+      if (isRecord(key.colors)) addColors(key.colors as Record<string, string>, key.t, index, key);
       else issue("Key colours must map member names to colours.");
     }
     if (key.background !== undefined) {
       if (isBackground(key.background)) backgroundKeys.set(key.t, colourPoint(key.background, key.t, index, key));
       else issue(BACKGROUND_REFUSAL);
     }
-    if (key.apart !== undefined && !record(key.apart)) issue("apart maps member names to three numbers, in mm.");
+    if (key.apart !== undefined && !isRecord(key.apart)) issue("apart maps member names to three numbers, in mm.");
     else for (const [pattern, by] of Object.entries(key.apart ?? {})) {
       const matched = rigGroup(rig, pattern);
       if (!matched.length) { issue(`No member matches ${pattern}.`); continue; }
-      if (!finiteVec(by)) { issue(`${pattern}: apart takes three finite numbers, in mm.`); continue; }
+      if (!isPoint(by)) { issue(`${pattern}: apart takes three finite numbers, in mm.`); continue; }
       for (const row of matched) {
         const track = apartKeys.get(row.object) ?? new Map<number, Point>();
         track.set(key.t, { time: key.t, until: key.t + (key.hold ?? 0), ease: key.ease ?? "linear", value: { kind: "apart", by: [...by] as Vec3 }, key: index });
@@ -433,7 +432,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         for (const row of matched) hideEvents.push({ time: key.t, id: row.object, hidden });
       }
     }
-    if (key.set !== undefined && !record(key.set)) { issue("A key's poses must map member names to aims."); return; }
+    if (key.set !== undefined && !isRecord(key.set)) { issue("A key's poses must map member names to aims."); return; }
     const explicit = Object.entries(key.set ?? {});
     const assigned = new Set(explicit.flatMap(([pattern]) => rigGroup(rig, pattern).map((row) => row.object)));
     const items: [string, Aim][] = [];
@@ -479,7 +478,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   if (frameCount(animation.fps, end) > MAX_FRAMES) issues.push({ reason: `An animation may have at most ${MAX_FRAMES} frames.` });
   holds.sort((a, b) => a.start - b.start);
   for (const hold of holds) {
-    if (animation.keys.some((key) => record(key) && typeof key.t === "number" && key.t > hold.start && key.t < hold.end)) issues.push({ ...(hold.line !== undefined ? { line: hold.line } : {}), reason: "A key falls inside a hold." });
+    if (animation.keys.some((key) => isRecord(key) && typeof key.t === "number" && key.t > hold.start && key.t < hold.end)) issues.push({ ...(hold.line !== undefined ? { line: hold.line } : {}), reason: "A key falls inside a hold." });
   }
   const mergedHolds: { start: number; end: number }[] = [];
   for (const hold of holds) {

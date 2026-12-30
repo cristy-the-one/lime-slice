@@ -15,6 +15,7 @@ import { setOriginBox, setOriginPositions } from "../src/model-set-origin.ts";
 import type { PrimitiveSpec } from "../src/model-primitive.ts";
 import { SOLVER_STAND_IN } from "./sim.ts";
 import { appVersion } from "./version.ts";
+import { roundTo } from "../src/values.ts";
 
 /**
  * This file's folder. In a checkout that is `mcp/`; in an installed app it is the
@@ -1235,12 +1236,11 @@ export function fakeEngine(): Engine & { lastSlice: string; calls: string[]; ope
           }
         }
         if (us.length === 0) return JSON.stringify({ error: "That face is not on this solid." });
-        const r = (n: number) => Math.round(n * 1e6) / 1e6;
-        const [u0, u1, v0, v1] = [Math.min(...us) + inset, Math.max(...us) - inset, Math.min(...vs) + inset, Math.max(...vs) - inset].map(r) as [number, number, number, number];
+        const [u0, u1, v0, v1] = [Math.min(...us) + inset, Math.max(...us) - inset, Math.min(...vs) + inset, Math.max(...vs) - inset].map((v: number) => roundTo(v, 6)) as [number, number, number, number];
         if (u1 <= u0 || v1 <= v0) return JSON.stringify({ loops: [], regions: [], areaMm2: 0 });
         const outer = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
         const loop = { start: outer[0], segments: [...outer.slice(1), outer[0]].map((to) => ({ kind: "line", to })) };
-        return JSON.stringify({ loops: [loop], regions: [{ outer, holes: [] }], areaMm2: r((u1 - u0) * (v1 - v0)) });
+        return JSON.stringify({ loops: [loop], regions: [{ outer, holes: [] }], areaMm2: roundTo((u1 - u0) * (v1 - v0), 6) });
       }
       if (req.call === "exactVolume") return JSON.stringify({});
       // --- A9. goto returns the solid that node held. A node with no snapshot keeps the current solid. ---

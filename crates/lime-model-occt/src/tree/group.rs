@@ -276,21 +276,13 @@ pub(super) fn build_group(
         }
     };
     Ok(Built {
-        op: Op::Group {
+        skipped,
+        ..Built::of(Op::Group {
             label,
             source,
             steps: stored,
             combine: None,
-        },
-        kept,
-        other: None,
-        pieces: Vec::new(),
-        pins: None,
-        numbered: None,
-        joined: None,
-        skipped,
-        sides: Vec::new(),
-        report: None,
+        }, kept)
     })
 }
 
@@ -484,21 +476,14 @@ pub(super) fn build_combined(from: &mut Shape, label: String, source: Value, ste
     }
     let skipped = if repeated { gone.len() as u32 } else { 0 };
     Ok(Built {
-        op: Op::Group {
+        skipped,
+        report: Some(("combined", report)),
+        ..Built::of(Op::Group {
             label,
             source,
             steps,
             combine: Some(which),
-        },
-        kept,
-        other: None,
-        pieces: Vec::new(),
-        pins: None,
-        numbered: None,
-        joined: None,
-        skipped,
-        sides: Vec::new(),
-        report: Some(("combined", report)),
+        }, kept)
     })
 }
 

@@ -413,161 +413,52 @@ enum Text {
     Never,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_gcode(
-    layers: &[PlateLayer],
-    profile: &PrinterProfile,
-    blend: &BlendMode,
-    layer_height: f64,
-    line_width: f64,
-    features: &str,
-    arc_fit: bool,
-    classic_estimator: bool,
-    junction_deviation_mm: f64,
-    offsets: &[[f64; 2]],
-    belt: Option<&crate::belt::Belt>,
-    flow: f64,
-    retract: RetractEmit,
-    min_layer: Option<MinLayer>,
-    job: crate::cancel::Job,
-    watch: &Watch,
-) -> GcodeStats {
-    emit_gcode_inner(
-        layers,
-        profile,
-        blend,
-        layer_height,
-        line_width,
-        features,
-        arc_fit,
-        classic_estimator,
-        junction_deviation_mm,
-        offsets,
-        belt,
-        flow,
-        retract,
-        min_layer,
-        job,
-        watch,
-        true,
-        Text::Now,
-    )
-    .0
+/// A plate to write as G-code, and how.
+#[derive(Clone, Copy)]
+pub(crate) struct Emission<'a> {
+    pub layers: &'a [PlateLayer],
+    pub profile: &'a PrinterProfile,
+    pub blend: &'a BlendMode,
+    pub layer_height: f64,
+    pub line_width: f64,
+    pub features: &'a str,
+    pub arc_fit: bool,
+    pub classic_estimator: bool,
+    pub junction_deviation_mm: f64,
+    pub offsets: &'a [[f64; 2]],
+    pub belt: Option<&'a crate::belt::Belt>,
+    pub flow: f64,
+    pub retract: RetractEmit,
+    pub min_layer: Option<MinLayer>,
+    pub job: crate::cancel::Job,
+    pub watch: &'a Watch,
+}
+
+pub(crate) fn emit_gcode(plate: &Emission) -> GcodeStats {
+    emit(plate, true, Text::Now).0
 }
 
 /// Print-time totals without the G-code text. The quiet scan is what the
 /// totals come from; formatting is only for the string the caller keeps.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_estimates(
-    layers: &[PlateLayer],
-    profile: &PrinterProfile,
-    blend: &BlendMode,
-    layer_height: f64,
-    line_width: f64,
-    features: &str,
-    arc_fit: bool,
-    classic_estimator: bool,
-    junction_deviation_mm: f64,
-    offsets: &[[f64; 2]],
-    belt: Option<&crate::belt::Belt>,
-    flow: f64,
-    retract: RetractEmit,
-    min_layer: Option<MinLayer>,
-    job: crate::cancel::Job,
-    watch: &Watch,
-) -> GcodeStats {
-    emit_gcode_inner(
-        layers,
-        profile,
-        blend,
-        layer_height,
-        line_width,
-        features,
-        arc_fit,
-        classic_estimator,
-        junction_deviation_mm,
-        offsets,
-        belt,
-        flow,
-        retract,
-        min_layer,
-        job,
-        watch,
-        true,
-        Text::Never,
-    )
-    .0
+pub(crate) fn emit_estimates(plate: &Emission) -> GcodeStats {
+    emit(plate, true, Text::Never).0
 }
 
 /// The totals now and the text when it is first read: the same bytes
 /// `emit_gcode` writes.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_later(
-    layers: &[PlateLayer],
-    profile: &PrinterProfile,
-    blend: &BlendMode,
-    layer_height: f64,
-    line_width: f64,
-    features: &str,
-    arc_fit: bool,
-    classic_estimator: bool,
-    junction_deviation_mm: f64,
-    offsets: &[[f64; 2]],
-    belt: Option<&crate::belt::Belt>,
-    flow: f64,
-    retract: RetractEmit,
-    min_layer: Option<MinLayer>,
-    job: crate::cancel::Job,
-    watch: &Watch,
-) -> (GcodeStats, GcodeText) {
-    let (stats, text) = emit_gcode_inner(
-        layers,
-        profile,
-        blend,
-        layer_height,
-        line_width,
-        features,
-        arc_fit,
-        classic_estimator,
-        junction_deviation_mm,
-        offsets,
-        belt,
-        flow,
-        retract,
-        min_layer,
-        job,
-        watch,
-        true,
-        Text::Later,
-    );
-    (
-        stats,
-        text.unwrap_or_else(|| GcodeText::ready(String::new())),
-    )
+pub(crate) fn emit_later(plate: &Emission) -> (GcodeStats, GcodeText) {
+    let (stats, text) = emit(plate, true, Text::Later);
+    (stats, text.unwrap_or_else(|| GcodeText::ready(String::new())))
 }
 
 /// Single-writer emit. Tests use it to prove the parallel reduce is the same G-code.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_gcode_linear(
-    layers: &[PlateLayer],
-    profile: &PrinterProfile,
-    blend: &BlendMode,
-    layer_height: f64,
-    line_width: f64,
-    features: &str,
-    arc_fit: bool,
-    classic_estimator: bool,
-    junction_deviation_mm: f64,
-    offsets: &[[f64; 2]],
-    belt: Option<&crate::belt::Belt>,
-    flow: f64,
-    retract: RetractEmit,
-    min_layer: Option<MinLayer>,
-    job: crate::cancel::Job,
-    watch: &Watch,
-) -> GcodeStats {
-    emit_gcode_inner(
+pub(crate) fn emit_gcode_linear(plate: &Emission) -> GcodeStats {
+    emit(plate, false, Text::Now).0
+}
+
+fn emit(plate: &Emission, parallel: bool, text: Text) -> (GcodeStats, Option<GcodeText>) {
+    let Emission {
         layers,
         profile,
         blend,
@@ -584,33 +475,7 @@ pub(crate) fn emit_gcode_linear(
         min_layer,
         job,
         watch,
-        false,
-        Text::Now,
-    )
-    .0
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_gcode_inner(
-    layers: &[PlateLayer],
-    profile: &PrinterProfile,
-    blend: &BlendMode,
-    layer_height: f64,
-    line_width: f64,
-    features: &str,
-    arc_fit: bool,
-    classic_estimator: bool,
-    junction_deviation_mm: f64,
-    offsets: &[[f64; 2]],
-    belt: Option<&crate::belt::Belt>,
-    flow: f64,
-    retract: RetractEmit,
-    min_layer: Option<MinLayer>,
-    job: crate::cancel::Job,
-    watch: &Watch,
-    parallel: bool,
-    text: Text,
-) -> (GcodeStats, Option<GcodeText>) {
+    } = *plate;
     let cfg = EmitCfg::new(
         profile,
         arc_fit,
@@ -1701,17 +1566,7 @@ impl Writer {
         let (Some(path), true) = (last, self.has_pos) else {
             return;
         };
-        let retract = self.retract_length.unwrap_or(path.retract_mm);
-        if retract > 0.0 && self.retracted == 0.0 {
-            self.flush_motion();
-            self.add_e(-retract);
-            self.retracted = retract;
-            self.retracts += 1;
-            let e_now = self.e;
-            let retract_feed = self.retract_feed;
-            self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
-            self.add_time(self.extruder_move_s(retract));
-        }
+        self.pull_back(self.retract_length.unwrap_or(path.retract_mm));
         let shift = self.offset[0];
         let width = self.belt.map_or(f64::INFINITY, |b| b.width_mm);
         let beside = [reach[0] - WAIT_BESIDE_MM, reach[1] + WAIT_BESIDE_MM]
@@ -1726,6 +1581,21 @@ impl Writer {
         let ms = (layer.wait * 1000.0).round();
         self.put(format_args!("G4 P{ms:.0} ; let the supports set\n"));
         self.add_time(ms / 1000.0);
+    }
+
+    /// Retract by `mm`, unless the filament is already back.
+    fn pull_back(&mut self, mm: f64) {
+        if mm <= 0.0 || self.retracted != 0.0 {
+            return;
+        }
+        self.flush_motion();
+        self.add_e(-mm);
+        self.retracted = mm;
+        self.retracts += 1;
+        let e_now = self.e;
+        let retract_feed = self.retract_feed;
+        self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
+        self.add_time(self.extruder_move_s(mm));
     }
 
     /// Leave a finished object for the next one on a plate printed one object
@@ -1745,17 +1615,7 @@ impl Writer {
         if !self.has_pos {
             return;
         }
-        let retract = self.retract_length.unwrap_or(path.retract_mm);
-        if retract > 0.0 && self.retracted == 0.0 {
-            self.flush_motion();
-            self.add_e(-retract);
-            self.retracted = retract;
-            self.retracts += 1;
-            let e_now = self.e;
-            let retract_feed = self.retract_feed;
-            self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
-            self.add_time(self.extruder_move_s(retract));
-        }
+        self.pull_back(self.retract_length.unwrap_or(path.retract_mm));
         self.set_z(clear.max(self.z));
         self.enter_frame(object);
         self.set_accel(cap_accel(path.travel_accel, self.max_accel));
@@ -2224,16 +2084,7 @@ impl Writer {
         layer_z: f64,
         total: f64,
     ) {
-        if retract_mm > 0.0 && self.retracted == 0.0 {
-            self.flush_motion();
-            self.add_e(-retract_mm);
-            self.retracted = retract_mm;
-            self.retracts += 1;
-            let e_now = self.e;
-            let retract_feed = self.retract_feed;
-            self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
-            self.add_time(self.extruder_move_s(retract_mm));
-        }
+        self.pull_back(retract_mm);
         self.z_hops += 1;
         let ramp = (z_hop * 4.0).clamp(0.6, 2.5).min(total * 0.45);
         if total < ramp * 2.2 {
@@ -2359,15 +2210,8 @@ impl Writer {
             if d < 0.02 {
                 return;
             }
-            if d >= min_travel && retract_mm > 0.0 && self.retracted == 0.0 {
-                self.flush_motion();
-                self.add_e(-retract_mm);
-                self.retracted = retract_mm;
-                self.retracts += 1;
-                let e_now = self.e;
-                let retract_feed = self.retract_feed;
-                self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
-                self.add_time(self.extruder_move_s(retract_mm));
+            if d >= min_travel {
+                self.pull_back(retract_mm);
             }
             self.add_travelled(d);
             let cruise = speed.max(10.0);
@@ -2416,60 +2260,15 @@ impl Writer {
         if scarfed {
             self.set_z(nozzle_z(layer_z, nominal_h, z_frac[0]));
         }
-        if self.replay.is_some() {
-            let replay = self.replay.clone().expect("replay");
-            let i = self.replay_i;
+        // The arcs planned for this path, or planned now when nothing was.
+        let planned = self.replay.clone().map(|replay| {
             self.replay_i += 1;
-            self.play_spans(
-                points, &replay[i], speed, width, layer_h, flow, filament_d, accel, z_frac,
-                flow_frac, layer_z, nominal_h,
-            );
-            if scarfed {
-                self.set_z(layer_z);
-            }
-            return;
-        }
-        let arc_tol = if loose_arcs { 0.16 } else { 0.07 };
-        let min_r = if loose_arcs { 0.35 } else { 0.8 };
-        let max_span = if loose_arcs { 64 } else { 32 };
-        // Half a bead: the bead laid on the arc still covers the line it replaces.
-        let sag = width * 0.5;
-        let mut i = 0usize;
-        while i + 1 < points.len() {
-            let mut end = i + 1;
-            if arc_fit && i + 3 < points.len() && span_planar(z_frac, flow_frac, i, i + 4) {
-                let mut j = i + 3;
-                while j < points.len()
-                    && j - i <= max_span
-                    && span_planar(z_frac, flow_frac, i, j + 1)
-                {
-                    if fit_arc(&points[i..=j], arc_tol, min_r, sag).is_some() {
-                        end = j;
-                        j += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            if end >= i + 3 && span_planar(z_frac, flow_frac, i, end + 1) {
-                if let Some(arc) = fit_arc(&points[i..=end], arc_tol, min_r, sag) {
-                    let h = if scarfed {
-                        layer_h * z_frac[i].clamp(0.0, 1.0)
-                    } else {
-                        layer_h
-                    };
-                    self.arc(&arc, speed, width, h, flow, filament_d, accel);
-                    i = end;
-                    continue;
-                }
-            }
-            let p = points[i + 1];
-            let (h, seg_flow, z) = segment_bead(
-                i, scarfed, layer_h, flow, z_frac, flow_frac, layer_z, nominal_h,
-            );
-            self.extrude(p[0], p[1], speed, width, h, seg_flow, filament_d, accel, z);
-            i += 1;
-        }
+            replay[self.replay_i - 1].clone()
+        });
+        let spans = planned.unwrap_or_else(|| plan_spans(points, z_frac, flow_frac, arc_fit, loose_arcs, width));
+        self.play_spans(
+            points, &spans, speed, width, layer_h, flow, filament_d, accel, z_frac, flow_frac, layer_z, nominal_h,
+        );
         if scarfed {
             self.set_z(layer_z);
         }
@@ -3365,6 +3164,7 @@ fn plan_spans(
     let arc_tol = if loose_arcs { 0.16 } else { 0.07 };
     let min_r = if loose_arcs { 0.35 } else { 0.8 };
     let max_span = if loose_arcs { 64 } else { 32 };
+    // Half a bead: the bead laid on the arc still covers the line it replaces.
     let sag = width * 0.5;
     let mut spans = Vec::new();
     let mut i = 0usize;

@@ -3,7 +3,8 @@
  * (`lineParam`), then a snap: Shift snaps to a step, and otherwise a nearby face height wins so the view can draw a dotted line to that face.
  */
 
-import { add, dragValue, lineParam, scale, type Vec3 } from "../model-drag.ts";
+import { dragValue, lineParam, type Vec3 } from "../model-drag.ts";
+import { add, scale } from "../vec.ts";
 
 export type { Vec3 };
 

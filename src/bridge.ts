@@ -10,7 +10,7 @@
 import { base64ToBytes } from "./base64.ts";
 import { isGlow } from "./part-colour.ts";
 import type { Mat3 } from "./mesh-place.ts";
-import type { Affine, ObjectFrame } from "./model-space.ts";
+import { copyPose, type Affine, type ObjectFrame } from "./model-space.ts";
 import { boxesOverlapXY, parkClear, placeObject, type PlateFileObject, type PlateObject } from "./plate.ts";
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
 import type { SavedTree, SavedTreeBody } from "./model-tree-file.ts";
@@ -76,7 +76,7 @@ export function bridgeModelPose(raw: unknown): Affine | null {
   const pose = raw as { m?: unknown; t?: unknown } | null | undefined;
   const numbers = (list: unknown, count: number): list is number[] => Array.isArray(list) && list.length === count && list.every((value) => typeof value === "number" && Number.isFinite(value));
   if (!pose || !numbers(pose.m, 9) || !numbers(pose.t, 3)) return null;
-  return { m: [...pose.m] as Affine["m"], t: [...pose.t] as Affine["t"] };
+  return copyPose({ m: pose.m, t: pose.t });
 }
 
 /** A mesh as the server slices it: its file, and the triangles it read from that file. */

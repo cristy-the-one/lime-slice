@@ -2,13 +2,14 @@
  * The plugin file (docs/plan-recipe-plugins.md D6–D7): front matter, the body's hash, the library folder, older
  * versions kept, removal, the API check, and the one-line parameter summary. No lust needed.
  */
+import { oneLine, slugOf } from "../src/plugin-file.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { pluginFileText, readPluginFile } from "../src/plugin-file.ts";
 import { carriedData, splitPluginData, withPluginData } from "../src/recipe/plugin-data.ts";
-import { apiRefusal, bodyHash, listLibrary, oneLine, paramSummary, parsePlugin, pluginAppId, pluginAuthor, pluginText, queryScore, readPlugin, removePlugin, slugOf, writePlugin, type PluginHeader } from "./plugins.ts";
+import { apiRefusal, bodyHash, listLibrary, paramSummary, parsePlugin, pluginAppId, pluginAuthor, pluginText, queryScore, readPlugin, removePlugin, writePlugin, type PluginHeader } from "./plugins.ts";
 import { check, done } from "../src/test-kit.ts";
 
 const body = "use lime_recipe::{ops, Session};\n\nfn main() {\n    let mut s = Session::start();\n    let p = s.solid_new(ops::cuboid(10.0, 10.0, 10.0)).unwrap();\n    s.done(&p);\n}\n";

@@ -9,6 +9,9 @@ import { CURVED_FACE, localPoint, workplaneOnFace, type Workplane } from "../wor
 import { readVec3, type ExpandContext, type FaceExtent, type FacePick, type Rays, type StandRegion } from "./compose.ts";
 import type { RibSurfaceInput } from "./rib-net.ts";
 import { meshRays } from "./thin.ts";
+import { type Point3 } from "../vec.ts";
+import { pointTriangleDistance } from "./box-tree.ts";
+import { roundTo } from "../values.ts";
 
 /** A flat face the way the session stores one: array index is the face index. */
 export interface FrameFace {
@@ -55,37 +58,6 @@ export function levelFrame(plane: { point: [number, number, number]; normal: [nu
   const u: [number, number, number] = [v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0]];
   const turn = orientEuler([u[0], v[0], w[0], u[1], v[1], w[1], u[2], v[2], w[2]]);
   return { source: "face", origin: [...plane.point], turn: [turn.rx, turn.ry, turn.rz] };
-}
-
-/** The distance from `p` to the triangle a, b, c: to its closest point, inside or on an edge or a corner. */
-export function pointTriangleDistance(p: readonly number[], a: readonly number[], b: readonly number[], c: readonly number[]): number {
-  const sub = (x: readonly number[], y: readonly number[]) => [x[0]! - y[0]!, x[1]! - y[1]!, x[2]! - y[2]!];
-  const dot = (x: readonly number[], y: readonly number[]) => x[0]! * y[0]! + x[1]! * y[1]! + x[2]! * y[2]!;
-  const ab = sub(b, a);
-  const ac = sub(c, a);
-  const ap = sub(p, a);
-  const d1 = dot(ab, ap);
-  const d2 = dot(ac, ap);
-  let q: number[];
-  if (d1 <= 0 && d2 <= 0) q = [...a];
-  else {
-    const bp = sub(p, b);
-    const d3 = dot(ab, bp);
-    const d4 = dot(ac, bp);
-    const cp = sub(p, c);
-    const d5 = dot(ab, cp);
-    const d6 = dot(ac, cp);
-    const vc = d1 * d4 - d3 * d2;
-    const vb = d5 * d2 - d1 * d6;
-    const va = d3 * d6 - d5 * d4;
-    if (d3 >= 0 && d4 <= d3) q = [...b];
-    else if (d6 >= 0 && d5 <= d6) q = [...c];
-    else if (vc <= 0 && d1 >= 0 && d3 <= 0) { const t = d1 / (d1 - d3); q = [a[0]! + t * ab[0]!, a[1]! + t * ab[1]!, a[2]! + t * ab[2]!]; }
-    else if (vb <= 0 && d2 >= 0 && d6 <= 0) { const t = d2 / (d2 - d6); q = [a[0]! + t * ac[0]!, a[1]! + t * ac[1]!, a[2]! + t * ac[2]!]; }
-    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const t = (d4 - d3) / (d4 - d3 + (d5 - d6)); q = [b[0]! + t * (c[0]! - b[0]!), b[1]! + t * (c[1]! - b[1]!), b[2]! + t * (c[2]! - b[2]!)]; }
-    else { const den = 1 / (va + vb + vc); const v = vb * den; const w = vc * den; q = [a[0]! + ab[0]! * v + ac[0]! * w, a[1]! + ab[1]! * v + ac[1]! * w, a[2]! + ab[2]! * v + ac[2]! * w]; }
-  }
-  return Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!, p[2]! - q[2]!);
 }
 
 /**
@@ -182,11 +154,10 @@ export function expandContextFromSolid(solid: FramedSolid | null, plane: Workpla
 /** How far off a face nearPoint may be and still count as on it, in mm. */
 export const ON_FACE_MM = 0.05;
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
-const round3 = (values: readonly number[]): [number, number, number] => [round2(values[0] ?? 0), round2(values[1] ?? 0), round2(values[2] ?? 0)];
+const round3 = (values: readonly number[]): [number, number, number] => [roundTo(values[0] ?? 0, 2), roundTo(values[1] ?? 0, 2), roundTo(values[2] ?? 0, 2)];
 
 /** The nearest distance from `point` to each wanted face's triangles, in mm. */
-export function faceGaps(point: readonly number[], mesh: { positions: ArrayLike<number>; triangles: ArrayLike<number> }, wanted: ReadonlySet<number>): Map<number, number> {
+export function faceGaps(point: Point3, mesh: { positions: ArrayLike<number>; triangles: ArrayLike<number> }, wanted: ReadonlySet<number>): Map<number, number> {
   const { positions, triangles } = mesh;
   const gap = new Map<number, number>();
   const count = Math.min(triangles.length, Math.floor(positions.length / 9));
@@ -204,7 +175,7 @@ export function faceGaps(point: readonly number[], mesh: { positions: ArrayLike<
 export function facePick(faces: readonly FrameFace[], index: number): FacePick {
   const face = faces[index] ?? faces.find((row) => row.index === index);
   const n = face?.normal ?? [0, 0, 0];
-  return { index, normal: round3(n), centre: round3(face?.centre ?? [0, 0, 0]), areaMm2: round2(face?.areaMm2 ?? 0) };
+  return { index, normal: round3(n), centre: round3(face?.centre ?? [0, 0, 0]), areaMm2: roundTo(face?.areaMm2 ?? 0, 2) };
 }
 
 /**
@@ -225,7 +196,7 @@ export function nearPick(faces: readonly FrameFace[], index: number, near: reado
     const len = Math.hypot(n[0]!, n[1]!, n[2]!) || 1;
     const off = ((near[0]! - face.centre[0]!) * n[0]! + (near[1]! - face.centre[1]!) * n[1]! + (near[2]! - face.centre[2]!) * n[2]!) / len;
     if (Math.abs(off) > ON_FACE_MM) continue;
-    if (!level || d < level.distanceMm) level = { index: other, centre: round3(face.centre), areaMm2: round2(face.areaMm2), distanceMm: Math.round(d * 1000) / 1000 };
+    if (!level || d < level.distanceMm) level = { index: other, centre: round3(face.centre), areaMm2: roundTo(face.areaMm2, 2), distanceMm: Math.round(d * 1000) / 1000 };
   }
   return { ...pick, level };
 }

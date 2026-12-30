@@ -1,4 +1,5 @@
 /** Save and open a `.lime` project against the live session. */
+import { copyMarks } from "../part-marks.ts";
 import { saveProjectText } from "../platform.ts";
 import { markProjectClean } from "../project-dirty.ts";
 import { emptyOverrides, projectOverrides } from "../overrides.ts";
@@ -29,7 +30,6 @@ import type { SavedTree } from "../model-tree-file.ts";
 import { savedToolObjects, treeBody } from "../saved-tree-body.ts";
 import { copyWorkplane } from "../workplane.ts";
 import { setStage } from "./viewer.ts";
-import { cloneStudy } from "../sim/study-data.ts";
 import { solidFileName } from "../brep-file.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { applyPreset, currentPreset, needsEngine, renderChrome, stale } from "./settings.ts";
@@ -39,6 +39,7 @@ import { projectFileName } from "../project-file-name.ts";
 import { session, state } from "./state.ts";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { clearStressCells } from "../sim/stress-cells.ts";
+import { copyPose } from "../model-space.ts";
 
 /** A picture opened with the file. Kept when a later save cannot draw and the geometry is unchanged. */
 let keptThumb: ProjectThumbnail | undefined;
@@ -312,25 +313,10 @@ function fileObjects({ trees, tools, pieces }: Awaited<ReturnType<typeof history
     const reinforce = dropEmptyReinforce(obj.reinforcement ?? []);
     if (reinforce.length > 0) row.reinforcement = reinforce.map((reg) => structuredClone(reg));
     if (obj.brep) row.brep = record(solidFileName(obj.fileName, obj.brep), obj.brep);
-    if (obj.modelPose) row.modelPose = { m: [...obj.modelPose.m], t: [...obj.modelPose.t] };
+    if (obj.modelPose) row.modelPose = copyPose(obj.modelPose);
     if (obj.frame === "part") row.frame = "part";
     if (obj.workplane) row.workplane = copyWorkplane(obj.workplane);
-    if (obj.sim) row.sim = cloneStudy(obj.sim);
-    if (obj.pivot) row.pivot = [...obj.pivot] as [number, number, number];
-    if (obj.chain) row.chain = { parent: obj.chain.parent, offset: [...obj.chain.offset] as [number, number, number], turn: [...obj.chain.turn] as ProjectPlacement["orient"] };
-    if (obj.jointLimits) {
-      row.jointLimits = {
-        ...(obj.jointLimits.x ? { x: [...obj.jointLimits.x] as [number, number] } : {}),
-        ...(obj.jointLimits.y ? { y: [...obj.jointLimits.y] as [number, number] } : {}),
-        ...(obj.jointLimits.z ? { z: [...obj.jointLimits.z] as [number, number] } : {}),
-      };
-    }
-    if (obj.sheet) row.sheet = true;
-    if (obj.glass) row.glass = true;
-    if (obj.glow) row.glow = obj.glow;
-    if (obj.color) row.color = obj.color;
-    if (obj.dontPrint) row.dontPrint = true;
-    if (obj.material !== undefined) row.material = obj.material;
+    Object.assign(row, copyMarks(obj));
     const seat = meshSeat(obj.bytes);
     if (seat !== undefined) row.meshSeatMm = seat;
     const saved = trees.get(obj.id);

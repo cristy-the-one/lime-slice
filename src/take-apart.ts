@@ -27,6 +27,7 @@
 import { interference, MESH_TOLERANCE_MM, treeOf } from "./interference.ts";
 import { crossesDeep, meshDistanceWithin, overlapDepth, triangleDistance } from "./contact.ts";
 import { applyPose, IDENTITY_POSE, inversePose, posedBounds, thenPose, turnDir, turnOffset, type Affine } from "./model-space.ts";
+import { cross, direction as unit, dot, negate } from "./vec.ts";
 
 export type Dir = [number, number, number];
 
@@ -123,13 +124,6 @@ const STANDS_OUT = 0.01;
  */
 const KEEP_BYTES = 256 * 1024 * 1024;
 
-const dot = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Dir, b: Dir): Dir => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const minus = (a: Dir): Dir => [-a[0], -a[1], -a[2]];
-function unit(a: Dir): Dir | null {
-  const length = Math.hypot(a[0], a[1], a[2]);
-  return length > 1e-9 ? [a[0] / length, a[1] / length, a[2] / length] : null;
-}
 
 /** A part in model space: its triangles, nine numbers each, its box, the middle and the half sides of the box it has in its own frame, and how long that is corner to corner. */
 interface Placed {
@@ -187,7 +181,7 @@ function lineAlong(direction: Dir, parts: number): Line {
   const u = unit(Math.abs(direction[0]) < 0.9 ? cross(direction, [1, 0, 0]) : cross(direction, [0, 1, 0]))!;
   return { direction, u, v: cross(direction, u), columns: new Array<Columns | undefined>(parts), pairs: null, held: new Map(), eased: new Map(), bytes: 0 };
 }
-const wayOf = (way: Way): Dir => (way.back ? minus(way.line.direction) : way.line.direction);
+const wayOf = (way: Way): Dir => (way.back ? negate(way.line.direction) : way.line.direction);
 
 /** The crossings of one part as they are found: which pixel, and how high. Used again for every part. */
 let hitPixel = new Uint32Array(1 << 16), hitHeight = new Float64Array(1 << 16);
@@ -376,7 +370,7 @@ function openWays(walls: readonly Wall[], leaning = false): Dir[] {
       if (Math.hypot(turn[0], turn[1], turn[2]) < 0.2) continue;
       const d = unit(turn)!;
       offer(d);
-      offer(minus(d));
+      offer(negate(d));
     }
   }
   const found: Dir[] = [];
@@ -608,7 +602,7 @@ class Bench {
     let known = line.pairs?.[key] ?? 0;
     if (!known) {
       known = 4;
-      if ((this.past(i, j, line.direction) > 0 || this.past(i, j, minus(line.direction)) > 0) && this.over(line, i, j)) {
+      if ((this.past(i, j, line.direction) > 0 || this.past(i, j, negate(line.direction)) > 0) && this.over(line, i, j)) {
         const [own, other] = this.facing(line, i, j), both = overlap(own, other);
         let up = 0, down = 0;
         for (let y = 0; y < both.high && (up < FEW || down < FEW); y += 1) {
@@ -645,7 +639,7 @@ class Bench {
     let axes = this.axes.get(i);
     if (!axes) this.axes.set(i, (axes = shapeAxes(world)));
     const ways: Way[] = [];
-    for (const d of [...this.open(i, others), ...axes.flatMap((axis) => [axis, minus(axis)])]) {
+    for (const d of [...this.open(i, others), ...axes.flatMap((axis) => [axis, negate(axis)])]) {
       const way = this.way(d, long);
       if (!ways.some((known) => known.line === way.line && known.back === way.back)) ways.push(way);
     }
@@ -828,7 +822,7 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         if (![...ways, ...bench.allRound()].every((way) => bench.blocks(way, i, j))) continue;
         let best: ApartHold | null = null;
         for (const line of new Set(ways.map((way) => way.line))) {
-          const there = bench.catches(i, j, line.direction), back = bench.catches(i, j, minus(line.direction));
+          const there = bench.catches(i, j, line.direction), back = bench.catches(i, j, negate(line.direction));
           const play: [number, number] = [there?.mm ?? 0, back?.mm ?? 0];
           if (!best || play[0] + play[1] > best.playMm[0] + best.playMm[1]) best = { a: idOf(i), b: idOf(j), direction: line.direction, playMm: play, at: [there?.at ?? null, back?.at ?? null] };
         }

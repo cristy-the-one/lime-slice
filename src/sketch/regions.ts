@@ -17,7 +17,6 @@ import {
   arcPoint,
   curveIntersect,
   curveOf,
-  dist,
   leftNormal,
   pointOn,
   samePt,
@@ -26,8 +25,12 @@ import {
   type Pt,
   SPLINE_THROUGH_MAX,
   throughPoints,
+  wrap01,
+  paramSpans,
+  clamp01,
 } from "./geom.ts";
 import type { SketchData } from "./model.ts";
+import { dist2, turn2 } from "../vec.ts";
 
 const TAU = Math.PI * 2;
 /** Faces smaller than this are gaps left by a curve that was traced both ways. */
@@ -605,7 +608,7 @@ function pieceArea(piece: Piece): number {
 }
 
 function pieceSpan(piece: Piece): number {
-  if (piece.kind === "line") return dist(piece.a, piece.b);
+  if (piece.kind === "line") return dist2(piece.a, piece.b);
   if (piece.kind === "arc") return Math.abs(piece.sweep) * piece.radius;
   return spanLengths(piece.points).reduce((sum, length) => sum + length, 0);
 }
@@ -692,14 +695,10 @@ function winding(poly: readonly Pt[], pt: Pt): number {
     const b = poly[(i + 1) % poly.length]!;
     if (samePt(a, b)) continue;
     if (a[1] <= pt[1]) {
-      if (b[1] > pt[1] && cross(a, b, pt) > 0) wind += 1;
-    } else if (b[1] <= pt[1] && cross(a, b, pt) < 0) wind -= 1;
+      if (b[1] > pt[1] && turn2(a, b, pt) > 0) wind += 1;
+    } else if (b[1] <= pt[1] && turn2(a, b, pt) < 0) wind -= 1;
   }
   return wind;
-}
-
-function cross(a: Pt, b: Pt, p: Pt): number {
-  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 }
 
 function centroid(poly: readonly Pt[]): Pt {
@@ -720,7 +719,7 @@ function pieceMid(piece: Piece): Pt {
 
 function pieceTangent(piece: Piece): Pt {
   if (piece.kind === "line") {
-    const length = dist(piece.a, piece.b) || 1;
+    const length = dist2(piece.a, piece.b) || 1;
     return [(piece.b[0] - piece.a[0]) / length, (piece.b[1] - piece.a[1]) / length];
   }
   if (piece.kind === "arc") {
@@ -731,7 +730,7 @@ function pieceTangent(piece: Piece): Pt {
   const i = Math.max(0, Math.floor(piece.points.length / 2) - 1);
   const a = piece.points[i]!;
   const b = piece.points[Math.min(piece.points.length - 1, i + 1)]!;
-  const length = dist(a, b) || 1;
+  const length = dist2(a, b) || 1;
   return [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
 }
 
@@ -741,7 +740,7 @@ function asArc(piece: Extract<Piece, { kind: "arc" }>) {
 
 function vertexAt(vertices: Vertex[], pt: Pt): number {
   for (const vertex of vertices) {
-    if (dist(vertex.at, pt) <= EPS) return vertex.id;
+    if (dist2(vertex.at, pt) <= EPS) return vertex.id;
   }
   const id = vertices.length;
   vertices.push({ id, at: clonePt(pt) });
@@ -760,28 +759,6 @@ function uniqueParams(splits: { t: number; vid: number }[], closed: boolean): nu
     out.push(value);
   }
   return out;
-}
-
-function paramSpans(params: number[], closed: boolean): [number, number][] {
-  if (!closed) {
-    const values = [...params];
-    if (!values.some((value) => value <= 1e-8)) values.unshift(0);
-    if (!values.some((value) => value >= 1 - 1e-8)) values.push(1);
-    values.sort((a, b) => a - b);
-    const spans: [number, number][] = [];
-    for (let i = 0; i < values.length - 1; i++) {
-      if (values[i + 1]! - values[i]! > 1e-8) spans.push([values[i]!, values[i + 1]!]);
-    }
-    return spans;
-  }
-  if (!params.length) return [[0, 1]];
-  const spans: [number, number][] = [];
-  for (let i = 0; i < params.length; i++) {
-    const t0 = params[i]!;
-    const t1 = i + 1 < params.length ? params[i + 1]! : params[0]! + 1;
-    if (t1 - t0 > 1e-8) spans.push([t0, t1]);
-  }
-  return spans;
 }
 
 function edgeKey(v0: number, v1: number, piece: Piece): string {
@@ -805,22 +782,9 @@ function normalizeParam(curve: Curve, t: number): number {
   return wrap01(t);
 }
 
-function wrap01(t: number): number {
-  let value = t % 1;
-  if (value < 0) value += 1;
-  if (value > 1 - 1e-9) return 0;
-  return value;
-}
-
-function clamp01(t: number): number {
-  if (t < 0) return 0;
-  if (t > 1) return 1;
-  return t;
-}
-
 function spanLengths(samples: readonly Pt[]): number[] {
   const lengths: number[] = [];
-  for (let i = 0; i < samples.length - 1; i++) lengths.push(dist(samples[i]!, samples[i + 1]!));
+  for (let i = 0; i < samples.length - 1; i++) lengths.push(dist2(samples[i]!, samples[i + 1]!));
   return lengths;
 }
 
@@ -842,8 +806,8 @@ function arcSegmentArea(a: Pt, through: Pt, b: Pt): number {
 }
 
 function collinear(a: Pt, b: Pt, c: Pt): boolean {
-  const ab = dist(a, b);
-  const bc = dist(b, c);
+  const ab = dist2(a, b);
+  const bc = dist2(b, c);
   if (ab <= EPS || bc <= EPS) return true;
   const crossAbs = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
   return crossAbs <= 1e-8 * (ab + bc) && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) > 0;

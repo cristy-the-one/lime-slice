@@ -8,6 +8,7 @@ import type { Affine } from "./model-space.ts";
 import { applyPose, IDENTITY_POSE } from "./model-space.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
 import { pathTo, type ModelOp, type ModelTree, type Vec3 } from "./model-tree.ts";
+import { cross, dot, polar, turn2 } from "./vec.ts";
 
 /** Steps along each fillet and each involute. The same count the recipe uses. */
 const PAIR_FLANK = 8;
@@ -146,15 +147,11 @@ function toothErrDeg(delta: number, pitch: number): number {
   return d;
 }
 
-function orient(a: P2, b: P2, c: P2): number {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-}
-
 function segmentsCross(a: P2, b: P2, c: P2, d: P2): boolean {
-  const o1 = orient(a, b, c);
-  const o2 = orient(a, b, d);
-  const o3 = orient(c, d, a);
-  const o4 = orient(c, d, b);
+  const o1 = turn2(a, b, c);
+  const o2 = turn2(a, b, d);
+  const o3 = turn2(c, d, a);
+  const o4 = turn2(c, d, b);
   return o1 * o2 < 0 && o3 * o4 < 0;
 }
 
@@ -204,10 +201,6 @@ function outlinesCross(driver: P2[], driverAt: P2, driverTip: number, driven: P2
     }
   }
   return false;
-}
-
-function polar(rho: number, angle: number): P2 {
-  return [rho * Math.cos(angle), rho * Math.sin(angle)];
 }
 
 function psi(gear: Spur): number {
@@ -703,14 +696,6 @@ export function classifyRack(pinion: Spur, rack: Spur, pinionAt: P2, pinionPhase
 /** `classifyRack` after the pinion turns `angleDeg` and the rack travels with it. */
 export function rackTurn(pinion: Spur, rack: Spur, pinionAt: P2, pinionPhaseDeg: number, rackPhaseMm: number, angleDeg: number): PairReport {
   return classifyRack(pinion, rack, pinionAt, pinionPhaseDeg + angleDeg, rackPhaseMm + rackTravel(angleDeg, pinion.teeth, rack.module));
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
 function normalize(v: Vec3): Vec3 {

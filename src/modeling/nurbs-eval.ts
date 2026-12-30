@@ -7,6 +7,8 @@
  * Open CASCADE `Geom_BSplineCurve` / `Geom_BSplineSurface` (< 1e-6 mm parity).
  */
 
+import { len, cross } from "../vec.ts";
+
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 
@@ -239,8 +241,8 @@ export function basisFunsDerivs(span: number, u: number, p: number, U: readonly 
   return ders;
 }
 
-/** Exact evaluation of a 2D NURBS curve (point, 1st & 2nd derivatives, unit tangent, left normal, signed curvature). */
-export function evalNurbsCurve2D(spec: NurbsCurve2D, uRaw: number): CurveEval2D {
+/** The point of a curve at `uRaw` and its first two derivatives, a coordinate at a time, from its poles made homogeneous. */
+function curveDerivs(spec: NurbsCurve2D | NurbsCurve3D, uRaw: number): { c: number[]; d1: number[]; d2: number[]; speed: number } {
   const N = spec.poles.length;
   const rk = resolveCurveKnots(N, spec.degree, spec.knots, spec.mults, spec.periodic === true);
   const p = rk.degree;
@@ -252,108 +254,45 @@ export function evalNurbsCurve2D(spec: NurbsCurve2D, uRaw: number): CurveEval2D 
   } else {
     u = Math.max(rk.uMin, Math.min(rk.uMax, u));
   }
-  const nCtrl = rk.periodic ? N + p - 1 : N - 1;
-  const span = findSpan(nCtrl, p, u, rk.flat);
+  const span = findSpan(rk.periodic ? N + p - 1 : N - 1, p, u, rk.flat);
   const ders = basisFunsDerivs(span, u, p, rk.flat, maxD);
-
-  // Homogeneous derivatives A^(k) = (wx, wy, w) for k = 0, 1, 2
-  const ax = [0, 0, 0];
-  const ay = [0, 0, 0];
-  const aw = [0, 0, 0];
+  const dims = spec.poles[0]!.length;
+  // Homogeneous derivatives A^(k) = (wx, wy, wz, w) for k = 0, 1, 2.
+  const A = Array.from({ length: dims }, () => [0, 0, 0]);
+  const W = [0, 0, 0];
   for (let k = 0; k <= maxD; k += 1) {
     for (let j = 0; j <= p; j += 1) {
       const idx = rk.periodic ? (((span - p + j) % N) + N) % N : span - p + j;
       const pole = spec.poles[idx]!;
       const w = spec.weights && spec.weights.length === N ? spec.weights[idx]! : 1.0;
       const basis = ders[k]![j]!;
-      ax[k]! += basis * pole[0] * w;
-      ay[k]! += basis * pole[1] * w;
-      aw[k]! += basis * w;
+      for (let dim = 0; dim < dims; dim += 1) A[dim]![k]! += basis * pole[dim]! * w;
+      W[k]! += basis * w;
     }
   }
+  const w0 = W[0]! || 1.0;
+  const c = A.map((a) => a[0]! / w0);
+  const d1 = A.map((a, i) => (a[1]! - W[1]! * c[i]!) / w0);
+  const d2 = A.map((a, i) => (a[2]! - 2 * W[1]! * d1[i]! - W[2]! * c[i]!) / w0);
+  return { c, d1, d2, speed: Math.hypot(...d1) };
+}
 
-  const w0 = aw[0]! || 1.0;
-  const cx = ax[0]! / w0;
-  const cy = ay[0]! / w0;
-  const d1x = (ax[1]! - aw[1]! * cx) / w0;
-  const d1y = (ay[1]! - aw[1]! * cy) / w0;
-  const d2x = (ax[2]! - 2 * aw[1]! * d1x - aw[2]! * cx) / w0;
-  const d2y = (ay[2]! - 2 * aw[1]! * d1y - aw[2]! * cy) / w0;
-
-  const speed = Math.hypot(d1x, d1y);
-  const tx = speed > 1e-12 ? d1x / speed : 1;
-  const ty = speed > 1e-12 ? d1y / speed : 0;
-  const curvature = speed > 1e-12 ? (d1x * d2y - d1y * d2x) / (speed * speed * speed) : 0;
-  return {
-    point: [cx, cy],
-    d1: [d1x, d1y],
-    d2: [d2x, d2y],
-    tangent: [tx, ty],
-    normal: [-ty, tx],
-    curvature,
-  };
+/** Exact evaluation of a 2D NURBS curve (point, 1st & 2nd derivatives, unit tangent, left normal, signed curvature). */
+export function evalNurbsCurve2D(spec: NurbsCurve2D, uRaw: number): CurveEval2D {
+  const { c, d1, d2, speed } = curveDerivs(spec, uRaw);
+  const tangent: Vec2 = speed > 1e-12 ? [d1[0]! / speed, d1[1]! / speed] : [1, 0];
+  const curvature = speed > 1e-12 ? (d1[0]! * d2[1]! - d1[1]! * d2[0]!) / (speed * speed * speed) : 0;
+  return { point: c as Vec2, d1: d1 as Vec2, d2: d2 as Vec2, tangent, normal: [-tangent[1], tangent[0]], curvature };
 }
 
 /** Exact evaluation of a 3D NURBS curve (point, 1st & 2nd derivatives, unit tangent, unsigned curvature). */
 export function evalNurbsCurve3D(spec: NurbsCurve3D, uRaw: number): CurveEval3D {
-  const N = spec.poles.length;
-  const rk = resolveCurveKnots(N, spec.degree, spec.knots, spec.mults, spec.periodic === true);
-  const p = rk.degree;
-  const maxD = Math.min(2, p);
-  let u = uRaw;
-  if (rk.periodic) {
-    const period = rk.uMax - rk.uMin;
-    u = rk.uMin + ((((u - rk.uMin) % period) + period) % period);
-  } else {
-    u = Math.max(rk.uMin, Math.min(rk.uMax, u));
-  }
-  const nCtrl = rk.periodic ? N + p - 1 : N - 1;
-  const span = findSpan(nCtrl, p, u, rk.flat);
-  const ders = basisFunsDerivs(span, u, p, rk.flat, maxD);
-
-  const ax = [0, 0, 0];
-  const ay = [0, 0, 0];
-  const az = [0, 0, 0];
-  const aw = [0, 0, 0];
-  for (let k = 0; k <= maxD; k += 1) {
-    for (let j = 0; j <= p; j += 1) {
-      const idx = rk.periodic ? (((span - p + j) % N) + N) % N : span - p + j;
-      const pole = spec.poles[idx]!;
-      const w = spec.weights && spec.weights.length === N ? spec.weights[idx]! : 1.0;
-      const basis = ders[k]![j]!;
-      ax[k]! += basis * pole[0] * w;
-      ay[k]! += basis * pole[1] * w;
-      az[k]! += basis * pole[2] * w;
-      aw[k]! += basis * w;
-    }
-  }
-
-  const w0 = aw[0]! || 1.0;
-  const cx = ax[0]! / w0;
-  const cy = ay[0]! / w0;
-  const cz = az[0]! / w0;
-  const d1x = (ax[1]! - aw[1]! * cx) / w0;
-  const d1y = (ay[1]! - aw[1]! * cy) / w0;
-  const d1z = (az[1]! - aw[1]! * cz) / w0;
-  const d2x = (ax[2]! - 2 * aw[1]! * d1x - aw[2]! * cx) / w0;
-  const d2y = (ay[2]! - 2 * aw[1]! * d1y - aw[2]! * cy) / w0;
-  const d2z = (az[2]! - 2 * aw[1]! * d1z - aw[2]! * cz) / w0;
-
-  const speed = Math.hypot(d1x, d1y, d1z);
-  const tx = speed > 1e-12 ? d1x / speed : 1;
-  const ty = speed > 1e-12 ? d1y / speed : 0;
-  const tz = speed > 1e-12 ? d1z / speed : 0;
-  const crx = d1y * d2z - d1z * d2y;
-  const cry = d1z * d2x - d1x * d2z;
-  const crz = d1x * d2y - d1y * d2x;
-  const curvature = speed > 1e-12 ? Math.hypot(crx, cry, crz) / (speed * speed * speed) : 0;
-  return {
-    point: [cx, cy, cz],
-    d1: [d1x, d1y, d1z],
-    d2: [d2x, d2y, d2z],
-    tangent: [tx, ty, tz],
-    curvature,
-  };
+  const at = curveDerivs(spec, uRaw);
+  const { speed } = at;
+  const [point, d1, d2] = [at.c as Vec3, at.d1 as Vec3, at.d2 as Vec3];
+  const tangent: Vec3 = speed > 1e-12 ? [d1[0] / speed, d1[1] / speed, d1[2] / speed] : [1, 0, 0];
+  const curvature = speed > 1e-12 ? len(cross(d1, d2)) / (speed * speed * speed) : 0;
+  return { point, d1, d2, tangent, curvature };
 }
 
 /**
@@ -405,23 +344,23 @@ function curvePoint2D(spec: NurbsCurve2D, rk: ResolvedKnots): (uRaw: number) => 
   };
 }
 
+/** The knot spans of a curve that are not empty: from, to. */
+const spansOf = (rk: ResolvedKnots, least = 1e-12): [number, number][] => rk.knots.slice(1).flatMap((b, i) => (b > rk.knots[i]! + least ? [[rk.knots[i]!, b] as [number, number]] : []));
+
+/** `steps` samples of each span, every knot hit once: `at` gets the span, and which step it is. */
+function perSpan<T>(rk: ResolvedKnots, steps: number, at: (a: number, b: number, k: number) => T, least?: number): T[] {
+  const out: T[] = [];
+  for (const [a, b] of spansOf(rk, least)) for (let k = out.length === 0 ? 0 : 1; k <= steps; k += 1) out.push(at(a, b, k));
+  return out;
+}
+
 /** Sample a 2D NURBS curve span-by-span so interior sharp knots are always hit exactly. `samplesPerSpan` is per knot span. */
 export function sampleNurbsCurve2D(spec: NurbsCurve2D, samplesPerSpan = 16): Vec2[] {
   if (spec.poles.length < 2) return spec.poles.map((pt) => [pt[0], pt[1]]);
   const rk = resolveCurveKnots(spec.poles.length, spec.degree, spec.knots, spec.mults, spec.periodic === true);
   const at = curvePoint2D(spec, rk);
   const steps = Math.max(2, Math.floor(samplesPerSpan));
-  const out: Vec2[] = [];
-  for (let s = 0; s + 1 < rk.knots.length; s += 1) {
-    const a = rk.knots[s]!;
-    const b = rk.knots[s + 1]!;
-    if (!(b > a + 1e-12)) continue;
-    const start = out.length === 0 ? 0 : 1;
-    for (let k = start; k <= steps; k += 1) {
-      const u = a + ((b - a) * k) / steps;
-      out.push(at(u));
-    }
-  }
+  const out = perSpan(rk, steps, (a, b, k) => at(a + ((b - a) * k) / steps));
   if (rk.periodic && out.length >= 2) {
     out[out.length - 1] = [out[0]![0], out[0]![1]];
   }
@@ -438,10 +377,7 @@ export function sampleNurbsCurve2DChord(spec: NurbsCurve2D, chordMm = 0.005, max
   const rk = resolveCurveKnots(spec.poles.length, spec.degree, spec.knots, spec.mults, spec.periodic === true);
   const spans: { a: number; b: number; n: number }[] = [];
   let total = 1;
-  for (let s = 0; s + 1 < rk.knots.length; s += 1) {
-    const a = rk.knots[s]!;
-    const b = rk.knots[s + 1]!;
-    if (!(b > a + 1e-12)) continue;
+  for (const [a, b] of spansOf(rk)) {
     let bend = 0;
     for (let k = 0; k <= 6; k += 1) {
       const e = evalNurbsCurve2D(spec, a + ((b - a) * (k === 0 ? 1e-6 : k === 6 ? 1 - 1e-6 : k / 6)));
@@ -468,17 +404,7 @@ export function sampleNurbsCurve3D(spec: NurbsCurve3D, samplesPerSpan = 16): Vec
   if (spec.poles.length < 2) return spec.poles.map((pt) => [pt[0], pt[1], pt[2]]);
   const rk = resolveCurveKnots(spec.poles.length, spec.degree, spec.knots, spec.mults, spec.periodic === true);
   const steps = Math.max(2, Math.floor(samplesPerSpan));
-  const out: Vec3[] = [];
-  for (let s = 0; s + 1 < rk.knots.length; s += 1) {
-    const a = rk.knots[s]!;
-    const b = rk.knots[s + 1]!;
-    if (!(b > a + 1e-12)) continue;
-    const start = out.length === 0 ? 0 : 1;
-    for (let k = start; k <= steps; k += 1) {
-      const u = a + ((b - a) * k) / steps;
-      out.push(evalNurbsCurve3D(spec, u).point);
-    }
-  }
+  const out = perSpan(rk, steps, (a, b, k) => evalNurbsCurve3D(spec, a + ((b - a) * k) / steps).point);
   if (rk.periodic && out.length >= 2) {
     out[out.length - 1] = [out[0]![0], out[0]![1], out[0]![2]];
   }
@@ -502,18 +428,8 @@ export function curvatureComb2D(
   if (spec.poles.length < 2) return { needles: [], envelope: [], maxCurvature: 0 };
   const rk = resolveCurveKnots(spec.poles.length, spec.degree, spec.knots, spec.mults, spec.periodic === true);
   const steps = Math.max(4, Math.floor(options.samplesPerSpan ?? 12));
-  const evals: CurveEval2D[] = [];
-  for (let s = 0; s + 1 < rk.knots.length; s += 1) {
-    const a = rk.knots[s]!;
-    const b = rk.knots[s + 1]!;
-    if (!(b > a + 1e-12)) continue;
-    const start = evals.length === 0 ? 0 : 1;
-    for (let k = start; k <= steps; k += 1) {
-      // Nudge slightly off endpoints of sharp interior knots to read clean one-sided curvature.
-      const frac = k === 0 ? 1e-5 : k === steps ? 1 - 1e-5 : k / steps;
-      evals.push(evalNurbsCurve2D(spec, a + (b - a) * frac));
-    }
-  }
+  // Nudge slightly off endpoints of sharp interior knots to read clean one-sided curvature.
+  const evals = perSpan(rk, steps, (a, b, k) => evalNurbsCurve2D(spec, a + (b - a) * (k === 0 ? 1e-5 : k === steps ? 1 - 1e-5 : k / steps)));
   const maxCurvature = evals.reduce((m, e) => Math.max(m, Math.abs(e.curvature)), 0);
   const scale =
     options.scale !== undefined
@@ -539,64 +455,18 @@ export function curvatureComb2D(
 export function insertNurbsKnot2D(spec: NurbsCurve2D, u: number, times = 1): NurbsCurve2D {
   if (spec.periodic) throw new Error("Knot insertion is implemented for clamped curves.");
   const rk = resolveCurveKnots(spec.poles.length, spec.degree, spec.knots, spec.mults, false);
-  const p = rk.degree;
-  const clampedU = Math.max(rk.uMin + 1e-9, Math.min(rk.uMax - 1e-9, u));
-  const r = Math.max(1, Math.floor(times));
-
-  // Represent poles in homogeneous coordinates (wx, wy, w).
-  let U = [...rk.flat];
-  let Pw: [number, number, number][] = spec.poles.map((pt, i) => {
-    const w = spec.weights && spec.weights.length === spec.poles.length ? spec.weights[i]! : 1.0;
-    return [pt[0] * w, pt[1] * w, w];
+  const weighed = spec.weights?.length === spec.poles.length ? spec.weights : null;
+  const Pw = spec.poles.map(([x, y], i): Hom => {
+    const w = weighed ? weighed[i]! : 1.0;
+    return [x * w, y * w, 0, w];
   });
-
-  for (let step = 0; step < r; step += 1) {
-    const n = Pw.length - 1;
-    const k = findSpan(n, p, clampedU, U);
-    // Count existing multiplicity at clampedU; cap at degree p.
-    let s = 0;
-    for (const kv of U) if (Math.abs(kv - clampedU) < 1e-10) s += 1;
-    if (s >= p) break;
-
-    const nextU = [...U.slice(0, k + 1), clampedU, ...U.slice(k + 1)];
-    const nextPw: [number, number, number][] = new Array(Pw.length + 1);
-    for (let i = 0; i <= k - p; i += 1) nextPw[i] = [...Pw[i]!] as [number, number, number];
-    for (let i = k - p + 1; i <= k; i += 1) {
-      const denom = U[i + p]! - U[i]!;
-      const alpha = denom > 1e-14 ? (clampedU - U[i]!) / denom : 0;
-      const a = Pw[i]!;
-      const b = Pw[i - 1]!;
-      nextPw[i] = [
-        alpha * a[0] + (1 - alpha) * b[0],
-        alpha * a[1] + (1 - alpha) * b[1],
-        alpha * a[2] + (1 - alpha) * b[2],
-      ];
-    }
-    for (let i = k + 1; i <= n + 1; i += 1) nextPw[i] = [...Pw[i - 1]!] as [number, number, number];
-    U = nextU;
-    Pw = nextPw;
-  }
-
-  // Collapse flat U back into distinct (knots, mults).
-  const knots: number[] = [];
-  const mults: number[] = [];
-  for (const kv of U) {
-    if (knots.length > 0 && Math.abs(knots[knots.length - 1]! - kv) < 1e-10) {
-      mults[mults.length - 1] = mults[mults.length - 1]! + 1;
-    } else {
-      knots.push(kv);
-      mults.push(1);
-    }
-  }
-  const poles: Vec2[] = Pw.map(([wx, wy, w]) => [wx / w, wy / w]);
-  const weights: number[] = Pw.map(([, , w]) => w);
-  const allOne = weights.every((w) => Math.abs(w - 1) < 1e-9);
+  const made = insertHom(rk.flat, Pw, rk.degree, u, Math.max(1, Math.floor(times)));
+  const weights = made.pw.map((pole) => pole[3]);
   return {
-    poles,
-    ...(allOne ? {} : { weights }),
-    degree: p,
-    knots,
-    mults,
+    poles: made.pw.map(([wx, wy, , w]): Vec2 => [wx / w, wy / w]),
+    ...(weights.every((w) => Math.abs(w - 1) < 1e-9) ? {} : { weights }),
+    degree: rk.degree,
+    ...collapseKnots(made.flat),
   };
 }
 
@@ -843,15 +713,7 @@ export function bicubicGrid(nu = 8, nv = 8, spacing = 10): Vec3[][] {
 
 function sampleParams(rk: ResolvedKnots, samplesPerSpan: number): number[] {
   const steps = Math.max(1, Math.floor(samplesPerSpan));
-  const out: number[] = [];
-  for (let s = 0; s + 1 < rk.knots.length; s += 1) {
-    const a = rk.knots[s]!;
-    const b = rk.knots[s + 1]!;
-    if (!(b > a)) continue;
-    const start = out.length === 0 ? 0 : 1;
-    for (let k = start; k <= steps; k += 1) out.push(a + (b - a) * (k / steps));
-  }
-  return out;
+  return perSpan(rk, steps, (a, b, k) => a + (b - a) * (k / steps), 0);
 }
 
 /** One direction's sample parameters with their span and basis values (and first derivatives), worked out once per knot vector. */
@@ -1405,41 +1267,31 @@ function checkedSurface(spec: NurbsSurface3D): NurbsSurface3D | string {
   return surfaceRefusal(spec) ?? spec;
 }
 
+/** The surface with every curve along `axis` made anew by `change`: each column for U, each row for V. */
+function alongAxis(spec: NurbsSurface3D, axis: "u" | "v", change: (flat: number[], poles: Hom[], degree: number) => { flat: number[]; pw: Hom[]; degree?: number }): NurbsSurface3D | string {
+  const { u, v } = resolvedBoth(spec);
+  const own = axis === "u" ? u : v;
+  const count = axis === "u" ? spec.poles[0]!.length : spec.poles.length;
+  const lines = Array.from({ length: count }, (_, i) => change(own.flat, axis === "u" ? columnPoles(spec, i) : rowPoles(spec, i), own.degree));
+  const { knots, mults } = collapseKnots(lines[0]!.flat);
+  const made = lines.map((line) => fromHom(line.pw));
+  const across = <T,>(rows: T[][]): T[][] => (axis === "u" ? rows[0]!.map((_, i) => rows.map((row) => row[i]!)) : rows);
+  const poles = across(made.map((line) => line.poles));
+  const weights = across(made.map((line) => line.weights));
+  const degree = lines[0]!.degree ?? own.degree;
+  const kept = weightsMatter(weights) ? { weights } : {};
+  return checkedSurface(axis === "u"
+    ? { poles, ...kept, degreeU: degree, degreeV: v.degree, knotsU: knots, multsU: mults, knotsV: v.knots, multsV: v.mults }
+    : { poles, ...kept, degreeU: u.degree, degreeV: degree, knotsU: u.knots, multsU: u.mults, knotsV: knots, multsV: mults });
+}
+
 /** Insert `times` copies of `param` along U (every column) or V (every row). The surface does not move. */
 export function insertSurfaceKnot(spec: NurbsSurface3D, axis: "u" | "v", param: number, times = 1): NurbsSurface3D | string {
   const refusal = surfaceRefusal(spec);
   if (refusal) return refusal;
   if (spec.periodicU || spec.periodicV) return "Knot insertion on this surface is for a clamped grid.";
-  const nu = spec.poles.length;
-  const nv = spec.poles[0]!.length;
   const count = Math.max(1, Math.floor(times));
-  const both = resolvedBoth(spec);
-  if (axis === "u") {
-    const rk = both.u;
-    const columns = Array.from({ length: nv }, (_, iv) => insertHom(rk.flat, columnPoles(spec, iv), rk.degree, param, count));
-    const collapsed = collapseKnots(columns[0]!.flat);
-    const poles: Vec3[][] = columns[0]!.pw.map(() => []);
-    const weights: number[][] = columns[0]!.pw.map(() => []);
-    for (let iv = 0; iv < nv; iv += 1) {
-      const made = fromHom(columns[iv]!.pw);
-      for (let iu = 0; iu < made.poles.length; iu += 1) {
-        poles[iu]![iv] = made.poles[iu]!;
-        weights[iu]![iv] = made.weights[iu]!;
-      }
-    }
-    return checkedSurface({ poles, ...(weightsMatter(weights) ? { weights } : {}), degreeU: rk.degree, degreeV: both.v.degree, knotsU: collapsed.knots, multsU: collapsed.mults, knotsV: both.v.knots, multsV: both.v.mults });
-  }
-  const rk = both.v;
-  const rows = Array.from({ length: nu }, (_, iu) => insertHom(rk.flat, rowPoles(spec, iu), rk.degree, param, count));
-  const collapsed = collapseKnots(rows[0]!.flat);
-  const poles: Vec3[][] = [];
-  const weights: number[][] = [];
-  for (let iu = 0; iu < nu; iu += 1) {
-    const made = fromHom(rows[iu]!.pw);
-    poles.push(made.poles);
-    weights.push(made.weights);
-  }
-  return checkedSurface({ poles, ...(weightsMatter(weights) ? { weights } : {}), degreeU: both.u.degree, degreeV: rk.degree, knotsU: both.u.knots, multsU: both.u.mults, knotsV: collapsed.knots, multsV: collapsed.mults });
+  return alongAxis(spec, axis, (flat, poles, degree) => insertHom(flat, poles, degree, param, count));
 }
 
 /** Raise the multiplicity at `param` to the degree, a sharp crease that does not move the surface. */
@@ -1596,34 +1448,7 @@ export function elevateSurfaceDegree(spec: NurbsSurface3D, axis: "u" | "v", step
   const both = resolvedBoth(spec);
   const asked = (axis === "u" ? both.u.degree : both.v.degree) + count;
   if (asked > MAX_SURFACE_DEGREE) return `A NURBS surface's degree in ${axis.toUpperCase()} can be raised to at most ${MAX_SURFACE_DEGREE}; it asked for ${asked}.`;
-  const nu = spec.poles.length;
-  const nv = spec.poles[0]!.length;
-  if (axis === "u") {
-    const rk = both.u;
-    const columns = Array.from({ length: nv }, (_, iv) => elevateCurve(rk.flat, columnPoles(spec, iv), rk.degree, count));
-    const collapsed = collapseKnots(columns[0]!.flat);
-    const poles: Vec3[][] = columns[0]!.pw.map(() => []);
-    const weights: number[][] = columns[0]!.pw.map(() => []);
-    for (let iv = 0; iv < nv; iv += 1) {
-      const made = fromHom(columns[iv]!.pw);
-      for (let iu = 0; iu < made.poles.length; iu += 1) {
-        poles[iu]![iv] = made.poles[iu]!;
-        weights[iu]![iv] = made.weights[iu]!;
-      }
-    }
-    return checkedSurface({ poles, ...(weightsMatter(weights) ? { weights } : {}), degreeU: columns[0]!.degree, degreeV: both.v.degree, knotsU: collapsed.knots, multsU: collapsed.mults, knotsV: both.v.knots, multsV: both.v.mults });
-  }
-  const rk = both.v;
-  const rows = Array.from({ length: nu }, (_, iu) => elevateCurve(rk.flat, rowPoles(spec, iu), rk.degree, count));
-  const collapsed = collapseKnots(rows[0]!.flat);
-  const poles: Vec3[][] = [];
-  const weights: number[][] = [];
-  for (let iu = 0; iu < nu; iu += 1) {
-    const made = fromHom(rows[iu]!.pw);
-    poles.push(made.poles);
-    weights.push(made.weights);
-  }
-  return checkedSurface({ poles, ...(weightsMatter(weights) ? { weights } : {}), degreeU: both.u.degree, degreeV: rows[0]!.degree, knotsU: both.u.knots, multsU: both.u.mults, knotsV: collapsed.knots, multsV: collapsed.mults });
+  return alongAxis(spec, axis, (flat, poles, degree) => elevateCurve(flat, poles, degree, count));
 }
 
 /**

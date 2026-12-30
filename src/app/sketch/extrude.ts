@@ -2,7 +2,7 @@
 import { S } from "./state";
 import { demoMade } from "./demo";
 import { afterFeature, armProbe, committed, featureEdit, withSketchName } from "./feature";
-import { add3, ghostSpan, scale3, unit3 } from "./helpers";
+import { ghostSpan } from "./helpers";
 import { leaveEditing } from "./keys";
 import { endLoft } from "./loft";
 import { endRevolve } from "./revolve";
@@ -24,6 +24,7 @@ import { withExprs } from "../../modeling/params.ts";
 import { state } from "../state";
 import { chooseRegions, regionsOfOutlines, sketchTouchesSolid, resolveExtrudeMode, buildSketchExtrude, modeLabel, regionsCentroid, solidFrameOf, regionSamples } from "../../sketch/extrude";
 import { type Region, regionAt, sketchRegions } from "../../sketch/regions";
+import { add, direction, scale } from "../../vec.ts";
 
 /** H1: keep this sketch as a card and pick a face for the holes. */
 export function startOnFace() {
@@ -276,8 +277,8 @@ function dragDistance(ev: { x: number; y: number; ctrl: boolean; shift: boolean 
   const origin = toWorld(frame, centre);
   const dir = frame.w;
   const ray = S.host.view.pointerRay(ev.x, ev.y);
-  const rayDir = unit3(ray.direction);
-  const axis = unit3(dir);
+  const rayDir = direction(ray.direction);
+  const axis = direction(dir);
   const parallel = rayDir && axis ? Math.abs(rayDir[0] * axis[0] + rayDir[1] * axis[1] + rayDir[2] * axis[2]) : 1;
   const mm = S.host.view.sketchView().mmPerPx;
   const endOn = axisOnScreen(origin, dir, mm);
@@ -345,7 +346,7 @@ export function paintExtrude() {
   S.host.view.setHandles([inPlaceArrow({ at: centre, dir: frame.w, outward: frame.w, distance: S.gesture.distance, id: "extrude", label: "Distance" })]);
   const solid = solidFrameOf(sketch);
   const span = ghostSpan(S.gesture.distance, S.gesture.slots >= 2 ? S.gesture.depth2 : null);
-  const shifted = { origin: add3(solid.origin, scale3(solid.w, span.from)) as Vec3, u: solid.u, v: solid.v };
+  const shifted = { origin: add(solid.origin, scale(solid.w, span.from)) as Vec3, u: solid.u, v: solid.v };
   const parts: number[] = [];
   for (const region of S.gesture.regions) {
     const soup = regionExtrude(shifted, regionSamples(region), span.to - span.from);

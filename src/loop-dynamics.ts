@@ -11,6 +11,8 @@ import { bakePiece, PoseRig, type BakedPiece, type BodyMass } from "./loop-rig.t
 import { type Integrals } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, turnDir, type Affine } from "./model-space.ts";
 import { closureGapMm, DRIVE_SPAN, loopFollowerIds, loopJointIds, loopKeyRefusals, loopPathIds, loopSentence, solveLoops } from "./pose-loops.ts";
+import { add, cross, dot as dotOf, scale as scaleOf, sub } from "./vec.ts";
+import { roundTo } from "./values.ts";
 
 /** 1 N·mm in g·mm²/s², the same unit src/dynamics.ts uses. */
 const N_MM = 1e6;
@@ -85,11 +87,6 @@ interface DriveLike { member: string; torqueNmm?: number; weightG?: number; radi
 
 export interface ReducedBuilt { coords: CoordLike[]; notes: string[]; loop: LoopModel }
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 function memberOf(assembly: Assembly, id: string): Member | undefined {
   return assembly.members.find((row) => row.object === id);
 }
@@ -141,21 +138,21 @@ function lineBasis(along: Vec3): { u: Vec3; v: Vec3; wn: number; tmp: Vec3 } {
   const tmp: Vec3 = Math.abs(along[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const w = cross(along, tmp);
   const wn = Math.hypot(...w) || 1;
-  const u = scale(w, 1 / wn);
+  const u = scaleOf(w, 1 / wn);
   return { u, v: cross(along, u), wn, tmp };
 }
 
 /** ∂Φ/∂q of a line closure. `dAlong` is ω × along for the joint's share of B's spin. */
 function lineRate(along: Vec3, delta: Vec3, dDelta: Vec3, dAlong: Vec3): [number, number] {
-  const s = dot(delta, along);
-  const rest = sub(delta, scale(along, s));
+  const s = dotOf(delta, along);
+  const rest = sub(delta, scaleOf(along, s));
   const { u, v, wn, tmp } = lineBasis(along);
-  const dS = dot(dDelta, along) + dot(delta, dAlong);
-  const dRest = sub(dDelta, add(scale(dAlong, s), scale(along, dS)));
+  const dS = dotOf(dDelta, along) + dotOf(delta, dAlong);
+  const dRest = sub(dDelta, add(scaleOf(dAlong, s), scaleOf(along, dS)));
   const dw = cross(dAlong, tmp);
-  const du = scale(sub(dw, scale(u, dot(u, dw))), 1 / wn);
+  const du = scaleOf(sub(dw, scaleOf(u, dotOf(u, dw))), 1 / wn);
   const dv = add(cross(dAlong, u), cross(along, du));
-  return [dot(dRest, u) + dot(rest, du), dot(dRest, v) + dot(rest, dv)];
+  return [dotOf(dRest, u) + dotOf(rest, du), dotOf(dRest, v) + dotOf(rest, dv)];
 }
 
 interface Columns { ids: string[]; columns: number[][]; error: number[]; gap: number }
@@ -182,10 +179,10 @@ function constraintColumns(assembly: Assembly, perDegree: boolean): Columns | nu
       errors.push(delta[0], delta[1], delta[2]);
     } else {
       const along = turnDir(poseB ?? IDENTITY_POSE, closure.b.along);
-      const s = dot(delta, along);
-      const rest = sub(delta, scale(along, s));
+      const s = dotOf(delta, along);
+      const rest = sub(delta, scaleOf(along, s));
       const { u, v } = lineBasis(along);
-      errors.push(dot(rest, u), dot(rest, v));
+      errors.push(dotOf(rest, u), dotOf(rest, v));
     }
     ids.forEach((id, j) => {
       const va = pointRate(assembly, poses, chainOf(closure.a.member), closure.a.member, closure.a.at, id);
@@ -641,10 +638,6 @@ function bakeBodies(rig: PoseRig, pieces: ReadonlyMap<string, MassPiece[]>): Map
   return out;
 }
 
-function round(value: number, digits: number): number {
-  return Math.round(value * 10 ** digits) / 10 ** digits;
-}
-
 function withTime(text: string, t: number): string {
   return `${text} at ${t.toFixed(4)} s`;
 }
@@ -1026,7 +1019,7 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
     const solid = driveBody.massG;
     driveBody.massG = drive.weightG;
     driveBody.drives = true;
-    notes.push(`The weight is ${driveBody.name}, taken as ${drive.weightG} g in place of its solid's ${round(solid, 1)} g, on an inextensible, massless cord; it does not swing.`);
+    notes.push(`The weight is ${driveBody.name}, taken as ${drive.weightG} g in place of its solid's ${roundTo(solid, 1)} g, on an inextensible, massless cord; it does not swing.`);
   } else if (prefer && (drive?.weightG !== undefined || drive?.radiusMm !== undefined)) {
     return { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
   }

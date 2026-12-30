@@ -22,10 +22,11 @@ import { sessionSliceRequest, stlBytes } from "../request.ts";
 import { reviewGcode } from "../review.ts";
 import { resolveWrite } from "../workspace.ts";
 import { openSheetRefusal } from "./sheet.ts";
-import { type CallMeta, type Job, type PlateObject, SLICE_WAIT_DEFAULT_S, SLICE_WAIT_MAX_S, STALE_SLICE, type SliceSummary, type ToolHandler, UNKNOWN_OBJECT, roundTo, shownName, standsOnNothing } from "./shared.ts";
+import { type CallMeta, type Job, type PlateObject, SLICE_WAIT_DEFAULT_S, SLICE_WAIT_MAX_S, STALE_SLICE, type SliceSummary, type ToolHandler, UNKNOWN_OBJECT, shownName, standsOnNothing } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { orientCompare } from "./orient.ts";
+import { roundTo } from "../../src/values.ts";
 
 function selectedObject(this: Session): PlateObject | null {
   return this.find(this.selected) ?? this.objects[0] ?? null;

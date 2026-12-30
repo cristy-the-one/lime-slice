@@ -2,6 +2,7 @@
  * Model mode's toolbar, the tool that is open, and the ghost that follows its numbers.
  * Apply still lives in `app/model.ts`. This file only decides what is on screen.
  */
+import { bearingInput } from "../model-bearing";
 import { Activity, Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, MoveVertical, PaintBucket, Plus, Puzzle, Radius, Redo2, Rows3, Ruler, Scaling, Scissors, SlidersHorizontal, Spline, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, Waves, createElement, type IconNode } from "lucide";
 import type { HandleDrag, ModelGhost, ModelGrabHooks, ModelSolid } from "../model-view";
 import type { ContextPart } from "../model-context";
@@ -23,7 +24,7 @@ import type { EdgeFilter } from "../model-tree";
 import { SCREWS, screwOf } from "../model-hole";
 import { holePointsSentence, refusedHole } from "../sketch/holes.ts";
 import { GEAR_DEFAULTS, gearRefusal, type BoreShape, type GearFields } from "../model-gear";
-import { bearingInput, bearingSizeNames, bearingFormsFor, bearingNameForForm, bearingRowText, heatRow, ISO_273, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
+import { bearingSizeNames, bearingFormsFor, bearingNameForForm, bearingRowText, heatRow, ISO_273, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
 import { springDefaultFreeLength, type SpringEnds } from "../model-spring";
 import { bearingRow, defaultBearingSeatFit, bearingAxialLine, resolveBearing, type BearingRolling, type BearingForm } from "../model-bearing";
 import { gearAt, nearestVerdict, verdictSentence, type WorldGear } from "../gear-pair";

@@ -9,7 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { bearingAxialLine, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
+import { bearingAxialLine, bearingInput, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { bearingRowText } from "../../src/model-part.ts";
 import { forShow } from "../../src/part-material.ts";
 import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
@@ -25,7 +25,7 @@ import { solidView } from "./sheet.ts";
 import { bakeOp, onFaceIndex } from "../../src/modeling/bake.ts";
 import { checkReply } from "../../src/modeling/part-reads.ts";
 import { exprLeaves } from "../../src/modeling/links.ts";
-import { type Affine, applyPose, IDENTITY_POSE, inversePose, isIdentity, posedBounds, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
+import { type Affine, applyPose, copyPose, IDENTITY_POSE, inversePose, isIdentity, posedBounds, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { featureObjectName, isFeatureOp, newTree, pathTo, type ModelOp, type ModelTree, type NodeId } from "../../src/model-tree.ts";
 import { OP_SCHEMA, validate } from "../schema.ts";
 import { nurbsSurfaceProblem } from "../nurbs-surface-checks.ts";
@@ -56,9 +56,10 @@ import { usuallyBought } from "../../src/bought-part.ts";
 import { COLOUR_REFUSAL, GLOW_REFUSAL, isGlow, readPartColour } from "../../src/part-colour.ts";
 import { boughtReply, setDontPrint } from "./plate.ts";
 import { assemblyCheck } from "./together.ts";
-import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
+import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName, noPaint } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason, type Refusal } from "../refusals.ts";
+import { readPoint, roundTo } from "../../src/values.ts";
 
 const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
   model_describe: (s, obj, input) => s.describe(obj, input),
@@ -350,8 +351,7 @@ async function commonVolume(this: Session, a: PlateObject, b: PlateObject, sprin
   if (probed.ok !== true) return /do not overlap/i.test(String(probed.reason)) ? { volumeMm3: 0, volumes } : { reason: `Not measured: ${String(probed.reason)}` };
   if (!preview || preview.positions.length < 9) return { volumeMm3: 0, volumes };
   const box = posedBounds(preview.positions, a.modelPose);
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
-  return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map(mm), max: box.max.map(mm) } } : {}) };
+  return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map((v: number) => roundTo(v, 2)), max: box.max.map((v: number) => roundTo(v, 2)) } } : {}) };
 }
 
 /** `commonVolume` for a pair with a seated spring: the join is probed on the histories themselves, at their poses. */
@@ -387,8 +387,7 @@ async function springCommonVolume(s: Session, a: PlateObject, b: PlateObject, sp
   const preview = reply.preview && typeof reply.preview === "object" ? solidView(reply.preview as Record<string, unknown>) : null;
   if (!preview || preview.positions.length < 9) return { volumeMm3: 0, volumes };
   const box = posedBounds(preview.positions, target.pose);
-  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
-  return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map(mm), max: box.max.map(mm) } } : {}) };
+  return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map((v: number) => roundTo(v, 2)), max: box.max.map((v: number) => roundTo(v, 2)) } } : {}) };
 }
 
 /** Bisection stops when the crossing is pinned to this many degrees, unless the call gives its own tolerance. */
@@ -513,7 +512,7 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     if (spring) return { positions: spring.mesh ?? new Float32Array(0), pose: spring.solved.worldPose };
     return { positions: row.positions, pose: row.solid ? row.obj.modelPose : thenPose(seatLift(row.obj.seatMm), row.obj.modelPose) };
   };
-  const saved = new Map(solved.members.flatMap((row) => { const obj = this.find(row.object); return obj ? [[obj.id, { m: [...obj.modelPose.m], t: [...obj.modelPose.t] }] as const] : []; }));
+  const saved = new Map(solved.members.flatMap((row) => { const obj = this.find(row.object); return obj ? [[obj.id, copyPose(obj.modelPose)] as const] : []; }));
   // A turn of the event loop every SWEEP_SLICE_MS: progress goes out, the reply timer can hand the call to a job, and
   // slice_cancel (or the plan's cancel) is heard.
   const signal = this.callContext.getStore()?.signal;
@@ -561,7 +560,6 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
   };
   const decimals = refine < 0.01 ? 1e4 : 100;
   const round = (value: number) => Math.round(value * decimals) / decimals + 0;
-  const r6 = (value: number) => Math.round(value * 1e6) / 1e6 + 0;
   const total = angles.length;
   const stopped = (where: string) => refuse("cancelled", `The sweep was cancelled ${where}; the poses are as they were and nothing changed.`);
   try {
@@ -605,7 +603,7 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     }
     // How close the crossing was pinned: the bracket between the last clear angle and the first crossing one, which is
     // the step itself when the step was already within tolerance and no bisection ran.
-    const pinned = hit && clear !== null ? r6(Math.abs(hit.angle - clear)) : null;
+    const pinned = hit && clear !== null ? roundTo(Math.abs(hit.angle - clear), 6) : null;
     const limits = { ...(hinge.min !== undefined ? { min: hinge.min } : {}), ...(hinge.max !== undefined ? { max: hinge.max } : {}) };
     const trainNote = followers.length ? ` Its gear train turned with it (${followers.map((id) => shownName(this.find(id)?.name ?? id)).join(", ")}).` : "";
     const nameOf = (id: string) => shownName(this.find(id)?.name ?? id);
@@ -725,8 +723,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   if ("reason" in found) return refuse("bad-placement", found.reason);
   const unit = found.kind === "hinge" ? "degrees" : "mm";
   const key = found.kind === "hinge" ? "angle" : "travel";
-  const r6 = (value: number) => Math.round(value * 1e6) / 1e6 + 0;
-  const searched = { from: r6(found.searched.from), to: r6(found.searched.to), ...(found.searched.limit ? { limit: true } : {}) };
+  const searched = { from: roundTo(found.searched.from, 6), to: roundTo(found.searched.to, 6), ...(found.searched.limit ? { limit: true } : {}) };
   const ignored = found.ignored.length ? { ignored: found.ignored.map((row) => ({ moving: row.moving, other: row.other, names: [name(row.moving), name(row.other)] })) } : {};
   if (!found.contact) {
     const stop = found.searched.limit ? ", where a joint limit stops it" : "";
@@ -741,7 +738,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   let exact: Record<string, unknown> | undefined;
   if (until.exact !== false) {
     const a = this.find(pair.moving), b = this.find(pair.other);
-    const saved = new Map(solved.members.flatMap((row) => { const one = this.find(row.object); return one ? [[one.id, { m: [...one.modelPose.m], t: [...one.modelPose.t] }] as const] : []; }));
+    const saved = new Map(solved.members.flatMap((row) => { const one = this.find(row.object); return one ? [[one.id, copyPose(one.modelPose)] as const] : []; }));
     const turnedTo = (value: number) => {
       if (value === found.value) return { assembly: found.assembly, angles: found.angles };
       const turned = trainTurn(solved, found.body, value - found.from);
@@ -764,7 +761,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
       if ("reason" in kernel) exact = { atContact: { measured: false, note: kernel.reason } };
       else {
         const past = await measure(meshAnswer.past);
-        const backedOff = r6(kernel.backedOff);
+        const backedOff = roundTo(kernel.backedOff, 6);
         exact = {
           atContact: kernel.at,
           meshAnswer: kernel.meshAnswer,
@@ -816,16 +813,15 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   this.assemblies = assemblies.map((row) => (row.id === base.id ? placed.assembly : row));
   const moved = this.writeSolved(placed.assembly, "", true);
   this.autosaveDirty = true;
-  const mm5 = (value: number) => Math.round(value * 1e5) / 1e5 + 0;
-  const clearance = mm5(placed.clearanceMm);
-  const value = r6(springStopValue ?? placed.value);
-  const bound = mm5(placed.boundMm);
-  const meshPlaced = r6(meshAnswer.value);
-  const shortOf = found.mesh ? r6(Math.abs(meshAnswer.value - found.value)) : 0;
+  const clearance = roundTo(placed.clearanceMm, 5);
+  const value = roundTo(springStopValue ?? placed.value, 6);
+  const bound = roundTo(placed.boundMm, 5);
+  const meshPlaced = roundTo(meshAnswer.value, 6);
+  const shortOf = found.mesh ? roundTo(Math.abs(meshAnswer.value - found.value), 6) : 0;
   // What the mesh pass alone can say on curved faces: how the pose stands to the facets' own contact.
   const marginNote = placed.check === "kernel" ? ""
-    : found.mesh ? ` Curved faces there are meshed to within ${bound} mm of the true faces, so it stopped ${shortOf} ${unit} short of the facets' contact (${meshPlaced}): the true parts cannot overlap, and stand at most ${mm5(clearance + bound)} mm apart.`
-    : found.marginKept === false ? ` Curved faces there are meshed to within ${bound} mm of the true faces and the parts already stood that close where it started, so this is the facets' contact: the true parts may overlap by up to ${mm5(Math.max(0, bound - clearance))} mm.`
+    : found.mesh ? ` Curved faces there are meshed to within ${bound} mm of the true faces, so it stopped ${shortOf} ${unit} short of the facets' contact (${meshPlaced}): the true parts cannot overlap, and stand at most ${roundTo(clearance + bound, 5)} mm apart.`
+    : found.marginKept === false ? ` Curved faces there are meshed to within ${bound} mm of the true faces and the parts already stood that close where it started, so this is the facets' contact: the true parts may overlap by up to ${roundTo(Math.max(0, bound - clearance), 5)} mm.`
     : "";
   const verdictOf = (row: unknown) => row as { verdict?: string; volumeMm3?: number; note?: string };
   let exactNote: string;
@@ -834,7 +830,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   else {
     const atMesh = verdictOf(exact.meshAnswer), here = verdictOf(exact.atContact), cost = `${String(exact.kernelCalls)} kernel checks, ${(Number(exact.kernelMs) / 1000).toFixed(1)} s`;
     if (exact.placed === "mesh") exactNote = ` The kernel finds ${String(atMesh.volumeMm3)} mm³ shared at the facets' contact (${meshPlaced}) and found no pose it calls clear within ${KERNEL_CALLS} checks: the pose is the mesh pass's, where the kernel finds ${String(here.volumeMm3)} mm³ (${String(here.verdict)}). ${cost}.`;
-    else if (exact.agrees === false) exactNote = ` At the facets' contact (${meshPlaced}) the kernel finds ${String(atMesh.volumeMm3)} mm³ shared (the facets lie inside the true round face), so the joint backed off ${r6(Math.abs(meshAnswer.value - placed.value))} ${unit} (at most ${String((exact.backedOff as { travelMm: number }).travelMm)} mm of travel) to where the kernel finds ${here.verdict === "clear" ? "no shared volume" : `${String(here.volumeMm3)} mm³, a touch`}. The pose is the kernel's, to ${found.toleranceMm} mm of travel; ${cost}.`;
+    else if (exact.agrees === false) exactNote = ` At the facets' contact (${meshPlaced}) the kernel finds ${String(atMesh.volumeMm3)} mm³ shared (the facets lie inside the true round face), so the joint backed off ${roundTo(Math.abs(meshAnswer.value - placed.value), 6)} ${unit} (at most ${String((exact.backedOff as { travelMm: number }).travelMm)} mm of travel) to where the kernel finds ${here.verdict === "clear" ? "no shared volume" : `${String(here.volumeMm3)} mm³, a touch`}. The pose is the kernel's, to ${found.toleranceMm} mm of travel; ${cost}.`;
     else if (found.mesh) exactNote = ` The kernel finds ${atMesh.verdict === "clear" ? "no shared volume" : `${String(atMesh.volumeMm3)} mm³, a touch,`} at the facets' contact, so the joint stands there rather than short of it. ${cost}.`;
     else if (verdictOf(exact.past).verdict === "clear") exactNote = " The kernel finds no shared volume at this pose, nor just past it: the facets meet a little before the true surfaces do, within the kernel's chord tolerance.";
     else exactNote = " The kernel finds no shared volume at this pose, and shared volume just past it.";
@@ -847,8 +843,8 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     object: obj.id,
     joint: found.body,
     [key]: value,
-    contact: { moving: placedPair.moving, other: placedPair.other, names: [name(placedPair.moving), name(placedPair.other)], clearanceMm: clearance, boundMm: bound, toleranceMm: found.toleranceMm, past: r6(placed.past), check: placed.check },
-    ...(placed.value !== meshAnswer.value ? { mesh: { [key]: meshPlaced, past: r6(meshAnswer.past), clearanceMm: mm5(meshAnswer.clearanceMm) } } : {}),
+    contact: { moving: placedPair.moving, other: placedPair.other, names: [name(placedPair.moving), name(placedPair.other)], clearanceMm: clearance, boundMm: bound, toleranceMm: found.toleranceMm, past: roundTo(placed.past, 6), check: placed.check },
+    ...(placed.value !== meshAnswer.value ? { mesh: { [key]: meshPlaced, past: roundTo(meshAnswer.past, 6), clearanceMm: roundTo(meshAnswer.clearanceMm, 5) } } : {}),
     searched,
     evaluations: found.evaluations,
     ...ignored,
@@ -859,7 +855,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     ...(exact ? { exact } : {}),
     ...(springStopValue !== undefined ? { reachedContact: false } : {}),
     note: springStopValue !== undefined
-      ? `${untilSpringStopped} ${name(placedPair.moving)} would touch ${name(placedPair.other)} at ${r6(placed.value)} ${unit}, past that stop.${untilDropped} One Undo puts it back.`
+      ? `${untilSpringStopped} ${name(placedPair.moving)} would touch ${name(placedPair.other)} at ${roundTo(placed.value, 6)} ${unit}, past that stop.${untilDropped} One Undo puts it back.`
       : `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote}${untilDropped} One Undo puts it back.`,
   };
 }
@@ -1000,14 +996,10 @@ function manyRays(solid: Parameters<typeof surfaceAtSolid>[0], input: Record<str
 
 type RayIn = { origin: [number, number, number]; aim: [number, number, number] } | { reason: string };
 
-function finiteVec(value: unknown): [number, number, number] | null {
-  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0] as number, value[1] as number, value[2] as number] : null;
-}
-
 /** One ray in the typed frame, or why it is not a ray. The same sentences as the mesh raycast. */
 function rayIn(input: Record<string, unknown>, bounds: { min: number[]; max: number[] }): RayIn {
-  const point = input.point === undefined ? null : finiteVec(input.point);
-  const direction = input.direction === undefined ? null : finiteVec(input.direction);
+  const point = input.point === undefined ? null : readPoint(input.point);
+  const direction = input.direction === undefined ? null : readPoint(input.direction);
   if (input.direction !== undefined && (!direction || !(Math.hypot(direction[0], direction[1], direction[2]) > 0))) return { reason: "The direction needs three numbers that are not all zero." };
   if (point) {
     if (!direction) return { reason: "A point needs a direction." };
@@ -1017,16 +1009,14 @@ function rayIn(input: Record<string, unknown>, bounds: { min: number[]; max: num
   return { reason: "Give a point and a direction, or x and y." };
 }
 
-const round6 = (value: number) => Math.round(value * 1e6) / 1e6;
-
 /** A kernel hit, in the solid's frame, written back into the typed frame. Distance is along the typed ray. */
 function exactHit(pose: Affine, modelOrigin: [number, number, number], modelAim: [number, number, number], hit: Record<string, unknown>): Record<string, unknown> {
   if (hit.hit !== true || !Array.isArray(hit.point) || !Array.isArray(hit.normal)) return hit;
-  const point = typedPoint(pose, hit.point as number[]).map(round6);
-  const normal = typedDir(pose, hit.normal as number[]).map(round6);
+  const point = typedPoint(pose, hit.point as number[]).map((v: number) => roundTo(v, 6));
+  const normal = typedDir(pose, hit.normal as number[]).map((v: number) => roundTo(v, 6));
   const len = Math.hypot(modelAim[0], modelAim[1], modelAim[2]);
   const unit = [modelAim[0] / len, modelAim[1] / len, modelAim[2] / len];
-  const distanceMm = round6((point[0]! - modelOrigin[0]) * unit[0]! + (point[1]! - modelOrigin[1]) * unit[1]! + (point[2]! - modelOrigin[2]) * unit[2]!);
+  const distanceMm = roundTo((point[0]! - modelOrigin[0]) * unit[0]! + (point[1]! - modelOrigin[1]) * unit[1]! + (point[2]! - modelOrigin[2]) * unit[2]!, 6);
   return { ...hit, point, normal, distanceMm, exact: true };
 }
 
@@ -1528,10 +1518,7 @@ async function featureSolidNew(this: Session, input: Record<string, unknown>): P
     tree: newTree(key, root, name, null),
     solid: solidView(reply),
     probes: new Map(),
-    supportEdits: [],
-    supportPaint: [],
-    seamPaint: [],
-    reinforcement: [],
+    ...noPaint(),
     objectSettings: {},
     platedNode: null,
   };
@@ -1573,22 +1560,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   this.seq += 1;
   let resolvedBearing: ReturnType<typeof resolveBearing> | null = null;
   if (kind === "part" && typed.partKind === "bearing") {
-    resolvedBearing = resolveBearing({
-      rolling: typed.rolling,
-      form: typed.form,
-      elementLength: typed.elementLength,
-      nominal: typed.nominal,
-      bore: typed.bore,
-      diameter: typed.diameter,
-      width: typed.height > 0 ? typed.height : undefined,
-      variant: typed.variant,
-      shields: typed.shields,
-      cage: typed.cage,
-      elementCount: typed.elementCount,
-      elementDiameter: typed.elementDiameter,
-      clearance: typed.clearance,
-      phase: typed.phase,
-    });
+    resolvedBearing = resolveBearing(bearingInput(typed));
     if ("reason" in resolvedBearing) {
       return refuse("refused", resolvedBearing.reason);
     }
@@ -1618,10 +1590,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
     tree: newTree(key, { kind: "primitive", solid: spec }, kind, null, input.description),
     solid: solidView(reply),
     probes: new Map(),
-    supportEdits: [],
-    supportPaint: [],
-    seamPaint: [],
-    reinforcement: [],
+    ...noPaint(),
     objectSettings: {},
     platedNode: null,
     // The switch's start value, here only: no later edit changes it (docs/plan-dont-print.md, D4).

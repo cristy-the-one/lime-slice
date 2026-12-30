@@ -8,6 +8,7 @@
 import type { Assembly } from "./assembly.ts";
 import { closeCracks, edgeReport } from "./mesh-check.ts";
 import type { Affine } from "./model-space.ts";
+import { apply3, dot } from "./vec.ts";
 
 type Vec3 = [number, number, number];
 /** A 3×3 matrix, row by row. */
@@ -124,8 +125,6 @@ const mul3 = (a: Mat3, b: Mat3): Mat3 => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => 
   return a[i * 3]! * b[j]! + a[i * 3 + 1]! * b[3 + j]! + a[i * 3 + 2]! * b[6 + j]!;
 }) as Mat3;
 const transpose3 = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
-const apply3 = (m: Mat3, v: Vec3): Vec3 => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** Integrals moved by `pose` (x' = A x + t): what the posed mesh would give, without reading it again. */
 export function posedIntegrals(row: Integrals, pose: Affine): Integrals {

@@ -7,13 +7,14 @@
  * loops with those fields: the kernel builds them on the same face.
  */
 import { loopStartsOffCurve, sampleNurbsSegment } from "./nurbs-seg.ts";
-import { arcFrom3, arcPoint, curveOf, dist, pointOn, projectToArc, projectToSegment, projectToSpline, sampleSpline } from "./geom.ts";
+import { arcFrom3, arcPoint, curveOf, pointOn, projectToArc, projectToSegment, projectToSpline, sampleSpline } from "./geom.ts";
 import { frameOf, toPlane, type SketchFrame } from "./frame.ts";
 import { emptySketch, sketchEntity, sketchJson, type Pt, type SketchData, type Vec3 } from "./model.ts";
 import { loopSignedArea, regionAt, sketchRegions, toLoops, type ProfileLoop, type ProfileSegment, type Region } from "./regions.ts";
 import { extrudeOp, type ProfilePlane } from "../model-request.ts";
 import { isSketchExtrudeGroup, type BooleanKind, type ExtrudeOp, type FaceRef, type GroupOp, type ModelOp, type ProfileLoop as EngineLoop, type ProfileSegment as EngineSegment, type Vec2 } from "../model-tree.ts";
 import { copyLoops, drawLoop, lineLoop } from "./loops.ts";
+import { dist2 } from "../vec.ts";
 
 /** A point on a boundary is this close, in millimetres. Winding is 0 exactly on the line. */
 const NEAR_MM = 0.05;
@@ -75,13 +76,15 @@ export function featureExtrude(op: ModelOp): ExtrudeOp | null {
  * profile become lines and arcs on the op's plane. Null when there is no outline.
  */
 export function sketchForFeature(op: ModelOp): SketchData | null {
-  const extrude = featureExtrude(op);
-  if (!extrude) return null;
-  if (extrude.sketch) return sketchJson(extrude.sketch);
-  const plane = { origin: [...extrude.origin] as Vec3, turn: [...extrude.turn] as Vec3 };
-  const loops = extrude.loops ?? (extrude.profile ? [lineLoop(extrude.profile)] : null);
+  return sketchAgain(featureExtrude(op));
+}
+
+export function sketchAgain(feature: ExtrudeOp | Extract<ModelOp, { kind: "revolve" }> | null): SketchData | null {
+  if (!feature) return null;
+  if (feature.sketch) return sketchJson(feature.sketch);
+  const loops = feature.loops ?? (feature.profile ? [lineLoop(feature.profile)] : null);
   if (!loops || loops.length === 0) return null;
-  let sketch = emptySketch(plane);
+  let sketch = emptySketch({ origin: [...feature.origin] as Vec3, turn: [...feature.turn] as Vec3 });
   for (const loop of loops) sketch = drawLoop(sketch, loop);
   return sketch.entities.length > 0 ? sketch : null;
 }
@@ -349,7 +352,7 @@ export function sampleLoop(loop: ProfileLoop): Pt[] {
   let prev = loop.start;
   const push = (pt: Pt) => {
     const last = points[points.length - 1];
-    if (!last || dist(last, pt) > 1e-6) points.push(pt);
+    if (!last || dist2(last, pt) > 1e-6) points.push(pt);
   };
   // A lone closed nurbs segment starts at its first pole, off the outline.
   if (!loopStartsOffCurve(loop)) push(prev);
@@ -368,7 +371,7 @@ export function sampleLoop(loop: ProfileLoop): Pt[] {
   }
   const first = points[0];
   const last = points[points.length - 1];
-  if (first && last && dist(first, last) <= 1e-6) points.pop();
+  if (first && last && dist2(first, last) <= 1e-6) points.pop();
   return points;
 }
 
@@ -405,7 +408,7 @@ function pointInside(loop: ProfileLoop): Pt | null {
   for (let i = 0; i < poly.length; i += 1) {
     const a = poly[i]!;
     const b = poly[(i + 1) % poly.length]!;
-    const length = dist(a, b);
+    const length = dist2(a, b);
     if (length < 1e-9) continue;
     const left: Pt = [(-(b[1] - a[1]) / length) * side, ((b[0] - a[0]) / length) * side];
     for (const step of [1e-3, 1e-2, 0.1, 1]) {
@@ -440,17 +443,17 @@ function distToLoop(loop: ProfileLoop, pt: Pt): number {
 }
 
 function distToSegment(from: Pt, segment: ProfileSegment, pt: Pt): number {
-  if (segment.kind === "line") return projectToSegment(from, segment.to, pt)?.distance ?? dist(pt, from);
+  if (segment.kind === "line") return projectToSegment(from, segment.to, pt)?.distance ?? dist2(pt, from);
   if (segment.kind === "arc") {
     const arc = arcFrom3(from, segment.through, segment.to);
-    return arc ? projectToArc(arc, pt).distance : (projectToSegment(from, segment.to, pt)?.distance ?? dist(pt, from));
+    return arc ? projectToArc(arc, pt).distance : (projectToSegment(from, segment.to, pt)?.distance ?? dist2(pt, from));
   }
   if (segment.kind === "nurbs") {
     const samples = sampleNurbsSegment(from, segment);
-    return projectToSpline(samples, pt)?.distance ?? dist(pt, from);
+    return projectToSpline(samples, pt)?.distance ?? dist2(pt, from);
   }
   const samples = sampleSpline([from, ...segment.through, segment.to], false, 0.5);
-  return projectToSpline(samples, pt)?.distance ?? dist(pt, from);
+  return projectToSpline(samples, pt)?.distance ?? dist2(pt, from);
 }
 
 function planeMeetsAabb(frame: SketchFrame, box: { min: Vec3; max: Vec3 }, tol: number): boolean {

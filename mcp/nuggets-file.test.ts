@@ -2,13 +2,14 @@
  * Nugget storage and source scans (docs/plan-recipe-ingredients.md I12–I15), without lust: a recipe's top-level items,
  * lifting items with what they use, the harvest scan, preset checks against declared parameters, and lessons.
  */
+import { LESSON_MAX } from "../src/plugin-file.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, done } from "../src/test-kit.ts";
 
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-nuggets-lib-"));
-const { addLesson, harvestFunctions, isAbout, LESSON_MAX, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, seenInPractice, SHIPPED_LESSONS, topItems, writePreset } = await import("./nuggets.ts");
+const { addLesson, harvestFunctions, isAbout, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, seenInPractice, SHIPPED_LESSONS, topItems, writePreset } = await import("./nuggets.ts");
 const { queryScore } = await import("./plugins.ts");
 
 const source = [

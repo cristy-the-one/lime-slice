@@ -3,16 +3,12 @@
  * to its place by damped least squares on the joints the loop leaves free. This module is loaded with Pose, not with
  * the first chunk: it registers itself on the assembly reader and on reach.
  */
+import { CLOSE_MM, FAIL_MM, MAX_STEP, STEP_EPS, applyDof, atLimit, chainUp, closureError, depth, type Dof, dofKey, dofsOf, drifted, hypot, memberOf, moveJoint, room, setTrainMover, shown, solveLinear, type TrainMover } from "./pose-dofs.ts";
 import { jointAt, memberPose, setClosureSettle, solveAssembly, withClosures, type Assembly, type Closure, type Joint, type Member, type PoseOf } from "./assembly.ts";
-import { applyPose, thenPose, turnDir, type Affine } from "./model-space.ts";
+import { thenPose, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-import { setReachSettle, turnBall, turnInAssembly } from "./pose.ts";
+import { setReachSettle } from "./pose.ts";
 
-const CLOSE_MM = 1e-4;
-const FAIL_MM = 0.01;
-const MAX_STEP = 12;
-const BRANCH = 40;
-const STEP_EPS = 1e-2;
 const PIECE = 5;
 
 export interface LoopDriver {
@@ -33,42 +29,15 @@ export interface LoopTurned {
   stopped?: string;
 }
 
-interface Dof { id: string; kind: "hinge" | "slide" | "ball"; axis?: Vec3 }
 interface Cause { closure?: Closure; limited?: string; gap: number }
 
 type TurnRunner = (assembly: Assembly, object: string, delta: number, options: LoopDriver) => LoopTurned | { reason: string };
-type TrainMover = (assembly: Assembly, id: string, delta: number) => Assembly | { reason: string };
 let turnRunner: TurnRunner | null = null;
-let trainMover: TrainMover | null = null;
 
 /** A gear train's turn, used to walk a driver in small steps and to move a free loop joint's train. */
 export function setLoopTurn(runner: TurnRunner | null, mover: TrainMover | null): void {
   turnRunner = runner;
-  trainMover = mover;
-}
-
-const hypot = (v: readonly number[]): number => Math.hypot(...v);
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (v: Vec3): Vec3 | null => {
-  const n = Math.hypot(...v);
-  return n > 1e-12 ? [v[0] / n, v[1] / n, v[2] / n] : null;
-};
-const dofKey = (dof: Dof): string => dof.kind === "ball" ? `${dof.id}:${dof.axis?.join(",")}` : dof.id;
-const memberOf = (assembly: Assembly, id: string) => assembly.members.find((row) => row.object === id);
-const replace = (assembly: Assembly, member: Assembly["members"][number]): Assembly => ({ ...assembly, members: assembly.members.map((row) => row.object === member.object ? member : row) });
-
-function chainUp(assembly: Assembly, id: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  let cur: string | null = id;
-  while (cur && !seen.has(cur)) {
-    seen.add(cur);
-    out.push(cur);
-    cur = memberOf(assembly, cur)?.parent ?? null;
-  }
-  return out;
+  setTrainMover(mover);
 }
 
 /** The joints on the two paths from a loop's ends up to the frame, those that carry the whole loop included. */
@@ -85,10 +54,6 @@ export function loopJointIds(assembly: Assembly, closure: Closure): string[] {
   const upA = new Set(chainUp(assembly, closure.a.member));
   const upB = new Set(chainUp(assembly, closure.b.member));
   return loopPathIds(assembly, closure).filter((id) => !(upA.has(id) && upB.has(id)));
-}
-
-function depth(assembly: Assembly, id: string): number {
-  return chainUp(assembly, id).length;
 }
 
 function ancestor(assembly: Assembly, id: string, of: string): boolean {
@@ -109,10 +74,6 @@ function blocked(assembly: Assembly, seeds: ReadonlySet<string>): Set<string> {
     }
   }
   return out;
-}
-
-function coupled(assembly: Assembly, id: string): boolean {
-  return (assembly.couplings ?? []).some((row) => row.kind !== "clutch" && (row.driver === id || row.driven === id || row.carrier?.body === id));
 }
 
 /**
@@ -208,27 +169,6 @@ function loopRank(assembly: Assembly, driven: ReadonlySet<string>, poseOf: PoseO
   return rank;
 }
 
-function dofsOf(assembly: Assembly, id: string): Dof[] {
-  const joint = memberOf(assembly, id)?.joint;
-  if (joint?.kind === "hinge" || joint?.kind === "slide") return [{ id, kind: joint.kind }];
-  if (joint?.kind === "ball") return [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((axis) => ({ id, kind: "ball" as const, axis: axis as Vec3 }));
-  return [];
-}
-
-function closureError(closure: Closure, poses: Pick<ReadonlyMap<string, Affine>, "get">): number[] {
-  const poseA = poses.get(closure.a.member), poseB = poses.get(closure.b.member);
-  if (!poseA || !poseB) return closure.kind === "line" ? [1e6, 1e6] : [1e6, 1e6, 1e6];
-  const delta = sub(applyPose(poseA, closure.a.at), applyPose(poseB, closure.b.at));
-  if (closure.kind !== "line" || !closure.b.along) return [delta[0], delta[1], delta[2]];
-  const along = unit(turnDir(poseB, closure.b.along));
-  if (!along) return [delta[0], delta[1]];
-  const rest = sub(delta, [along[0] * dot(delta, along), along[1] * dot(delta, along), along[2] * dot(delta, along)]);
-  const tmp: Vec3 = Math.abs(along[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const u = unit(cross(along, tmp))!;
-  const v = cross(along, u);
-  return [dot(rest, u), dot(rest, v)];
-}
-
 /** `rows` holds the errors loop by loop, `errors` the same in one list. */
 interface Reading { errors: number[]; rows: number[][]; gap: number; poses: ReadonlyMap<string, Affine> }
 
@@ -279,52 +219,6 @@ export function closureGapMm(assembly: Assembly, poseOf: PoseOf): number {
   return rows.length ? Math.max(...rows) : 0;
 }
 
-function room(assembly: Assembly, dof: Dof, dir: number): number {
-  const joint = memberOf(assembly, dof.id)?.joint;
-  if (!joint || joint.kind === "ball" || dof.kind === "ball") return Infinity;
-  const at = jointAt(joint);
-  const lo = joint.min ?? -Infinity, hi = joint.max ?? Infinity;
-  return dir >= 0 ? hi - at : at - lo;
-}
-
-function applyDof(assembly: Assembly, dof: Dof, delta: number, centreOf: (id: string) => Vec3 | undefined): Assembly | null {
-  if (Math.abs(delta) < 1e-15) return assembly;
-  if (dof.kind === "ball" && dof.axis) {
-    const member = memberOf(assembly, dof.id);
-    if (!member) return null;
-    const turned = turnBall(member, dof.axis, delta, centreOf(dof.id) ?? member.joint?.pivot ?? [0, 0, 0]);
-    return "reason" in turned ? null : replace(assembly, turned);
-  }
-  if (coupled(assembly, dof.id) && trainMover) {
-    const moved = trainMover(assembly, dof.id, delta);
-    return "reason" in moved ? null : moved;
-  }
-  const turned = turnInAssembly(assembly, dof.id, delta);
-  return "reason" in turned ? null : turned;
-}
-
-/** Gauss-Jordan with partial pivoting on `M`, an n by n+1 augmented matrix in one flat array. Null when a pivot vanishes. */
-function solveLinear(M: Float64Array, n: number): Float64Array | null {
-  const w = n + 1;
-  for (let col = 0; col < n; col += 1) {
-    let best = col;
-    for (let r = col + 1; r < n; r += 1) if (Math.abs(M[r * w + col]!) > Math.abs(M[best * w + col]!)) best = r;
-    const lead = M[best * w + col]!;
-    if (Math.abs(lead) < 1e-14) return null;
-    if (best !== col) for (let c = 0; c < w; c += 1) { const t = M[col * w + c]!; M[col * w + c] = M[best * w + c]!; M[best * w + c] = t; }
-    for (let c = col; c <= n; c += 1) M[col * w + c]! /= lead;
-    for (let r = 0; r < n; r += 1) {
-      if (r === col) continue;
-      const f = M[r * w + col]!;
-      if (f === 0) continue;
-      for (let c = col; c <= n; c += 1) M[r * w + c]! -= f * M[col * w + c]!;
-    }
-  }
-  const out = new Float64Array(n);
-  for (let r = 0; r < n; r += 1) out[r] = M[r * w + n]!;
-  return out;
-}
-
 function jacobian(assembly: Assembly, dofs: Dof[], poseOf: PoseOf, centreOf: (id: string) => Vec3 | undefined, known?: Reading): number[][] {
   const reading = known ?? readingOf(assembly, poseOf);
   const base = reading.errors;
@@ -336,17 +230,6 @@ function jacobian(assembly: Assembly, dofs: Dof[], poseOf: PoseOf, centreOf: (id
     const next = (children && dof.kind !== "ball" ? errorsBelow(nudged, reading, dof.id, children) : null) ?? errorsOf(nudged, poseOf);
     return next.map((value, i) => (value - (base[i] ?? 0)) / STEP_EPS);
   });
-}
-
-function atLimit(joint: Joint | undefined): boolean {
-  if (!joint || (joint.kind !== "hinge" && joint.kind !== "slide")) return false;
-  const at = jointAt(joint);
-  return (joint.min !== undefined && at <= joint.min + 1e-4) || (joint.max !== undefined && at >= joint.max - 1e-4);
-}
-
-function drifted(assembly: Assembly, starts: ReadonlyMap<string, number>): boolean {
-  for (const [id, was] of starts) if (Math.abs(jointAt(memberOf(assembly, id)?.joint) - was) > BRANCH) return true;
-  return false;
 }
 
 export interface LoopSolve { assembly: Assembly; closed: boolean; gap: number; cause: Cause }
@@ -529,10 +412,6 @@ function worstClosure(assembly: Assembly, poseOf: PoseOf): Closure | undefined {
     if (distance > gap) { gap = distance; worst = closure; }
   }
   return worst;
-}
-
-function shown(value: number): string {
-  return (Math.round(value * 10) / 10).toFixed(1);
 }
 
 /** The sentence a move that cannot close carries, naming the loop and the joint or the dead point. */
@@ -838,8 +717,7 @@ function walkReach(from: Assembly, to: Assembly, held: ReadonlySet<string>, opti
     if (Math.abs(delta) > 1e-9) drivers.push({ id, delta });
   }
   if (!drivers.length) return null;
-  const move = (at: Assembly, id: string, delta: number) => (coupled(at, id) && trainMover ? trainMover(at, id, delta) : turnInAssembly(at, id, delta));
-  return walkLoops(from, drivers, move, { ...options, driven: held }, Math.min(0.5, STRIDE / Math.max(...drivers.map((row) => Math.abs(row.delta)))));
+  return walkLoops(from, drivers, moveJoint, { ...options, driven: held }, Math.min(0.5, STRIDE / Math.max(...drivers.map((row) => Math.abs(row.delta)))));
 }
 
 setClosureSettle(settleOnRead);

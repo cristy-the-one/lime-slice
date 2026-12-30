@@ -13,6 +13,8 @@ import { readPlace, readRegion } from "./sim/study-data.ts";
 import type { NotOnWall, WallRegion, WallZoneInput, RibWallReport } from "./modeling/rib-wall.ts";
 import type { RibProcess } from "./modeling/auto-ribs.ts";
 import { bucklingFactorAt, bucklingHeadline, loadTimes, reachedShort, type PlanGoal, type PlanProgress, type PlannedRib, type RibPlanResult, type V3 } from "./auto-ribs-plan.ts";
+import { add, cross, dot, len, scale, sub as subOf } from "./vec.ts";
+import { readPoint } from "./values.ts";
 
 export const AUTO_RIBS_TITLE = "Auto ribs";
 /** The History row. */
@@ -236,11 +238,6 @@ function faceIndexes(value: unknown): number[] | null {
   return [...(value as number[])];
 }
 
-function asVec3(value: unknown): V3 | null {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
-  return [value[0] as number, value[1] as number, value[2] as number];
-}
-
 function mapWall(wall: Record<string, unknown>, card: AutoRibsCard, omitted: string[]) {
   if (wall.faces !== undefined) {
     const faces = faceIndexes(wall.faces);
@@ -359,7 +356,7 @@ function mapLoad(value: unknown, name: string, omitted: string[]): StudyLoad | n
     omitted.push(name);
     return null;
   }
-  const direction = asVec3(row.direction) ?? [0, 0, -1];
+  const direction = readPoint(row.direction) ?? [0, 0, -1];
   if (row.faces !== undefined && row.region !== undefined) {
     omitted.push(name);
     return null;
@@ -513,25 +510,25 @@ function zoneShape(kind: string, body: unknown): ZoneShape | null {
   const row = body as Record<string, unknown>;
   if (kind === "box") {
     if (row.turn !== undefined) {
-      const turn = asVec3(row.turn);
+      const turn = readPoint(row.turn);
       if (!turn || turn.some((n) => n !== 0)) return null;
     }
-    const centre = asVec3(row.centre);
-    const size = asVec3(row.size);
+    const centre = readPoint(row.centre);
+    const size = readPoint(row.size);
     if (centre && size && size.every((n) => n > 0)) return { kind: "box", centre, size };
-    const min = asVec3(row.min);
-    const max = asVec3(row.max);
+    const min = readPoint(row.min);
+    const max = readPoint(row.max);
     if (!min || !max || min.some((n, i) => n > max[i]!)) return null;
     return { kind: "box", centre: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]] };
   }
   if (kind === "sphere") {
-    const centre = asVec3(row.centre);
+    const centre = readPoint(row.centre);
     if (!centre || typeof row.radius !== "number" || !(row.radius > 0)) return null;
     return { kind: "sphere", centre, radius: row.radius };
   }
   if (kind === "cylinder") {
-    const origin = asVec3(row.origin);
-    const axis = asVec3(row.axis);
+    const origin = readPoint(row.origin);
+    const axis = readPoint(row.axis);
     if (!origin || !axis || typeof row.radius !== "number" || !(row.radius > 0) || typeof row.length !== "number" || !(row.length > 0)) return null;
     return { kind: "cylinder", origin, axis, radius: row.radius, length: row.length };
   }
@@ -547,8 +544,8 @@ function zoneShape(kind: string, body: unknown): ZoneShape | null {
   }
   if (kind === "band") {
     if (row.to !== undefined) return null;
-    const origin = asVec3(row.origin);
-    const normal = asVec3(row.normal);
+    const origin = readPoint(row.origin);
+    const normal = readPoint(row.normal);
     const from = row.from === undefined ? 0 : row.from;
     if (!origin || !normal || typeof from !== "number") return null;
     return { kind: "band", origin, normal, from };
@@ -1067,12 +1064,6 @@ export function measuredLine(beforeMm3: number, afterMm3: number, densityGCm3: n
 
 // ------------------------------------------------------------------------------------------------ geometry
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 function unit(a: V3): V3 {
   const l = len(a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
@@ -1091,14 +1082,14 @@ export function ribSoup(rib: DrawnRib, out: number[] = []): number[] {
   for (let k = 0; k + 1 < rib.points.length; k += 1) {
     const a = rib.points[k]!;
     const b = rib.points[k + 1]!;
-    const run = sub(b, a);
+    const run = subOf(b, a);
     if (len(run) < 1e-6) continue;
     const n = unit(add(rib.normals[k] ?? [0, 0, 1], rib.normals[k + 1] ?? [0, 0, 1]));
-    const s = mul(unit(cross(n, unit(run))), rib.width / 2);
+    const s = scale(unit(cross(n, unit(run))), rib.width / 2);
     const h = Math.max(0.05, rib.heights[k] ?? 0);
-    const lift = mul(n, 0.02);
-    const c = [add(add(a, s), lift), add(sub(a, s), lift), add(sub(b, s), lift), add(add(b, s), lift)];
-    const top = c.map((p) => add(p, mul(n, h)));
+    const lift = scale(n, 0.02);
+    const c = [add(add(a, s), lift), add(subOf(a, s), lift), add(subOf(b, s), lift), add(add(b, s), lift)];
+    const top = c.map((p) => add(p, scale(n, h)));
     const quad = (p: V3, q: V3, r: V3, t: V3) => out.push(...p, ...q, ...r, ...p, ...r, ...t);
     quad(top[0]!, top[1]!, top[2]!, top[3]!);
     quad(c[0]!, c[3]!, top[3]!, top[0]!);
@@ -1115,7 +1106,7 @@ export function ribBox(rib: DrawnRib): { min: V3; max: V3 } {
   const max: V3 = [-Infinity, -Infinity, -Infinity];
   rib.points.forEach((p, i) => {
     const h = Math.max(rib.heights[i] ?? 0, rib.heights[i - 1] ?? 0);
-    const top = add(p, mul(rib.normals[i] ?? [0, 0, 1], h));
+    const top = add(p, scale(rib.normals[i] ?? [0, 0, 1], h));
     for (const q of [p, top]) for (let k = 0; k < 3; k += 1) {
       min[k] = Math.min(min[k]!, q[k]! - rib.width);
       max[k] = Math.max(max[k]!, q[k]! + rib.width);
@@ -1131,11 +1122,11 @@ export function ribUnderRay(ribs: readonly DrawnRib[], origin: V3, dir: V3, slac
   let bestGap = Infinity;
   ribs.forEach((rib, index) => {
     for (let k = 0; k + 1 < rib.points.length; k += 1) {
-      const lift = (i: number) => add(rib.points[i]!, mul(rib.normals[i] ?? [0, 0, 1], (rib.heights[k] ?? 0) / 2));
+      const lift = (i: number) => add(rib.points[i]!, scale(rib.normals[i] ?? [0, 0, 1], (rib.heights[k] ?? 0) / 2));
       const p = lift(k);
       const q = lift(k + 1);
-      const u = sub(q, p);
-      const w0 = sub(p, origin);
+      const u = subOf(q, p);
+      const w0 = subOf(p, origin);
       const a = dot(u, u);
       const b = dot(u, d);
       const c = 1;
@@ -1144,8 +1135,8 @@ export function ribUnderRay(ribs: readonly DrawnRib[], origin: V3, dir: V3, slac
       const den = a * c - b * b;
       let s = den > 1e-12 ? (b * e - c * dd) / den : 0;
       s = Math.max(0, Math.min(1, s));
-      const t = Math.max(0, dot(sub(add(p, mul(u, s)), origin), d));
-      const gap = len(sub(add(p, mul(u, s)), add(origin, mul(d, t))));
+      const t = Math.max(0, dot(subOf(add(p, scale(u, s)), origin), d));
+      const gap = len(subOf(add(p, scale(u, s)), add(origin, scale(d, t))));
       if (gap < rib.width / 2 + slack + (rib.heights[k] ?? 0) / 2 && gap < bestGap) {
         bestGap = gap;
         best = index;
@@ -1159,7 +1150,7 @@ export function ribUnderRay(ribs: readonly DrawnRib[], origin: V3, dir: V3, slac
 export function zoneSoup(shape: ZoneShape, out: number[] = []): number[] {
   const tri = (a: V3, b: V3, c: V3) => out.push(...a, ...b, ...c);
   if (shape.kind === "box") {
-    const h = mul(shape.size, 0.5);
+    const h = scale(shape.size, 0.5);
     const c = shape.centre;
     const v = (x: number, y: number, z: number): V3 => [c[0] + x * h[0], c[1] + y * h[1], c[2] + z * h[2]];
     const faces: [V3, V3, V3, V3][] = [
@@ -1192,9 +1183,9 @@ export function zoneSoup(shape: ZoneShape, out: number[] = []): number[] {
     const segs = 20;
     const rim = (j: number, end: number): V3 => {
       const a = (2 * Math.PI * j) / segs;
-      return add(add(shape.origin, mul(ax, end * shape.length)), add(mul(u, shape.radius * Math.cos(a)), mul(w, shape.radius * Math.sin(a))));
+      return add(add(shape.origin, scale(ax, end * shape.length)), add(scale(u, shape.radius * Math.cos(a)), scale(w, shape.radius * Math.sin(a))));
     };
-    const top = add(shape.origin, mul(ax, shape.length));
+    const top = add(shape.origin, scale(ax, shape.length));
     for (let j = 0; j < segs; j += 1) {
       tri(rim(j, 0), rim(j + 1, 0), rim(j + 1, 1));
       tri(rim(j, 0), rim(j + 1, 1), rim(j, 1));

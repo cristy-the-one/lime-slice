@@ -1591,16 +1591,8 @@ pub(super) fn build(from: &mut Shape, op: Op, picks: &[c_int]) -> Result<Built, 
         }
     }
     Ok(Built {
-        op: stored,
-        kept,
-        other: None,
-        pieces: Vec::new(),
-        pins: None,
-        numbered: None,
-        joined: None,
-        skipped: 0,
         sides,
-        report: None,
+        ..Built::of(stored, kept)
     })
 }
 

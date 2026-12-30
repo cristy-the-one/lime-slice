@@ -12,7 +12,7 @@ use super::settings::apply_layer_actions;
 use super::wire::ObjectView;
 use super::{elapsed_ms, kept, patch, plate, resolved, wire, PlateOrder, Source};
 use crate::adaptive::{plan_plate_bands, LayerBand};
-use crate::gcode::{emit_gcode, emit_later, PlateLayer};
+use crate::gcode::{Emission, emit_gcode, emit_later, PlateLayer};
 use crate::support::paint;
 use crate::support::skeleton::{skeleton, tilt_gaps, Tilt as SkeletonTilt};
 use crate::{
@@ -599,6 +599,39 @@ fn finish_layers(st: &mut Staged<'_>, joined: &Joined, offsets: &[[f64; 2]]) -> 
     }
 }
 
+/// The plate as the G-code writer takes it.
+fn emission<'a>(
+    st: &'a Staged<'_>,
+    layers: &'a [PlateLayer],
+    blend: &'a BlendMode,
+    offsets: &'a [[f64; 2]],
+    belt: Option<&'a crate::belt::Belt>,
+    watch: &'a Watch,
+) -> Emission<'a> {
+    let settings = &st.settings;
+    Emission {
+        layers,
+        profile: &st.profile,
+        blend,
+        layer_height: st.layer_height,
+        line_width: st.line_width,
+        features: &st.features,
+        arc_fit: settings.arc_fit,
+        classic_estimator: settings.classic_estimator,
+        junction_deviation_mm: settings.junction_deviation_mm,
+        offsets,
+        belt,
+        flow: settings.flow,
+        retract: crate::gcode::RetractEmit {
+            length_mm: settings.retract_length,
+            speed_mm_s: settings.retract_speed,
+        },
+        min_layer: settings.min_layer(),
+        job: settings.job,
+        watch,
+    }
+}
+
 /// Write the G-code, or only its estimates and text for later when the
 /// request leaves the G-code out of the reply.
 fn emit_plate(
@@ -608,56 +641,13 @@ fn emit_plate(
     offsets: &[[f64; 2]],
     watch: &Watch,
 ) -> (crate::gcode::GcodeStats, Option<GcodeText>) {
-    let settings = &st.settings;
-    let emit_layers = finished.emit_layers();
-    let belt_emit = st.belt_job.as_ref().map(|job| &job.belt);
-    if settings.include_gcode {
-        let gcode = emit_gcode(
-            emit_layers,
-            &st.profile,
-            requested,
-            st.layer_height,
-            st.line_width,
-            &st.features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            offsets,
-            belt_emit,
-            settings.flow,
-            crate::gcode::RetractEmit {
-                length_mm: settings.retract_length,
-                speed_mm_s: settings.retract_speed,
-            },
-            settings.min_layer(),
-            settings.job,
-            watch,
-        );
-        (gcode, None)
-    } else {
-        let (gcode, text) = emit_later(
-            emit_layers,
-            &st.profile,
-            requested,
-            st.layer_height,
-            st.line_width,
-            &st.features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            offsets,
-            belt_emit,
-            settings.flow,
-            crate::gcode::RetractEmit {
-                length_mm: settings.retract_length,
-                speed_mm_s: settings.retract_speed,
-            },
-            settings.min_layer(),
-            settings.job,
-            watch,
-        );
-        (gcode, Some(text))
+    let belt = st.belt_job.as_ref().map(|job| &job.belt);
+    let plate = emission(st, finished.emit_layers(), requested, offsets, belt, watch);
+    if st.settings.include_gcode {
+        return (emit_gcode(&plate), None);
     }
+    let (gcode, text) = emit_later(&plate);
+    (gcode, Some(text))
 }
 
 /// The per-stage times of the whole plate (#584).
@@ -808,52 +798,9 @@ fn baseline_estimate(
     } else {
         &baseline_planned
     };
-    let baseline_belt = belt_job.as_ref().map(|job| &job.belt);
-    let baseline_gcode = if settings.include_gcode {
-        emit_gcode(
-            baseline_layers,
-            profile,
-            &baseline_mode,
-            st.layer_height,
-            st.line_width,
-            &st.features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            offsets,
-            baseline_belt,
-            settings.flow,
-            crate::gcode::RetractEmit {
-                length_mm: settings.retract_length,
-                speed_mm_s: settings.retract_speed,
-            },
-            settings.min_layer(),
-            settings.job,
-            &quiet,
-        )
-    } else {
-        crate::gcode::emit_estimates(
-            baseline_layers,
-            profile,
-            &baseline_mode,
-            st.layer_height,
-            st.line_width,
-            &st.features,
-            settings.arc_fit,
-            settings.classic_estimator,
-            settings.junction_deviation_mm,
-            offsets,
-            baseline_belt,
-            settings.flow,
-            crate::gcode::RetractEmit {
-                length_mm: settings.retract_length,
-                speed_mm_s: settings.retract_speed,
-            },
-            settings.min_layer(),
-            settings.job,
-            &quiet,
-        )
-    };
+    let belt = belt_job.as_ref().map(|job| &job.belt);
+    let plate = emission(st, baseline_layers, &baseline_mode, offsets, belt, &quiet);
+    let baseline_gcode = if settings.include_gcode { emit_gcode(&plate) } else { crate::gcode::emit_estimates(&plate) };
     if baseline_gcode.cancelled || watch.stopped(settings.job) {
         return Err("cancelled".into());
     }

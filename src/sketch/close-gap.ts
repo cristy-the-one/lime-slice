@@ -7,10 +7,10 @@
  * had drawn it. Either way the result is ordinary sketch data, so Extrude stores the op it stores for a drawing that
  * was closed by hand.
  */
-import { dist } from "./geom.ts";
 import { addLine, pointNear, prunePoints, type Dimension, type Pt, type SketchData, type SketchEntity } from "./model.ts";
 import { openEnds } from "./reasons.ts";
 import { sketchRegions } from "./regions.ts";
+import { dist2 } from "../vec.ts";
 
 /** Ends this close are snapped together instead of joined: under half a nozzle, so the move can't be seen in a print. */
 export const SNAP_GAP_MM = 0.2;
@@ -40,7 +40,7 @@ export function closeGap(sketch: SketchData): ClosedGap | null {
   if (ends.length < 2) return null;
   const pairs: [number, number][] = [];
   for (let i = 0; i < ends.length; i += 1) for (let j = i + 1; j < ends.length; j += 1) pairs.push([i, j]);
-  pairs.sort((p, q) => dist(ends[p[0]]!.at, ends[p[1]]!.at) - dist(ends[q[0]]!.at, ends[q[1]]!.at) || p[0] - q[0] || p[1] - q[1]);
+  pairs.sort((p, q) => dist2(ends[p[0]]!.at, ends[p[1]]!.at) - dist2(ends[q[0]]!.at, ends[q[1]]!.at) || p[0] - q[0] || p[1] - q[1]);
   const used = new Set<number>();
   let next = sketch;
   const joins: GapJoin[] = [];
@@ -50,7 +50,7 @@ export function closeGap(sketch: SketchData): ClosedGap | null {
     const b = ends[j]!;
     // The later point moves onto the earlier one, so the first thing drawn stays where it was put.
     const [keep, move] = a.id < b.id ? [a, b] : [b, a];
-    const gap = dist(a.at, b.at);
+    const gap = dist2(a.at, b.at);
     const snapped = gap <= SNAP_GAP_MM && !named(next, move.id) ? mergePoint(next, move.id, keep.id) : null;
     if (snapped) {
       next = snapped;

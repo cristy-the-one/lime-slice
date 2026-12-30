@@ -51,7 +51,7 @@ import { transport } from "./pose-transport.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { AnimationResult, AnimationPart, PoseAnimation } from "../pose-anim.ts";
 import type { AnimationStage } from "../recipe/animation-run.ts";
-import { bodySha256, pluginFileText, readPluginFile, type PluginFileInfo, type PluginParamInfo } from "../plugin-file.ts";
+import { bodySha256, pluginFileText, readPluginFile, type PluginFileInfo, type PluginParam } from "../plugin-file.ts";
 import { apiVerdict } from "../recipe/api-level.ts";
 import { RECIPE_API } from "../plugin-step.ts";
 import type { ContactJob, ContactJobReply } from "../contact-worker.ts";
@@ -64,6 +64,7 @@ import { Redo2, Undo2 } from "lucide";
 import { keyOf, tipWithShortcut } from "../ui/commands.ts";
 import { icon, make } from "../ui/dom.ts";
 import { setHtml } from "../ui/html.ts";
+import { lfOnly } from "../values.ts";
 
 /** One turn of a train's first gear, in steps that are no whole number of teeth for any likely gear (as the MCP checks). */
 const CHECK_ANGLES = Array.from({ length: 24 }, (_, i) => (i * 360) / 23);
@@ -654,13 +655,13 @@ async function refreshAnimations(): Promise<void> {
       }
       if (existing?.kind === "animation") { files.push(existing); continue; }
       if (files.some((file) => file.kind === "animation" && file.plugin === id)) continue;
-      const params: PluginParamInfo[] = [];
+      const params: PluginParam[] = [];
       if (row.params && typeof row.params === "object" && !Array.isArray(row.params)) for (const [key, defaultValue] of Object.entries(row.params)) {
         if (typeof defaultValue === "boolean") params.push({ name: key, kind: "toggle", default: defaultValue });
         else if (typeof defaultValue === "number") params.push({ name: key, kind: "number", default: defaultValue });
         else if (typeof defaultValue === "string") params.push({ name: key, kind: "text", default: defaultValue });
       }
-      const code = row.source.replace(/\r\n?/g, "\n").replace(/^\n+/, "");
+      const code = lfOnly(row.source).replace(/^\n+/, "");
       const sha256 = await bodySha256(code);
       const text = pluginFileText({ plugin: id, kind: "animation", title: name, version: 1, description: "Saved with this project.", author: "unknown", api: typeof row.api === "string" ? row.api : "1.8", sha256, created: "", target: "object", params }, code);
       const file = readPluginFile(text); if (file) files.push(file);
