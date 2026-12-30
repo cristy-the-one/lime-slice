@@ -6,6 +6,7 @@ mod denoise;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +18,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::denoise::{clean, Clean, Pixel};
 use crate::cuda::{GpuBvhNode, GpuEmitterFace, GpuLight, GpuMaterial, GpuRenderParams, GpuTriangle, ResidentGpuScene};
 
 // ---------------- Fast f32 Vec3 & Math ----------------
@@ -1064,51 +1066,50 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
     if color.is_finite() { color } else { Vec3::default() }
 }
 
-fn render_cpu_rgb(scene: &SceneData, p: &GpuRenderParams) -> Vec<u8> {
-    let w = p.width as usize;
-    let h = p.height as usize;
-    let mut rgb = vec![0u8; w * h * 3];
-    let samples = p.samples.max(1);
-    let inv_w = 1.0 / w as f32;
-    let inv_h = 1.0 / h as f32;
-    let eye = Vec3::new(p.eye_x, p.eye_y, p.eye_z);
-    let right = Vec3::new(p.right_x, p.right_y, p.right_z);
-    let up = Vec3::new(p.up_x, p.up_y, p.up_z);
-    let fwd = Vec3::new(p.fwd_x, p.fwd_y, p.fwd_z);
+/// The ray through a place on the picture, in pixels from its top left corner.
+fn camera_ray(p: &GpuRenderParams, x: f32, y: f32) -> Ray {
+    let sx = (2.0 * x / p.width as f32 - 1.0) * p.half_w;
+    let sy = (1.0 - 2.0 * y / p.height as f32) * p.half_h;
+    let right = Vec3::new(p.right_x, p.right_y, p.right_z).scale(sx);
+    let up = Vec3::new(p.up_x, p.up_y, p.up_z).scale(sy);
+    Ray::new(Vec3::new(p.eye_x, p.eye_y, p.eye_z), Vec3::new(p.fwd_x, p.fwd_y, p.fwd_z).add(right).add(up).norm())
+}
 
-    rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
-        for x in 0..w {
-            let seed = ((y as u64).wrapping_mul(1973)
-                .wrapping_add((x as u64).wrapping_mul(9277))
-                .wrapping_add(26_699))
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1);
-            let mut rng = rng_seed(seed);
-            let mut acc = Vec3::default();
-            for _ in 0..samples {
-                let jx = if samples > 1 { rng_next(&mut rng) } else { 0.5 };
-                let jy = if samples > 1 { rng_next(&mut rng) } else { 0.5 };
-                let u = (x as f32 + jx) * inv_w;
-                let v = (y as f32 + jy) * inv_h;
-                let sx = (2.0 * u - 1.0) * p.half_w;
-                let sy = (1.0 - 2.0 * v) * p.half_h;
-                let dir = fwd.add(right.scale(sx)).add(up.scale(sy)).norm();
-                let ray = Ray::new(eye, dir);
-                let col = if p.engine == 0 {
-                    trace_cpu_cycles(scene, p, ray, &mut rng)
-                } else {
-                    trace_cpu_eevee(scene, p, ray, &mut rng)
-                };
-                acc = acc.add(col);
-            }
-            let exposed = acc.scale(p.exposure / samples as f32);
-            let base = x * 3;
-            // Stochastic rounding, fixed in screen space and shared across RGB.
-            let threshold = ((rng_seed(seed) >> 48) as f32 + 0.5) / 65536.0;
-            row[base] = to_srgb_u8(exposed.x, threshold);
-            row[base + 1] = to_srgb_u8(exposed.y, threshold);
-            row[base + 2] = to_srgb_u8(exposed.z, threshold);
+fn pixel_seed(x: usize, y: usize) -> u64 {
+    (y as u64 * 1973 + x as u64 * 9277 + 26_699).wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1)
+}
+
+fn render_cpu(scene: &SceneData, p: &GpuRenderParams) -> Vec<Pixel> {
+    let w = p.width as usize;
+    let n = p.samples.max(1) as f32;
+    (0..w * p.height as usize).into_par_iter().map(|i| {
+        let (x, y) = (i % w, i / w);
+        let mut rng = rng_seed(pixel_seed(x, y));
+        let (mut acc, mut squares) = (Vec3::default(), 0.0);
+        for _ in 0..p.samples.max(1) {
+            let (jx, jy) = if n > 1.0 { (rng_next(&mut rng), rng_next(&mut rng)) } else { (0.5, 0.5) };
+            let ray = camera_ray(p, x as f32 + jx, y as f32 + jy);
+            let col = if p.engine == 0 { trace_cpu_cycles(scene, p, ray, &mut rng) } else { trace_cpu_eevee(scene, p, ray, &mut rng) };
+            acc = acc.add(col);
+            squares += brightness(col).powi(2);
         }
+        let c = acc.scale(p.exposure / n);
+        // The variance of the mean, from how much the samples differ.
+        let grain = (squares * p.exposure * p.exposure / n - brightness(c).powi(2)).max(0.0) / (n - 1.0).max(1.0);
+        [c.x, c.y, c.z, grain]
+    }).collect()
+}
+
+fn brightness(c: Vec3) -> f32 { c.dot(Vec3::new(0.2126, 0.7152, 0.0722)) }
+
+/// Linear light to sRGB8, for the rows from `first` on.
+fn develop(p: &GpuRenderParams, first: usize, pixels: &[Pixel]) -> Vec<u8> {
+    let w = p.width as usize;
+    let mut rgb = vec![0; pixels.len() * 3];
+    rgb.par_chunks_exact_mut(3).zip(pixels).enumerate().for_each(|(i, (out, c))| {
+        // Stochastic rounding, fixed in screen space and shared across RGB.
+        let threshold = ((rng_seed(pixel_seed(i % w, first + i / w)) >> 48) as f32 + 0.5) / 65536.0;
+        for (o, v) in out.iter_mut().zip(c) { *o = to_srgb_u8(*v, threshold); }
     });
     rgb
 }
@@ -1126,6 +1127,12 @@ pub struct SceneData {
 }
 
 impl SceneData {
+    /// A still being looked at must not hold graphics memory.
+    fn without_gpu(mut self) -> Self {
+        self.gpu = OnceLock::new();
+        self
+    }
+
     fn gpu_for(&self, device: &str) -> Result<Option<&ResidentGpuScene>, String> {
         if device == "cpu" {
             return Ok(None);
@@ -1148,23 +1155,53 @@ struct SessionStore {
 
 static ACTIVE_SESSION: LazyLock<Mutex<Option<SessionStore>>> = LazyLock::new(|| Mutex::new(None));
 
-// Keep at most one original RGB8 still (3840² × 3 bytes). A refinish in
-// progress can finish reading its copy of the Arc after replacement or close.
-struct RawStill {
+/// A traced picture that Denoise can still change. Only the last one is kept.
+struct Still {
     width: u32,
     height: u32,
-    rgb: Vec<u8>,
+    raw: Vec<u8>,
+    /// What the filter needs, until it has run once: after that the slider only mixes finished pictures.
+    traced: Mutex<Option<Traced>>,
+    clean: OnceLock<Clean>,
+}
+
+struct Traced {
+    scene: SceneData,
+    params: GpuRenderParams,
+    pixels: Vec<Pixel>,
+}
+
+impl Still {
+    fn new(scene: SceneData, params: GpuRenderParams, pixels: Vec<Pixel>) -> Self {
+        let raw = develop(&params, 0, &pixels);
+        let traced = Mutex::new(Some(Traced { scene: scene.without_gpu(), params, pixels }));
+        Self { width: params.width, height: params.height, raw, traced, clean: OnceLock::new() }
+    }
+
+    fn at(&self, strength: u8) -> Cow<'_, [u8]> {
+        if strength == 0 { return Cow::Borrowed(&self.raw); }
+        let clean = self.clean.get_or_init(|| {
+            let traced = self.traced.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the filter runs once");
+            clean(&traced.scene, &traced.params, &traced.pixels)
+        });
+        Cow::Owned(clean.at(&self.raw, strength))
+    }
+
+    fn png(&self, strength: u8) -> Result<String, String> {
+        let png = encode_png_fast(self.width, self.height, &self.at(strength))?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(png))
+    }
 }
 
 struct StillSlot {
     serial: u64,
-    image: Option<Arc<RawStill>>,
+    image: Option<Arc<Still>>,
 }
 
 impl StillSlot {
     fn id(&self) -> String { format!("d{}", self.serial) }
 
-    fn retain(&mut self, serial: u64, image: RawStill) -> Option<String> {
+    fn retain(&mut self, serial: u64, image: Still) -> Option<String> {
         // A slower, older request must never evict a newer result or
         // repopulate the slot after that result has been closed.
         if serial <= self.serial {
@@ -1567,25 +1604,25 @@ fn build_camera_params(
     }
 }
 
-fn render_raw_frame(
-    scene: &SceneData, mut params: GpuRenderParams, device: &str, finish: &Finish,
-) -> Result<(Vec<u8>, &'static str), String> {
-    finish.apply(&mut params)?;
-    render_rgb_with_device(scene, &params, device)
+fn render_pixels(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<Pixel>, &'static str), String> {
+    if let Some(gpu) = scene.gpu_for(device)? {
+        if let Some(pixels) = gpu.render_linear(params) { return Ok((pixels, "cuda-gpu")); }
+        if device == "gpu" { return Err(GPU_FAILED.into()); }
+    }
+    Ok((render_cpu(scene, params), "rust-cpu"))
 }
 
-fn render_rgb_with_device(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<u8>, &'static str), String> {
+/// A frame nobody denoises: the card hands over finished pixels.
+fn render_rgb(scene: &SceneData, params: &GpuRenderParams, device: &str) -> Result<(Vec<u8>, &'static str), String> {
     if let Some(gpu) = scene.gpu_for(device)? {
         let mut rgb = vec![0u8; params.width as usize * params.height as usize * 3];
-        if gpu.render(params, &mut rgb) {
-            return Ok((rgb, "cuda-gpu"));
-        }
-        if device == "gpu" {
-            return Err("CUDA rendering failed. Choose Auto or CPU.".into());
-        }
+        if gpu.render(params, &mut rgb) { return Ok((rgb, "cuda-gpu")); }
+        if device == "gpu" { return Err(GPU_FAILED.into()); }
     }
-    Ok((render_cpu_rgb(scene, params), "rust-cpu"))
+    Ok((develop(params, 0, &render_cpu(scene, params)), "rust-cpu"))
 }
+
+const GPU_FAILED: &str = "CUDA rendering failed. Choose Auto or CPU.";
 
 pub fn encode_png_fast(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(rgb.len() / 2 + 1024);
@@ -1691,12 +1728,18 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
     let w = req.width.clamp(64, 3840);
     let h = req.height.clamp(64, 3840);
     let started = Instant::now();
-    let params = build_camera_params(
+    let mut params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_raw_frame(&scene, params, &req.device, &req.finish)?;
-    let rgba = rgb_to_rgba(&denoise::denoise_rgb(&rgb, w as usize, h as usize, req.finish.denoise));
+    req.finish.apply(&mut params)?;
+    let (rgb, device) = if req.finish.denoise == 0 {
+        render_rgb(&scene, &params, &req.device)?
+    } else {
+        let (pixels, device) = render_pixels(&scene, &params, &req.device)?;
+        (clean(&scene, &params, &pixels).at(&develop(&params, 0, &pixels), req.finish.denoise), device)
+    };
+    let rgba = rgb_to_rgba(&rgb);
     Ok(RenderedFrame {
         rgba,
         width: w,
@@ -1715,16 +1758,17 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
     let scene = build_scene_data(&req.parts, &req.floor, req.crease, req.fit)?;
     let w = req.width.clamp(64, 3840);
     let h = req.height.clamp(64, 3840);
-    let params = build_camera_params(
+    let mut params = build_camera_params(
         &scene, w, h, req.samples, req.bounces, &req.engine,
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
-    let (rgb, device) = render_raw_frame(&scene, params, &req.device, &req.finish)?;
+    req.finish.apply(&mut params)?;
+    let (pixels, device) = render_pixels(&scene, &params, &req.device)?;
+    let still = Still::new(scene, params, pixels);
     let (field, encoded) = if req.return_rgb {
-        let pixels = denoise::denoise_rgb(&rgb, w as usize, h as usize, req.finish.denoise);
-        ("rgbB64", base64::engine::general_purpose::STANDARD.encode(pixels))
+        ("rgbB64", base64::engine::general_purpose::STANDARD.encode(still.at(req.finish.denoise)))
     } else {
-        ("pngB64", finish_png(&rgb, w, h, req.finish.denoise)?)
+        ("pngB64", still.png(req.finish.denoise)?)
     };
     let mut reply = json!({
         "ok": true,
@@ -1737,19 +1781,12 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
     });
     reply[field] = Value::String(encoded);
     if req.retain_for_denoise && !req.return_rgb {
-        let image = RawStill { width: w, height: h, rgb };
-        let id = LAST_STILL.lock().map_err(|e| e.to_string())?.retain(serial, image);
+        let id = LAST_STILL.lock().map_err(|e| e.to_string())?.retain(serial, still);
         if let Some(id) = id {
             reply["denoiseId"] = Value::String(id);
         }
     }
     Ok(reply.to_string())
-}
-
-fn finish_png(rgb: &[u8], w: u32, h: u32, strength: u8) -> Result<String, String> {
-    let pixels = denoise::denoise_rgb(rgb, w as usize, h as usize, strength);
-    let png = encode_png_fast(w, h, &pixels)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(png))
 }
 
 /// Adjust a retained still without tracing or applying the previous filter again.
@@ -1769,7 +1806,7 @@ pub fn refinish_json(payload: &str) -> Result<String, String> {
         slot.image.as_ref().filter(|_| slot.id() == req.denoise_id).cloned()
             .ok_or("Original still expired or not found. Render again to adjust denoise.")?
     };
-    let png = finish_png(&image.rgb, image.width, image.height, req.denoise)?;
+    let png = image.png(req.denoise)?;
     let mut reply = json!({
         "ok": true,
         "width": image.width,

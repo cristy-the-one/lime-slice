@@ -486,7 +486,7 @@ export function openRaytraceDialog(): void {
             <label><input id="rtUseBackdrop" type="checkbox" />Backdrop</label>
             <input id="rtBackdrop" type="color" value="#172038" aria-label="Backdrop colour" />
           </div>
-          <div class="rt-options rt-denoise" title="Adjust the finished picture without retracing it. Lower values keep more detail. Toggle to compare with the original.">
+          <div class="rt-options rt-denoise" title="Takes out the grain and keeps edges sharp, without tracing again. Lower leaves some grain, higher also smooths faint detail. Toggle to compare with the original.">
             <label><input id="rtDenoise" type="checkbox" />Denoise</label>
             <input id="rtStrength" type="range" min="0" max="100" step="1" aria-label="Denoise strength" />
             <output id="rtAmount" for="rtStrength"></output>
