@@ -9,6 +9,7 @@ export interface BridgeTouchRow {
   mesh?: string;
   dontPrint?: boolean;
   material?: string | number;
+  look?: unknown;
 }
 
 /** The objects an edit changed, added or removed: what goes in `touched`. */
@@ -18,7 +19,7 @@ export function bridgeTouched(before: readonly BridgeTouchRow[], after: readonly
   for (const row of after) {
     const old = was.get(row.id);
     was.delete(row.id);
-    if (!old || old.name !== row.name || old.partScale !== row.partScale || old.centered !== row.centered || old.mesh !== row.mesh || old.dontPrint !== row.dontPrint || old.material !== row.material
+    if (!old || old.name !== row.name || old.partScale !== row.partScale || old.centered !== row.centered || old.mesh !== row.mesh || old.dontPrint !== row.dontPrint || old.material !== row.material || old.look !== row.look
       || old.offset.x !== row.offset.x || old.offset.y !== row.offset.y || old.offset.z !== row.offset.z
       || old.orient.some((value, index) => value !== row.orient[index])) ids.add(row.id);
   }

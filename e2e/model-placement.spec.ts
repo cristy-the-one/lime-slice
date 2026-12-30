@@ -4,7 +4,7 @@ import path from "node:path";
 import { openApp } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
-import { boxEdges, boxFaces, commit, dragWith, field, type V } from "./kit";
+import { boxEdges, boxFaces, commit, dragWith, field, type V, setMaterial } from "./kit";
 
 const shots = path.resolve("test-results/model-placement");
 fs.mkdirSync(shots, { recursive: true });
@@ -354,7 +354,7 @@ test("what is picked in Align to... stays through a redraw of the panel", async 
   await how.selectOption("on-top");
   const picked = await to.inputValue();
   await how.evaluate((node) => node.setAttribute("data-before", ""));
-  await page.locator("[data-pose-glass]").click();
+  await setMaterial(page, "steel");
   await expect(page.locator("#poseAlignHow[data-before]"), "the row was built again").toHaveCount(0);
   await expect(how).toHaveValue("on-top");
   await expect(to).toHaveValue(picked);

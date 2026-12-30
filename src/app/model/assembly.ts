@@ -12,6 +12,7 @@ import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { exportParts, stepAssembly, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
+import { ownColour } from "../../looks.ts";
 import { partColourOf } from "../../part-colour.ts";
 import { SPRING_EXPORT_LINE, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
 import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
@@ -213,7 +214,7 @@ async function writeAssemblyStep(
   // docs/plan-kicad-parts.md D3: the caller's colour (an exported frame's), else the part's own, else the palette by the
   // member's place in the assembly, as a render draws it.
   const memberAt = new Map(assembly.members.map((member, at) => [member.object, at]));
-  const colourOf = (id: string) => options.colors?.get(id) ?? partColourOf({ part: byId.get(id)?.color, index: memberAt.get(id) ?? 0 }).colour;
+  const colourOf = (id: string) => options.colors?.get(id) ?? partColourOf({ part: ownColour(byId.get(id)), index: memberAt.get(id) ?? 0 }).colour;
   for (const row of parts) {
     const obj = byId.get(row.object);
     if (!obj) continue;

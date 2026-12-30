@@ -1,6 +1,5 @@
 import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Link2, PersonStanding, Plus, Printer, PrinterX, RotateCw, Trash2, Unlink2, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
-import { materialName } from "../part-material.ts";
 import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought-part";
 import { ROOT } from "../model-tree-path";
 import { modelTrees } from "./model-trees";
@@ -71,7 +70,7 @@ import {
 import { chordGlyphs, COMMANDS, keyOf, shortcutOf, tipWithShortcut } from "../ui/commands";
 import { escapeHtml, html, insertHtml, raw, setHtml, type Html } from "../ui/html";
 import { eyeButton, partActions, partDot, profileOptionsHtml } from "../ui/name-lists";
-import { plateColours } from "../part-colour";
+import { plateColours } from "../looks";
 import { partNames } from "../plugin-parts.ts";
 
 export function apiBase() {
@@ -989,12 +988,9 @@ function objectListHtml(): Html | "" {
         : "";
     // Present with one part too. A stale slice is the toggle's only effect outside this list and the faded part.
     const printToggle = html`<button class="btn obj-print" type="button" data-dont-print="${obj.id}" aria-pressed="${printing ? "false" : "true"}" aria-label="Don't print ${obj.name}" data-tip="${printing ? `Don't print: leave ${obj.name} out of the slice and the print layout. It stays in Model and Pose.` : `${obj.name} is not printed. Click to print it again.`}">${raw(icon(printing ? Printer : PrinterX))}</button>`;
-    const made = obj.material === undefined ? null : materialName(obj.material);
-    const more = html`
-      <button class="btn obj-material" type="button" data-part-material="${obj.id}" data-set="${made ? "true" : "false"}" aria-haspopup="menu" aria-expanded="false" aria-label="Material of ${obj.name}" data-tip="Material: ${made ?? "the filament"}. What ${obj.name} weighs in Pose and in a run. The slice does not change.">Material</button>
-      ${obj.sim ? html`<button class="btn obj-stress" type="button" data-plate-stress="${obj.id}">Stress</button>` : ""}`;
+    const more = html`${obj.sim ? html`<button class="btn obj-stress" type="button" data-plate-stress="${obj.id}">Stress</button>` : ""}`;
     const chainOpen = chainHead && session.chainRoot === obj.id;
-    const facts = [printing ? "" : html`<span class="obj-not-printed">Not printed</span>`, made ? html`<span class="obj-made-of">${made}</span>` : "", marks ? html`<span class="obj-marks">${marks}</span>` : "", notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""].filter(Boolean);
+    const facts = [printing ? "" : html`<span class="obj-not-printed">Not printed</span>`, marks ? html`<span class="obj-marks">${marks}</span>` : "", notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""].filter(Boolean);
     return html`
       ${chainHead ? html`<div class="obj-group" role="listitem" data-chain-head="${obj.id}" data-selected="${chainOpen ? "true" : "false"}">
         <button class="obj-select" type="button" data-chain-select="${obj.id}" aria-pressed="${chainOpen ? "true" : "false"}" data-tip="Select this chain. Move, rotate, scale, duplicate and delete then treat it as one part."><b>Chain</b><span>${chainIds.length} parts</span></button>

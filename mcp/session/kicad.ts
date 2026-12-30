@@ -13,6 +13,7 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { kicadCheck, type KicadMember } from "../../src/kicad-check.ts";
 import { FOOTPRINT_MAX_BYTES, readFootprint, typedPads, type FootprintKind, type KicadFootprint, type KicadPad } from "../../src/kicad-footprint.ts";
 import { IDENTITY_POSE, seatLift, thenPose } from "../../src/model-space.ts";
+import { ownColour } from "../../src/looks.ts";
 import { partColourOf } from "../../src/part-colour.ts";
 import { FOOTPRINT_NONE as FOOTPRINT_NONE_REASON, embeddedFootprint, footprintSource, padsFootprint, PADS_NOT_A_LIST, padsValue, type FootprintReply } from "../../src/recipe/footprint.ts";
 import { ProtocolError } from "../engine.ts";
@@ -75,7 +76,7 @@ export async function recipeFootprint(source: string, params: Record<string, unk
 }
 
 /** A part's triangles where Model, Pose and every export put it: its solid's (or its plate mesh on its seat) under its pose. */
-function placedMesh(part: PlateObject): Float32Array | null {
+export function placedMesh(part: PlateObject): Float32Array | null {
   const solid = !!part.solid && part.solid.positions.length >= 9;
   const positions = solid ? part.solid!.positions : part.source;
   if (positions.length < 9) return null;
@@ -131,7 +132,7 @@ async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, p
   for (const [index, part] of held.entries()) {
     const positions = placedMesh(part);
     if (!positions) continue;
-    const colour = partColourOf({ part: part.color, index });
+    const colour = partColourOf({ part: ownColour(part), index });
     members.push({ object: part.id, name: shownName(part.name), positions, bboxMm: this.assembledBox(part), colour: colour.colour, colourFrom: colour.from });
   }
   if (!members.length) return refuse("solid-unreadable", "This part has no mesh to check.");

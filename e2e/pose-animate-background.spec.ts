@@ -170,7 +170,7 @@ test("a sunset fades in the view, and Save animation writes the same frames", as
   await page.locator("[data-pose-action='animation-play']").click();
   await page.locator("#pluginTrust [data-choice='run']").click();
   await expect(slider).toBeVisible();
-  const child = (await page.locator("#posePanel [data-pose-glass]").getAttribute("data-pose-glass"))!;
+  const child = (await page.locator("#posePanel [data-pose-material]").getAttribute("data-pose-material"))!;
   const seek = (frame: number) => slider.evaluate((el: HTMLInputElement, value) => { el.value = String(value); el.dispatchEvent(new Event("input", { bubbles: true })); }, frame);
   const played: number[][] = [];
   for (const [i, sky] of skies.entries()) {

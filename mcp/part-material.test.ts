@@ -60,8 +60,38 @@ assert.equal((await rowOf(rod)).material, "steel");
 assert.equal((await call("plate_redo")).ok, true);
 assert.equal((await rowOf(rod)).material, 7.2);
 await call("object_place", { object: rod, material: "filament" });
-for (const bad of ["unobtainium", 0, 26, true]) assert.notEqual(validateTool("object_place", { object: rod, material: bad }), null, String(bad));
-for (const good of ["filament", "stainless steel", 7.2]) assert.equal(validateTool("object_place", { object: rod, material: good }), null, String(good));
+for (const bad of [0, 26, true, { name: "x" }]) assert.notEqual(validateTool("object_place", { object: rod, material: bad }), null, String(bad));
+for (const good of ["filament", "stainless steel", "copper", 7.2]) assert.equal(validateTool("object_place", { object: rod, material: good }), null, String(good));
+
+const unknown = await call("object_place", { object: rod, material: "unobtainium" });
+assert.match(String(unknown.reason), /"unobtainium" is not a material\. It is filament, steel, .*copper.*, or one of your own/);
+// A look with a weight of its own (docs/plan-materials.md): copper looks like copper and weighs what it does.
+const copper = await call("object_place", { object: rod, material: "copper" });
+assert.deepEqual([copper.ok, copper.material, copper.densityGCm3], [true, "copper", 8.96], show(copper));
+assert.match(String(copper.note), /^Weighed as copper, 8\.96 g\/cm³/);
+assert.equal((await rowOf(rod)).material, "copper");
+assert.equal(((await call("model_mass", { object: rod, part: true })).parts as { material?: unknown }[])[0]!.material, "copper", "the mass names it too");
+// One of the caller's own, then by its name on another part. A graph that is none is refused in words.
+const graph = { nodes: [{ id: "lines", kind: "stripes", axis: "z", in: { size: 2 } }, { id: "two", kind: "ramp", in: { value: { node: "lines" } }, stops: [[0, "#202020"], [1, "#e0e0e0"]] }], surface: { colour: { node: "two" }, roughness: 0.4 } };
+const striped = await call("object_place", { object: rod, material: { name: "striped", density: 1.1, graph } });
+assert.deepEqual([striped.ok, striped.material, striped.densityGCm3], [true, "striped", 1.1], show(striped));
+assert.equal((await call("object_place", { object: bob, material: "striped" })).ok, true, "a part here is made of it, so its name will do");
+assert.deepEqual([(await rowOf(rod)).material, (await rowOf(bob)).material], ["striped", "striped"]);
+await call("object_place", { object: bob, material: "filament" });
+assert.match(String((await call("object_place", { object: rod, material: { name: "wrong", graph: { nodes: [{ id: "a", kind: "swirl" }], surface: {} } } })).reason), /"swirl" is not a node/);
+assert.match(String((await call("object_place", { object: rod, material: { name: "copper", graph } })).reason), /"copper" is a built-in material/);
+await call("object_place", { object: bob, material: "glass" });
+assert.match(String((await call("model_place", { object: bob, glass: false })).note), /^Still see-through: it is made of glass\./, "the switch does not undo the material");
+await call("object_place", { object: bob, material: "filament" });
+assert.match(String((await call("model_place", { object: bob, glass: false })).note), /^Drawn opaque\./);
+// What a lamp sees of the rod, standing 200 mm tall: thrown on a wall as far behind it as the lamp is before, twice as large.
+const [mx, my] = (await call("model_mass", { object: rod, part: true })).centreOfGravityMm as number[];
+const cast = await call("model_check", { object: rod, shadow: { from: [mx, my! - 300, 0], onto: { point: [mx, my! + 298, 0], normal: [0, -1, 0] }, inline: false } });
+assert.ok(cast.ok && Math.abs((cast.sizeMm as number[])[1]! - 400) < 6 && cast.holes === 0 && (cast.loops as unknown[]).length === 1, show(cast));
+assert.match(String((await call("model_check", { object: rod, shadow: { from: "nobody", onto: { point: [0, 0, 0], normal: [0, 0, 1] } } })).reason), /shadow\.from is the lamp/);
+const named = await call("model_check", { object: rod, shadow: { from: String((await rowOf(bob)).name), onto: { point: [mx, my! + 298, 0], normal: [0, -1, 0] }, inline: false } });
+assert.doesNotMatch(String(named.reason ?? ""), /shadow\.from is the lamp/, "a part's own name will do for the lamp");
+await call("object_place", { object: rod, material: "filament" });
 
 // --- A pendulum with a steel bob: rod on a level hinge at its top, the bob seated on it.
 const base = ((await call("model_mass", { object: rod, part: true })).centreOfGravityMm as number[])[2]! - 100;

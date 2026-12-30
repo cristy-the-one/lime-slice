@@ -1,12 +1,8 @@
 import { setActiveSketchEvent, sketchKeyWasHandled } from "../app/sketch-keys";
 import { state } from "../app/state";
 import { resolveKey, type KeyContext } from "./commands";
+import { controlInUse, fieldTakes, mountKeyFocus } from "./key-focus";
 import { runCommand } from "./palette";
-
-function isTyping(target: HTMLElement | null): boolean {
-  const tag = target?.tagName;
-  return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || !!target?.isContentEditable;
-}
 
 function keyContext(ev: KeyboardEvent): KeyContext {
   const target = ev.target instanceof HTMLElement ? ev.target : null;
@@ -14,7 +10,7 @@ function keyContext(ev: KeyboardEvent): KeyContext {
   const history = (ev.ctrlKey || ev.metaKey) && /^[zZyY]$/.test(ev.key);
   // The size box keeps Esc and Tab (they drive the feature) and Ctrl+Z (it undoes the sketch).
   // A driving-dimension label keeps Esc. Every other field keeps its own text.
-  let typing = isTyping(target);
+  let typing = fieldTakes(target, ev.key);
   if (hud && (history || ev.key === "Escape" || ev.key === "Tab")) typing = false;
   if (target?.dataset.sketchDimInput != null && ev.key === "Escape") typing = false;
   // Escape in Parameters still folds the section. The sketch also sees it, so two presses leave.
@@ -44,18 +40,19 @@ function keyContext(ev: KeyboardEvent): KeyContext {
  * (capture) and marks the event handled. The palette owns every key while it is open.
  */
 /**
- * Enter and Space on a focused button, link, summary, or menu item press that control, as the browser does. Only
- * Apply itself keeps the Apply shortcut, so the global Enter never swallows another control's press.
+ * Enter and Space on a button, link, summary, or menu item reached with the keyboard press that control, as the browser
+ * does. Only Apply itself keeps the Apply shortcut. One that was clicked gives Enter up (src/ui/key-focus.ts).
  */
 function pressesControl(ev: KeyboardEvent): boolean {
   if (ev.key !== "Enter" && ev.key !== " ") return false;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-  const target = ev.target instanceof HTMLElement ? ev.target : null;
-  const control = target?.closest("button, a[href], summary, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=tab]");
+  // Space is only ever the control's: no command waits for it.
+  const control = ev.key === " " ? (ev.target instanceof Element ? ev.target.closest("button, a[href], summary, [role]") : null) : controlInUse(ev.target);
   return !!control && control.id !== "modelApply";
 }
 
 export function mountKeys() {
+  mountKeyFocus();
   window.addEventListener("keydown", (ev) => {
     if (ev.defaultPrevented || document.documentElement.dataset.overlay) return;
     if (pressesControl(ev)) return;

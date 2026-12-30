@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 10.3.1** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 10.4.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -58,7 +58,7 @@ A switch can sit flat on the board and still miss three pads. The two checks bel
 
 ### Assemble, animate and run
 
-In **Pose**, the selected part keeps a cyan outline when the pointer leaves it. The yellow outline tracks the part under the pointer. In this example the small pinion is selected and the pointer is over the middle wheel.
+In **Pose**, the selected part keeps a cyan outline when the pointer leaves it. The yellow outline tracks the part under the pointer. A part that is added, or moved by its numbers, is always seen whole: here, in Model and in Prepare the camera backs away or slides over when it has to, and never turns. In this example the small pinion is selected and the pointer is over the middle wheel.
 
 ![A cyan outline marks the selected pinion. Yellow marks the wheel under the pointer.](docs/screenshots/pose-selection.png)
 
@@ -70,7 +70,7 @@ Link two parts in **Pose** to make an assembly, then give them joints: fixed, hi
 - **Couplings.** **Couple gears** finds every pair of gears that mesh, gives each a hinge about its own axis, and couples them, so turning one turns the whole train at the tooth ratios. Ring gears, planetary stages and rack and pinion couple the same way. The Couplings form couples any two parts by a ratio, a winch (a drum that winds a cord), a ratchet with its click, or a friction clutch.
 - **Springs and bearings.** The Joint tool seats a spring between two parts, where it follows the mechanism and stops it when the coils close. It also seats a bearing on a shaft, where the balls and cage turn at their true speed. **Spin** turns a shaft at the RPM you type, with the gears coupled to it. New springs and reference bearings start as Don't print, since they are usually bought.
 - **The list of parts** folds like folders: − hides what is linked to a part, + shows it again. **Find a part** (`/` or Ctrl+F) goes to it by name, and a click on a part in the view goes to its row.
-- **Glass**, on the selected part, draws it see-through: a pond shows its fish. Renders, animation frames and the pictures of the build steps show it the same way. The print is not changed.
+- **Glass** is one of the materials below, and draws a part see-through: a pond shows its fish. Renders, animation frames and the pictures of the build steps show it the same way. The print is not changed.
 - **Animations** are plugins that set joint angles over time. Colours and the background can change at a moment or fade, so a day can turn to night in one film. Pose prepares the frames in the background and plays them. You can keep a frame, save a looping GIF or lossless animated PNG, export individual PNG frames, or keep it in the plugin library to play on another assembly.
 - **Mass and Run.** Pose shows the selected part's mass from its filament's density, its centre of gravity, its inertia about its hinge, and its period for small swings. **Run** runs the assembly in time: gravity, a torque or a falling weight as the drive, friction at the pins or the seated bearings, and a Graham escapement. The answer is in sentences: whether it starts, the swing and period, where each beat's energy goes, and where it stalls.
 - **Clock parts** ship as built-in plugins: Ratchet wheel, Ratchet click, Escape wheel, Graham anchor, and Clock wheel and pinion, each made in its working position.
@@ -90,6 +90,12 @@ In **Pose**, choose **Collisions → Check** to find overlapping parts. **Review
 Some parts are meant to overlap a little: a pressed pin, a glued inlay, a thread, a snap. Say so once with **Meant to be tight** on the pair's row (Pressed, Glued, Threaded or Snapped), and the pair is left out from then on: here, in animations and in **Can it go together?**. The review lists these pairs under the collisions, and a part that has one names it in its panel; both can take it back. An agent says the same with `model_place {fit}`, a recipe with `s.fit`.
 
 **Can it go together?**, below Collisions, tells you before you print whether an assembly can be put together. It takes the parts apart one straight pull at a time and answers in one line: every part can be fitted, or how many are locked. **Review** then names the parts that hold each other and how much play they have; select a row to outline them. Nothing moves. Parts that are printed together, or turned or bent into place, count as locked, which is fine if you meant it. An agent asks the same with `model_check {assembly: true}` and also gets an order to build in.
+
+**Material**, among the selected part's fields in Pose, says what it is made of: copper, gold, walnut, marble, porcelain, frosted glass, over forty in all, or a density you type. Pose shows it, renders and the glb carry it, and the part weighs as that, so its balance, a pendulum's period and a run are right. The slice does not change. **Material designer…** builds one of your own from nodes: noise, rings, stripes, bricks, colour ramps. **Look from this lamp**, on a part that glows, shows what it lights.
+
+![Ten parts of ten materials in Pose: copper, gold, walnut, marble, frosted glass, porcelain, oak, granite, chrome and leather. The Material card is open on the walnut block.](docs/screenshots/pose-materials.png)
+
+![The Material designer with walnut open: rings in a bent place and stretched noise, joined to a colour ramp and the surface, with a live ball beside them.](docs/screenshots/material-designer.png)
 
 **Build steps**, right below, puts the assembly together in front of you: one part at a time, in an order where every part goes in with one straight push. Groups that belong together are built on the side first, and like parts go in together. Each step says what it does ("Press Pin into Plate, from above"), and the arrows play one step at a time. **Save as a page…** writes it all as one file to print or send: the parts list with counts, materials and weights, then a picture and a sentence for every step. **Save animation…** records the build, and **Keep in library…** keeps it as a script with a row a step, so you can correct the order by hand. An agent does the same with `export {format: "steps"}` and `pose_animate {buildSteps: true}`.
 
@@ -118,7 +124,6 @@ Also in the window:
 - **Per-object settings, height ranges and modifier volumes**, and a print order of all at once or one object at a time.
 - **Ironing, fuzzy skin, scarf seams, adaptive layers, arc fitting**, Klipper or Marlin pressure advance, and fan control by feature.
 - **Don't print**, the printer button in a part's row, leaves that part out of the slice and the print layout. It stays in Model and in its assembly. Use it for a bought bearing, a steel pin, or a phone that a stand is built around.
-- **Material**, under the selected part, says what it is made of: steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density you type. Pose weighs the part as that, so its balance, a pendulum's period and a run are right. The slice does not change.
 - **Calibrate** on Prepare's rail: pressure advance, flow, temperature and retraction towers. It adds the test parts to the plate. Off Prepare the command stays in the palette, disabled.
 - **Layer pause** or filament change at a marked layer.
 - **The printer**, the green chip beside the project's name: the current printer, filament and nozzle, the printer and filament library, and the machine's settings. The library has the Lime 220, a generic 45° belt and the Ideaformer IR3 V2, plus New printer… from any of them.
@@ -273,7 +278,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (10.3.1). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (10.4.0). Publishing that draft is a separate step.
 
 ## Samples
 

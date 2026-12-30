@@ -43,6 +43,7 @@ import { readChain, readJointLimits, readPivot } from "./chain.ts";
 import { plateFileIsVersion2, readPlateSettings, settingsEmpty, type PlateFileObject } from "./plate.ts";
 import { readStudy } from "./sim/study-data.ts";
 import { isGlow, readPartColour } from "./part-colour.ts";
+import { readLook } from "./looks.ts";
 import { readPartMaterial } from "./part-material.ts";
 import { isGlobalFrame, readWorkplane } from "./workplane.ts";
 import { dropEmptyReinforce, readReinforcement } from "./reinforcement.ts";
@@ -859,6 +860,9 @@ function readPlateObject(value: unknown, verified: Map<string, ProjectMesh>): Pl
   // What the part is made of. An older file has no field and weighs every part as filament; an unknown word does too.
   const material = readPartMaterial(row.material);
   if (material !== null) object.material = material;
+  // What it looks like, when the material's name does not say so. One this version does not know reads as the filament.
+  const look = readLook(row.look);
+  if (look) object.look = look;
   if (row.brep !== undefined && row.brep !== null) {
     const brep = readMeshChecked(row.brep, verified);
     if (typeof brep === "string") {

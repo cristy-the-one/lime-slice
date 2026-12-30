@@ -1,6 +1,7 @@
 /**
  * The README's media that start over MCP, made with the real engine (docs/readme-media.md):
  *   - artifacts/readme-media/gear-train.lime: three spur gears at mesh, uncoupled, for tools/readme-media/pose.media.ts;
+ *   - artifacts/readme-media/materials.lime: ten parts of ten materials, for tools/readme-media/pose.media.ts;
  *   - artifacts/readme-media/lettering.lime: a cylinder with text wrapped round it, for model.media.ts;
  *   - docs/screenshots/clip-escapement.gif: a Graham escapement run in time by motion_run, drawn by the server;
  *   - docs/screenshots/clip-valve-spring.gif: a valve spring seated between a block and a retainer, the valve keyed open
@@ -9,7 +10,7 @@
  *   node --experimental-strip-types --no-warnings tools/readme-media/mcp-media.ts
  * with LIME_MCP_ENGINE (the release lime_mcp_engine library) and LIME_OCCT_BRIDGE set. The plugin library is an empty
  * folder of its own, so nothing from a personal library ends up in a picture. LIME_MEDIA_ONLY names the parts to make,
- * comma separated (gear-train, lettering, escapement, valve-spring); unset makes them all.
+ * comma separated (gear-train, materials, lettering, escapement, valve-spring); unset makes them all.
  */
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
@@ -51,6 +52,21 @@ if (wanted("gear-train")) {
   copyFileSync(String(saved.path), join(artifacts, "gear-train.lime"));
   console.log(JSON.stringify({ gearTrain: { pinion, wheel, idler } }));
   await call("object_remove", { objects: [pinion, wheel, idler] });
+}
+
+// Ten parts, each of another material, for the Material card and the designer (pose.media.ts).
+if (wanted("materials")) {
+  const made: string[] = [];
+  for (const [i, material] of ["copper", "gold", "walnut", "marble", "frosted glass", "porcelain", "oak", "granite", "chrome", "leather"].entries()) {
+    const block = material === "walnut" || material === "oak";
+    const object = String((await call("solid_new", { ...(block ? { primitive: "box", dx: 20, dy: 20, dz: 20 } : { primitive: "sphere", radius: 11 }), name: material[0]!.toUpperCase() + material.slice(1) })).object);
+    await call("model_place", { object, x: (i % 5) * 28, y: Math.floor(i / 5) * 30, z: 0 });
+    await call("object_place", { object, material });
+    made.push(object);
+  }
+  const saved = await call("project_save", { name: "materials.lime" });
+  copyFileSync(String(saved.path), join(artifacts, "materials.lime"));
+  await call("object_remove", { objects: made });
 }
 
 // Lettering on a curved face: a 44 mm drum with raised Inter letters wrapped round it.

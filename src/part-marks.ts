@@ -2,6 +2,7 @@
 // file and both undo steps keep the same marks, so a new one is written here and every way a part travels carries it.
 
 import { copyLimits, type ChainLink, type JointLimits } from "./chain.ts";
+import type { PartLook } from "./looks.ts";
 import type { PartMaterial } from "./part-material.ts";
 import type { Vec3 } from "./pivot.ts";
 import type { Mat3 } from "./mesh-place.ts";
@@ -44,6 +45,11 @@ export interface PartMarks {
    * never reads it. Absent is the selected filament. Read it through `densityOf` (`src/part-material.ts`).
    */
   material?: PartMaterial;
+  /**
+   * What the part looks like (docs/plan-materials.md), when its material's name does not say it: a built-in's name, or
+   * one from the material designer, whole. Drawing only. Read it through `lookOf` (`src/looks.ts`).
+   */
+  look?: PartLook;
 }
 
 /** The marks of `from`, copied: what is written into one never reaches the other. */
@@ -59,6 +65,7 @@ export function copyMarks(from: Readonly<PartMarks>): PartMarks {
     ...(from.color ? { color: from.color } : {}),
     ...(from.dontPrint ? { dontPrint: true } : {}),
     ...(from.material !== undefined ? { material: from.material } : {}),
+    ...(from.look !== undefined ? { look: from.look } : {}),
   };
 }
 

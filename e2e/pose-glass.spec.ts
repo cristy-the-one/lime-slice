@@ -3,10 +3,10 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { idleEngine, openApp } from "./auto-slice";
 import { settled } from "./settle";
-import { commit, openPose } from "./kit";
+import { commit, openPose, setMaterial } from "./kit";
 
 /**
- * A part of glass is drawn see-through in Pose (docs: the Glass checkbox in the selected part's card, `pose-glass`), saved
+ * A part of glass is drawn see-through in Pose (the material glass, or the switch an older file has), saved
  * with the project and one Undo step. The object under the pointer that a click would select is outlined in Pose and in
  * Prepare, and `data-hover-object` says which.
  */
@@ -49,10 +49,10 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   await expect(pose).toHaveAttribute("data-opaque", "true");
   await expect(pose).not.toHaveAttribute("data-glass", /.+/);
 
-  const glass = page.locator("#posePanel [data-pose-glass]");
-  await expect(glass).toHaveAttribute("data-pose-glass", ledge);
-  await expect(glass).not.toBeChecked();
-  await glass.check();
+  const material = page.locator("#posePanel [data-pose-material]");
+  await expect(material).toHaveText("Filament");
+  await expect(page.locator("#posePanel [data-pose-glass]"), "the switch is an older file's").toHaveCount(0);
+  await setMaterial(page, "glass");
   await expect(pose).toHaveAttribute("data-opaque", "false");
   await expect(pose).toHaveAttribute("data-glass", ledge);
   // Selection still tints it.
@@ -62,10 +62,10 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Control+z");
   await expect(pose).toHaveAttribute("data-opaque", "true");
-  await expect(page.locator("#posePanel [data-pose-glass]")).not.toBeChecked();
+  await expect(material).toHaveText("Filament");
   await page.keyboard.press("Control+Shift+z");
   await expect(pose).toHaveAttribute("data-opaque", "false");
-  await expect(page.locator("#posePanel [data-pose-glass]")).toBeChecked();
+  await expect(material).toHaveText("Glass");
 
   // The shot with the ledge selected: glass, tinted by the selection.
   await settled(page);
@@ -96,9 +96,9 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
 
   // Saved with the project, and read back from it; a file without the field reads as not glass.
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
-  const doc = JSON.parse(fs.readFileSync((await download.path())!).toString("utf8")) as { version: number; objects: { id: string; glass?: boolean }[] };
-  expect(doc.objects.find((row) => row.id === ledge)?.glass).toBe(true);
-  expect(doc.objects.find((row) => row.id === "part")?.glass).toBeUndefined();
+  const doc = JSON.parse(fs.readFileSync((await download.path())!).toString("utf8")) as { version: number; objects: { id: string; material?: unknown; glass?: boolean }[] };
+  expect(doc.objects.find((row) => row.id === ledge)?.material).toBe("glass");
+  expect(doc.objects.find((row) => row.id === "part")?.material).toBeUndefined();
   await page.reload();
   await page.locator("#projectFile").setInputFiles({ name: "glass.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
   await expect(page.locator("#objectList .obj")).toHaveCount(2);
@@ -106,7 +106,19 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   await expect(pose).toHaveAttribute("data-opaque", "false");
   await expect(pose).toHaveAttribute("data-glass", ledge);
 
-  const older = { ...doc, objects: doc.objects.map(({ glass: _glass, ...row }) => row) };
+  // An older file's switch still draws glass, and can be turned off.
+  const switched = { ...doc, objects: doc.objects.map(({ material: _made, ...row }) => (row.id === ledge ? { ...row, glass: true } : row)) };
+  await page.reload();
+  await page.locator("#projectFile").setInputFiles({ name: "switched.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(switched)) });
+  await expect(page.locator("#objectList .obj")).toHaveCount(2);
+  await openPose(page);
+  await expect(pose).toHaveAttribute("data-glass", ledge);
+  await page.locator(`[data-pose-action='select'][data-object='${ledge}']`).click();
+  // The switch goes with what it said.
+  await page.locator("#posePanel [data-pose-glass]").click();
+  await expect(pose).toHaveAttribute("data-opaque", "true");
+
+  const older = { ...doc, objects: doc.objects.map(({ material: _made, ...row }) => row) };
   await page.reload();
   await page.locator("#projectFile").setInputFiles({ name: "older.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(older)) });
   await expect(page.locator("#objectList .obj")).toHaveCount(2);
@@ -114,9 +126,9 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   await expect(pose).toHaveAttribute("data-opaque", "true");
 });
 
-test("the Glass command is listed with its reason until a part is selected in Pose", async ({ page }) => {
+test("the Material command is listed with its reason until a part is selected in Pose", async ({ page }) => {
   const ledge = await cubeAndLedge(page);
-  const row = page.locator('#paletteList [data-id="pose-glass"]');
+  const row = page.locator('#paletteList [data-id="part-material"]');
   const ask = async () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("Control+K");
@@ -129,7 +141,7 @@ test("the Glass command is listed with its reason until a part is selected in Po
   // In Prepare it is listed but cannot run: the reason is in its tip, never hidden.
   await ask();
   await expect(row).toHaveAttribute("aria-disabled", "true");
-  await expect(row).toHaveAttribute("title", "Glass is in Pose.");
+  await expect(row).toHaveAttribute("title", "Material is in Pose.");
   await close();
 
   // In Pose with a part selected it runs: the command ticks the Glass checkbox.
@@ -138,6 +150,7 @@ test("the Glass command is listed with its reason until a part is selected in Po
   await ask();
   await expect(row).not.toHaveAttribute("aria-disabled", "true");
   await row.click();
+  await page.locator('#partMaterialMenu [data-material="glass"]').click();
   await expect(page.locator("#pose")).toHaveAttribute("data-glass", ledge);
 });
 

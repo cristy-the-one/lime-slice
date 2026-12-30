@@ -704,32 +704,36 @@ test("a saved layout MCP opens, and a duplicate, keep MCP's places over the pers
 });
 
 // Glass MCP sends takes the same path as a place: over the person's own glass flag on that part it applies, the receipt
-// names what it replaced, and one Ctrl+Z puts the person's back.
+// names what it replaced, and one Ctrl+Z puts the person's back. Only a part that has the flag shows the switch: the
+// material glass says it for the others.
 test("MCP's glass over the person's own glass flag applies, is reported, and Ctrl+Z puts the person's back", async ({ page }) => {
   const warnings = tandemWarnings(page);
   await openWithBridge(page);
   const { base, armRow, arm } = await personAndMcp(page);
+  const send = (seq: number) => emit(page, { tool: "model_place", session: "s1", seq, ok: true, objectId: "obj_2", plate: [base, { ...armRow(0), glass: true }], assemblies: arm(0) });
+  await send(2);
+  expect((await receipt(page, 2)).outcome).toBe("applied");
   await page.locator("#tabPose").click();
   await page.locator('#posePanel [data-object="obj_2"]').click();
   const glass = page.locator('[data-pose-glass="obj_2"]');
-  await expect(glass).not.toBeChecked();
-  // The person makes the arm see-through.
-  await glass.check();
   await expect(glass).toBeChecked();
+  // The person makes the arm solid.
+  await glass.click();
+  await expect(glass).toHaveCount(0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  // MCP sets glass on the arm off (model_place {glass: false}) after a step of its own: MCP's word applies.
-  await emit(page, { tool: "model_place", session: "s1", seq: 2, ok: true, objectId: "obj_2", plate: [{ ...base, glass: false }, { ...armRow(0), glass: false }], assemblies: arm(0) });
-  const glassed = await receipt(page, 2);
+  // MCP sets glass on the arm again (model_place {glass: true}) after a step of its own: MCP's word applies.
+  await send(3);
+  const glassed = await receipt(page, 3);
   expect(glassed.outcome).toBe("applied");
   expect(glassed.replaced).toEqual([{ object: "obj_2", name: "MCP arm", kind: "human-edits" }]);
   await page.locator("#tabPose").click();
   await page.locator('#posePanel [data-object="obj_2"]').click();
-  await expect(glass).not.toBeChecked();
-  // One Ctrl+Z: the person's glass is back.
+  await expect(glass).toBeChecked();
+  // One Ctrl+Z: the arm is solid again, as the person had it.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Control+z");
   await page.locator('#posePanel [data-object="obj_2"]').click();
-  await expect(glass).toBeChecked();
+  await expect(glass).toHaveCount(0);
   expect(warnings).toEqual([]);
 });
 

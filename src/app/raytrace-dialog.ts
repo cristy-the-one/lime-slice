@@ -7,7 +7,8 @@ import { base64ToBytes, bytesToBase64 } from "../base64.ts";
 import { encodeStl } from "../mesh-place.ts";
 import { isHidden } from "../model-hidden.ts";
 import { posedPositions } from "../model-space.ts";
-import { anyLamp, raytraceAppearance, visibleInRender } from "../raytrace-part.ts";
+import { anyLamp, poseBetween, raytraceAppearance, visibleInRender, type Appearance } from "../raytrace-part.ts";
+import type { Affine } from "../model-space.ts";
 import type { PlateObject } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
@@ -19,12 +20,7 @@ import { saveBytes } from "./save-bytes.ts";
 import { state } from "./state.ts";
 import { make } from "../ui/dom.ts";
 
-interface RaytracePartPayload {
-  stlB64: string;
-  material: string;
-  color: string;
-  glow?: number;
-}
+type RaytracePartPayload = Appearance & { stlB64: string };
 
 interface Lighting {
   lighting: "day" | "evening" | "night" | "lamps";
@@ -81,7 +77,8 @@ interface SavedRaytracePrefs extends Lighting {
   bounces: number;
   camera: string;
   floor: "bed" | "studio" | "none";
-  material: string;
+  /** Every part in one plain grey. */
+  clay: boolean;
   fov: number;
   exposure: number;
 }
@@ -95,7 +92,7 @@ const DEFAULT_PREFS: SavedRaytracePrefs = {
   bounces: 6,
   camera: "pose-live",
   floor: "bed",
-  material: "auto",
+  clay: false,
   fov: 40,
   exposure: 1.05,
   lighting: "day",
@@ -117,7 +114,7 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     bounces: Math.round(number(parsed.bounces, 1, 16, DEFAULT_PREFS.bounces)),
     camera: typeof parsed.camera === "string" && parsed.camera ? parsed.camera : DEFAULT_PREFS.camera,
     floor: parsed.floor === "studio" || parsed.floor === "none" ? parsed.floor : "bed",
-    material: typeof parsed.material === "string" && parsed.material ? parsed.material : DEFAULT_PREFS.material,
+    clay: parsed.clay === true,
     fov: number(parsed.fov, 15, 90, DEFAULT_PREFS.fov),
     exposure: number(parsed.exposure, 0.2, 64, DEFAULT_PREFS.exposure),
     lighting: lightingOf(parsed.lighting),
@@ -369,21 +366,27 @@ function buildPartPayload(
   obj: PlateObject,
   positions: Float32Array,
   index: number,
-  materialOverride: string,
+  clay: boolean,
+  pose?: Affine,
   animation?: string,
 ): RaytracePartPayload {
   const stlBuf = encodeStl(positions, obj.name || `part-${index + 1}`);
   return {
     stlB64: bytesToBase64(new Uint8Array(stlBuf)),
-    ...raytraceAppearance(obj, index, materialOverride, animation),
+    ...raytraceAppearance(obj, index, { animation, clay, pose }),
   };
 }
 
-export function collectPlateParts(materialOverride: string, layout: SceneLayoutMode): RaytracePartPayload[] {
+const layFlat = (obj: PlateObject, index: number, clay: boolean): RaytracePartPayload => {
+  const { positions } = objectPlacement(obj);
+  return buildPartPayload(obj, positions, index, clay, poseBetween(obj.sourcePos, positions) ?? undefined);
+};
+
+export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): RaytracePartPayload[] {
   const objects = livePlate();
   if (layout === "bed") {
     return objects.flatMap((obj, index) => isHidden(obj.id) || !visibleInRender(obj) || obj.sourcePos.length < 9
-      ? [] : [buildPartPayload(obj, objectPlacement(obj).positions, index, materialOverride)]);
+      ? [] : [layFlat(obj, index, clay)]);
   }
 
   const scene = currentPoseScene();
@@ -392,7 +395,7 @@ export function collectPlateParts(materialOverride: string, layout: SceneLayoutM
     if (layout === "selected" && part.id !== state.plate.selectedId) return [];
     const obj = byId.get(part.id);
     if (!obj || !visibleInRender(obj) || part.positions.length < 9) return [];
-    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, materialOverride, scene.colors?.get(part.id))];
+    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, clay, part.matrix, scene.colors?.get(part.id))];
   });
 }
 
@@ -491,19 +494,8 @@ export function openRaytraceDialog(): void {
             <input id="rtStrength" type="range" min="0" max="100" step="1" aria-label="Denoise strength" />
             <output id="rtAmount" for="rtStrength"></output>
           </div>
-          <div class="rt-field">
-            <label for="rtMaterial">Material Override</label>
-            <select id="rtMaterial">
-              <option value="auto" selected>Use Part Materials &amp; Colours</option>
-              <option value="filament">Filament (Satin PLA)</option>
-              <option value="brass">Brass</option>
-              <option value="steel">Steel</option>
-              <option value="stainless">Stainless Steel</option>
-              <option value="aluminium">Aluminium</option>
-              <option value="glass">Optical Glass</option>
-              <option value="wood">Beech Wood</option>
-              <option value="rubber">Matte Rubber</option>
-            </select>
+          <div class="rt-options" title="Every part in one plain grey, to look at the shapes alone. Glass and lamps stay.">
+            <label><input id="rtClay" type="checkbox" />Clay</label>
           </div>
           <div class="rt-row">
             <div class="rt-field">
@@ -555,7 +547,7 @@ export function openRaytraceDialog(): void {
   const bouncesInput = dlg.querySelector<HTMLInputElement>("#rtBounces")!;
   const cameraSel = dlg.querySelector<HTMLSelectElement>("#rtCamera")!;
   const floorSel = dlg.querySelector<HTMLSelectElement>("#rtFloor")!;
-  const matSel = dlg.querySelector<HTMLSelectElement>("#rtMaterial")!;
+  const clayInput = dlg.querySelector<HTMLInputElement>("#rtClay")!;
   const fovInput = dlg.querySelector<HTMLInputElement>("#rtFov")!;
   const expInput = dlg.querySelector<HTMLInputElement>("#rtExposure")!;
   const previewImg = dlg.querySelector<HTMLImageElement>("#rtPreview")!;
@@ -595,7 +587,7 @@ export function openRaytraceDialog(): void {
   bouncesInput.value = String(saved.bounces);
   cameraSel.value = saved.camera;
   floorSel.value = saved.floor;
-  matSel.value = saved.material;
+  clayInput.checked = saved.clay;
   fovInput.value = String(saved.fov);
   expInput.value = String(saved.exposure);
 
@@ -647,7 +639,7 @@ export function openRaytraceDialog(): void {
       bounces: Math.round(Math.max(1, Math.min(16, Number(bouncesInput.value) || 6))),
       camera: cameraSel.value,
       floor: floorSel.value === "studio" || floorSel.value === "none" ? floorSel.value : "bed",
-      material: matSel.value,
+      clay: clayInput.checked,
       fov: Math.max(15, Math.min(90, Number(fovInput.value) || 40)),
       exposure: Math.max(0.2, Math.min(64, Number(expInput.value) || 1.05)),
     };
@@ -706,7 +698,7 @@ export function openRaytraceDialog(): void {
     const active = quick ? quickBtn : runBtn;
     active.textContent = quick ? "Previewing…" : "Rendering…";
     try {
-      const parts = collectPlateParts(prefs.material, prefs.scene);
+      const parts = collectPlateParts(prefs.clay, prefs.scene);
       if (!parts.length) {
         statusEl.textContent = "No visible parts in this scene.";
         return;
@@ -780,7 +772,7 @@ export function openRaytraceDialog(): void {
     // Live RT keeps a resident scene. Apply all edits together, including on Escape.
     if (fx.refreshLiveRaytraceScene) {
       const current = loadRaytracePrefs();
-      const liveFields = ["engine", "device", "samples", "bounces", "floor", "material", "exposure", "lighting", "backdrop", "denoise", "denoiseStrength"] as const;
+      const liveFields = ["engine", "device", "samples", "bounces", "floor", "clay", "exposure", "lighting", "backdrop", "denoise", "denoiseStrength"] as const;
       if (liveFields.some(key => saved[key] !== current[key])) void fx.refreshLiveRaytraceScene();
     } else if (dlg.returnValue === "live") {
       void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());

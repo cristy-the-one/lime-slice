@@ -2,6 +2,7 @@
 
 pub mod cuda;
 mod denoise;
+mod pattern;
 
 #[cfg(test)]
 mod tests;
@@ -222,71 +223,13 @@ fn to_srgb_u8(x: f32, threshold: f32) -> u8 {
 
 // ---------------- Materials (matching lime-slice presets) ----------------
 
-fn material_preset(name: &str) -> GpuMaterial {
-    match name {
-        "steel" => GpuMaterial {
-            base_r: 0.54, base_g: 0.56, base_b: 0.59,
-            metallic: 0.92, roughness: 0.28, ior: 1.5, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "stainless steel" | "stainless" => GpuMaterial {
-            base_r: 0.76, base_g: 0.78, base_b: 0.80,
-            metallic: 0.96, roughness: 0.18, ior: 1.5, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "brass" => GpuMaterial {
-            base_r: 0.84, base_g: 0.62, base_b: 0.22,
-            metallic: 0.95, roughness: 0.22, ior: 1.5, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "aluminium" | "aluminum" => GpuMaterial {
-            base_r: 0.78, base_g: 0.80, base_b: 0.82,
-            metallic: 0.92, roughness: 0.26, ior: 1.5, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "glass" => GpuMaterial {
-            base_r: 0.92, base_g: 0.97, base_b: 0.98,
-            metallic: 0.0, roughness: 0.04, ior: 1.52, transmission: 0.92,
-            clearcoat: 0.15, clearcoat_roughness: 0.04,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "wood" => GpuMaterial {
-            base_r: 0.38, base_g: 0.21, base_b: 0.09,
-            metallic: 0.0, roughness: 0.68, ior: 1.48, transmission: 0.0,
-            clearcoat: 0.08, clearcoat_roughness: 0.35,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "rubber" => GpuMaterial {
-            base_r: 0.05, base_g: 0.055, base_b: 0.06,
-            metallic: 0.0, roughness: 0.82, ior: 1.5, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.4,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        "nothing" => GpuMaterial {
-            base_r: 0.95, base_g: 0.35, base_b: 0.05,
-            metallic: 0.0, roughness: 0.5, ior: 1.3, transmission: 0.0,
-            clearcoat: 0.0, clearcoat_roughness: 0.1,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-        _ => GpuMaterial {
-            base_r: 0.11, base_g: 0.48, base_b: 0.14,
-            metallic: 0.0, roughness: 0.34, ior: 1.46, transmission: 0.0,
-            clearcoat: 0.25, clearcoat_roughness: 0.18,
-            emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 0,
-        },
-    }
-}
-
 fn studio_floor_mat() -> GpuMaterial {
     GpuMaterial {
         base_r: 0.18, base_g: 0.19, base_b: 0.21,
         metallic: 0.0, roughness: 0.48, ior: 1.45, transmission: 0.0,
         clearcoat: 0.12, clearcoat_roughness: 0.25,
         emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 2,
+        ..GpuMaterial::default()
     }
 }
 
@@ -296,6 +239,7 @@ fn print_bed_mat() -> GpuMaterial {
         metallic: 0.1, roughness: 0.38, ior: 1.48, transmission: 0.0,
         clearcoat: 0.18, clearcoat_roughness: 0.22,
         emit_r: 0.0, emit_g: 0.0, emit_b: 0.0, is_bed_grid: 1,
+        ..GpuMaterial::default()
     }
 }
 
@@ -935,11 +879,11 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
     let mut sampled_diffuse = false;
     let mut scattered = false;
     for bounce in 0..=p.max_bounces {
-        let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
+        let Some(mut hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
             radiance = radiance.add(throughput.mul(sample_env(ray.dir, p, bounce == 0)));
             break;
         };
-        let mat = &scene.mats[hit.mat_id as usize];
+        let mat = &scene.surface(&mut hit);
         let albedo = surface_albedo(mat, hit.point);
         let v = ray.dir.neg();
         let emit = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b);
@@ -1007,10 +951,10 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
 }
 
 fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &mut u64) -> Vec3 {
-    let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &primary, 1e-3, 1e18) else {
+    let Some(mut hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &primary, 1e-3, 1e18) else {
         return sample_env(primary.dir, p, true);
     };
-    let mat = &scene.mats[hit.mat_id as usize];
+    let mat = &scene.surface(&mut hit);
     let albedo = surface_albedo(mat, hit.point);
     let v = primary.dir.neg();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
@@ -1035,8 +979,8 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
     if refl_str > 0.08 {
         let rdir = primary.dir.reflect(hit.normal).norm();
         let rray = Ray::new(orig, rdir);
-        let rcol = if let Some(rh) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &rray, 1e-3, 1e18) {
-            let rm = &scene.mats[rh.mat_id as usize];
+        let rcol = if let Some(mut rh) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &rray, 1e-3, 1e18) {
+            let rm = &scene.surface(&mut rh);
             let ra = surface_albedo(rm, rh.point);
             Vec3::new(rm.emit_r, rm.emit_g, rm.emit_b)
                 .add(direct_lighting(scene, p, &Surface { hit: &rh, mat: rm, albedo: ra, v: rray.dir.neg() }, None, rng))
@@ -1052,8 +996,8 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
         let eta = if hit.front_face { 1.0 / mat.ior } else { mat.ior };
         let tdir = refract_vec(primary.dir, hit.normal, eta).unwrap_or_else(|| primary.dir.reflect(hit.normal).norm());
         let tray = Ray::new(hit.point.sub(hit.geo_normal.scale(1e-3)), tdir);
-        let behind = if let Some(th) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &tray, 1e-3, 1e18) {
-            let tm = &scene.mats[th.mat_id as usize];
+        let behind = if let Some(mut th) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &tray, 1e-3, 1e18) {
+            let tm = &scene.surface(&mut th);
             let ta = surface_albedo(tm, th.point);
             Vec3::new(tm.emit_r, tm.emit_g, tm.emit_b)
                 .add(direct_lighting(scene, p, &Surface { hit: &th, mat: tm, albedo: ta, v: tray.dir.neg() }, None, rng))
@@ -1120,6 +1064,8 @@ pub struct SceneData {
     pub nodes: Vec<GpuBvhNode>,
     pub tris: Vec<GpuTriangle>,
     pub mats: Vec<GpuMaterial>,
+    /// Every pattern's steps, one after another.
+    steps: Vec<f32>,
     pub lights: Vec<GpuLight>,
     faces: Vec<GpuEmitterFace>,
     pub subject_bounds: Aabb,
@@ -1139,7 +1085,7 @@ impl SceneData {
         }
         // A live session can switch from CPU to GPU after upload.
         let resident = self.gpu.get_or_init(|| {
-            ResidentGpuScene::upload(&self.nodes, &self.tris, &self.mats, &self.lights, &self.faces)
+            ResidentGpuScene::upload(self)
         });
         if resident.is_none() && device == "gpu" {
             return Err("CUDA is unavailable or the scene could not fit in GPU memory. Choose Auto or CPU.".into());
@@ -1219,16 +1165,57 @@ static LAST_STILL: Mutex<StillSlot> = Mutex::new(StillSlot { serial: 0, image: N
 #[serde(rename_all = "camelCase")]
 pub struct PartInput {
     pub stl_b64: String,
-    #[serde(default = "def_mat")]
-    pub material: String,
+    /// The base colour, `#rrggbb`.
     #[serde(default)]
     pub color: String,
     #[serde(default)]
     pub glow: f32,
-    #[serde(default = "def_neg")]
-    pub roughness: f32,
-    #[serde(default = "def_neg")]
-    pub metallic: f32,
+    #[serde(default)]
+    look: Look,
+}
+
+/// A part's surface (`Surface` in `src/looks.ts`), and its pattern when it has one. As it stands, printed plastic.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Look {
+    roughness: f32,
+    metal: f32,
+    coat: f32,
+    coat_roughness: f32,
+    clear: f32,
+    ior: f32,
+    code: Vec<f32>,
+    /// How far apart a bump is read, mm.
+    reach: f32,
+    /// From the world into the part's own millimetres, three rows of four.
+    frame: [f32; 12],
+    /// The part's own colour, which a pattern may use.
+    own: String,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        let frame = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        Self { roughness: 0.34, metal: 0.0, coat: 0.25, coat_roughness: 0.18, clear: 0.0, ior: 1.46, code: Vec::new(), reach: 0.0, frame, own: String::new() }
+    }
+}
+
+impl Look {
+    fn material(&self, color: &str, steps: &mut Vec<f32>) -> Result<GpuMaterial, String> {
+        if let Some(wrong) = pattern::refusal(&self.code) { return Err(wrong.into()); }
+        let base = parse_hex_color(color).unwrap_or(Vec3::new(0.11, 0.48, 0.14));
+        let own = parse_hex_color(&self.own).unwrap_or(base);
+        let first_step = (steps.len() / pattern::STEP) as u32;
+        steps.extend(&self.code);
+        Ok(GpuMaterial {
+            base_r: base.x, base_g: base.y, base_b: base.z,
+            metallic: self.metal.clamp(0.0, 1.0), roughness: self.roughness.clamp(0.02, 1.0), ior: self.ior.clamp(1.0, 3.0), transmission: self.clear.clamp(0.0, 1.0),
+            clearcoat: self.coat.clamp(0.0, 1.0), clearcoat_roughness: self.coat_roughness.clamp(0.02, 1.0),
+            first_step, steps: (self.code.len() / pattern::STEP) as u32, reach: self.reach.clamp(0.0, 1.0),
+            own_r: own.x, own_g: own.y, own_b: own.z, frame: self.frame,
+            ..GpuMaterial::default()
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -1382,8 +1369,6 @@ impl Finish {
     }
 }
 
-fn def_mat() -> String { "filament".to_string() }
-fn def_neg() -> f32 { -1.0 }
 fn def_floor() -> String { "bed".to_string() }
 fn def_crease() -> f32 { 38.0 }
 fn def_engine() -> String { "cycles".to_string() }
@@ -1456,19 +1441,13 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
         return Err("No parts on the plate to render.".to_string());
     }
     let mut mats = Vec::with_capacity(parts.len() + 1);
+    let mut steps = Vec::new();
     for p in parts {
-        let mut m = material_preset(&p.material);
-        if !p.color.is_empty() {
-            if let Some(c) = parse_hex_color(&p.color) {
-                m.base_r = c.x; m.base_g = c.y; m.base_b = c.z;
-            }
-        }
+        let mut m = p.look.material(&p.color, &mut steps)?;
         let glow = p.glow.clamp(0.0, 10_000.0);
         m.emit_r = m.base_r * glow;
         m.emit_g = m.base_g * glow;
         m.emit_b = m.base_b * glow;
-        if p.roughness >= 0.0 { m.roughness = p.roughness.clamp(0.02, 1.0); }
-        if p.metallic >= 0.0 { m.metallic = p.metallic.clamp(0.0, 1.0); }
         mats.push(m);
     }
 
@@ -1524,7 +1503,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
     let nodes = build_bvh(&mut all_tris);
     let mut lights = default_lights(subject_bounds);
     let faces = add_mesh_lights(&mut lights, &all_tris, &mats);
-    Ok(SceneData { nodes, tris: all_tris, mats, lights, faces, subject_bounds, gpu: OnceLock::new() })
+    Ok(SceneData { nodes, tris: all_tris, mats, steps, lights, faces, subject_bounds, gpu: OnceLock::new() })
 }
 
 #[allow(clippy::too_many_arguments)]

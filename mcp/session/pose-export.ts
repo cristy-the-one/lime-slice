@@ -50,6 +50,7 @@ import { openSheetRefusal } from "./sheet.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { resolveWrite } from "../workspace.ts";
 import { CHORD, posedPositions, shownName, type CallMeta, type PlateObject, type ToolHandler } from "./shared.ts";
+import { finishOf, ownColour, seeThrough } from "../../src/looks.ts";
 import { paletteWarning, partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
@@ -268,7 +269,7 @@ export async function writePoseAssembly(
     if (!part) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     poses.set(member.object, poseOverride?.get(member.object) ?? poseMap?.get(member.object) ?? part.modelPose ?? IDENTITY_POSE);
     // docs/plan-kicad-parts.md D3: the exported frame's colour, then the part's own, then the palette by its place.
-    const chosen = partColourOf({ animation: colorMap?.get(member.object), part: part.color, index: i });
+    const chosen = partColourOf({ animation: colorMap?.get(member.object), part: ownColour(part), index: i });
     colors.set(member.object, chosen.colour);
     colourFrom.set(member.object, chosen.from);
   }
@@ -444,7 +445,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
     (id) => meshByKey.get(keyFor(id)) ?? new Float32Array(0),
     (id) => poses.get(id),
     (id) => colors.get(id),
-    (id) => this.find(id)?.glass === true,
+    (id) => seeThrough(this.find(id)),
+    (id) => finishOf(this.find(id)),
   );
   if (!ordered.members.length) return refuse("no-assembly", "This assembly has no part on the plate.", undefined, NEXT.assembly);
 

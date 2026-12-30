@@ -23,6 +23,7 @@ import {
   type ExportScope,
 } from "../export-scope.ts";
 import { exportStem } from "../modeling/partition-export.ts";
+import { finishOf, ownColour, seeThrough } from "../looks.ts";
 import { partColourOf } from "../part-colour.ts";
 import { IDENTITY_POSE, type Affine } from "../model-space.ts";
 import { meshSeat, meshTokenOf, modelPoseOf, NOTHING_PRINTS } from "../plate.ts";
@@ -436,7 +437,7 @@ export function showExport(preset: ExportPreset = {}): void {
             members: [{ object: obj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }],
           };
           poses.set(obj.id, IDENTITY_POSE);
-          colors.set(obj.id, partColourOf({ part: obj.color, index: 0 }).colour);
+          colors.set(obj.id, partColourOf({ part: ownColour(obj), index: 0 }).colour);
         } else if (scope === "plate-assembled") {
           const built = plateAssembled(objects.map((obj) => ({ id: obj.id, modelPose: modelPoseOf(obj) })), liveAssemblies());
           if (!built.assembly.members.length) {
@@ -445,7 +446,7 @@ export function showExport(preset: ExportPreset = {}): void {
           }
           exportAssembly = built.assembly;
           for (const [id, pose] of built.poses) poses.set(id, pose);
-          built.assembly.members.forEach((member, index) => colors.set(member.object, partColourOf({ part: byId.get(member.object)?.color, index }).colour));
+          built.assembly.members.forEach((member, index) => colors.set(member.object, partColourOf({ part: ownColour(byId.get(member.object)), index }).colour));
         } else {
           const asm = activeAssembly();
           if (!asm) {
@@ -471,7 +472,7 @@ export function showExport(preset: ExportPreset = {}): void {
             const index = memberIndex.get(member.object) ?? 0;
             // docs/plan-kicad-parts.md D3: the animation's colour at this frame (its swatches, then its keys), then the
             // part's own, then the palette.
-            colors.set(member.object, partColourOf({ animation: matched?.anim.swatches?.get(member.object) ?? frame?.colors.get(member.object), part: obj?.color, index }).colour);
+            colors.set(member.object, partColourOf({ animation: matched?.anim.swatches?.get(member.object) ?? frame?.colors.get(member.object), part: ownColour(obj), index }).colour);
           }
         }
 
@@ -568,7 +569,8 @@ export function showExport(preset: ExportPreset = {}): void {
           (id) => meshByPartKey.get(partKeyOf(id)) ?? new Float32Array(0),
           (id) => poses.get(id),
           (id) => colors.get(id),
-          (id) => byId.get(id)?.glass === true,
+          (id) => seeThrough(byId.get(id)),
+          (id) => finishOf(byId.get(id)),
         );
         if (!ordered.members.length) {
           status.textContent = "This assembly has no parts on the plate.";
@@ -589,6 +591,7 @@ export function showExport(preset: ExportPreset = {}): void {
             parts: ordered.members.filter((row) => !forShow(byId.get(row.object))).map((row) => ({
               id: row.object, name: row.name, positions: ordered.parts[row.partIndex]!.positions, pose: row.pose, rgb: colourRgb(colors.get(row.object)!),
               ...(byId.get(row.object)?.material !== undefined ? { material: byId.get(row.object)!.material! } : {}),
+              ...(byId.get(row.object)?.look !== undefined ? { look: byId.get(row.object)!.look! } : {}),
               ...(byId.get(row.object)?.dontPrint ? { bought: true } : {}),
               ...(row.glass ? { glass: true as const } : {}),
             })),

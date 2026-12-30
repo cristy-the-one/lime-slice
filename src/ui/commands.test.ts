@@ -386,7 +386,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '[data-pose-action="animation-keep"]': ["pose"],
   '[data-pose-action="animation-save"]': ["pose"],
   '[data-pose-action="animation-library"]': ["pose"],
-  "[data-pose-glass]": ["pose"],
+  "[data-pose-material]": ["pose"],
   "[data-pose-glow]": ["pose"],
   "[data-pose-deselect]": ["pose"],
   "[data-pose-collisions]": ["pose"],

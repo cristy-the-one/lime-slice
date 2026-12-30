@@ -28,6 +28,7 @@ export const PREF_REGISTRY = {
   "lime-slice-machines": { type: "json", default: null, purpose: "Printer, filament and nozzle library (JSON text)." },
   "lime-slice.profile.v1": { type: "json", default: null, purpose: "The current printer profile." },
   "lime-slice-pose-auto-check": { type: "bool", default: false, purpose: "Automatically check resting assemblies for collisions in Pose." },
+  "lime-slice-materials": { type: "json", default: [], purpose: "Materials the person made in the material designer." },
   "lime-slice-raytrace-prefs": { type: "json", default: null, purpose: "Raytrace Studio and Live RT rendering settings." },
   "lime-slice-auto-slice": { type: "bool", default: true, purpose: "Auto-slice switch in the gear menu." },
   "lime-slice-at-once": { type: "bool", default: false, purpose: "Slice at once after each change, instead of waiting for a pause in Preview." },

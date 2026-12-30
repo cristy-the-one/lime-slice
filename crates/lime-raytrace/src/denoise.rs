@@ -35,7 +35,7 @@ impl Clean {
 }
 
 /// What a pixel shows: the first surface that is not clear glass, and through which ones.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Look {
     normal: Vec3,
     at: Vec3,
@@ -43,21 +43,26 @@ struct Look {
     key: u32,
     /// How wide a pixel is there.
     width: f32,
+    /// The pattern's colour there: Denoise smooths the light on it, never the pattern.
+    drawn: Vec3,
 }
 
 impl Look {
+    const SKY: Self = Self { normal: Vec3::new(0.0, 0.0, 0.0), at: Vec3::new(0.0, 0.0, 0.0), key: 0, width: 0.0, drawn: Vec3::new(1.0, 1.0, 1.0) };
+
     fn through(scene: &SceneData, p: &GpuRenderParams, x: f32, y: f32) -> Self {
         let mut ray = camera_ray(p, x, y);
         let (mut key, mut way) = (0u32, 0.0);
-        let mut look = Self::default();
+        let mut look = Self::SKY;
         for _ in 0..6 {
-            let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else { return Self { key, ..Self::default() } };
+            let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else { return Self { key, ..Self::SKY } };
             let mat = &scene.mats[hit.mat_id as usize];
             way += hit.t;
             // The bed's grid is drawn by its colour.
             let drawn = if mat.is_bed_grid == 1 { surface_albedo(mat, hit.point).x.to_bits() } else { 0 };
             key = (key ^ hit.mat_id.wrapping_add(1) ^ drawn).wrapping_mul(0x9E37_79B1).rotate_left(13);
-            look = Self { normal: hit.normal, at: hit.point, key: key.max(1), width: way * 2.0 * p.half_h / p.height as f32 };
+            let width = way * 2.0 * p.half_h / p.height as f32;
+            look = Self { normal: hit.normal, at: hit.point, key: key.max(1), width, drawn: scene.drawn(&hit, width) };
             if mat.transmission < 0.85 { break; }
             let bent = refract_vec(ray.dir, hit.normal, if hit.front_face { 1.0 / mat.ior } else { mat.ior });
             let off = if bent.is_some() { hit.geo_normal.neg() } else { hit.geo_normal };
@@ -73,6 +78,13 @@ impl Look {
         if self.width == 0.0 { return 0.0; }
         128.0 * (1.0 - self.normal.dot(other.normal)) + self.normal.dot(other.at.sub(self.at)).abs() / (self.width * step)
     }
+
+    /// A pixel's light with the pattern taken off, and put back on.
+    fn bare(&self, c: Pixel) -> Pixel {
+        let off = 1.0 / super::brightness(self.drawn);
+        [c[0] / self.drawn.x, c[1] / self.drawn.y, c[2] / self.drawn.z, c[3] * off * off]
+    }
+    fn paint(&self, c: Pixel) -> Pixel { [c[0] * self.drawn.x, c[1] * self.drawn.y, c[2] * self.drawn.z, c[3]] }
 
     fn same(&self, other: &Self) -> bool { self.apart(other, 1.0) < 6.4 }
 }
@@ -103,16 +115,16 @@ impl Rows<'_> {
     fn all<T: Send>(&self, f: impl Fn(usize) -> T + Sync + Send) -> Vec<T> { (0..self.width * self.height).into_par_iter().map(f).collect() }
 
     /// Too few samples say nothing about the grain; the neighbours on the same surface do.
-    fn guess_grain(&self) -> Vec<Pixel> {
+    fn guess_grain(&self, seen: &[Pixel]) -> Vec<Pixel> {
         self.all(|i| {
             let (mut n, mut sum, mut squares) = (0.0, 0.0, 0.0);
             for (q, ..) in self.near(i, 2, 1).filter(|&(q, ..)| self.looks[i].same(&self.looks[q])) {
-                let l = brightness(&self.seen[q]);
+                let l = brightness(&seen[q]);
                 n += 1.0;
                 sum += l;
                 squares += l * l;
             }
-            let [r, g, b, _] = self.seen[i];
+            let [r, g, b, _] = seen[i];
             [r, g, b, (squares / n - (sum / n) * (sum / n)).max(0.0)]
         })
     }
@@ -144,7 +156,8 @@ impl Rows<'_> {
     /// A pixel on an outline is put together again from the surfaces it covers, each as it looks beside the outline.
     fn outlines(&self, scene: &SceneData, p: &GpuRenderParams, from: &[Pixel]) -> Vec<Pixel> {
         self.all(|i| {
-            if !self.outline[i] { return from[i]; }
+            let drawn = |c: Pixel| self.looks[i].paint(c);
+            if !self.outline[i] { return drawn(from[i]); }
             let (x, y) = ((i % self.width) as f32, (self.top + i / self.width) as f32);
             let mut sum = [0.0; 4];
             for part in 0..PARTS {
@@ -158,8 +171,8 @@ impl Rows<'_> {
                     }
                     if got[3] > 0.0 { break; }
                 }
-                if got[3] == 0.0 { return from[i]; }
-                for (s, g) in sum.iter_mut().zip(got).take(3) { *s += g / got[3] / PARTS as f32; }
+                if got[3] == 0.0 { return drawn(from[i]); }
+                for (c, s) in sum.iter_mut().enumerate().take(3) { *s += got[c] / got[3] / PARTS as f32 * look.drawn.axis(c); }
             }
             sum
         })
@@ -193,7 +206,8 @@ pub(crate) fn in_bands(scene: &SceneData, p: &GpuRenderParams, seen: &[Pixel], b
         let mut rows = Rows { width, height: end - top, top, seen: &seen[top * width..end * width], looks, outline: Vec::new() };
         rows.outline = rows.all(|i| rows.near(i, 1, 1).any(|(q, ..)| !rows.looks[i].same(&rows.looks[q])));
         let measured = p.samples >= 4;
-        let mut smooth = if measured { rows.smooth(rows.seen, 0) } else { rows.smooth(&rows.guess_grain(), 0) };
+        let bare = rows.all(|i| rows.looks[i].bare(rows.seen[i]));
+        let mut smooth = rows.smooth(&if measured { bare } else { rows.guess_grain(&bare) }, 0);
         for pass in 1..PASSES { smooth = rows.smooth(&smooth, pass); }
         let strongest = rows.outlines(scene, p, &smooth);
         // A guess at the grain explains nothing.

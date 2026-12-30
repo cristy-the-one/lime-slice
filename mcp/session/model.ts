@@ -2,6 +2,7 @@
  * The Model dispatch: tool table by object, the modeler's budget and trees, solid_new, and the reads on a solid.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
+import { materialWord, seeThrough } from "../../src/looks.ts";
 import { base64ToBytes } from "../../src/base64.ts";
 import { plainModelError } from "../../src/modeling/model-error.ts";
 import { ID_MATRIX } from "../../src/mesh-place.ts";
@@ -11,6 +12,7 @@ import { askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type Prim
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
 import { bearingAxialLine, bearingInput, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { bearingRowText } from "../../src/model-part.ts";
+import { shadowCheck } from "./shadow.ts";
 import { forShow } from "../../src/part-material.ts";
 import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
@@ -139,7 +141,7 @@ function placeLooks(s: Session, obj: PlateObject, input: Record<string, unknown>
   else if (colour === null) delete obj.color;
   s.autosaveDirty = true;
   const notes: string[] = [];
-  if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose and in renders." : "Drawn opaque.");
+  if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose and in renders." : seeThrough(obj) ? `Still see-through: it is made of ${materialWord(obj)}. object_place {material} changes that.` : "Drawn opaque.");
   if (glow !== undefined) notes.push(glow ? `Glow strength ${glow} in raytraced views.` : "Glow off.");
   if (colour !== undefined) notes.push(colour ? `Drawn ${colour} in Pose, renders and frames, and written so in every export.` : "No colour of its own: it takes the palette.");
   notes.push("Printing is not changed.");
@@ -1116,7 +1118,7 @@ function gearPairs(objects: readonly PlateObject[], objectId: string) {
 async function modelCheck(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const reply = await modelCheckBody.call(this, obj, input);
   // A sweep answers about its hinge; the gear pairs ride only on the other checks' replies.
-  if (reply.ok !== true || input.sweep !== undefined || input.kicad !== undefined || input.assembly === true) return reply;
+  if (reply.ok !== true || input.sweep !== undefined || input.kicad !== undefined || input.shadow !== undefined || input.assembly === true) return reply;
   const gears = gearPairs(this.objects, obj.id);
   return gears.length > 0 ? { ...reply, gears } : reply;
 }
@@ -1134,6 +1136,7 @@ async function modelCheckBody(this: Session, obj: PlateObject, input: Record<str
     // docs/plan-kicad-parts.md section 8: the KiCad model check replaces the print checks; it reads design space.
     return this.kicadModelCheck(obj, input.kicad);
   }
+  if (input.shadow !== undefined) return shadowCheck(this, obj, input.shadow);
   if (input.assembly === true) {
     if (input.interference === true) return refuse("conflicting-arguments", "Check whether the assembly can go together or check interference, not both.");
     return assemblyCheck(this, obj);

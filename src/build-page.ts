@@ -5,7 +5,8 @@
 import type { Assembly } from "./assembly.ts";
 import { drawParts, drawStep, seenFrom, type Picture, type PicturePart } from "./build-pictures.ts";
 import { buildSteps, sharedName, type BuildPart, type BuildStep } from "./build-steps.ts";
-import { densityOf, materialName, type PartMaterial } from "./part-material.ts";
+import { madeOf, type PartLook } from "./looks.ts";
+import { densityOf, type PartMaterial } from "./part-material.ts";
 import { encodeRgbaPng } from "./png-rgba.ts";
 import { apartFits } from "./fits.ts";
 import { apartFitSentence, overlapSentence, tightSentence } from "./take-apart-words.ts";
@@ -15,6 +16,7 @@ export interface PagePart extends PicturePart {
   name: string;
   /** Absent for the filament. */
   material?: PartMaterial;
+  look?: PartLook;
   /** Not printed (`dontPrint`): bought, or made another way. */
   bought?: boolean;
 }
@@ -49,7 +51,7 @@ export function partsList(job: PageJob, built: readonly BuildPart[], steps: read
   }
   return [...rows.values()].map((ids) => {
     const part = of.get(ids[0]!)!, filament = `Printed${job.filament.name ? `, ${job.filament.name}` : ""}`;
-    const material = part.material === undefined ? null : materialName(part.material);
+    const material = madeOf(part);
     return {
       name: sharedName(ids.map((id) => by.get(id)!.name)),
       ids,

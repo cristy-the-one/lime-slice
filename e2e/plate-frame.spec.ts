@@ -83,10 +83,10 @@ test("Frame shows the named solid and does not become an undo step", async ({ pa
   await page.locator("#plateArrange").click();
   await expect.poll(() => framed(page)).not.toBe(packedBefore);
   await page.screenshot({ path: path.join(shots, "after-arrange.png") });
-  const packedCam = await cam(page);
   await page.keyboard.press("Control+z");
   await expect(page.locator("#plateOverlap")).toContainText("overlaps");
-  expect(await cam(page)).toBe(packedCam);
+  // The parts are back where the packed view did not reach, so the camera went after them (src/reveal-view.ts).
+  await expect(prepare).toHaveAttribute("data-unseen", "");
 
   await page.locator("#plateArrange").click();
   await page.locator("[data-plate-remove]").first().click();

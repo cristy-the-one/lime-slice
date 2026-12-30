@@ -469,6 +469,7 @@ export function plateFileIsVersion2(objects: {
   color?: string;
   dontPrint?: true;
   material?: PartMaterial;
+  look?: unknown;
 }[]): boolean {
   if (objects.length !== 1) return objects.length > 1;
   const one = objects[0];
@@ -490,7 +491,8 @@ export function plateFileIsVersion2(objects: {
     (one?.glow ?? 0) > 0 ||
     typeof one?.color === "string" ||
     one?.dontPrint === true ||
-    one?.material !== undefined
+    one?.material !== undefined ||
+    one?.look !== undefined
   );
 }
 

@@ -8,6 +8,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { applyPose, inversePose, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { boundsOf } from "../../src/mesh-place.ts";
 import { unionBox } from "../../src/export-facts.ts";
+import { seeThrough } from "../../src/looks.ts";
 import { visibleInRender } from "../../src/raytrace-part.ts";
 import type { PathColumns } from "../../src/preview-wire.ts";
 import { readsStress, type ColorMode } from "../../src/colors.ts";
@@ -109,7 +110,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   if (smoothSpans.length) looks.options.smoothSpans = smoothSpans;
   // A part of glass is see-through, as Pose draws it. The bed as it prints is drawn solid, as Prepare draws it.
   if (mesh && input.view !== "print") {
-    const glass = (spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9 }]).filter((span) => span.end > span.start && this.find(span.id)?.glass === true);
+    const glass = (spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9 }]).filter((span) => span.end > span.start && seeThrough(this.find(span.id)));
     if (glass.length) looks.options.glass = glass.map(({ start, end }) => ({ start, end }));
   }
   const warnings = [...looks.warnings];

@@ -2,6 +2,7 @@
  * Model mode's toolbar, the tool that is open, and the ghost that follows its numbers.
  * Apply still lives in `app/model.ts`. This file only decides what is on screen.
  */
+import { controlInUse } from "./key-focus";
 import { bearingInput } from "../model-bearing";
 import { Activity, Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, MoveVertical, PaintBucket, Plus, Puzzle, Radius, Redo2, Rows3, Ruler, Scaling, Scissors, SlidersHorizontal, Spline, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, Waves, createElement, type IconNode } from "lucide";
 import type { HandleDrag, ModelGhost, ModelGrabHooks, ModelSolid } from "../model-view";
@@ -1096,6 +1097,7 @@ function toggleTool(next: ModelTool, editing = false) {
   refreshGhost();
   // With nothing open, the view goes to where the new solid lands.
   if (next === "create" && !hooks?.solidBox()) hooks?.frameNewSolid(fieldPrimitive());
+  else keepNewSolidInView();
   hooks?.paramsChanged();
   document.dispatchEvent(new CustomEvent("lime-nurbs"));
 }
@@ -2639,14 +2641,16 @@ function onHandleDrag(drag: HandleDrag) {
 }
 
 /**
- * With no solid open, a new solid that a settled number or a picked primitive grew out of the view is framed again.
- * While a number is still being typed or dragged the view stays put, and a ghost still on screen never moves it.
+ * A new solid is seen whole while it is made: beside an open one too, where it would stand outside a view of that one.
+ * While a number is still being typed or dragged the view stays put.
  */
 function keepNewSolidInView() {
-  if (tool !== "create" || hooks?.solidBox()) return;
+  if (tool !== "create") return;
   const spec = fieldPrimitive();
   const placed = hooks?.newSolidAt(spec);
-  if (placed && fx.model && !fx.model.inView(primitiveBounds(placed))) hooks?.frameNewSolid(spec);
+  if (!placed || !fx.model) return;
+  if (!hooks?.solidBox() && !fx.model.inView(primitiveBounds(placed))) hooks?.frameNewSolid(spec);
+  else fx.model.reveal(primitiveBounds(placed));
 }
 
 function openPlane(): Workplane {
@@ -3130,8 +3134,9 @@ function onEnter(ev: KeyboardEvent) {
   if (typing ? !(ev.ctrlKey || ev.metaKey) : ev.ctrlKey || ev.metaKey) return;
   if (state.stage !== "model" || (!tool && !card)) return;
   const target = ev.target instanceof Element ? ev.target : null;
-  // A button in the panel (a primitive, Corners or Flats, Fuse) takes Enter as its own click.
-  if (!target?.closest("#modelPanel") || target.closest("button")) return;
+  // A button in the panel (a primitive, Corners or Flats, Fuse) takes Enter as its own click when the keyboard is on it.
+  // One that was clicked does not: the shape is picked, and Enter creates it.
+  if (!target?.closest("#modelPanel") || controlInUse(target)) return;
   // A field that takes Enter itself (the Plugins panel's search opens the first match).
   if (target.closest("[data-own-enter]")) return;
   ev.preventDefault();

@@ -34,7 +34,7 @@ import { emptyOverrides } from "../overrides";
 import { isLimeProject, isSkpName } from "../file-drop";
 import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withColor, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
-import { plateColours } from "../part-colour";
+import { plateColours } from "../looks";
 import { liveAssemblies } from "./assemblies";
 import { plateShading } from "../plate-shading";
 import { isHidden, pruneHidden, visibleParts } from "../model-hidden";
@@ -261,7 +261,8 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   }
   fx.realignSplit(sync);
   warmHull(state.sourcePos);
-  fx.prepare.setMesh(state.placed, sync === "load");
+  // The first part is framed. One added to others is shown with them (src/reveal-view.ts).
+  fx.prepare.setMesh(state.placed, sync === "load" && state.plate.objects.length < 2);
   fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") }, gimbalAxes(state.orient));
   publishPivots();
   paintPrepareTurn();

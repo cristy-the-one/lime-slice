@@ -8,7 +8,7 @@ import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { placedMeshHash } from "../mesh-place.ts";
 import { bridgedObject, emptyPlate, meshSeat, meshTokenOf, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
-import { readPartMaterial, withMaterial } from "../part-material.ts";
+import { materialWord, readWord, withChoice } from "../looks.ts";
 import { isTauri } from "../platform.ts";
 import { fnv1aHex } from "../slice-action.ts";
 import { pushToast } from "../ui/toasts.ts";
@@ -237,7 +237,7 @@ function desktopRows(): MirrorObject<PlateObject>[] {
     orient: [...obj.orient] as Mat3,
     meshHash: hashOf(obj.bytes),
     dontPrint: !prints(obj),
-    material: obj.material ?? "",
+    material: materialWord(obj),
     glow: obj.glow ?? 0,
     extra: obj,
   }));
@@ -443,7 +443,7 @@ function apply(raw: BridgeMessage): void {
     const taken = toPlateObject(row, posed);
     const off = dontPrintOf.get(row.id);
     const switched = off === undefined ? taken : withDontPrint(taken, off);
-    const object = materialOf.has(row.id) ? withMaterial(switched, readPartMaterial(materialOf.get(row.id))) : switched;
+    const object = materialOf.has(row.id) ? withChoice(switched, readWord(materialOf.get(row.id) || "") ?? null) : switched;
     const glass = glassOf.get(row.id);
     const color = colorOf.get(row.id);
     const glassSame = glass === undefined || (object.glass === true) === glass;

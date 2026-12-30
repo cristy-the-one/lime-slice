@@ -30,7 +30,8 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { fitsOfPart } from "../../src/fits.ts";
 import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
 import { BOUGHT_NOT_PRINTED } from "../../src/bought-part.ts";
-import { askedMaterial, densityOf, FILAMENT, type PartMaterial } from "../../src/part-material.ts";
+import { askedChoice, materialWord, madeOf, withChoice, type Choice, type MadeMaterial } from "../../src/looks.ts";
+import { densityOf, FILAMENT } from "../../src/part-material.ts";
 import { alignedHinge } from "../../src/pose.ts";
 import { resolveReadAsync } from "../workspace.ts";
 import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, noPaint, copyStand, copyPaint, positionsFrom, shownName, xyGap } from "./shared.ts";
@@ -398,7 +399,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...(obj.glow ? { glow: obj.glow } : {}),
       ...(obj.color ? { colour: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true } : {}),
-      ...(obj.material !== undefined ? { material: obj.material } : {}),
+      ...(materialWord(obj) !== "" ? { material: typeof obj.look === "object" ? obj.look.name : (obj.look ?? obj.material) } : {}),
       ...(obj.sheet ? { sheet: true, sheetNote: "Open sheet: not printed. Thicken it or sew it shut to make a solid." } : {}),
       notes: this.plateNotes(obj, placed.bounds),
     };
@@ -467,12 +468,13 @@ function objectPlace(this: Session, input: Record<string, unknown>): Record<stri
   const obj = this.find(String(input.object));
   if (!obj) return refuse("no-object", UNKNOWN_OBJECT, undefined, NEXT.plate);
   const { dontPrint, material: asked, ...fields } = input;
-  const material = asked === undefined ? undefined : askedMaterial(asked);
-  if (material && typeof material === "object") return refuse("bad-argument", material.reason);
+  const picked = asked === undefined ? undefined : askedChoice(asked, madeHere(this));
+  if (picked && "reason" in picked) return refuse("bad-argument", picked.reason);
+  const material = picked?.choice;
   // Neither moves the part: alone, they are a step of their own.
   if ((typeof dontPrint === "boolean" || material !== undefined) && Object.keys(fields).length === 1) {
     const switched = typeof dontPrint === "boolean" && prints(obj) === dontPrint;
-    if (switched || (material !== undefined && (obj.material ?? null) !== material)) this.remember(!switched ? "Material" : dontPrint ? "Don't print" : "Print");
+    if (switched || (material !== undefined && materialWord(obj) !== materialWord(withChoice({}, material)))) this.remember(!switched ? "Material" : dontPrint ? "Don't print" : "Print");
     return { ok: true, ...setPlateFields(this, obj, dontPrint, material) };
   }
   this.remember("Place");
@@ -502,15 +504,25 @@ function objectPlace(this: Session, input: Record<string, unknown>): Record<stri
 }
 
 /** Don't print and the material as one call gives them, and what they mean in its reply. */
-function setPlateFields(session: Session, obj: PlateObject, dontPrint: unknown, material: PartMaterial | null | undefined): Record<string, unknown> {
+function setPlateFields(session: Session, obj: PlateObject, dontPrint: unknown, material: Choice | undefined): Record<string, unknown> {
   const print = typeof dontPrint === "boolean" ? setDontPrint(obj, dontPrint) : null;
   if (material === undefined) return print ?? {};
-  if (material === null) delete obj.material;
-  else obj.material = material;
+  setChoice(obj, material);
   const densityGCm3 = densityOf(obj, session.filament().densityGCm3);
-  const note = `${material === null ? "Weighed as the selected filament" : `Weighed as ${typeof material === "number" ? "typed" : material}`}, ${densityGCm3} g/cm³, by model_mass and motion_run. The slice does not change.`;
-  return { ...(print ?? { object: obj.id }), material: material ?? FILAMENT, densityGCm3, note: print ? `${String(print.note)} ${note}` : note };
+  const note = `${material === null ? "Weighed as the selected filament" : `Weighed as ${typeof material === "number" ? "typed" : madeOf(obj)!.toLowerCase()}`}, ${densityGCm3} g/cm³, by model_mass and motion_run. The slice does not change.`;
+  return { ...(print ?? { object: obj.id }), material: material === null ? FILAMENT : typeof material === "object" ? material.name : material, densityGCm3, note: print ? `${String(print.note)} ${note}` : note };
 }
+
+/** Makes a part of the choice, in place: what it weighs and what it looks like. */
+export function setChoice(obj: PlateObject, choice: Choice): void {
+  const { material, look } = withChoice({}, choice) as Pick<PlateObject, "material" | "look">;
+  for (const key of ["material", "look", "glass"] as const) delete obj[key];
+  if (material !== undefined) obj.material = material;
+  if (look !== undefined) obj.look = look;
+}
+
+/** The designed materials a call may name: those the parts are made of. */
+export const madeHere = (session: Session): MadeMaterial[] => session.objects.flatMap((obj) => (typeof obj.look === "object" ? [obj.look] : []));
 
 /** Sets "Don't print" on a part, and says what that means in the reply. */
 export function setDontPrint(obj: PlateObject, on: boolean): Record<string, unknown> {

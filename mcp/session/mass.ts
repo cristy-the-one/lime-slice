@@ -5,6 +5,7 @@
  */
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { aboutAxis, bodyOf, G_MM_S2, integralsAtVolume, movingBody, partIntegrals, principal, swing, withMass, type BodyPart, type MassBody } from "../../src/mass.ts";
+import { materialWord } from "../../src/looks.ts";
 import { densityOf, materialPhrase, type PartMaterial } from "../../src/part-material.ts";
 import { applyPose, IDENTITY_POSE, inversePose, seatLift, thenPose, turnDir, type Affine } from "../../src/model-space.ts";
 import { filamentGrams } from "../../src/estimate.ts";
@@ -102,7 +103,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
   // A density given weighs every part at it. Else a part of a material of its own (object_place {material}) weighs as that.
   const materialOf = (part: PlateObject) => (typeof density === "number" ? undefined : part.material);
   const densityGCm3 = typeof density === "number" ? density : filament.densityGCm3;
-  const weighed: { name: string; material?: PartMaterial }[] = [];
+  const weighed: { name: string; material?: PartMaterial; look?: PlateObject["look"] }[] = [];
   const parts: BodyPart[] = [];
   const rows: Record<string, unknown>[] = [];
   let anyExact = false;
@@ -118,9 +119,9 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
     const integrals = typeof exact === "number" ? integralsAtVolume(measured, exact) : measured;
     const material = materialOf(part), own = densityOf({ material }, densityGCm3);
     parts.push({ integrals, pose: mesh.pose, densityGCm3: own });
-    weighed.push({ name: shownName(part.name), ...(material !== undefined ? { material } : {}) });
+    weighed.push({ name: shownName(part.name), ...(material !== undefined ? { material, ...(part.look !== undefined ? { look: part.look } : {}) } : {}) });
     const one = bodyOf([{ integrals, pose: mesh.pose, densityGCm3: own }]);
-    rows.push({ object: part.id, name: shownName(part.name), volumeMm3: sig(one.volumeMm3), grams: sig(one.massG), ...(material !== undefined ? { material, densityGCm3: own } : {}) });
+    rows.push({ object: part.id, name: shownName(part.name), volumeMm3: sig(one.volumeMm3), grams: sig(one.massG), ...(material !== undefined ? { material: materialWord(part), densityGCm3: own } : {}) });
   }
   if (parts.length === 0) return refuse("no-object", "This part has no mesh to weigh.", undefined, NEXT.plate);
   if (parts.every((part) => part.densityGCm3 === 0)) return refuse("bad-argument", `${shownName(obj.name)} is made of nothing, for show, so it weighs nothing and has no centre of gravity. object_place {material} makes it of something.`);

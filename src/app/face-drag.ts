@@ -6,6 +6,7 @@
  * `src/app/placing.ts`. A number typed over a face opens the box, and Tab, for a few seconds, reopens the step just made.
  */
 
+import { fieldTakes } from "../ui/key-focus.ts";
 import { tabStillOpen } from "../interact";
 import type { MoverSolid } from "../interact/edge-move";
 import { type FaceTurn, lineFor, lineOf, placeTurn, readTurn } from "../interact/face-turn";
@@ -237,8 +238,7 @@ export function mountFaceDrag(host: FaceDragHost): FaceDragControl {
 
   function onKey(ev: KeyboardEvent) {
     if (ev.defaultPrevented || document.documentElement.dataset.overlay || host.stage() !== "model") return;
-    const target = ev.target instanceof HTMLElement ? ev.target : null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (fieldTakes(ev.target, ev.key)) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey || placing.holding()) return;
     if (tab && tab.node !== host.current()) tab = null;
     if (ev.key === "Tab" && !ev.shiftKey && tab && tabStillOpen(tab.at, performance.now())) {
