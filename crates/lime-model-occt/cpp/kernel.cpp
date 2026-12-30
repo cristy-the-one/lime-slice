@@ -174,6 +174,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
 #include <GeomAbs_Shape.hxx>
 #include <GProp_GProps.hxx>
 #include <Poly_Polygon3D.hxx>
@@ -6699,6 +6700,36 @@ bool segments_meet(const double* a, const double* b, const double* c, const doub
     return on(a, b, c, d1) || on(a, b, d, d2) || on(c, d, a, d3) || on(c, d, b, d4);
 }
 
+/// A place on a profile's plane, as its u and v are typed.
+std::string place_text(double u, double v) {
+    auto number = [](double mm) { return (mm <= -0.005 ? "-" : "") + mm_text(mm, 2); };
+    return "[" + number(u) + ", " + number(v) + "]";
+}
+
+/// Where the segments ab and cd meet; for two on one line, the corner of one that lies on the other.
+std::string crossing_place(const double* a, const double* b, const double* c, const double* d) {
+    const double turn = cross2(b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]);
+    double t = std::abs(turn) > 1e-12 ? cross2(c[0] - a[0], c[1] - a[1], d[0] - c[0], d[1] - c[1]) / turn : -1.0;
+    if (t < 0.0 || t > 1.0) {
+        const double length = (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]);
+        t = std::clamp(((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1])) / length, 0.0, 1.0);
+    }
+    return place_text(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]));
+}
+
+namespace {
+
+/// Where two edges of an outline meet though they share no corner there: on the profile's plane, and which two.
+struct Crossing {
+    gp_Pnt2d at;
+    int loop[2] = {0, 0};
+    int segment[2] = {0, 0};
+};
+
+bool find_crossing(const ProfileFrame& frame, const std::vector<std::vector<TopoDS_Edge>>& loops, Crossing& found);
+
+}  // namespace
+
 /// The profile's points, counter-clockwise about W, a repeated closing point dropped. Empty, with `error`, when the
 /// profile is not a simple closed outline.
 std::vector<double> profile_points(const ProfileSpec& spec, std::string& error, bool* reversed = nullptr) {
@@ -6740,7 +6771,7 @@ std::vector<double> profile_points(const ProfileSpec& spec, std::string& error, 
                 continue;
             }
             if (segments_meet(&p[2 * i], &p[2 * ((i + 1) % n)], &p[2 * j], &p[2 * ((j + 1) % n)])) {
-                error = "The profile crosses itself.";
+                error = "The profile crosses itself at " + crossing_place(&p[2 * i], &p[2 * ((i + 1) % n)], &p[2 * j], &p[2 * ((j + 1) % n)]) + ".";
                 return {};
             }
         }
@@ -6881,7 +6912,21 @@ TopoDS_Wire checked_wire(const ProfileFrame& frame, const ProfileSpec& spec, dou
         return {};
     }
     // A closed run with one corner is one spline from that corner round to itself.
-    return profile_wire(frame, points, spec.smooth, corners, lift, error);
+    const TopoDS_Wire wire = profile_wire(frame, points, spec.smooth, corners, lift, error);
+    if (spec.smooth && !wire.IsNull()) {
+        // The points were checked as straight sides. The curve through them can still swing over itself.
+        std::vector<TopoDS_Edge> edges;
+        for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) {
+            edges.push_back(it.Current());
+        }
+        Crossing crossing;
+        if (find_crossing(frame, {edges}, crossing)) {
+            error = "The profile's smooth curve crosses itself at " + place_text(crossing.at.X(), crossing.at.Y()) +
+                    ". Move a point there, or make one a corner.";
+            return {};
+        }
+    }
+    return wire;
 }
 
 /// The profile as a planar face whose normal is W, `lift` along W from the plane.
@@ -8437,9 +8482,177 @@ TopoDS_Wire wire_of(const std::vector<TopoDS_Edge>& edges, std::string& error) {
     return fixer.Wire();
 }
 
-bool edges_cross(const std::vector<std::vector<TopoDS_Edge>>& groups, std::string& error) {
+/// An outline's edge on the profile's plane, followed closely enough that no loop of it hides between two points.
+class FlatEdge {
+public:
+    FlatEdge(const ProfileFrame& frame, const TopoDS_Edge& edge) : frame_(&frame), curve_(edge) {
+        const GCPnts_TangentialDeflection walk(curve_, 0.1, 0.001);
+        for (int i = 1; i <= walk.NbPoints(); ++i) {
+            at.push_back(walk.Parameter(i));
+        }
+        add_slow_places();
+        for (const double t : at) {
+            points.push_back(flat(gp_Vec(frame.origin, curve_.Value(t))));
+        }
+        gp_XY before;
+        for (size_t i = 1; i < points.size(); ++i) {
+            const gp_XY step = points[i] - points[i - 1];
+            turning += i > 1 ? std::abs(std::atan2(before ^ step, before * step)) : 0.0;
+            before = step;
+        }
+    }
+
+    void look(double t, gp_XY& place, gp_XY& along) const {
+        gp_Pnt p;
+        gp_Vec d;
+        curve_.D1(t, p, d);
+        place = flat(gp_Vec(frame_->origin, p));
+        along = flat(d);
+    }
+
+    double clamp(double t) const { return std::clamp(t, at.front(), at.back()); }
+
+    std::vector<double> at;
+    std::vector<gp_XY> points;
+    double turning = 0.0;
+
+private:
+    gp_XY flat(const gp_Vec& v) const { return {v.Dot(gp_Vec(frame_->u)), v.Dot(gp_Vec(frame_->v))}; }
+
+    /// Where a spline all but stops it can curl within a tenth of a millimetre, and the walk steps over that.
+    void add_slow_places() {
+        if (curve_.GetType() != GeomAbs_BSplineCurve) {
+            return;
+        }
+        NCollection_Array1<double> spans(1, curve_.NbIntervals(GeomAbs_CN) + 1);
+        curve_.Intervals(spans, GeomAbs_CN);
+        const size_t walked = at.size();
+        for (int i = 1; i < spans.Upper(); ++i) {
+            const double from = spans(i);
+            const double step = spans(i + 1) - from;
+            double least = 1e300;
+            double most = 0.0;
+            for (int k = 0; k <= 16; ++k) {
+                gp_Pnt p;
+                gp_Vec d;
+                curve_.D1(from + step * k / 16.0, p, d);
+                least = std::min(least, d.Magnitude());
+                most = std::max(most, d.Magnitude());
+            }
+            for (int k = 1; least < 0.25 * most && k < 128; ++k) {
+                at.push_back(from + step * k / 128.0);
+            }
+        }
+        if (at.size() > walked) {
+            std::sort(at.begin(), at.end());
+            at.erase(std::unique(at.begin(), at.end()), at.end());
+        }
+    }
+
+    const ProfileFrame* frame_;
+    BRepAdaptor_Curve curve_;
+};
+
+/// Where neighbours `a` and `b` meet away from the corner they share, or where one curve meets itself when they are the
+/// same. Open CASCADE's own Geom2dAPI_InterCurveCurve misses some of these, and finds some in a curve that only bends hard.
+bool curves_cross(const FlatEdge& a, const FlatEdge& b, gp_Pnt2d& place) {
+    // A crossing this near a corner is left to the mesh's own check: curves that leave a corner side by side meet there.
+    constexpr double kCornerMm = 0.01;
+    const bool alone = &a == &b;
+    // To come back over itself a curve has to turn by half a circle, less what the steps at its ends hide.
+    if (a.points.size() < 2 || b.points.size() < 2 || (alone && a.turning < 0.9 * kPi)) {
+        return false;
+    }
+    std::vector<gp_XY> corners;
+    for (const gp_XY& p : {a.points.front(), a.points.back()}) {
+        for (const gp_XY& q : {b.points.front(), b.points.back()}) {
+            if (alone ? a.points.front().IsEqual(a.points.back(), kCornerMm) : p.IsEqual(q, kCornerMm)) {
+                corners.push_back(p);
+            }
+        }
+    }
+    // The steps of one curve that reach the other's box: beside a corner, only a few.
+    struct Box {
+        double lo[2] = {1e300, 1e300};
+        double hi[2] = {-1e300, -1e300};
+        void add(const gp_XY& p) {
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = std::min(lo[k], p.Coord(k + 1));
+                hi[k] = std::max(hi[k], p.Coord(k + 1));
+            }
+        }
+        bool apart(const Box& o) const { return lo[0] > o.hi[0] || o.lo[0] > hi[0] || lo[1] > o.hi[1] || o.lo[1] > hi[1]; }
+    };
+    auto step_box = [](const FlatEdge& e, size_t i) {
+        Box box;
+        box.add(e.points[i]);
+        box.add(e.points[i + 1]);
+        return box;
+    };
+    auto reaching = [&](const FlatEdge& e, const FlatEdge& other) {
+        Box whole;
+        for (const gp_XY& p : other.points) {
+            whole.add(p);
+        }
+        std::vector<size_t> steps;
+        for (size_t i = 0; i + 1 < e.points.size(); ++i) {
+            if (!step_box(e, i).apart(whole)) {
+                steps.push_back(i);
+            }
+        }
+        return steps;
+    };
+    const std::vector<size_t> mine = reaching(a, b);
+    const std::vector<size_t> others = alone ? mine : reaching(b, a);
+    for (const size_t i : mine) {
+        const Box box = step_box(a, i);
+        for (const size_t j : others) {
+            if ((alone && j < i + 2) || box.apart(step_box(b, j))) {
+                continue;
+            }
+            const gp_XY along = a.points[i + 1] - a.points[i];
+            const gp_XY across = b.points[j + 1] - b.points[j];
+            const gp_XY gap = b.points[j] - a.points[i];
+            const double turn = along ^ across;
+            const double s = std::abs(turn) > 0.0 ? (gap ^ across) / turn : -1.0;
+            const double t = std::abs(turn) > 0.0 ? (gap ^ along) / turn : -1.0;
+            if (s < 0.0 || s > 1.0 || t < 0.0 || t > 1.0) {
+                continue;
+            }
+            // From there to the curves themselves.
+            double u = a.at[i] + s * (a.at[i + 1] - a.at[i]);
+            double v = b.at[j] + t * (b.at[j + 1] - b.at[j]);
+            gp_XY p;
+            gp_XY q;
+            for (int round = 0; round < 20; ++round) {
+                gp_XY du;
+                gp_XY dv;
+                a.look(u, p, du);
+                b.look(v, q, dv);
+                const gp_XY off = q - p;
+                const double det = du ^ dv;
+                if (off.Modulus() < 1e-9 || std::abs(det) < 1e-14) {
+                    break;
+                }
+                u = a.clamp(u + (off ^ dv) / det);
+                v = b.clamp(v + (off ^ du) / det);
+            }
+            const bool same = alone && std::abs(u - v) < 1e-6 * (a.at.back() - a.at.front());
+            const bool corner = std::any_of(corners.begin(), corners.end(), [&](const gp_XY& c) { return c.IsEqual(p, kCornerMm); });
+            if (!same && !corner && p.IsEqual(q, 1e-6)) {
+                place = gp_Pnt2d(p);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool find_crossing(const ProfileFrame& frame, const std::vector<std::vector<TopoDS_Edge>>& loops, Crossing& found) {
     struct Item {
         TopoDS_Edge edge;
+        std::shared_ptr<const FlatEdge> flat;
+        bool straight = false;
         int loop = 0;
         int index = 0;
         int count = 0;
@@ -8447,24 +8660,42 @@ bool edges_cross(const std::vector<std::vector<TopoDS_Edge>>& groups, std::strin
         double from = 0.0;
         double to = 0.0;
     };
+    auto say = [&found](const gp_Pnt2d& at, const Item& a, const Item& b) {
+        const Item& first = std::pair(b.loop, b.index) < std::pair(a.loop, a.index) ? b : a;
+        const Item& second = &first == &a ? b : a;
+        found.at = at;
+        found.loop[0] = first.loop;
+        found.loop[1] = second.loop;
+        found.segment[0] = first.index;
+        found.segment[1] = second.index;
+        return true;
+    };
     std::vector<Item> all;
     Bnd_Box whole;
-    for (int loop = 0; loop < static_cast<int>(groups.size()); ++loop) {
-        const int count = static_cast<int>(groups[static_cast<size_t>(loop)].size());
+    for (int loop = 0; loop < static_cast<int>(loops.size()); ++loop) {
+        const int count = static_cast<int>(loops[static_cast<size_t>(loop)].size());
         for (int index = 0; index < count; ++index) {
             Item item;
-            item.edge = groups[static_cast<size_t>(loop)][static_cast<size_t>(index)];
+            item.edge = loops[static_cast<size_t>(loop)][static_cast<size_t>(index)];
             item.loop = loop;
             item.index = index;
             item.count = count;
             BRepBndLib::Add(item.edge, item.box);
             item.box.Enlarge(2e-5);
             whole.Add(item.box);
+            item.flat = std::make_shared<const FlatEdge>(frame, item.edge);
+            item.straight = item.flat->points.size() == 2;
             all.push_back(item);
         }
     }
-    if (all.size() < 2 || whole.IsVoid()) {
+    if (all.empty() || whole.IsVoid()) {
         return false;
+    }
+    for (const Item& item : all) {
+        gp_Pnt2d at;
+        if (curves_cross(*item.flat, *item.flat, at)) {
+            return say(at, item, item);
+        }
     }
     // Sweep along the longest side of the whole box: only edges whose boxes overlap are measured, so a lattice of a
     // thousand cells costs about what its neighbours do, not every pair.
@@ -8487,23 +8718,46 @@ bool edges_cross(const std::vector<std::vector<TopoDS_Edge>>& groups, std::strin
     std::sort(all.begin(), all.end(), [](const Item& x, const Item& y) { return x.from < y.from; });
     for (size_t i = 0; i < all.size(); ++i) {
         for (size_t j = i + 1; j < all.size() && all[j].from <= all[i].to; ++j) {
-            if (all[i].loop == all[j].loop) {
-                const int apart = std::abs(all[i].index - all[j].index);
-                if (apart == 1 || apart == all[i].count - 1) {
-                    continue;
+            const Item& a = all[i];
+            const Item& b = all[j];
+            const int apart = std::abs(a.index - b.index);
+            if (a.loop == b.loop && (apart == 1 || apart == a.count - 1)) {
+                gp_Pnt2d at;
+                if (!(a.straight && b.straight) && curves_cross(*a.flat, *b.flat, at)) {
+                    return say(at, a, b);
                 }
-            }
-            if (all[i].box.IsOut(all[j].box)) {
                 continue;
             }
-            BRepExtrema_DistShapeShape dist(all[i].edge, all[j].edge);
+            if (a.box.IsOut(b.box)) {
+                continue;
+            }
+            BRepExtrema_DistShapeShape dist(a.edge, b.edge);
             if (dist.IsDone() && dist.Value() <= 1e-5) {
-                error = "These loops cross.";
-                return true;
+                const gp_Vec to(frame.origin, dist.PointOnShape1(1));
+                return say(gp_Pnt2d(to.Dot(gp_Vec(frame.u)), to.Dot(gp_Vec(frame.v))), a, b);
             }
         }
     }
     return false;
+}
+
+/// Whether loops cross each other or themselves, with `error` saying where. Loops and segments are counted from 0, as given.
+bool loops_cross(const ProfileFrame& frame, const std::vector<std::vector<TopoDS_Edge>>& loops, std::string& error) {
+    Crossing c;
+    if (!find_crossing(frame, loops, c)) {
+        return false;
+    }
+    const std::string at = " at " + place_text(c.at.X(), c.at.Y()) + ": segment " + std::to_string(c.segment[0]);
+    const std::string other = std::to_string(c.segment[1]);
+    if (c.loop[0] != c.loop[1]) {
+        error = "These loops cross" + at + " of loop " + std::to_string(c.loop[0]) + " meets segment " + other + " of loop " +
+                std::to_string(c.loop[1]) + ", counted from 0.";
+        return true;
+    }
+    error = (loops.size() == 1 ? "The outline" : "Loop " + std::to_string(c.loop[0])) + " crosses itself" + at;
+    error += c.segment[0] == c.segment[1] ? " loops over itself, counted from 0. Move its points, or split it in two."
+                                          : " meets segment " + other + ", counted from 0. Move a point there, or end the curve sooner.";
+    return true;
 }
 
 /// The loop's edges on the plane lifted `lift` along W. Empty with `error` set when one does not build.
@@ -8549,7 +8803,7 @@ bool group_loops(
         }
         edges.push_back(std::move(built));
     }
-    if (edges_cross(edges, error)) {
+    if (loops_cross(frame, edges, error)) {
         return false;
     }
     const size_t n = loops.size();
@@ -9590,24 +9844,24 @@ TopoDS_Shape build_loft_loops(
                 error = prefix + error;
                 return {};
             }
-            orient_loops(loops);
             std::vector<std::vector<TopoDS_Edge>> groups;
-            for (const ProfileLoop& loop : loops) {
-                std::vector<TopoDS_Edge> edges;
-                double from[2] = {loop.start[0], loop.start[1]};
-                for (const ProfileSeg& seg : loop.segments) {
-                    TopoDS_Edge edge = loop_edge(frame, from, seg, 0.0, error);
-                    if (edge.IsNull()) {
-                        error = prefix + (error.empty() ? "Open CASCADE did not build the profile" : error);
-                        return {};
+            auto draw = [&] {
+                groups.clear();
+                for (const ProfileLoop& loop : loops) {
+                    groups.push_back(loop_edges(frame, loop, 0.0, error));
+                    if (groups.back().empty()) {
+                        return false;
                     }
-                    edges.push_back(edge);
-                    from[0] = seg.to[0];
-                    from[1] = seg.to[1];
                 }
-                groups.push_back(std::move(edges));
+                return true;
+            };
+            // Checked as given, so the sentence counts the segments as they were typed, then turned.
+            if (!draw() || loops_cross(frame, groups, error)) {
+                error = prefix + error;
+                return {};
             }
-            if (edges_cross(groups, error)) {
+            orient_loops(loops);
+            if (!draw()) {
                 error = prefix + error;
                 return {};
             }
