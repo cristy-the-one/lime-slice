@@ -259,21 +259,16 @@ function countLayerRange(layers: WireLayer[], objects: number, introduced: strin
 }
 
 /**
- * One pass over the range writes every object's chunk. Buffers are already sized, including
- * empty objects, and kind slots are already claimed in object order.
+ * One pass over the range writes every object's chunk. Buffers are already sized, one shared by
+ * the empty objects, and kind slots are already claimed in object order.
  */
 function buildChunksForLayerRange(range: RangeCounts, kinds: string[], cx: number, cy: number): PreviewChunk[] {
   const { layers, objects, travelSlot, beadAt, travelAt } = range;
   const slots = beadAt.length;
   const chunks: PreviewChunk[] = new Array(slots);
-  for (let object = 0; object < slots; object++) {
-    chunks[object] = {
-      object,
-      indices: layers.map((layer) => layer.index),
-      beads: emptyRun(beadAt[object]),
-      travel: emptyRun(travelAt[object]),
-    };
-  }
+  const indices = layers.map((layer) => layer.index);
+  const none: PointRun = { ...NO_POINTS, at: new Int32Array(layers.length + 1) };
+  for (let object = 0; object < slots; object++) chunks[object] = { object, indices, beads: emptyRun(beadAt[object], none), travel: emptyRun(travelAt[object], none) };
   const beadCur = new Int32Array(slots);
   const travelCur = new Int32Array(slots);
   for (let l = 0; l < layers.length; l++) {
@@ -318,8 +313,12 @@ function buildChunksForLayerRange(range: RangeCounts, kinds: string[], cx: numbe
   return chunks;
 }
 
-function emptyRun(at: Int32Array): PointRun {
+/** What every run without a point shares. On a plate of many parts most chunks are empty: 75 000 of 76 000 for a clock on a belt. */
+const NO_POINTS = { xyz: new Float32Array(0), style: new Uint16Array(0) };
+
+function emptyRun(at: Int32Array, none: PointRun): PointRun {
   const points = at[at.length - 1];
+  if (points === 0) return none;
   return { xyz: new Float32Array(points * 3), style: new Uint16Array(points * STYLE_WORDS), at };
 }
 

@@ -20,6 +20,7 @@ import {
   laidFlat,
   meshToModel,
   oneObjectPlate,
+  overlapLine,
   overlapPairs,
   placeObject,
   plateFileIsVersion2,
@@ -79,13 +80,11 @@ const right = object(20, "obj-2", true);
 const same = placeObject(left, bed, bed).bounds;
 const other = placeObject(right, bed, bed).bounds;
 check("two centered copies overlap", boxesOverlapXY(same, other));
-check(
-  "the overlap line names both objects",
-  overlapPairs([
-    { id: left.id, name: "cube", bounds: same },
-    { id: right.id, name: "cube 2", bounds: other },
-  ])[0]?.line === "cube overlaps cube 2",
-);
+const line = (...pairs: string[]) => overlapLine(pairs.map((pair) => ({ a: pair[0]!, b: pair[1]! })), (id) => ({ a: "Base", b: "Foot 1", c: "Foot 2", d: "Jewel" })[id]!);
+check("the overlap names both objects", JSON.stringify(overlapPairs([{ id: "a", bounds: same }, { id: "b", bounds: other }])) === '[{"a":"a","b":"b"}]');
+check("one pair is named, none says nothing", line("ab") === "Base overlaps Foot 1" && line() === "");
+check("one part under many is named, the many are counted", line("ab", "ac", "ad") === "Base overlaps 3 parts" && line("ac", "bc") === "Foot 2 overlaps 2 parts");
+check("a tangle is one count", line("ab", "ac", "bd") === "4 parts overlap", line("ab", "ac", "bd"));
 
 const touching = { min: [20, 0, 0] as [number, number, number], max: [40, 20, 20] as [number, number, number] };
 const origin = { min: [0, 0, 0] as [number, number, number], max: [20, 20, 20] as [number, number, number] };

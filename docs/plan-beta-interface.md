@@ -226,12 +226,12 @@ A row counts as a control. Prepare showed 4 of its 17 parts before and shows 15 
 | tools and CI | 6538 | 6635 | 6635 | +1.5 % |
 | engine | 117954 | 117954 | 113871 | -3.5 % |
 | tests: Rust | 101766 | 101766 | 101563 | -0.2 % |
-| tests: browser | 55763 | 52896 | 52896 | -5.1 % |
-| tests: TypeScript | 87081 | 82279 | 82335 | -5.5 % |
+| tests: browser | 55763 | 52896 | 52903 | -5.1 % |
+| tests: TypeScript | 87081 | 82279 | 82348 | -5.4 % |
 | MCP server | 31189 | 31185 | 30422 | -2.5 % |
-| modelling and plate logic | 107675 | 107595 | 105845 | -1.7 % |
-| interface | 66538 | 64691 | 64583 | -2.9 % |
-| **total** | 574504 | 565001 | 558150 | -2.8 % |
+| modelling and plate logic | 107675 | 107595 | 105861 | -1.7 % |
+| interface | 66538 | 64691 | 64597 | -2.9 % |
+| **total** | 574504 | 565001 | 558200 | -2.8 % |
 
 ### S5: how it was proven
 
@@ -270,6 +270,8 @@ The audit looked for the same run of code in two places with names and numbers l
 **Left as it is, on purpose:** the lists of session methods and of operation fields, which are long but say each thing once; the second contact search, which is there for its speed; `crates/lime-recipe`, which lust compiles too; the panels of the interface, which S5 went through.
 
 **What a user can notice:** Undo over MCP gives back a part's open-sheet mark, pivot, parent link and joint limits, which it used to lose. A recipe that fails in the app says the same code the server says. A calibration request that is not valid names the line, and an unknown one is refused with 400.
+
+**Found on 10.0.0 by the owner, with a clock of 217 parts:** Prepare wrote a sentence for every overlapping pair, so the assembled clock gave 21 321 of them. It is one line now, however many there are ("207 parts overlap", "Base overlaps 4 parts"), beside Arrange; the rings in the list and the boxes in the view say which, and the selected part names a few. Laid out, the clock is over 5 m long, and the view framed it from beyond what its camera could see and went black. The camera now sees as far as it stands back, in every view (`src/orbit-glide.ts`). Sliced for the belt, its paths reached Preview after 40 seconds, with nothing on screen to say so: every part had a chunk for every 32 layers, 76 590 of them, and handing over their 617 505 buffers took 32 of those seconds. The 75 000 empty ones share their arrays now and are not drawn, and the paths are there at once. Pose listed its 34 couplings as a sentence each, with a Remove button; couplings and gears fold under a count and take one line each, the sentence in the tip.
 
 **How it was proven:** the released engine and the new one were put side by side.
 

@@ -14,15 +14,17 @@
     "tools and CI": 6635,
     "engine": 113871,
     "tests: Rust": 101563,
-    "tests: browser": 52896,
-    "tests: TypeScript": 82335,
+    "tests: browser": 52903,
+    "tests: TypeScript": 82348,
     "MCP server": 30422,
-    "modelling and plate logic": 105845,
-    "interface": 64583
+    "modelling and plate logic": 105861,
+    "interface": 64597
   },
   "raised": {
     "tools and CI": "S0: the ledger; S7: tools/ci/specs.mjs, which says where each browser spec runs; the README pictures turn supports on from the issues pill",
-    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part; S5: src/model-fields.ts took what the card and its editing each had",
-    "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards; S8: src/modeling/box-tree.test.ts, and the undo of a part's marks in mcp/plate-keep.test.ts"
+    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part; S5: src/model-fields.ts took what the card and its editing each had; src/orbit-glide.ts lets the camera see as far as it stands back, after a clock laid out on a belt left the view empty",
+    "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards; S8: src/modeling/box-tree.test.ts, and the undo of a part's marks in mcp/plate-keep.test.ts; src/orbit-glide.test.ts, a camera framed from beyond its far plane, and empty preview chunks that share their buffers",
+    "tests: browser": "Pose's coupling list stays folded when another part is selected",
+    "interface": "Pose's couplings and gears fold and take one line each"
   }
 }

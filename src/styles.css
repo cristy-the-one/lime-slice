@@ -2328,11 +2328,21 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pose-panel .pose-error { color: var(--danger); }
 /* Couplings (docs/plan-coupling-kinds.md): each declared coupling with its Remove, the form's lead and help. */
-.pose-panel .pose-coupling { display: flex; align-items: center; gap: 8px; }
+.pose-list > summary { display: flex; align-items: baseline; gap: var(--space-2); cursor: pointer; list-style: none; }
+.pose-list > summary span { color: var(--text-faint); font: var(--fs-1) var(--font-mono); }
+.pose-list > summary::after { content: ""; margin: 0 6px 0 auto; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.pose-list[open] > summary::after { transform: rotate(45deg); }
+.pose-list > div { max-height: min(360px, 44vh); overflow-y: auto; scrollbar-width: thin; }
+.pose-coupling { position: relative; display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 var(--space-2); border-radius: var(--radius-sm); font-size: var(--fs-2); }
+.pose-coupling:hover, .pose-coupling:focus-within { background: var(--surface-2); }
+.pose-coupling b { flex: 1 1 0; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pose-coupling i { color: var(--text-dim); font: var(--fs-1) var(--font-mono); white-space: nowrap; }
+.pose-coupling .btn { position: absolute; right: 2px; width: 24px; height: 22px; padding: 0; opacity: 0; }
+.pose-coupling:is(:hover, :focus-within) .btn { opacity: 1; }
+@media (hover: none) { .pose-coupling { padding-right: 30px; } .pose-coupling .btn { opacity: 1; } }
 .pose-panel [data-pose-action="close-loop"][aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 /* The spring part named in Seat a spring's hint: a button that reads as a link in the sentence. */
 .pose-panel .pose-inline-link { display: inline; padding: 0; border: 0; background: none; color: var(--accent-text); text-decoration: underline; cursor: pointer; font: inherit; }
-.pose-panel .pose-coupling p { flex: 1; margin: 4px 0; font-size: 12px; }
 .pose-panel .pose-couple-lead { margin: 10px 0 2px; font-size: 12px; }
 .pose-panel .pose-couple-help { margin: 6px 0 0; font-size: 11px; color: var(--text-dim); }
 /* Run (docs/plan-hinge-dynamics.md): its help line, and the report: the verdict, then one sentence a line. */

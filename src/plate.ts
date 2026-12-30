@@ -1105,17 +1105,17 @@ export function boxesOverlapXY(a: Bounds, b: Bounds, eps = OVERLAP_EPS_MM): bool
   return overlapX > eps && overlapY > eps;
 }
 
-export function overlapPairs(items: { id: string; name: string; bounds: Bounds }[]): { a: string; b: string; line: string }[] {
-  const pairs: { a: string; b: string; line: string }[] = [];
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      const left = items[i];
-      const right = items[j];
-      if (!left || !right || !boxesOverlapXY(left.bounds, right.bounds)) continue;
-      pairs.push({ a: left.id, b: right.id, line: `${left.name} overlaps ${right.name}` });
-    }
-  }
-  return pairs;
+export function overlapPairs(items: { id: string; bounds: Bounds }[]): { a: string; b: string }[] {
+  return items.flatMap((left, i) => items.slice(i + 1).filter((right) => boxesOverlapXY(left.bounds, right.bounds)).map((right) => ({ a: left.id, b: right.id })));
+}
+
+/** The overlaps in one short line, however many there are: a pair by name, one part against many, or a count. */
+export function overlapLine(pairs: { a: string; b: string }[], nameOf: (id: string) => string): string {
+  const [first] = pairs;
+  if (!first) return "";
+  if (pairs.length === 1) return `${nameOf(first.a)} overlaps ${nameOf(first.b)}`;
+  const under = [first.a, first.b].find((id) => pairs.every((pair) => pair.a === id || pair.b === id));
+  return under ? `${nameOf(under)} overlaps ${pairs.length} parts` : `${new Set(pairs.flatMap((pair) => [pair.a, pair.b])).size} parts overlap`;
 }
 
 /** A part is flat when, lying on its widest face, it is at most this much of its shorter side high. */
@@ -1222,7 +1222,7 @@ export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: numb
 
 export function boundEntries(plate: PlateState, bedX: number, bedY: number): PlateBound[] {
   const placed = plate.objects.map((obj) => ({ obj, bounds: placeObject(obj, bedX, bedY).bounds }));
-  const pairs = overlapPairs(placed.filter(({ obj }) => prints(obj)).map(({ obj, bounds }) => ({ id: obj.id, name: obj.name, bounds })));
+  const pairs = overlapPairs(placed.filter(({ obj }) => prints(obj)).map(({ obj, bounds }) => ({ id: obj.id, bounds })));
   const hot = new Set<string>();
   for (const pair of pairs) {
     hot.add(pair.a);

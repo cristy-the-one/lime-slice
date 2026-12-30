@@ -1,9 +1,9 @@
 import * as THREE from "three";
 /** Pose stage: select, link and edit joints without changing the print layout. */
-import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFit, withFound, withMember, type Assembly, type DeclaredKind, type Joint, type Member, type FitKind } from "../assembly.ts";
+import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFit, withFound, withMember, type Assembly, type Coupling, type DeclaredKind, type Joint, type Member, type FitKind } from "../assembly.ts";
 import { FIT_LABEL, FIT_TITLES, fitSentence, fitsOfPart } from "../fits.ts";
 import { gearsInTree, type WorldGear } from "../gear-pair.ts";
-import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Turned } from "../gear-train.ts";
+import { couplingLine, couplingShort, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Turned } from "../gear-train.ts";
 import { modelTrees } from "./model-trees.ts";
 import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
@@ -60,11 +60,12 @@ import type { MotionReport, MotionSpec } from "../motion.ts";
 import type { ContactAnswer, KernelVerdict } from "../contact.ts";
 import { memberNamesOf, membersMatching, missingMember } from "../anim-members.ts";
 import { clickFits, freeWayOf, ratchetFromStamps, ratchetStamp, readRatchet, RATCHET_CLICK, RATCHET_WHEEL, type CouplingPart } from "../plugins/clock-parts.ts";
-import { Redo2, Undo2 } from "lucide";
+import { Redo2, Trash2, Undo2 } from "lucide";
 import { keyOf, tipWithShortcut } from "../ui/commands.ts";
 import { icon, make } from "../ui/dom.ts";
 import { setHtml } from "../ui/html.ts";
 import { lfOnly } from "../values.ts";
+import { partNames } from "../plugin-parts.ts";
 
 /** One turn of a train's first gear, in steps that are no whole number of teeth for any likely gear (as the MCP checks). */
 const CHECK_ANGLES = Array.from({ length: 24 }, (_, i) => (i * 360) / 23);
@@ -1663,6 +1664,33 @@ function addText(parent: HTMLElement, tag: string, text: string, className?: str
 function button(parent: HTMLElement, text: string, action: string): HTMLButtonElement {
   const node = make("button", { type: "button", className: "btn", "data-pose-action": action, textContent: text }); parent.append(node); return node;
 }
+/** A control that cannot run now stays, with the reason in its tip. */
+function cannotRun(control: HTMLElement, label: string, why: string): void {
+  control.setAttribute("aria-disabled", "true");
+  control.classList.add("is-disabled");
+  control.dataset.tip = `${label}.\n${why}`;
+  control.title = why;
+}
+/** A list this long stands open; a longer one opens when asked. What the person folds or opens stays so. */
+const SHORT_LIST = 6;
+const openLists = new Map<string, boolean>();
+/** Couplings under their heading and count, folded when they are many: a line each, its whole sentence in the tip and for a screen reader. */
+function couplingList(parent: HTMLElement, title: string, rows: readonly Coupling[]): HTMLElement[] {
+  const box = make("details", { className: "pose-list", open: openLists.get(title) ?? rows.length <= SHORT_LIST }); parent.append(box);
+  const head = make("summary"); box.append(head);
+  addText(head, "h3", title);
+  addText(head, "span", String(rows.length));
+  head.addEventListener("click", () => openLists.set(title, !box.open));
+  const list = make("div", { role: "list" }); box.append(list);
+  return rows.map((row) => {
+    const { parts, moves } = couplingShort(row), said = `${couplingLine(row)}.`;
+    const line = make("div", { className: "pose-coupling", role: "listitem", "data-tip": said }); list.append(line);
+    addText(line, "span", said, "sr-only");
+    addText(line, "b", parts).ariaHidden = "true";
+    addText(line, "i", moves).ariaHidden = "true";
+    return line;
+  });
+}
 function field(parent: HTMLElement, label: string, name: string, value: number | undefined, placeholder = ""): void {
   const wrap = make("label", { className: "pose-field" });
   addText(wrap, "span", label);
@@ -1889,7 +1917,7 @@ function fillPanel(panel: HTMLElement): void {
   // A seated spring has no joint: giving it one would drop its seats. The select stays, disabled, with the reason.
   const seatedHere = springSeatOf(row.assembly, row.member.object);
   const seatedReason = seatedHere ? springKeySentence(row.assembly, seatedHere, loopNames, poseOf, "joint") : null;
-  if (seatedReason) { select.setAttribute("aria-disabled", "true"); select.classList.add("is-disabled"); select.dataset.tip = `Joint.\n${seatedReason}`; select.title = seatedReason; }
+  if (seatedReason) cannotRun(select, "Joint", seatedReason);
   const joint = row.member.joint;
   if (joint) {
     for (let i = 0; i < 3; i++) field(panel, `Pivot ${"XYZ"[i]} mm`, `pivot${i}`, joint.pivot[i]);
@@ -2040,7 +2068,7 @@ function springStatusSection(panel: HTMLElement, assembly: Assembly | null, spri
       const actions = make("div", { className: "pose-buttons" }); box.append(actions);
       const seatBtn = button(actions, "Seat spring", "seat-spring");
       const reason = springSeatCommandReason(springId);
-      if (reason) { seatBtn.setAttribute("aria-disabled", "true"); seatBtn.classList.add("is-disabled"); seatBtn.dataset.tip = `Seat spring.\n${reason}`; seatBtn.title = reason; }
+      if (reason) cannotRun(seatBtn, "Seat spring", reason);
       else seatBtn.dataset.tip = "Seat this spring between two parts in the Joint tool.";
     }
     return;
@@ -2093,10 +2121,7 @@ function springSeatSection(panel: HTMLElement, springId: string | null): void {
     }
     const disabled = (parent: HTMLElement, label: string, action: string) => {
       const one = button(parent, label, action);
-      one.setAttribute("aria-disabled", "true");
-      one.classList.add("is-disabled");
-      one.dataset.tip = `${label}.\n${cannot ?? ""}`;
-      one.title = cannot ?? "";
+      cannotRun(one, label, cannot ?? "");
       return one;
     };
     disabled(box, "Pick from seat", "spring-end").dataset.springEnd = "from";
@@ -2117,12 +2142,8 @@ function springSeatSection(panel: HTMLElement, springId: string | null): void {
   const actions = make("div", { className: "pose-buttons" }); box.append(actions);
   const commit = button(actions, "Seat spring", "commit-spring-seat");
   const reason = springSeatCommitReason(springId);
-  if (reason) {
-    commit.setAttribute("aria-disabled", "true");
-    commit.classList.add("is-disabled");
-    commit.dataset.tip = `Seat spring.\n${reason}`;
-    commit.title = reason;
-  } else {
+  if (reason) cannotRun(commit, "Seat spring", reason);
+  else {
     commit.dataset.tip = "Seat this spring between the two picked points.";
   }
 }
@@ -2165,12 +2186,8 @@ function spinControlSection(parent: HTMLElement, targetId: string | null): void 
   }
   const btn = button(wrap, "Spin", "spin");
   const cannot = spinCommandReason(targetId);
-  if (cannot) {
-    btn.setAttribute("aria-disabled", "true");
-    btn.classList.add("is-disabled");
-    btn.dataset.tip = `Spin.\n${cannot}`;
-    btn.title = cannot;
-  } else {
+  if (cannot) cannotRun(btn, "Spin", cannot);
+  else {
     btn.dataset.tip = "Spin this hinge continuously at the given RPM (not saved; Stop restores it).";
   }
 }
@@ -2226,10 +2243,7 @@ function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void 
     line.dataset.poseBearingHint = "";
     const actions = make("div", { className: "pose-buttons" }); box.append(actions);
     const commit = button(actions, "Seat bearing", "commit-bearing-seat");
-    commit.setAttribute("aria-disabled", "true");
-    commit.classList.add("is-disabled");
-    commit.dataset.tip = `Seat bearing.\n${cannot ?? ""}`;
-    commit.title = cannot ?? "";
+    cannotRun(commit, "Seat bearing", cannot ?? "");
     return;
   }
   const assembly = assemblyOf(liveAssemblies(), bearingId)!;
@@ -2366,7 +2380,7 @@ function massSection(panel: HTMLElement, assembly: Assembly, object: string): vo
   if (weighed.every(forShow)) { addText(box, "p", "Nothing: a part for show weighs nothing."); return; }
   const body = massBodyOf(parts);
   const fixed = (value: number, digits: number) => (Math.round(value * 10 ** digits) / 10 ** digits + 0).toLocaleString(undefined, { maximumFractionDigits: digits });
-  if (names.length > 1) addText(box, "p", `Body: ${names.join(", ")}`);
+  if (names.length > 1) addText(box, "p", `Body: ${partNames(names)}`);
   const own = weighed.some((part) => part.material !== undefined);
   // Only what is printed can have infill.
   const lighter = weighed.some((part) => part.material === undefined) ? ` ${own ? "What is printed" : "A print"} with infill weighs less.` : "";
@@ -2607,12 +2621,8 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   const control = button(actions, "From contact", "from-contact");
   const minBlock = joint && drives(joint) ? slideSideBlock(joint, -1) : null;
   const maxBlock = joint && drives(joint) ? slideSideBlock(joint, 1) : null;
-  if (block) {
-    control.setAttribute("aria-disabled", "true");
-    control.classList.add("is-disabled");
-    control.dataset.tip = `From contact.\n${block}`;
-    control.title = block;
-  } else {
+  if (block) cannotRun(control, "From contact", block);
+  else {
     const sides = [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean);
     control.dataset.tip = ["Set Minimum and Maximum to the first contact each way. The angle or travel stays put. One Undo.", ...sides].join("\n");
   }
@@ -2907,11 +2917,11 @@ function gearSection(panel: HTMLElement, assembly: Assembly): void {
   const made = gearNotes?.assembly === assembly.id ? gearNotes.made ?? [] : [];
   const gears = couplings.length || notes.length || made.length ? null : assemblyGears(assembly, solveAssembly(assembly, poseOf).poses);
   if (!couplings.length && !notes.length && !made.length && (gears?.length ?? 0) < 2) return;
-  addText(panel, "h3", "Gears");
   const list = make("div", { "data-pose-gears": "" }); panel.append(list);
-  // What Couple gears made comes first: the hinges it gave, and the assembly it made.
+  if (couplings.length) couplingList(list, "Gears", couplings);
+  else addText(list, "h3", "Gears");
+  // What Couple gears made: the hinges it gave, and the assembly it made.
   for (const line of made) addText(list, "p", line);
-  for (const row of couplings) addText(list, "p", `${couplingLine(row)}.`);
   const seen = new Set<string>();
   for (const row of couplings) {
     if (seen.has(row.driver)) continue;
@@ -2936,14 +2946,15 @@ function couplingSection(panel: HTMLElement, assembly: Assembly, member: Member)
   if (!declared.length && !moves) return;
   const nameOf = (id: string) => state.plate.objects.find((part) => part.id === id)?.name ?? id;
   const box = make("div", { "data-pose-couplings": "" }); panel.append(box);
-  addText(box, "h3", "Couplings");
-  for (const { row, index } of declared) {
-    const line = make("div", { className: "pose-coupling" }); box.append(line);
-    addText(line, "p", `${couplingLine(row)}.`);
-    const remove = button(line, "Remove", "remove-coupling");
+  if (!declared.length) addText(box, "h3", "Couplings");
+  else couplingList(box, "Couplings", declared.map(({ row }) => row)).forEach((line, at) => {
+    const { row, index } = declared[at]!;
+    const remove = button(line, "", "remove-coupling");
+    setHtml(remove, icon(Trash2, 14));
     remove.dataset.index = String(index);
+    remove.dataset.tip = "Remove";
     remove.setAttribute("aria-label", `Remove: ${couplingNames(row).join(" and ")}`);
-  }
+  });
   if (moves) {
     const own = (body as { body: string }).body;
     const draft = coupleDraft;

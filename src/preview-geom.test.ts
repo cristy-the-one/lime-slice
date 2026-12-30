@@ -234,4 +234,9 @@ assertMatch("a missing object column is object 0", {
   check("its round end reaches most of a half width past the segment, and no farther", reach > 3.8 && reach <= 4, reach.toFixed(3));
 }
 
+// A plate of many parts: each stands in a few layers, so most chunks are empty, and those hold nothing of their own.
+const spread = buildWirePreview({ ...bounds, objects: 40, layers: Array.from({ length: 40 }, (_, object) => layer(object * CHUNK_LAYERS, [{ kind: "outer", object, pts: [[0, 0], [4, 0]] }])) }).chunks;
+const held = new Set(spread.flatMap((c) => [c.beads, c.travel].flatMap((run) => [run.xyz.buffer, run.style.buffer, run.at.buffer])));
+check("empty chunks share their buffers", spread.length === 1600 && held.size <= 40 * 3 + 40 + 2, `${spread.length} chunks, ${held.size} buffers`);
+
 done("preview-geom: single-pass chunks match the per-object scan");

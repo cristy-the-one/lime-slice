@@ -40,6 +40,7 @@ import { session, state } from "./state.ts";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { clearStressCells } from "../sim/stress-cells.ts";
 import { copyPose } from "../model-space.ts";
+import { partNames } from "../plugin-parts.ts";
 
 /** A picture opened with the file. Kept when a later save cannot draw and the geometry is unchanged. */
 let keptThumb: ProjectThumbnail | undefined;
@@ -119,7 +120,7 @@ export async function saveCurrentProject() {
   setProjectTitle(name);
   markProjectClean();
   if (history.unsaved.length > 0) {
-    pushToast(`The Model history of ${history.unsaved.join(", ")} could not be saved, so the part is saved without it.`, "info");
+    pushToast(`The Model history of ${partNames(history.unsaved)} could not be saved, so the part is saved without it.`, "info");
   }
 }
 
@@ -247,7 +248,7 @@ async function restoreProject(project: LimeProject): Promise<boolean> {
     keptThumb = project.thumbnail;
     markProjectClean();
     if (unread.length > 0) {
-      pushToast(`The Model history of ${unread.join(", ")} could not be read, so it starts again from the saved part.`, "info");
+      pushToast(`The Model history of ${partNames(unread)} could not be read, so it starts again from the saved part.`, "info");
     }
     if (fontNotes.length > 0) pushToast(fontNotes.join(" "), "info");
     const custom = customGcodeNotice(state.layerActions);

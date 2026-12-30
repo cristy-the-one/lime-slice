@@ -50,4 +50,17 @@ glide(60_000);
 const turned = Math.abs(idle.controls.getAzimuthalAngle() - before);
 check("the first frame after idle turns one damping step", Math.abs(turned - 0.5 * 0.08) < 1e-6, turned.toFixed(6));
 
+// A clock laid out on a belt was framed from 10 m, and the camera saw 5 m: the view was empty.
+const back = rig();
+const look = orbitGlide(back.controls, back.camera);
+const planes = (away: number) => {
+  back.camera.position.setLength(away);
+  look(0);
+  return [back.camera.near, back.camera.far].map((plane) => Math.round(plane * 100) / 100).join(" ");
+};
+check("from far away it sees past what it looks at", planes(10_000) === "5 40000", planes(10_000));
+check("up close its own planes are back", planes(300) === "0.1 5000", planes(300));
+Object.assign(back.camera, { near: 1, far: 6000 });
+check("planes a view set itself are kept, and come back", planes(300) === "1 6000" && planes(9000) === "4.5 36000" && planes(300) === "1 6000");
+
 done("orbit-glide ok");

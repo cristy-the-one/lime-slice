@@ -762,14 +762,22 @@ export function couplingLine(row: Coupling): string {
     if (row.on?.[1] === "fixed") return `${a} turns ${forward ? "forward" : "back"} only${click}: its click on ${b} holds it the other way`;
     return `${a} drives ${b} turning ${forward ? "back" : "forward"}; turning ${forward ? "forward" : "back"} it runs free${click}`;
   }
-  const unit = row.kind !== undefined ? declaredUnit(row) : row.rack === "driven" ? " mm a degree" : row.rack === "driver" ? " degrees a mm" : "";
+  const unit = unitOf(row);
   if (row.kind === "clutch") return `${a} drives ${b} through a clutch, ×${shown(row.ratio)}${unit}. No torque is computed: it slips only when ${b} is held, stuck or turned by itself`;
   const on = row.carrier ? ` on ${row.carrier.name}` : "";
   return `${a} drives ${b}${on}, ×${shown(row.ratio)}${unit}`;
 }
 
-/** The unit of a declared ratio: what the driven joint moves for one of the driver's. */
-function declaredUnit(row: Coupling): string {
+/** The same for a row of a list: the two parts, and how one moves the other. */
+export function couplingShort(row: Coupling): { parts: string; moves: string } {
+  const unit = { " mm a degree": " mm/°", " degrees a mm": " °/mm" }[unitOf(row)] ?? "";
+  const by = row.kind === "winch" ? `${row.wind === "out" ? "out" : "in"} ${shown(Math.abs(row.ratio))} mm/°` : `×${shown(row.ratio)}${unit}`;
+  return { parts: couplingNames(row).join(" → "), moves: row.kind === "ratchet" ? "one way" : row.kind === "clutch" ? `${by}, slips` : by };
+}
+
+/** The unit of a ratio: what the driven joint moves for one of the driver's. */
+function unitOf(row: Coupling): string {
+  if (row.kind === undefined) return row.rack === "driven" ? " mm a degree" : row.rack === "driver" ? " degrees a mm" : "";
   const [from, to] = row.on ?? ["hinge", "hinge"];
   if (from === "hinge" && to === "slide") return " mm a degree";
   if (from === "slide" && to === "hinge") return " degrees a mm";

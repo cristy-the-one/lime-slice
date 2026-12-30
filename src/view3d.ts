@@ -1280,6 +1280,11 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
           object = chunk.object;
           first = 0;
         }
+        // Nothing of this object in these layers: nothing to draw.
+        if (!chunk.beads.xyz.length && !chunk.travel.xyz.length) {
+          first += chunk.indices.length;
+          continue;
+        }
         let meshes = shown.get(chunk);
         shown.delete(chunk);
         if (!meshes) {
