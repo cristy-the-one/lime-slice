@@ -107,26 +107,32 @@ interface Guarded {
   positions: ArrayLike<number>;
 }
 
-/**
- * The step guards (`src/modeling/step-guard.ts`) of queued ops built together, from the solid before them and after:
- * a fuse that lost volume, cuts that removed more than their tools hold, and a box primitive that leaves pieces meeting
- * only along an edge. Null when none fires; a sentence otherwise, and the queue gives up on building them together.
- */
-export function queuedGuardAt(ops: readonly ModelOp[], before: Guarded | null, after: Guarded | null): { reason: string; index?: number } | null {
-  if (!before || !after) return null;
-  const kinds = ops.map((op) => (op as { op?: string }).op);
-  const fuses = kinds.flatMap((kind, index) => (kind === "fuse" ? [index] : []));
+/** What ops built in one boolean may not do to the volume: a fuse that lost some, cuts that removed more than their tools hold. */
+export function lostTogether(ops: readonly ModelOp[], before: Pick<Guarded, "volumeMm3">, after: Pick<Guarded, "volumeMm3">): { reason: string; index?: number } | null {
+  const fuses = ops.flatMap((op, index) => ((op as { op?: string }).op === "fuse" ? [index] : []));
   if (fuses.length) {
     const lost = lostVolume({ kind: "boolean", op: "fuse" }, before.volumeMm3, after.volumeMm3, null);
     if (lost) return { reason: lost, ...(fuses.length === 1 ? { index: fuses[0] } : {}) };
   }
-  const boxes = ops.map((op) => (op.kind === "boolean" ? primitiveBox(op as unknown as PrimitiveSpec) : null));
-  if (ops.every((_, i) => kinds[i] === "cut" && boxes[i])) {
+  if (ops.every((op) => op.kind === "boolean" && op.op === "cut" && primitiveBox(op as unknown as PrimitiveSpec))) {
     const most = ops.reduce((sum, op) => sum + cutToolVolume(op as unknown as PrimitiveSpec), 0);
     const slack = Math.max(before.volumeMm3 * 1e-4, 0.01);
     const gone = before.volumeMm3 - after.volumeMm3;
-    if (gone > most * 1.02 + slack) return { reason: `The queued cuts removed more than their tools hold: ${Math.round(gone)} mm³, and the tools are ${Math.round(most)} mm³ at most.` };
+    if (gone > most * 1.02 + slack) return { reason: `The cuts removed more than their tools hold: ${Math.round(gone)} mm³, and the tools are ${Math.round(most)} mm³ at most.` };
   }
+  return null;
+}
+
+/**
+ * The step guards (`src/modeling/step-guard.ts`) of queued ops built together, from the solid before them and after:
+ * what `lostTogether` says, and a box primitive that leaves pieces meeting only along an edge. Null when none fires; a
+ * sentence otherwise, and the queue gives up on building them together.
+ */
+export function queuedGuardAt(ops: readonly ModelOp[], before: Guarded | null, after: Guarded | null): { reason: string; index?: number } | null {
+  if (!before || !after) return null;
+  const lost = lostTogether(ops, before, after);
+  if (lost) return lost;
+  const boxes = ops.map((op) => (op.kind === "boolean" ? primitiveBox(op as unknown as PrimitiveSpec) : null));
   for (let index = 0; index < boxes.length; index += 1) {
     const box = boxes[index];
     if (!box) continue;

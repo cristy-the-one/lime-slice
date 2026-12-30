@@ -3,7 +3,7 @@ import { sheetPartNote } from "../../model-sheet";
 import { boundsOf } from "../../mesh-place";
 import { faceCentre } from "../../model-plane";
 import { applyPose } from "../../model-space";
-import { withStudy } from "../../plate";
+import { selectedObject, meshSeat, withStudy } from "../../plate";
 import { markProjectDirty } from "../../project-dirty";
 import { faceTriangles } from "../../sim/bridge-body.ts";
 import { paintCorners } from "../../sim/paint-mesh.ts";
@@ -22,6 +22,7 @@ import { setMode } from "./tree";
 import { syncUndo } from "./undo";
 import { openPose, stressMesh, viewed } from "./view";
 import { openObject } from "./workplane";
+import { studyFrame } from "../../sim/study-mesh.ts";
 
 export function bindStress() {
   mountStress({
@@ -77,6 +78,11 @@ export function bindStress() {
       const mesh = stressMesh();
       if (!mesh || "reason" in mesh || !mesh.triangles) return [];
       return faceTriangles(mesh.positions, mesh.triangles, faces);
+    },
+    studyFrame() {
+      const mesh = stressMesh();
+      const obj = selectedObject(state.plate);
+      return mesh && !("reason" in mesh) ? studyFrame(mesh, state.partScale, obj && mesh.unscaled === state.sourcePos ? meshSeat(obj.bytes) ?? 0 : 0) : null;
     },
     paintSurface(edgeMm) {
       const mesh = stressMesh();

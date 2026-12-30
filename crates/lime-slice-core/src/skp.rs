@@ -14,7 +14,7 @@
 //! Each part comes back as binary STL bytes with its counts. Nothing here touches the plate: the window and the MCP
 //! add the parts.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -173,6 +173,10 @@ pub struct SkpPart {
     pub unturnable_pieces: usize,
     /// Every piece lies in one plane, so the part encloses nothing: it comes in with Don't print set.
     pub encloses_nothing: bool,
+    /// The colour of the material on most of its area, `#rrggbb` (D8 B); a textured one counts as its average colour.
+    /// None when most of it is unpainted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// A SketchUp file read into parts.
@@ -193,7 +197,7 @@ pub struct SkpImport {
     pub placed_triangles: u64,
     pub turned_faces: usize,
     pub left_out: SkpLeftOut,
-    /// Names of the materials on the faces brought in. Colours are not kept (D8).
+    /// Names of the materials on the faces brought in.
     pub materials: Vec<String>,
     /// Top-level entities of a classic file OpenSKP could not read; above 0 the file lost geometry.
     pub unread_root_entities: usize,
@@ -274,6 +278,12 @@ fn load_skp_inner(
     // The root's own counts (its hidden faces, loose lines, placements left out) are taken once, whichever parts come.
     walk.tally_root();
 
+    let color = |soup: &Soup| {
+        soup.main_material().map(|i| {
+            let [r, g, b, _] = model.materials[i].color;
+            format!("#{r:02x}{g:02x}{b:02x}")
+        })
+    };
     let mut parts = Vec::new();
     let mut turned_faces = 0;
     if joined {
@@ -283,7 +293,8 @@ fn load_skp_inner(
             walk.emit_source(*source, &mut soup)?;
         }
         if !soup.tris.is_empty() {
-            let part = finish_part(stem.clone(), soup);
+            let color = color(&soup);
+            let part = finish_part(stem.clone(), soup, color);
             turned_faces += part.turned_faces;
             parts.push(part);
         }
@@ -304,7 +315,8 @@ fn load_skp_inner(
                     placement_name(inst, def).unwrap_or_else(|| format!("{stem}-{}", n + 1))
                 }
             };
-            let part = finish_part(names.take(&wanted), soup);
+            let color = color(&soup);
+            let part = finish_part(names.take(&wanted), soup, color);
             turned_faces += part.turned_faces;
             parts.push(part);
         }
@@ -511,6 +523,21 @@ impl Affine {
 struct Soup {
     tris: Vec<[[f64; 3]; 3]>,
     faces: Vec<u32>,
+    /// The area each material covers, by its index in the file; None is unpainted.
+    painted: BTreeMap<Option<usize>, f64>,
+}
+
+impl Soup {
+    /// The material on most of the area; on a tie, unpainted, then the first of the file.
+    fn main_material(&self) -> Option<usize> {
+        let mut best = (None, 0.0);
+        for (&index, &area) in &self.painted {
+            if area > best.1 * (1.0 + 1e-9) {
+                best = (index, area);
+            }
+        }
+        best.0
+    }
 }
 
 struct Walk<'a> {
@@ -773,6 +800,8 @@ impl<'a> Walk<'a> {
                     placed.swap(1, 2);
                 }
                 if placed.iter().flatten().all(|v| v.is_finite()) {
+                    let n = cross(sub(placed[1], placed[0]), sub(placed[2], placed[0]));
+                    *soup.painted.entry(front.or(back)).or_default() += dot(n, n).sqrt() / 2.0;
                     soup.tris.push(placed);
                     soup.faces.push(key);
                 }
@@ -1006,8 +1035,8 @@ impl Welder {
 
 /// D6 on one part's triangles: corners welded, faces turned to agree and closed pieces turned outward, open edges
 /// counted, flat parts found; then written as binary STL.
-fn finish_part(name: String, soup: Soup) -> SkpPart {
-    let Soup { mut tris, faces } = soup;
+fn finish_part(name: String, soup: Soup, color: Option<String>) -> SkpPart {
+    let Soup { mut tris, faces, .. } = soup;
     let mut welder = Welder::new(tris.len());
     let mut corners: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
     let mut kept: Vec<usize> = Vec::with_capacity(tris.len());
@@ -1180,6 +1209,7 @@ fn finish_part(name: String, soup: Soup) -> SkpPart {
         turned_faces: turned_keys.len(),
         unturnable_pieces,
         encloses_nothing: n > 0 && all_flat,
+        color,
     }
 }
 

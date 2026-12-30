@@ -772,19 +772,33 @@ fn refract_vec(uv: Vec3, n: Vec3, eta: f32) -> Option<Vec3> {
     Some(r_perp.add(r_par).norm())
 }
 
+/// A lamp's share of the shadow rays from `orig`: by apparent size and radiance.
+fn lamp_weight(lt: &GpuLight, orig: Vec3) -> f32 {
+    let d = Vec3::new(lt.px, lt.py, lt.pz).sub(orig);
+    lt.intensity * lt.cr.max(lt.cg).max(lt.cb) / (d.len_sq() + lt.radius * lt.radius)
+}
+
+fn lamp_total(lamps: &[GpuLight], orig: Vec3) -> f32 {
+    lamps.iter().map(|lt| lamp_weight(lt, orig)).sum()
+}
+
+/// A point of a lamp that a surface point sees: the way to it, its light, and how likely `mesh_light` was to pick that
+/// way, per solid angle.
+struct Lamp {
+    dir: Vec3,
+    light: Vec3,
+    pdf: f32,
+}
+
 // Importance-sample one glowing part by apparent size and radiance, then sample
 // its actual surface uniformly by area. This adds at most one shadow ray per hit.
-fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Vec3 {
+fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Option<Lamp> {
     let lamps = &scene.lights[STUDIO_LIGHTS..];
-    let weight = |lt: &GpuLight| {
-        let d = Vec3::new(lt.px, lt.py, lt.pz).sub(orig);
-        lt.intensity * lt.cr.max(lt.cg).max(lt.cb) / (d.len_sq() + lt.radius * lt.radius)
-    };
-    let total: f32 = lamps.iter().map(weight).sum();
-    if total <= 0.0 { return Vec3::default(); }
+    let total = lamp_total(lamps, orig);
+    if total <= 0.0 { return None; }
     let mut pick = total * rng_next(rng);
     let lt = lamps.iter().find(|lt| {
-        pick -= weight(lt);
+        pick -= lamp_weight(lt, orig);
         pick <= 0.0
     }).unwrap_or(&lamps[lamps.len() - 1]);
     let faces = &scene.faces[lt.first as usize..(lt.first + lt.count) as usize];
@@ -798,17 +812,86 @@ fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Vec3 {
         .add(Vec3::new(t.v2x, t.v2y, t.v2z).scale(v));
     let delta = point.sub(orig);
     let d2 = delta.len_sq();
-    if d2 <= 1e-6 { return Vec3::default(); }
+    if d2 <= 1e-6 { return None; }
     let ray = Ray::new(orig, delta);
-    let cos = hit.normal.dot(ray.dir).max(0.0) * Vec3::new(t.gnx, t.gny, t.gnz).dot(ray.dir).abs();
-    if cos <= 0.0 || bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, d2.sqrt() - 2e-3) {
-        return Vec3::default();
+    let facing = Vec3::new(t.gnx, t.gny, t.gnz).dot(ray.dir).abs();
+    if hit.normal.dot(ray.dir) <= 0.0 || facing <= 0.0
+        || bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, d2.sqrt() - 2e-3) {
+        return None;
     }
-    let inverse_pdf = lt.intensity * total / weight(lt);
-    Vec3::new(lt.cr, lt.cg, lt.cb).scale(cos * inverse_pdf / d2)
+    Some(Lamp {
+        dir: ray.dir,
+        light: Vec3::new(lt.cr, lt.cg, lt.cb),
+        pdf: lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing),
+    })
 }
 
-fn direct_lighting(scene: &SceneData, p: &GpuRenderParams, hit: &Hit, mat: &GpuMaterial, albedo: Vec3, v: Vec3, rng: &mut u64) -> Vec3 {
+/// How likely `mesh_light` was to pick the way a ray took from `orig` to the lamp it hit.
+fn lamp_pdf(scene: &SceneData, orig: Vec3, dir: Vec3, hit: &Hit) -> f32 {
+    let lamps = &scene.lights[STUDIO_LIGHTS..];
+    let mat_of = |lt: &GpuLight| scene.tris[scene.faces[lt.first as usize].triangle as usize].mat_id;
+    lamps.iter().find(|lt| mat_of(lt) == hit.mat_id).map_or(0.0, |lt| {
+        let facing = hit.geo_normal.dot(dir).abs().max(1e-6);
+        lamp_weight(lt, orig) * hit.point.sub(orig).len_sq() / (lamp_total(lamps, orig) * lt.intensity * facing)
+    })
+}
+
+/// The chance that `sample_ggx_half` turns a ray seen along `v` into `l`, per solid angle.
+fn ggx_pdf(n: Vec3, v: Vec3, l: Vec3, roughness: f32) -> f32 {
+    let h = v.add(l).norm();
+    let (ndh, vdh) = (n.dot(h), v.dot(h));
+    if ndh <= 0.0 || vdh <= 0.0 { return 0.0; }
+    let a2 = roughness.powi(4);
+    let d = ndh * ndh * (a2 - 1.0) + 1.0;
+    a2 / (PI * d * d) * ndh / (4.0 * vdh)
+}
+
+/// The two glossy layers of a surface, and how often a path follows each: the clear coat, then what lies under it.
+struct Gloss {
+    coat: f32,
+    coat_roughness: f32,
+    base: f32,
+    roughness: f32,
+    f0: Vec3,
+}
+
+impl Gloss {
+    fn of(mat: &GpuMaterial, albedo: Vec3, ndv: f32) -> Self {
+        let coat = mat.clearcoat * fresnel_dielectric(ndv, 1.5) * 0.5;
+        let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
+        Self {
+            coat: if coat > 0.01 { coat } else { 0.0 },
+            coat_roughness: mat.clearcoat_roughness.clamp(0.04, 1.0),
+            base: mat.metallic.max(fresnel_schlick(ndv, f0).max_comp()).clamp(0.05, 0.98),
+            roughness: mat.roughness.clamp(0.03, 1.0),
+            f0,
+        }
+    }
+
+    /// The highlight a lamp leaves on the surface, by its shadow ray. A path that follows a glossy layer finds the same
+    /// lamp by chance (`trace_cpu_cycles`): each counts by how likely it was, so a small bright lamp leaves no specks on
+    /// a matt part, and a mirror still shows it.
+    fn highlight(&self, mat: &GpuMaterial, n: Vec3, v: Vec3, lamp: &Lamp) -> Vec3 {
+        let opaque = 1.0 - if mat.transmission > 0.01 { mat.transmission } else { 0.0 };
+        let coat = opaque * self.coat * ggx_pdf(n, v, lamp.dir, self.coat_roughness);
+        let base = opaque * (1.0 - self.coat) * self.base * ggx_pdf(n, v, lamp.dir, self.roughness);
+        let seen = fresnel_schlick(v.dot(v.add(lamp.dir).norm()).max(1e-5), self.f0).scale(base / (self.base * (lamp.pdf + base)));
+        lamp.light.mul(seen.add(Vec3::splat(coat / (lamp.pdf + coat))))
+    }
+}
+
+/// A point a ray hit, what it is made of, and the way back along the ray.
+struct Surface<'a> {
+    hit: &'a Hit,
+    mat: &'a GpuMaterial,
+    albedo: Vec3,
+    v: Vec3,
+}
+
+/// The light that reaches a surface straight from the lamps. With `gloss`, also their highlights on its glossy layers;
+/// without, a path or a mirror ray has to find those.
+fn direct_lighting(scene: &SceneData, p: &GpuRenderParams, at: &Surface, gloss: Option<&Gloss>, rng: &mut u64) -> Vec3 {
+    let &Surface { hit, mat, albedo, v } = at;
     let mut total = Vec3::default();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
     for lt in scene.lights.iter().take(STUDIO_LIGHTS) {
@@ -829,19 +912,26 @@ fn direct_lighting(scene: &SceneData, p: &GpuRenderParams, hit: &Hit, mat: &GpuM
         }
     }
     total = total.mul(light_tint(p));
-    // Sample only the diffuse lobe here. Glossy and glass paths already see
-    // emission through their reflection/refraction rays.
-    if !scene.faces.is_empty() {
-        let diffuse = (1.0 - mat.metallic) * (1.0 - mat.transmission) * FRAC_1_PI;
-        total = total.add(mesh_light(scene, hit, orig, rng).mul(albedo).scale(diffuse));
+    let lamp = if scene.faces.is_empty() { None } else { mesh_light(scene, hit, orig, rng) };
+    let mut highlight = Vec3::default();
+    if let Some(lamp) = lamp {
+        let matt = (1.0 - mat.metallic) * (1.0 - mat.transmission) * FRAC_1_PI;
+        total = total.add(lamp.light.mul(albedo).scale(matt * hit.normal.dot(lamp.dir) / lamp.pdf));
+        if let Some(gloss) = gloss { highlight = gloss.highlight(mat, hit.normal, v, &lamp); }
     }
-    total
+    if gloss.is_some() { total.clamp_max(BRIGHTEST).add(highlight) } else { total }
 }
+
+/// The most one shadow ray may count, and a lamp or its highlight once the light has scattered on the way to the eye.
+const BRIGHTEST: f32 = 12.0;
 
 fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &mut u64) -> Vec3 {
     let mut radiance = Vec3::default();
     let mut throughput = Vec3::splat(1.0);
+    // How likely the last glossy bounce was to take this way. None for the camera and for glass: only they find a lamp.
+    let mut glossy: Option<f32> = None;
     let mut sampled_diffuse = false;
+    let mut scattered = false;
     for bounce in 0..=p.max_bounces {
         let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
             radiance = radiance.add(throughput.mul(sample_env(ray.dir, p, bounce == 0)));
@@ -851,16 +941,23 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
         let albedo = surface_albedo(mat, hit.point);
         let v = ray.dir.neg();
         let emit = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b);
-        if !sampled_diffuse && emit.max_comp() > 0.0 { radiance = radiance.add(throughput.mul(emit)); }
+        if !sampled_diffuse && emit.max_comp() > 0.0 {
+            let share = glossy.map_or(1.0, |pdf| pdf / (pdf + lamp_pdf(scene, ray.orig, ray.dir, &hit)));
+            let seen = throughput.mul(emit).scale(share);
+            radiance = radiance.add(if scattered { seen.clamp_max(BRIGHTEST) } else { seen });
+        }
+        glossy = None;
         sampled_diffuse = false;
-        if mat.transmission < 0.85 {
-            let dl = direct_lighting(scene, p, &hit, mat, albedo, v, rng).clamp_max(12.0);
-            radiance = radiance.add(throughput.mul(dl));
+        let ndv = hit.normal.dot(v).clamp(1e-5, 1.0);
+        let gloss = Gloss::of(mat, albedo, ndv);
+        let direct = mat.transmission < 0.85;
+        if direct {
+            let light = direct_lighting(scene, p, &Surface { hit: &hit, mat, albedo, v }, Some(&gloss), rng);
+            radiance = radiance.add(throughput.mul(if scattered { light.clamp_max(BRIGHTEST) } else { light }));
         }
         if bounce >= p.max_bounces { break; }
 
-        let ndv = hit.normal.dot(v).clamp(1e-5, 1.0);
-        let r = mat.roughness.clamp(0.03, 1.0);
+        let r = gloss.roughness;
         let (next_dir, weight, is_trans) = if mat.transmission > 0.01 && rng_next(rng) < mat.transmission {
             let eta = if hit.front_face { 1.0 / mat.ior } else { mat.ior };
             let h = if r > 0.04 { sample_ggx_half(hit.normal, r, rng) } else { hit.normal };
@@ -873,26 +970,25 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
                 (ray.dir.reflect(h).norm(), Vec3::splat(1.0), false)
             }
         } else {
-            let coat_prob = mat.clearcoat * fresnel_dielectric(ndv, 1.5) * 0.5;
-            if coat_prob > 0.01 && rng_next(rng) < coat_prob {
-                let h = sample_ggx_half(hit.normal, mat.clearcoat_roughness.clamp(0.04, 1.0), rng);
+            // A lamp's shadow ray covered its highlight here: this ray shares it, by how likely it was.
+            let opaque = 1.0 - if mat.transmission > 0.01 { mat.transmission } else { 0.0 };
+            if gloss.coat > 0.0 && rng_next(rng) < gloss.coat {
+                let h = sample_ggx_half(hit.normal, gloss.coat_roughness, rng);
                 let d = ray.dir.reflect(h).norm();
                 if d.dot(hit.normal) <= 0.0 { break; }
+                if direct { glossy = Some(opaque * gloss.coat * ggx_pdf(hit.normal, v, d, gloss.coat_roughness)); }
                 (d, Vec3::splat(1.0), false)
+            } else if rng_next(rng) < gloss.base {
+                let h = sample_ggx_half(hit.normal, gloss.roughness, rng);
+                let d = ray.dir.reflect(h).norm();
+                if d.dot(hit.normal) <= 0.0 { break; }
+                if direct { glossy = Some(opaque * (1.0 - gloss.coat) * gloss.base * ggx_pdf(hit.normal, v, d, gloss.roughness)); }
+                (d, fresnel_schlick(v.dot(h).max(1e-5), gloss.f0).scale(1.0 / gloss.base), false)
             } else {
-                let f0 = Vec3::splat(0.04).lerp(albedo, mat.metallic);
-                let spec_prob = mat.metallic.max(fresnel_schlick(ndv, f0).max_comp()).clamp(0.05, 0.98);
-                if rng_next(rng) < spec_prob {
-                    let h = sample_ggx_half(hit.normal, r, rng);
-                    let d = ray.dir.reflect(h).norm();
-                    if d.dot(hit.normal) <= 0.0 { break; }
-                    let vdh = v.dot(h).max(1e-5);
-                    (d, fresnel_schlick(vdh, f0).scale(1.0 / spec_prob), false)
-                } else {
-                    sampled_diffuse = mat.transmission < 0.85;
-                    let d = Onb::from_normal(hit.normal).to_world(sample_cosine_hemi(rng)).norm();
-                    (d, albedo.scale((1.0 - mat.metallic) / (1.0 - spec_prob)), false)
-                }
+                sampled_diffuse = direct;
+                scattered = true;
+                let d = Onb::from_normal(hit.normal).to_world(sample_cosine_hemi(rng)).norm();
+                (d, albedo.scale((1.0 - mat.metallic) / (1.0 - gloss.base)), false)
             }
         };
 
@@ -917,7 +1013,7 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
     let v = primary.dir.neg();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
     let mut color = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b)
-        .add(direct_lighting(scene, p, &hit, mat, albedo, v, rng));
+        .add(direct_lighting(scene, p, &Surface { hit: &hit, mat, albedo, v }, None, rng));
 
     let basis = Onb::from_normal(hit.normal);
     let mut ao_open = 0.0f32;
@@ -941,7 +1037,7 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
             let rm = &scene.mats[rh.mat_id as usize];
             let ra = surface_albedo(rm, rh.point);
             Vec3::new(rm.emit_r, rm.emit_g, rm.emit_b)
-                .add(direct_lighting(scene, p, &rh, rm, ra, rray.dir.neg(), rng))
+                .add(direct_lighting(scene, p, &Surface { hit: &rh, mat: rm, albedo: ra, v: rray.dir.neg() }, None, rng))
                 .add(ra.mul(sample_env(rh.normal, p, false)).scale(0.35))
         } else {
             sample_env(rdir, p, false)
@@ -958,7 +1054,7 @@ fn trace_cpu_eevee(scene: &SceneData, p: &GpuRenderParams, primary: Ray, rng: &m
             let tm = &scene.mats[th.mat_id as usize];
             let ta = surface_albedo(tm, th.point);
             Vec3::new(tm.emit_r, tm.emit_g, tm.emit_b)
-                .add(direct_lighting(scene, p, &th, tm, ta, tray.dir.neg(), rng))
+                .add(direct_lighting(scene, p, &Surface { hit: &th, mat: tm, albedo: ta, v: tray.dir.neg() }, None, rng))
                 .add(ta.mul(sample_env(th.normal, p, false)).scale(0.45))
         } else {
             sample_env(tdir, p, false)
@@ -1204,6 +1300,8 @@ enum Lighting {
     Day,
     Evening,
     Night,
+    /// No studio lights and no sky: only what glows.
+    Lamps,
 }
 
 #[derive(Default, Deserialize)]
@@ -1231,6 +1329,7 @@ impl Finish {
             Lighting::Day => [1.0; 3],
             Lighting::Evening => [0.62, 0.30, 0.16],
             Lighting::Night => [0.035, 0.06, 0.14],
+            Lighting::Lamps => [0.0; 3],
         };
         if let Some(hex) = &self.backdrop {
             let c = parse_hex_color(hex).ok_or("Backdrop must be a colour like #224466.")?;
@@ -1327,7 +1426,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
                 m.base_r = c.x; m.base_g = c.y; m.base_b = c.z;
             }
         }
-        let glow = p.glow.clamp(0.0, 100.0);
+        let glow = p.glow.clamp(0.0, 10_000.0);
         m.emit_r = m.base_r * glow;
         m.emit_g = m.base_g * glow;
         m.emit_b = m.base_b * glow;
@@ -1452,7 +1551,7 @@ fn build_camera_params(
         samples: samples.clamp(1, 1024),
         max_bounces: bounces.clamp(1, 16),
         engine: if engine == "eevee" { 1 } else { 0 },
-        exposure: exposure.clamp(0.1, 8.0),
+        exposure: exposure.clamp(0.1, 64.0),
         env_strength: env_strength.clamp(0.0, 4.0),
         ao_radius: (scene.subject_bounds.extent().len() * 0.22).max(4.0),
         eye_x: eye.x, eye_y: eye.y, eye_z: eye.z,

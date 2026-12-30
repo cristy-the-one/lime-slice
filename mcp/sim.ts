@@ -149,12 +149,13 @@ export function setupSentence(study: ObjectStudy, polymer: string, provisional: 
   const faces = study.holds.find((hold) => hold.kind === "faces" && hold.faces.length > 0);
   const bed = study.holds.some((hold) => hold.kind === "bed");
   const plane = study.holds.some((hold) => hold.kind === "plane");
+  const places = study.holds.filter((hold) => hold.place).length;
   const held = faces
     ? faces.faces.length === 1 ? "Held 1 face" : `Held ${faces.faces.length} faces`
-    : bed ? "Held the bed" : plane ? "Held a plane" : "Nothing is held";
+    : bed ? "Held the bed" : plane ? "Held a plane" : places ? `Held ${places === 1 ? "a place" : `${places} places`}` : "Nothing is held";
   const load = study.loads[0];
   const face = load?.faces[0];
-  const where = face === undefined ? "" : ` on face ${face}`;
+  const where = load?.place ? " on a place" : face === undefined ? "" : ` on face ${face}`;
   const loadBit = !load ? "" : load.kind === "pressure" ? `, ${load.magnitude} MPa${where}` : `, ${load.magnitude} N${where}`;
   const cardBit = polymer ? `, ${provisional ? "provisional " : ""}${polymer}` : "";
   return `${held}${loadBit}${cardBit}.`;

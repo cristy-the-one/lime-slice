@@ -184,14 +184,19 @@ export function namesFaces(study: ObjectStudy): boolean {
   return (study.constraints ?? []).some((row) => (row.region !== undefined && "faces" in row.region) || (row.other !== undefined && "faces" in row.other));
 }
 
-/**
- * A place as the solver's region, in the frame of the sliced mesh: scaled about `centre`, as `scaledCanonical`
- * scales the vertices.
- */
-export function placeRegion(place: StudyPlace, centre: Vec3, scale: number): Record<string, unknown> {
-  const at = (p: Vec3): Vec3 => [(p[0] - centre[0]) * scale + centre[0], (p[1] - centre[1]) * scale + centre[1], (p[2] - centre[2]) * scale + centre[2]];
+/** Where the mesh a study slices lies against the part's own frame: lowered onto the bed by `lift`, then scaled about `centre`. */
+export interface StudyFrame { centre: Vec3; scale: number; lift: number }
+
+/** A place, given in the part's own frame, as the solver's region on the sliced mesh. */
+export function placeRegion(place: StudyPlace, { centre, scale, lift }: StudyFrame): Record<string, unknown> {
+  const at = (p: Vec3): Vec3 => [(p[0] - centre[0]) * scale + centre[0], (p[1] - centre[1]) * scale + centre[1], (p[2] - lift - centre[2]) * scale + centre[2]];
   if ("sphere" in place) return { kind: "near", point: at(place.sphere.centre), radius: place.sphere.radiusMm * scale };
   return { kind: "box", min: at(place.box.min), max: at(place.box.max) };
+}
+
+/** A point of the sliced mesh back in the part's own frame. */
+export function outOfStudy(p: Vec3, { centre, scale, lift }: StudyFrame): Vec3 {
+  return [(p[0] - centre[0]) / scale + centre[0], (p[1] - centre[1]) / scale + centre[1], (p[2] - centre[2]) / scale + centre[2] + lift];
 }
 
 /** Nothing is fixed: the rigid-body refusal. */

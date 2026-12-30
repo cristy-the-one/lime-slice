@@ -1,5 +1,5 @@
 import { type PartMarks } from "../../src/part-marks.ts";
-import type { Assembly } from "../../src/assembly.ts";
+import type { Assembly, Fit } from "../../src/assembly.ts";
 /**
  * What the Session and its tool modules share: the constants, types, and helper functions that were at the top of
  * mcp/session.ts. Moved, not changed.
@@ -18,7 +18,7 @@ import type { PaintDisk } from "../../src/support-paint.ts";
 import type { SeamDisk } from "../../src/seam-paint.ts";
 import type { ReinforceRegion } from "../../src/reinforcement.ts";
 import type { PlateObjectSettings } from "../../src/plate.ts";
-import type { StudyConstraint } from "../../src/sim/study.ts";
+import { type StudyFrame, outOfStudy, type StudyConstraint } from "../../src/sim/study.ts";
 import { LABEL } from "../../src/sim/label.ts";
 import type { PrintOrder } from "../../src/settings-rules.ts";
 import type { LayerAction } from "../../src/layer-actions.ts";
@@ -32,7 +32,7 @@ import { OBJECT_NAME_LIMIT } from "../../src/object-name.ts";
 import { isPlainNumber } from "../../src/modeling/params.ts";
 import type { Session } from "../session.ts";
 import { refuse, type Refusal } from "../refusals.ts";
-import { roundTo } from "../../src/values.ts";
+import { isRecord, isPoint, roundTo } from "../../src/values.ts";
 
 /**
  * docs/plan-kicad-parts.md section 9 (3.3): an overlap on the bed is about the print layout, and the parts of an assembly
@@ -321,6 +321,10 @@ export interface TypedWorkplane {
 }
 
 /** A recipe_run's source as it built, the parameters of its last apply, and the objects that apply made. */
+/** What a recipe may say of a part, and a person may set by hand. */
+export type Looks = Pick<PartMarks, "color" | "glow" | "material">;
+export const looksOf = ({ color, glow, material }: Looks): Looks => ({ ...(color ? { color } : {}), ...(glow !== undefined ? { glow } : {}), ...(material !== undefined ? { material } : {}) });
+
 export interface RustRecipe {
   source: string;
   params: Record<string, unknown>;
@@ -346,6 +350,9 @@ export interface RustRecipe {
   uses?: PluginPins;
   /** --- API 1.27. The footprint files the last apply read, by path: their hash and size, so a rerun says when one changed. */
   footprints?: Record<string, { sha256: string; bytes: number }>;
+  /** What the last apply itself said of its parts, by handle, and of pairs of them: a rerun that no longer says it lets it go, and keeps what a person set. */
+  looks?: Record<string, Looks>;
+  fits?: Fit[];
 }
 
 /** --- Plugin steps (D8). A recipe_run that rebuilds a stamped run: the part, the run, and where the part stood. */
@@ -643,9 +650,9 @@ export function xyGap(a: Bounds, b: Bounds): number {
 
 /**
  * The bridge reply, without the surface. Margins keep their hot spots, and each carries the region it read as the
- * caller gave it: the solver returns one margin per target, in order.
+ * caller gave it: the solver returns one margin per target, in order. With `frame` the hot spots are in the part's own.
  */
-export function slicedRunReply(text: string, targets: readonly StudyConstraint[] = []): Record<string, unknown> {
+export function slicedRunReply(text: string, targets: readonly StudyConstraint[] = [], frame?: StudyFrame): Record<string, unknown> {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(text) as Record<string, unknown>;
@@ -664,7 +671,7 @@ export function slicedRunReply(text: string, targets: readonly StudyConstraint[]
     representation: "sliced",
     trust: { level },
     notes: Array.isArray(report.notes) ? report.notes.filter((note): note is string => typeof note === "string") : [],
-    margins: Array.isArray(report.margins) ? report.margins.map((row, index) => withRegion(row, targets[index])) : [],
+    margins: Array.isArray(report.margins) ? report.margins.map((row, index) => withRegion(frame ? hotSpotOut(row, frame) : row, targets[index])) : [],
     maxDisplacementMm: typeof report.maxDisplacementMm === "number" ? report.maxDisplacementMm : 0,
     minSafetyFactor: typeof report.minSafetyFactor === "number" ? report.minSafetyFactor : null,
     massG: typeof report.massG === "number" ? report.massG : 0,
@@ -672,6 +679,11 @@ export function slicedRunReply(text: string, targets: readonly StudyConstraint[]
     stale: false,
     ...sliceEstimateOf(parsed.slice),
   };
+}
+
+function hotSpotOut(row: unknown, frame: StudyFrame): unknown {
+  const spot = isRecord(row) && isRecord(row.hotSpot) && isPoint(row.hotSpot.at) ? row.hotSpot : null;
+  return spot ? { ...(row as Record<string, unknown>), hotSpot: { ...spot, at: outOfStudy(spot.at as [number, number, number], frame) } } : row;
 }
 
 export function withRegion(row: unknown, target: StudyConstraint | undefined): unknown {

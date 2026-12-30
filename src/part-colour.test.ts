@@ -86,10 +86,10 @@ assert.equal(sent(coloured), sent(plate), "a colour changes no byte of the slice
 // Glow has the same lifetime. Fractional strengths survive and switching it off removes the field.
 const lit = withGlow(coloured, b, 3.5);
 assert.equal(withGlow(lit, b, 3.5), lit);
-assert.equal(withGlow(lit, b, 101), lit);
+assert.equal(withGlow(lit, b, 10_001), lit);
 assert.deepEqual(snapPlate(withGlow(lit, b, 0)), snapPlate(coloured));
-assert.ok([0, 0.1, 100].every(isGlow));
-assert.ok(![-1, 100.1, NaN, Infinity, "3", null].some(isGlow));
+assert.ok([0, 0.1, 10_000].every(isGlow));
+assert.ok(![-1, 10_000.1, NaN, Infinity, "3", null].some(isGlow));
 assert.equal(plateFileIsVersion2([{ name: "a", mesh: { name: "a" }, glow: 3.5 }]), true);
 assert.equal(plateFileIsVersion2([{ name: "a", mesh: { name: "a" }, glow: 0 }]), false);
 assert.equal(revivePlate(snapPlate(lit))?.objects.find((obj) => obj.id === b)?.glow, 3.5);
@@ -131,7 +131,7 @@ const older = await decodeProject(JSON.stringify(doc));
 assert.ok(older.ok, "a file from before part colours opens");
 assert.ok(older.project.objects?.every((row) => row.color === undefined), "and has no colour");
 docRows[1]!.color = "black";
-docRows[1]!.glow = 101;
+docRows[1]!.glow = 10_001;
 assert.equal(older.project.objects?.[1]?.glow, undefined, "a legacy glass ball made of nothing is unlit");
 const damaged = await decodeProject(JSON.stringify(doc));
 assert.ok(damaged.ok, "a damaged colour does not stop the file");

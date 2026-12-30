@@ -123,6 +123,7 @@ export async function skpImport(session: Session, fileName: string, bytes: Uint8
       offset: { x: 0, y: 0, z: 0 },
       seatMm,
       ...(part.enclosesNothing ? { dontPrint: true as const } : {}),
+      ...(part.color ? { color: part.color } : {}),
     });
     // The first clear shelf slot after the objects before it, as the window's Add to plate puts them.
     const others = session.objects.filter((other) => other.id !== obj.id);
@@ -156,6 +157,7 @@ export async function skpImport(session: Session, fileName: string, bytes: Uint8
         ...(part.turnedFaces > 0 ? { turnedFaces: part.turnedFaces } : {}),
         ...(part.unturnablePieces > 0 ? { unturnablePieces: part.unturnablePieces } : {}),
         ...(obj.dontPrint ? { dontPrint: true } : {}),
+        ...(obj.color ? { color: obj.color } : {}),
         bboxMm: { min: box.min, max: box.max },
       };
     }),

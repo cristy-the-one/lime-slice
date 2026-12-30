@@ -446,7 +446,7 @@ Each is its own PR into `main`, with this plan as its spec.
 | 1 | **Read SketchUp files in the engine.** The `openskp` dependency (D2), the notices (section 8), Lime's walk (D3) with the object rule (D4), frames (D5), what is left out and turned (D6), the limit and cancel flag (D7). A new engine call returns the parts as binary STL bytes plus the counts. The fixtures and their script. | The Rust tests of section 9. The reversed-face slice measured with and without turning, recorded here. The licence gate green. Build time and binary growth of `lime-slice-core` recorded. | medium |
 | 2 | **In the window.** `.skp` in both pickers, drag and drop, `OPEN_EXTENSIONS`, the keywords, progress and Cancel in the toast, the note, one undo step, Don't print on flat parts. | `e2e/skp-import.spec.ts` in `test:smoke`; the note unit test. Screenshot in the owner's dark 1440×1000 view with `chair_and_table.skp` in Prepare and Pose. | medium |
 | 3 | **MCP.** `mesh_import` for `.skp` (D10), `too-many-triangles`, the reply, the guide section, `docs/mcp-server.md`, the skill. | `mcp/skp-import.test.ts`. | small |
-| 4 | **Display colour per part** (D8 B), if the owner wants it. `PlateObject.color`, saved in `.lime`, drawn in Prepare and Pose; filled from the material with the most area. Since `docs/plan-kicad-parts.md` milestone 1 the field, its drawing (Pose only, that plan's D4), saving, undo and every export exist: this milestone is only the area rule that fills it from the SketchUp read. | Unit test of the area rule; save and reopen keeps it; a slice request is byte-identical with and without it. | small |
+| 4 | **Display colour per part** (D8 B), if the owner wants it. `PlateObject.color`, saved in `.lime`, drawn in Prepare and Pose; filled from the material with the most area. Since `docs/plan-kicad-parts.md` milestone 1 the field, its drawing (Pose only, that plan's D4), saving, undo and every export exist: this milestone is only the area rule that fills it from the SketchUp read. **Built, 10.2.0**: a part mostly unpainted keeps the palette's colour. | Unit test of the area rule; save and reopen keeps it; a slice request is byte-identical with and without it. | small |
 | 5 | **Open in Model** (D9 B), if the owner wants it. A part written as a STEP of its flat faces and sewn into a solid or a sheet. | Kernel test: the parts file's cube becomes a 6-face solid; the open box becomes a sheet. Sewing time recorded for the five parts of `coedge_orientation_regression`. | medium |
 
 Out of scope, possible later:
@@ -604,7 +604,7 @@ rustc 1.88, `CARGO_BUILD_JOBS=4`) on 2026-12-08.
   label, so "SketchUp file (.skp)" (section 5, question 5) cannot be shown; the dialog lists `.skp` with the others.
   "SketchUp file" is the word in every message the window writes.
 - **The note does not list materials or textures** (D8 A said it would list the materials). Section 6's note does not,
-  colours are not kept, and the counts stay in the engine's reply for the MCP (milestone 3).
+  and the counts stay in the engine's reply for the MCP (milestone 3).
 - **Each part is an STL object**, file name `<part>.stl`: a saved project carries the parts' meshes, never the `.skp`.
 - **The parts are not grouped as an assembly**, unlike a STEP file's solids after Separate. Pose shows them where they
   were drawn without one; grouping them is a follow-up if the owner wants it.

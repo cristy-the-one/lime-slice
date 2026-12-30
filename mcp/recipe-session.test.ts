@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { check, done } from "../src/test-kit.ts";
+import { check, done, eq } from "../src/test-kit.ts";
 import { bridge } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -178,6 +178,25 @@ let bar = "";
   const a = await call("model_describe", { object: String(kept.object) });
   const b = await call("model_describe", { object: String(byId.object) });
   check("run by id, it builds the same solid", byId.ok === true && !!a.fingerprint && JSON.stringify(a.fingerprint) === JSON.stringify(b.fingerprint), { a: a.fingerprint, b: b.fingerprint, byId });
+}
+// --- A rerun lets go of what the run before had said of its parts, and keeps what a person set.
+{
+  const source = (said: string) => ["//! api: 1.33", "use lime_recipe::{ops, Session};", "fn main() {", "    let mut s = Session::start();", "    let a = s.solid_new(ops::cuboid(20.0, 20.0, 5.0)).unwrap();", "    let b = s.solid_new(ops::cuboid(5.0, 5.0, 5.0)).unwrap();", "    s.attach(&b, &a, [0.0, 0.0, 5.0], [0.0; 3]).unwrap();", `    ${said}`, "    s.done(&a);", "}"].join("\n");
+  const all = 's.colour(&a, "#ff0000").unwrap(); s.glow(&a, 1.6).unwrap(); s.material(&a, "steel").unwrap(); s.fit(&b, &a, "pressed").unwrap();';
+  const first = await call("recipe_run", { source: source(all), name: "looks" });
+  const object = String(first.object);
+  const rerun = async (said: string) => check("the recipe runs again", (await call("recipe_run", { source: source(said), name: "looks", object })).ok === true);
+  const said = () => {
+    const part = session.objects.find((row) => row.id === object)!;
+    return [part.color, part.glow, part.material, session.assemblies.flatMap((row) => row.fits ?? []).map((fit) => fit.kind)];
+  };
+  eq("what the recipe says stands", said(), ["#ff0000", 1.6, "steel", ["pressed"]]);
+  await rerun("");
+  eq("what it no longer says goes", said(), [undefined, undefined, undefined, []]);
+  await rerun(all);
+  await call("model_place", { object, colour: "#0000ff" });
+  await rerun("");
+  eq("a colour set by hand stays", said(), ["#0000ff", undefined, undefined, []]);
 }
 done("recipe-session: all passed");
 process.exit(0);

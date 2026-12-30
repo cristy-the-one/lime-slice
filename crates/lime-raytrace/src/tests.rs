@@ -133,6 +133,60 @@ fn check_glow(device: &str) {
     }
 }
 
+/// A 5 mm lamp, bright, over a wide plate of `material`; the camera sees the plate alone, or with `mirror` the lamp in it.
+fn small_lamp(device: &str, material: &str, mirror: bool, samples: u32) -> Vec<u8> {
+    let part = |vertices: &str, material: &str, glow: f32| {
+        json!({ "stlB64": STANDARD.encode(vertices), "color": "#ffffff", "material": material, "glow": glow })
+    };
+    let plate = part("vertex -400 -400 0\nvertex 400 -400 0\nvertex 0 400 0", material, 0.0);
+    let lamp = part("vertex -2.5 57.5 60\nvertex 2.5 57.5 60\nvertex 0 62.5 60", "filament", 100.0);
+    raw_frame(&json!({
+        "parts": [plate, lamp], "engine": "cycles", "floor": "none", "device": device,
+        "width": 128, "height": 128, "samples": samples, "bounces": 3, "returnRgb": true,
+        "eye": [0, if mirror { -60 } else { 0 }, 60], "target": [0, 0, 0], "up": [0, 1, 0],
+        "envStrength": 0.0, "lighting": "night", "exposure": 1.0
+    }))
+}
+
+#[test]
+fn only_lamps_leaves_out_the_studio_lights_and_the_sky() {
+    let mut payload = json!({
+        "parts": [triangle()], "engine": "cycles", "floor": "none", "device": "cpu", "width": 64, "height": 64,
+        "samples": 4, "returnRgb": true, "eye": [0, 0, 4], "target": [0, 0, 0], "up": [0, 1, 0], "lighting": "lamps"
+    });
+    assert!(raw_frame(&payload).iter().all(|v| *v <= 1), "nothing glows: no light at all");
+    payload["parts"][0]["glow"] = json!(2);
+    assert!(raw_frame(&payload).iter().any(|v| *v > 100), "the lamp shows");
+}
+
+fn check_small_lamp(device: &str) {
+    // The glossy rays that hit the lamp are rare and bright: each used to leave a white speck on a matt part.
+    let image = small_lamp(device, "filament", false, 64);
+    let red = |x: usize, y: usize| image[(y * 128 + x) * 3] as i32;
+    let specks = (2..126).flat_map(|y| (2..126).map(move |x| (x, y))).filter(|&(x, y)| {
+        let mut near: Vec<i32> = (0..25).map(|k| red(x + k % 5 - 2, y + k / 5 - 2)).collect();
+        near.sort_unstable();
+        red(x, y) > near[12] + 50
+    }).count();
+    assert!(specks < 3, "{specks} specks of 15376 pixels");
+    // A mirror still shows the lamp in it.
+    let image = small_lamp(device, "stainless steel", true, 64);
+    let brightest = image.chunks(3).map(|p| p[0]).max().unwrap();
+    let mean = image.iter().map(|v| *v as u32).sum::<u32>() / image.len() as u32;
+    assert!(brightest > 240 && mean < 120, "the lamp's image: {brightest}, the plate {mean}");
+}
+
+#[test]
+fn a_small_bright_lamp_leaves_no_specks_on_a_matt_part() {
+    check_small_lamp("cpu");
+}
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_small_bright_lamp_leaves_no_specks_on_a_matt_part() {
+    check_small_lamp("gpu");
+}
+
 #[test]
 fn emitters_light_neighbors_and_respect_occlusion() {
     check_glow("cpu");

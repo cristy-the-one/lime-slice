@@ -5,7 +5,8 @@
  * with the new run's offsets, joints and couplings. A part the run did not make, which someone put in that assembly
  * after the run (a frame the train was mounted on), stays where it was, and so does the link that mounts a part of the
  * run on it. A fit says something about two parts, not how the run put them together, so one a person set stays, also
- * between two parts of the run; where the recipe names another kind, the recipe's stands.
+ * between two parts of the run; where the recipe names another kind, the recipe's stands. One the run before had said
+ * (`said`) and this one does not goes.
  */
 import { fitOf, freshAssemblyId, freshRows, withBearings, withClosures, withCouplings, withFits, withSprings, type Assembly, type BearingSeat, type Closure, type Coupling, type Fit, type GearRef, type Member, type SpringSeats } from "../assembly.ts";
 
@@ -68,7 +69,7 @@ export function lostLoopsSentence(lost: readonly Closure[], nameOf: (id: string)
  * The assemblies after a rerun handed each new part (`renamed`'s keys) the handle of the old one it replaces (its
  * values). Unchanged when the run built no assembly of its own. `lostLoops` says which loops it left out.
  */
-export function rerunAssemblies(assemblies: readonly Assembly[], renamed: ReadonlyMap<string, string>): Assembly[] {
+export function rerunAssemblies(assemblies: readonly Assembly[], renamed: ReadonlyMap<string, string>, said: readonly Fit[] = []): Assembly[] {
   const to = (id: string) => renamed.get(id) ?? id;
   const fresh = new Set(assemblies.filter((row) => row.members.some((member) => renamed.has(member.object))));
   if (fresh.size === 0) return [...assemblies];
@@ -94,7 +95,7 @@ export function rerunAssemblies(assemblies: readonly Assembly[], renamed: Readon
       // A spring or a bearing the run left unseated keeps the seat it was given by hand.
       const sprung = freshRows(next.springs, (row.springs ?? []).filter((seat) => here(seat.spring, seat.from.member, seat.to.member) && !next.springs?.some((other) => other.spring === seat.spring)));
       const borne = freshRows(next.bearings, (row.bearings ?? []).filter((seat) => here(seat.bearing, seat.inner) && !next.bearings?.some((other) => other.bearing === seat.bearing)));
-      const fits: Fit[] = [...(next.fits ?? []), ...(row.fits ?? []).filter((fit) => here(fit.a, fit.b) && !fitOf(next, fit.a, fit.b))];
+      const fits: Fit[] = [...(next.fits ?? []), ...(row.fits ?? []).filter((fit) => here(fit.a, fit.b) && !fitOf(next, fit.a, fit.b) && fitOf({ fits: [...said] }, fit.a, fit.b)?.kind !== fit.kind)];
       next = withClosures(withCouplings({ ...next, members: [...next.members.map((member) => kept.get(member.object) ?? member), ...others] }, [...(next.couplings ?? []), ...(row.couplings ?? []).filter((coupling) => !names(coupling, ids))]), closed);
       next = withFits(withBearings(withSprings(next, sprung), borne), fits);
     }

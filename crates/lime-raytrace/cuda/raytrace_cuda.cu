@@ -489,13 +489,25 @@ __device__ __forceinline__ float lamp_weight(const GpuLight& lt, f3 orig) {
     return lt.intensity * fmaxf(lt.cr, fmaxf(lt.cg, lt.cb)) / (len_sq3(d) + lt.radius * lt.radius);
 }
 
-__device__ f3 mesh_light(
-    const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
-    LightSet set, const Hit& hit, f3 orig, uint64_t& rng
-) {
+__device__ float lamp_total(LightSet set, f3 orig) {
     float total = 0.0f;
     for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) total += lamp_weight(set.lights[i], orig);
-    if (total <= 0.0f) return splat3(0.0f);
+    return total;
+}
+
+// A point of a lamp that a surface point sees: the way to it, its light, and how likely mesh_light was to pick it.
+struct Lamp {
+    f3 dir;
+    f3 light;
+    float pdf;
+};
+
+__device__ bool mesh_light(
+    const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
+    LightSet set, const Hit& hit, f3 orig, uint64_t& rng, Lamp& out
+) {
+    float total = lamp_total(set, orig);
+    if (total <= 0.0f) return false;
     float pick = total * rng_next(rng);
     uint32_t selected = STUDIO_LIGHTS;
     for (; selected + 1 < set.count; ++selected) {
@@ -518,20 +530,78 @@ __device__ f3 mesh_light(
                     scale3(mk3(t.v2x, t.v2y, t.v2z), v));
     f3 delta = sub3(point, orig);
     float d2 = len_sq3(delta);
-    if (d2 <= 1e-6f) return splat3(0.0f);
+    if (d2 <= 1e-6f) return false;
     Ray ray = make_ray(orig, delta);
-    float cosines = fmaxf(0.0f, dot3(hit.normal, ray.dir)) * fabsf(dot3(mk3(t.gnx, t.gny, t.gnz), ray.dir));
-    if (cosines <= 0.0f || bvh_occluded(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f)) {
-        return splat3(0.0f);
+    float facing = fabsf(dot3(mk3(t.gnx, t.gny, t.gnz), ray.dir));
+    if (dot3(hit.normal, ray.dir) <= 0.0f || facing <= 0.0f
+        || bvh_occluded(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f)) {
+        return false;
     }
-    float inverse_pdf = lt.intensity * total / lamp_weight(lt, orig);
-    return scale3(mk3(lt.cr, lt.cg, lt.cb), cosines * inverse_pdf / d2);
+    out.dir = ray.dir;
+    out.light = mk3(lt.cr, lt.cg, lt.cb);
+    out.pdf = lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing);
+    return true;
 }
 
+// How likely mesh_light was to pick the way a ray took from `orig` to the lamp it hit.
+__device__ float lamp_pdf(const GpuTriangle* tris, LightSet set, f3 orig, f3 dir, const Hit& hit) {
+    for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) {
+        const GpuLight& lt = set.lights[i];
+        if (tris[set.faces[lt.first].triangle].mat_id != hit.mat_id) continue;
+        float facing = fmaxf(1e-6f, fabsf(dot3(hit.geo_normal, dir)));
+        return lamp_weight(lt, orig) * len_sq3(sub3(hit.point, orig)) / (lamp_total(set, orig) * lt.intensity * facing);
+    }
+    return 0.0f;
+}
+
+// The chance that sample_ggx_half turns a ray seen along `v` into `l`, per solid angle.
+__device__ float ggx_pdf(f3 n, f3 v, f3 l, float roughness) {
+    f3 h = norm3(add3(v, l));
+    float ndh = dot3(n, h), vdh = dot3(v, h);
+    if (ndh <= 0.0f || vdh <= 0.0f) return 0.0f;
+    float a2 = roughness * roughness * roughness * roughness;
+    float d = ndh * ndh * (a2 - 1.0f) + 1.0f;
+    return a2 / (PI_F * d * d) * ndh / (4.0f * vdh);
+}
+
+// The two glossy layers of a surface, and how often a path follows each. Keep in sync with Gloss in lib.rs.
+struct Gloss {
+    float coat, coat_roughness, base, roughness;
+    f3 f0;
+};
+
+__device__ __forceinline__ float opaque_part(const GpuMaterial& mat) {
+    return 1.0f - (mat.transmission > 0.01f ? mat.transmission : 0.0f);
+}
+
+__device__ Gloss gloss_of(const GpuMaterial& mat, f3 albedo, float ndv) {
+    Gloss g;
+    float coat = mat.clearcoat * fresnel_dielectric(ndv, 1.5f) * 0.5f;
+    g.f0 = lerp3(splat3(0.04f), albedo, mat.metallic);
+    g.coat = coat > 0.01f ? coat : 0.0f;
+    g.coat_roughness = clampf(mat.clearcoat_roughness, 0.04f, 1.0f);
+    g.base = clampf(fmaxf(mat.metallic, max_comp3(fresnel_schlick(ndv, g.f0))), 0.05f, 0.98f);
+    g.roughness = clampf(mat.roughness, 0.03f, 1.0f);
+    return g;
+}
+
+// The highlight a lamp leaves by its shadow ray; trace_cycles shares it with the glossy rays, by how likely each was.
+__device__ f3 highlight(const Gloss& g, const GpuMaterial& mat, f3 n, f3 v, const Lamp& lamp) {
+    float coat = opaque_part(mat) * g.coat * ggx_pdf(n, v, lamp.dir, g.coat_roughness);
+    float base = opaque_part(mat) * (1.0f - g.coat) * g.base * ggx_pdf(n, v, lamp.dir, g.roughness);
+    float vdh = fmaxf(1e-5f, dot3(v, norm3(add3(v, lamp.dir))));
+    f3 seen = scale3(fresnel_schlick(vdh, g.f0), base / (g.base * (lamp.pdf + base)));
+    return mul3(lamp.light, add3(seen, splat3(coat / (lamp.pdf + coat))));
+}
+
+// The most one shadow ray may count, and a lamp or its highlight once the light has scattered on the way to the eye.
+constexpr float BRIGHTEST = 12.0f;
+
+// With `gloss`, also the lamps' highlights on the glossy layers; without, a mirror ray has to find those.
 __device__ f3 direct_lighting(
     const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
     LightSet set, const GpuRenderParams& p,
-    const Hit& hit, const GpuMaterial& mat, f3 albedo, f3 v, uint64_t& rng
+    const Hit& hit, const GpuMaterial& mat, f3 albedo, f3 v, const Gloss* gloss, uint64_t& rng
 ) {
     f3 total = splat3(0.0f);
     f3 orig = add3(hit.point, scale3(hit.geo_normal, 1e-3f));
@@ -558,12 +628,14 @@ __device__ f3 direct_lighting(
         }
     }
     total = mul3(total, light_tint(p));
-    if (set.count > STUDIO_LIGHTS) {
-        float diffuse = (1.0f - mat.metallic) * (1.0f - mat.transmission) / PI_F;
-        f3 irr = mesh_light(nodes, node_count, tris, mats, set, hit, orig, rng);
-        total = add3(total, scale3(mul3(irr, albedo), diffuse));
+    f3 shine = splat3(0.0f);
+    Lamp lamp;
+    if (set.count > STUDIO_LIGHTS && mesh_light(nodes, node_count, tris, mats, set, hit, orig, rng, lamp)) {
+        float matt = (1.0f - mat.metallic) * (1.0f - mat.transmission) / PI_F;
+        total = add3(total, scale3(mul3(lamp.light, albedo), matt * dot3(hit.normal, lamp.dir) / lamp.pdf));
+        if (gloss) shine = highlight(*gloss, mat, hit.normal, v, lamp);
     }
-    return total;
+    return gloss ? add3(clamp_max3(total, BRIGHTEST), shine) : total;
 }
 
 __device__ f3 trace_cycles(
@@ -575,7 +647,10 @@ __device__ f3 trace_cycles(
 ) {
     f3 radiance = splat3(0.0f);
     f3 throughput = splat3(1.0f);
+    // How likely the last glossy bounce was to take this way. Below 0 for the camera and for glass: only they find a lamp.
+    float glossy = -1.0f;
     bool sampled_diffuse = false;
+    bool scattered = false;
 
     for (uint32_t bounce = 0; bounce <= p.max_bounces; ++bounce) {
         Hit hit;
@@ -588,17 +663,22 @@ __device__ f3 trace_cycles(
         f3 v = neg3(ray.dir);
         f3 emit = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
         if (!sampled_diffuse && max_comp3(emit) > 0.0f) {
-            radiance = add3(radiance, mul3(throughput, emit));
+            float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(tris, set, ray.orig, ray.dir, hit));
+            f3 seen = scale3(mul3(throughput, emit), share);
+            radiance = add3(radiance, scattered ? clamp_max3(seen, BRIGHTEST) : seen);
         }
+        glossy = -1.0f;
         sampled_diffuse = false;
-        if (mat.transmission < 0.85f) {
-            f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, rng);
-            radiance = add3(radiance, mul3(throughput, clamp_max3(dir_l, 12.0f)));
+        float ndv = clampf(dot3(hit.normal, v), 1e-5f, 1.0f);
+        Gloss gloss = gloss_of(mat, albedo, ndv);
+        bool direct = mat.transmission < 0.85f;
+        if (direct) {
+            f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, &gloss, rng);
+            radiance = add3(radiance, mul3(throughput, scattered ? clamp_max3(dir_l, BRIGHTEST) : dir_l));
         }
         if (bounce >= p.max_bounces) break;
 
-        float ndv = clampf(dot3(hit.normal, v), 1e-5f, 1.0f);
-        float r = clampf(mat.roughness, 0.03f, 1.0f);
+        float r = gloss.roughness;
         f3 next_dir;
         f3 weight;
         bool is_trans = false;
@@ -618,28 +698,25 @@ __device__ f3 trace_cycles(
                 weight = splat3(1.0f);
             }
         } else {
-            float coat_prob = mat.clearcoat * fresnel_dielectric(ndv, 1.5f) * 0.5f;
-            if (coat_prob > 0.01f && rng_next(rng) < coat_prob) {
-                float cr = clampf(mat.clearcoat_roughness, 0.04f, 1.0f);
-                f3 h = sample_ggx_half(hit.normal, cr, rng);
+            // A lamp's shadow ray covered its highlight here: this ray shares it, by how likely it was.
+            if (gloss.coat > 0.0f && rng_next(rng) < gloss.coat) {
+                f3 h = sample_ggx_half(hit.normal, gloss.coat_roughness, rng);
                 next_dir = norm3(reflect3(ray.dir, h));
                 if (dot3(next_dir, hit.normal) <= 0.0f) break;
+                if (direct) glossy = opaque_part(mat) * gloss.coat * ggx_pdf(hit.normal, v, next_dir, gloss.coat_roughness);
                 weight = splat3(1.0f);
+            } else if (rng_next(rng) < gloss.base) {
+                f3 h = sample_ggx_half(hit.normal, gloss.roughness, rng);
+                next_dir = norm3(reflect3(ray.dir, h));
+                if (dot3(next_dir, hit.normal) <= 0.0f) break;
+                if (direct) glossy = opaque_part(mat) * (1.0f - gloss.coat) * gloss.base * ggx_pdf(hit.normal, v, next_dir, gloss.roughness);
+                weight = scale3(fresnel_schlick(fmaxf(1e-5f, dot3(v, h)), gloss.f0), 1.0f / gloss.base);
             } else {
-                f3 f0 = lerp3(splat3(0.04f), albedo, mat.metallic);
-                float spec_prob = clampf(fmaxf(mat.metallic, max_comp3(fresnel_schlick(ndv, f0))), 0.05f, 0.98f);
-                if (rng_next(rng) < spec_prob) {
-                    f3 h = sample_ggx_half(hit.normal, r, rng);
-                    next_dir = norm3(reflect3(ray.dir, h));
-                    if (dot3(next_dir, hit.normal) <= 0.0f) break;
-                    float vdh = fmaxf(1e-5f, dot3(v, h));
-                    weight = scale3(fresnel_schlick(vdh, f0), 1.0f / spec_prob);
-                } else {
-                    sampled_diffuse = mat.transmission < 0.85f;
-                    Onb basis = make_onb(hit.normal);
-                    next_dir = norm3(onb_world(basis, sample_cosine_hemi(rng)));
-                    weight = scale3(albedo, (1.0f - mat.metallic) / (1.0f - spec_prob));
-                }
+                sampled_diffuse = direct;
+                scattered = true;
+                Onb basis = make_onb(hit.normal);
+                next_dir = norm3(onb_world(basis, sample_cosine_hemi(rng)));
+                weight = scale3(albedo, (1.0f - mat.metallic) / (1.0f - gloss.base));
             }
         }
 
@@ -673,7 +750,7 @@ __device__ f3 trace_eevee(
 
     f3 color = add3(
         mk3(mat.emit_r, mat.emit_g, mat.emit_b),
-        direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, rng)
+        direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, nullptr, rng)
     );
 
     Onb basis = make_onb(hit.normal);
@@ -697,7 +774,7 @@ __device__ f3 trace_eevee(
         if (bvh_intersect(nodes, node_count, tris, mats, rray, 1e-3f, 1e18f, rh)) {
             const GpuMaterial& rmat = mats[rh.mat_id];
             f3 ralb = surface_albedo(rmat, rh.point);
-            f3 rd = direct_lighting(nodes, node_count, tris, mats, set, p, rh, rmat, ralb, neg3(rray.dir), rng);
+            f3 rd = direct_lighting(nodes, node_count, tris, mats, set, p, rh, rmat, ralb, neg3(rray.dir), nullptr, rng);
             f3 ra = scale3(mul3(ralb, sample_env(rh.normal, p)), 0.35f);
             rcol = add3(mk3(rmat.emit_r, rmat.emit_g, rmat.emit_b), add3(rd, ra));
         } else {
@@ -720,7 +797,7 @@ __device__ f3 trace_eevee(
         if (bvh_intersect(nodes, node_count, tris, mats, tray, 1e-3f, 1e18f, th)) {
             const GpuMaterial& tmat = mats[th.mat_id];
             f3 talb = surface_albedo(tmat, th.point);
-            f3 td = direct_lighting(nodes, node_count, tris, mats, set, p, th, tmat, talb, neg3(tray.dir), rng);
+            f3 td = direct_lighting(nodes, node_count, tris, mats, set, p, th, tmat, talb, neg3(tray.dir), nullptr, rng);
             f3 ta = scale3(mul3(talb, sample_env(th.normal, p)), 0.45f);
             behind = add3(mk3(tmat.emit_r, tmat.emit_g, tmat.emit_b), add3(td, ta));
         } else {

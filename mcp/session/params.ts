@@ -24,10 +24,10 @@ import { solveSprings, springParamsOfTree, springSeatsStopLine } from "../../src
 import { followRepeatSources } from "../../src/model-repeat.ts";
 import { planRebuild } from "../../src/param-rebuild.ts";
 import { ExprError, PARAM_NAME, evaluate, resolveNumbers } from "../../src/modeling/expr.ts";
-import { CHORD, type PlateObject, type Recipe, type RustRecipe, type TypedWorkplane, shownName } from "./shared.ts";
+import { CHORD, type Looks, type PlateObject, type Recipe, type RustRecipe, type TypedWorkplane, looksOf, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { refuse } from "../refusals.ts";
-import { isPoint } from "../../src/values.ts";
+import { isPoint, isRecord } from "../../src/values.ts";
 
 /** model_anchors: every label on the path to the current step with its box, or one label's. */
 function anchorsTool(this: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
@@ -113,6 +113,8 @@ function adoptMcpModel(this: Session, value: Record<string, unknown> | undefined
       // --- API 1.27. The footprint files the run read, by path, with their hash and size.
       const footprints = readFootprintsRead((row as { footprints?: unknown }).footprints);
       if (footprints) Object.assign(stamp, { footprints });
+      if (isRecord(row.looks)) Object.assign(stamp, { looks: Object.fromEntries(Object.entries(row.looks).flatMap(([id, said]) => (isRecord(said) ? [[id, looksOf(said as Looks)]] : []))) });
+      if (Array.isArray(row.fits)) Object.assign(stamp, { fits: row.fits.filter((fit) => isRecord(fit) && typeof fit.a === "string" && typeof fit.b === "string") });
       this.rustRecipes.set(key, { source: row.source, params: row.params && typeof row.params === "object" ? row.params : {}, objects, ...(Object.keys(data).length ? { data } : {}), ...(typeof row.path === "string" ? { path: row.path } : {}), ...(typeof row.sha256 === "string" ? { sha256: row.sha256 } : {}), ...(typeof row.at === "number" ? { at: row.at } : {}), ...(changed.length ? { changed } : {}), ...stamp });
     }
   }

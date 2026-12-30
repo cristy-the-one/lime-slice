@@ -8,6 +8,7 @@ import { parseUnread, reportedColumn, unreadKeys, type RecipeCallSite, type Reci
 import type { ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
 import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, replayNote, type QueueKind, type QueuePort } from "./queue.ts";
+import { runInOne, type StepsPort } from "../modeling/run-steps.ts";
 import { done, eq } from "../test-kit.ts";
 
 const box = (x: number, w = 2): Box => ({ min: [x, 0, 0], max: [x + w, 2, 2] });
@@ -235,6 +236,25 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   eq("an unmeshed group's solid: its step, volume and fingerprint, no faces, the box grown by its fuse tools", lite && [lite.id, lite.volumeMm3, lite.fingerprint, lite.positions.length, lite.bounds], [7, 8100, { volumeMm3: 8100, faces: 10, edges: 24 }, 0, { min: [-3, 0, 0], max: [25, 20, 30] }]);
   eq("a cut group keeps the part's box", liteSolid({ id: 7, format: "lime-solid-lite", fingerprint: { volumeMm3: 7000, faces: 10, edges: 24 } }, prior, [])?.bounds, { min: [0, 0, 0], max: [20, 20, 20] });
   eq("a meshed reply, or no solid before, is not a light solid", [liteSolid({ id: 7, format: "lime-solid", fingerprint: { volumeMm3: 1, faces: 1, edges: 1 } }, prior, []), liteSolid({ id: 7, format: "lime-solid-lite", fingerprint: { volumeMm3: 1, faces: 1, edges: 1 } }, null, [])], [null, null]);
+}
+
+// A batch in one boolean is judged as a single step is. Open CASCADE once dropped a rack, kept the two pins fused on it,
+// and said it was done.
+{
+  const pin = (at: number) => ({ kind: "boolean", op: "fuse", primitive: "cylinder", radius: 1.3, height: 4, centre: [at, 0, 3.5] });
+  const run = async (after: number) => {
+    let node = 1, volumeMm3 = 3083;
+    const port = {
+      anchored: (op: unknown) => ({ op }), bake: (op: unknown) => ({ op, typed: op }), current: () => node, budgetMs: 1000,
+      solid: () => ({ volumeMm3, positions: new Float32Array(0), fingerprint: null, bounds: null }),
+      probeApply: async () => { node = 2; volumeMm3 = after; return { probed: { ok: true }, done: { ok: true, node: "node_2" } }; },
+      back: async (to: number) => { node = to; volumeMm3 = 3083; return null; },
+    };
+    const reply = await runInOne(port as unknown as StepsPort, [pin(0), pin(20)], "fuse", undefined);
+    return [reply.ok, reply.code, String(reply.reason ?? "").includes("the part would be lost"), node];
+  };
+  eq("two pins that lose the part are refused, and taken back", await run(50), [false, "step-guard", true, 1]);
+  eq("two pins that fit stay", await run(3110), [true, undefined, false, 2]);
 }
 
 done("queue: all passed");

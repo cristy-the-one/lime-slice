@@ -10,8 +10,8 @@ The Tauri desktop app runs the renderer in process. Open **Raytrace** in the too
 
 ### Light and render a scene
 
-1. In Pose, select a lamp, set its colour and turn up **Glow**. Start around 3.5. Zero turns it off and 100 is the maximum. A part made of `"nothing"` stays out of raytraced views until it glows, even if marked as glass. Glowing helpers render as luminous surfaces. Direct shadow rays treat glass as opaque.
-2. Open **Raytrace** and choose **Day**, **Evening** or **Night**. **Backdrop** changes the visible sky colour independently of the light on the model. The gradient uses stable dither to soften bands.
+1. In Pose, select a lamp, set its colour and turn up **Glow**. Start around 3.5. Zero turns it off and 10,000 is the maximum: a bulb of 1 cm needs thousands to light a room. A part made of `"nothing"` stays out of raytraced views until it glows, even if marked as glass. Glowing helpers render as luminous surfaces. Direct shadow rays treat glass as opaque.
+2. Open **Raytrace** and choose **Day**, **Evening**, **Night** or **Only lamps**, which leaves out the studio lights and the sky. **Backdrop** changes the visible sky colour independently of the light on the model. The gradient uses stable dither to soften bands.
 3. **Preview** checks the framing with one EEVEE sample at up to 640 × 480. Studio runs this preview automatically when CUDA is available and Live RT is off, unless you chose CPU. Use **Render** for the selected size and sample count, including square 1080 or 2048 and 4K. You can still save the last full PNG after trying another preview.
 4. **Denoise** reduces bright specks and grain with a built-in edge-aware filter. It runs after a still or a refined Live RT frame on either device. Move the slider from 0 (off) through 50 (normal) to 100 (strongest). Lower strengths keep more fine detail. Toggle it to compare with the original. Studio reuses the unfiltered pixels of the last full picture, so you can adjust it without tracing again. It requires no additional runtime.
 
