@@ -124,7 +124,7 @@ fn washer_and_rounded_rectangle_and_the_refusals() {
     refused(&apply("loops", 0, 90, &open), "A loop is open. Its end must meet its start.");
     refused(
         &apply("loops", 0, 90, &extrude(json!([rect(0.0, 0.0, 10.0, 10.0), rect(8.0, 8.0, 14.0, 14.0)]), 5.0)),
-        "These loops cross.",
+        "These loops cross at [8, 10]: segment 2 of loop 0 meets segment 3 of loop 1, counted from 0.",
     );
     // A loop outside every other is an outline of its own (I18): here it stands off the block, a separate body.
     refused(
@@ -196,6 +196,98 @@ fn feature(key: &str, op: Value) -> Value {
 /// A cone frustum's volume between radii `a` and `b`, `h` apart.
 fn frustum(a: f64, b: f64, h: f64) -> f64 {
     PI * h / 3.0 * (a * a + a * b + b * b)
+}
+
+/// A 20 by 10 plate whose top side is `segments`, from [20, 10] to [0, 10].
+fn plate_with_top(segments: &[Value]) -> Value {
+    let mut all = vec![json!({ "kind": "line", "to": [20.0, 0.0] }), json!({ "kind": "line", "to": [20.0, 10.0] })];
+    all.extend_from_slice(segments);
+    all.push(json!({ "kind": "line", "to": [0.0, 0.0] }));
+    json!({ "start": [0.0, 0.0], "segments": all })
+}
+
+#[test]
+fn an_outline_that_crosses_itself_is_refused_at_the_step_with_the_place() {
+    call(json!({ "call": "open", "key": "cross", "box": [60.0, 60.0, 10.0] }));
+    let step = |loops: Value| apply("cross", 0, 90, &extrude(loops, 5.0));
+    let spline = |through: Value| json!({ "kind": "spline", "through": through, "to": [0.0, 10.0] });
+
+    // One curve that curls over itself.
+    let curl = plate_with_top(&[spline(json!([[6.0, 14.0], [14.0, 14.0], [10.0, 9.0]]))]);
+    let says = "The outline crosses itself at [11.44, 10.13]: segment 2 loops over itself, counted from 0. Move its points, or split it in two.";
+    refused(&step(json!([curl])), says);
+    // A hole that does it is named by its loop.
+    refused(&step(json!([rect(-5.0, -5.0, 30.0, 30.0), curl])), &says.replace("The outline", "Loop 1"));
+
+    // A curve that swings through the side it starts from, and an arc that bulges through the far one.
+    let swings = step(json!([plate_with_top(&[spline(json!([[22.0, 6.0], [12.0, 5.0], [5.0, 12.0]]))])]));
+    let error = swings["error"].as_str().unwrap_or_default();
+    assert!(error.starts_with("The outline crosses itself at [20, ") && error.contains(": segment 1 meets segment 2, counted from 0."), "{swings}");
+    refused(
+        &step(json!([plate_with_top(&[json!({ "kind": "arc", "through": [10.0, -3.0], "to": [0.0, 10.0] })])])),
+        "The outline crosses itself at [17.29, 0]: segment 0 meets segment 2, counted from 0. Move a point there, or end the curve sooner.",
+    );
+
+    let builds = |node: u32, loop_: Value| volume(&apply("cross", 0, node, &extrude(json!([loop_]), 5.0)));
+    // Curves that bend hard, or meet their neighbour only at the corner, are outlines like any other.
+    let bends = json!({ "start": [8.669, -2.856], "segments": [
+        { "kind": "arc", "through": [17.734, 9.552], "to": [2.387, 8.768] },
+        { "kind": "line", "to": [-8.212, 3.751] },
+        { "kind": "arc", "through": [-5.19, -3.06], "to": [-0.753, -9.047] },
+        { "kind": "spline", "through": [[3.977, -14.823], [-1.42, -4.302], [3.535, -6.115], [3.005, -0.292]], "to": [8.669, -2.856] }
+    ] });
+    assert!(builds(91, bends) > 0.0);
+    assert!(builds(92, plate_with_top(&[spline(json!([[15.0, 12.0], [10.0, 8.0], [5.0, 12.0]]))])) > 0.0);
+    assert!(builds(93, circle(8.0)) > 0.0);
+}
+
+#[test]
+fn a_curl_of_a_tenth_of_a_millimetre_is_found_too() {
+    // The spline all but stops at [8.52, -16.14] and curls there within 0.07 mm.
+    call(json!({ "call": "open", "key": "curl", "box": [60.0, 60.0, 10.0] }));
+    let profile = json!([
+        [29.26, 3.005], [19.283, 18.065], [10.273, 21.495], [-1.727, 11.643], [-12.153, 16.927], [-7.883, 3.851],
+        [-14.506, -3.606], [-19.745, -6.941], [-5.536, -5.73], [-0.058, -4.051], [8.522, -16.144], [4.381, -2.44]
+    ]);
+    let mut op = json!({ "kind": "extrude", "op": "fuse", "origin": [30.0, 30.0, 10.0], "turn": [0.0, 0.0, 0.0], "depth": 5.0, "profile": profile, "smooth": true, "corners": [0, 6] });
+    let says = "The profile's smooth curve crosses itself at [8.53, -16.15]. Move a point there, or make one a corner.";
+    refused(&apply("curl", 0, 90, &op), says);
+    // Wherever the plane lies and the prism starts, the place is in the profile's own u and v.
+    op["symmetric"] = json!(true);
+    op["turn"] = json!([90.0, 0.0, 30.0]);
+    refused(&apply("curl", 0, 90, &op), says);
+    // As the sentence says: move the point there, and it builds.
+    op["turn"] = json!([0.0, 0.0, 0.0]);
+    op["profile"][10] = json!([7.0, -12.0]);
+    assert!(volume(&apply("curl", 0, 91, &op)) > 0.0);
+}
+
+#[test]
+fn a_loft_section_and_a_revolve_say_where_their_outline_crosses() {
+    call(json!({ "call": "open", "key": "others", "box": [60.0, 60.0, 10.0] }));
+    let curl = |clockwise: bool| {
+        if clockwise {
+            json!({ "start": [0.0, 0.0], "segments": [
+                { "kind": "line", "to": [0.0, 10.0] },
+                { "kind": "spline", "through": [[10.0, 9.0], [14.0, 14.0], [6.0, 14.0]], "to": [20.0, 10.0] },
+                { "kind": "line", "to": [20.0, 0.0] },
+                { "kind": "line", "to": [0.0, 0.0] }
+            ] })
+        } else {
+            plate_with_top(&[json!({ "kind": "spline", "through": [[6.0, 14.0], [14.0, 14.0], [10.0, 9.0]], "to": [0.0, 10.0] })])
+        }
+    };
+    let says = |segment: u32| format!("The outline crosses itself at [11.44, 10.13]: segment {segment} loops over itself, counted from 0. Move its points, or split it in two.");
+    let mut turned = extrude(json!([curl(false)]), 5.0);
+    turned["kind"] = json!("revolve");
+    turned["axisOrigin"] = json!([-5.0, 0.0]);
+    refused(&apply("others", 0, 90, &turned), &says(2));
+    // Segments are counted as they were given, whichever way round the outline runs.
+    for (clockwise, segment) in [(false, 2), (true, 1)] {
+        let section = |z: f64, loops: Value| json!({ "origin": [20.0, 20.0, z], "turn": [0.0, 0.0, 0.0], "loops": loops });
+        let loft = json!({ "kind": "loft", "op": "fuse", "sections": [section(5.0, json!([rect(0.0, 0.0, 20.0, 10.0)])), section(20.0, json!([curl(clockwise)]))] });
+        refused(&apply("others", 0, 90, &loft), &format!("Section 1: {}", says(segment)));
+    }
 }
 
 #[test]

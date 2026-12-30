@@ -113,7 +113,7 @@ fn extrude_a_gable_roof_and_a_window() {
     );
     refused(
         &apply("x", 0, 90, &extrude("fuse", 0.0, json!([[0, 0], [10, 10], [10, 0], [0, 10]]), 5.0)),
-        "The profile crosses itself.",
+        "The profile crosses itself at [5, 5].",
     );
     refused(
         &apply("x", 0, 90, &extrude("fuse", 0.0, json!([[0, 0], [5, 5], [10, 10]]), 5.0)),

@@ -12,8 +12,8 @@
   },
   "budget": {
     "tools and CI": 6635,
-    "engine": 114132,
-    "tests: Rust": 101642,
+    "engine": 114357,
+    "tests: Rust": 101689,
     "tests: browser": 52926,
     "tests: TypeScript": 82407,
     "MCP server": 30450,
@@ -26,8 +26,8 @@
     "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards; S8: src/modeling/box-tree.test.ts, and the undo of a part's marks in mcp/plate-keep.test.ts; src/orbit-glide.test.ts, a camera framed from beyond its far plane, and empty preview chunks that share their buffers; 10.2.0: a grouped fuse that loses the part, a study above the bed, what a rerun keeps",
     "tests: browser": "Pose's coupling list stays folded when another part is selected; 10.2.0: Only lamps in the Raytrace dialog",
     "interface": "Pose's couplings and gears fold and take one line each; 10.2.0: Only lamps",
-    "engine": "10.2.0: a lamp's highlight shared by its shadow ray and the glossy rays (CPU and CUDA), a SketchUp part's colour; 10.3.0: Denoise knows the parts and measures the grain (CPU and CUDA)",
-    "tests: Rust": "10.2.0: a small lamp leaves no specks, Only lamps, the colours of a SketchUp file",
+    "engine": "10.2.0: a lamp's highlight shared by its shadow ray and the glossy rays (CPU and CUDA), a SketchUp part's colour; 10.3.0: Denoise knows the parts and measures the grain (CPU and CUDA); 10.3.1: an outline that crosses itself is found at the step, with the place",
+    "tests: Rust": "10.2.0: a small lamp leaves no specks, Only lamps, the colours of a SketchUp file; 10.3.1: outlines that cross themselves",
     "MCP server": "10.2.0: what a run said of its parts, so a rerun can let it go; a study's places in the part's own frame"
   }
 }
