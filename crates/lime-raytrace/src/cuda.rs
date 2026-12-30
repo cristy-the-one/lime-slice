@@ -3,6 +3,8 @@
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
+use crate::denoise::Pixel;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GpuBvhNode {
@@ -94,12 +96,14 @@ type FnSceneCreate = unsafe extern "C" fn(
     *const GpuEmitterFace, u64,
 ) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
+type FnSceneLinear = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut Pixel) -> i32;
 type FnSceneDestroy = unsafe extern "C" fn(*mut c_void);
 
 struct CudaApi {
     available: FnAvailable,
     scene_create: FnSceneCreate,
     scene_render: FnSceneRender,
+    scene_linear: FnSceneLinear,
     scene_destroy: FnSceneDestroy,
 }
 
@@ -149,11 +153,13 @@ fn api() -> Option<&'static CudaApi> {
             // Both the scene inputs and per-frame parameters changed in v2.
             let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v2")?);
             let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v2")?);
+            let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
             Some(CudaApi {
                 available,
                 scene_create,
                 scene_render,
+                scene_linear,
                 scene_destroy,
             })
         }
@@ -231,6 +237,14 @@ impl ResidentGpuScene {
         let Ok(handle) = self.handle.lock() else { return false };
         let rc = unsafe { (a.scene_render)(handle.0, params, out_rgb.as_mut_ptr()) };
         rc == 0
+    }
+
+    /// Linear light and the grain of each pixel, for Denoise.
+    pub(crate) fn render_linear(&self, params: &GpuRenderParams) -> Option<Vec<Pixel>> {
+        let mut pixels = vec![[0.0; 4]; params.width as usize * params.height as usize];
+        let handle = self.handle.lock().ok()?;
+        let rc = unsafe { (api()?.scene_linear)(handle.0, params, pixels.as_mut_ptr()) };
+        (rc == 0).then_some(pixels)
     }
 }
 

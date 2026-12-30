@@ -60,7 +60,7 @@ const raytrace = {
     lighting: { enum: ["day", "evening", "night", "lamps"], description: "Ambient light preset, default day. lamps: only the parts that glow give light." },
     backdrop: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "#rrggbb, overrides background." },
     denoise: {
-      description: "Denoising is off by default (false or 0). Use 1–49 to keep more detail, 50 or true for normal, and 51–100 for stronger smoothing.",
+      description: "Takes out the grain and keeps edges, engraving and shadows. Off by default (false or 0). 50 or true is normal; less leaves some grain, up to 100 also smooths faint detail that could be grain.",
       oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { type: "boolean" }],
     },
     exposure: { type: "number", minimum: 0.1, maximum: 64, description: "Brightness multiplier." },

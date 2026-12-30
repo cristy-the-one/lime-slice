@@ -13,7 +13,7 @@ The Tauri desktop app runs the renderer in process. Open **Raytrace** in the too
 1. In Pose, select a lamp, set its colour and turn up **Glow**. Start around 3.5. Zero turns it off and 10,000 is the maximum: a bulb of 1 cm needs thousands to light a room. A part made of `"nothing"` stays out of raytraced views until it glows, even if marked as glass. Glowing helpers render as luminous surfaces. Direct shadow rays treat glass as opaque.
 2. Open **Raytrace** and choose **Day**, **Evening**, **Night** or **Only lamps**, which leaves out the studio lights and the sky. **Backdrop** changes the visible sky colour independently of the light on the model. The gradient uses stable dither to soften bands.
 3. **Preview** checks the framing with one EEVEE sample at up to 640 × 480. Studio runs this preview automatically when CUDA is available and Live RT is off, unless you chose CPU. Use **Render** for the selected size and sample count, including square 1080 or 2048 and 4K. You can still save the last full PNG after trying another preview.
-4. **Denoise** reduces bright specks and grain with a built-in edge-aware filter. It runs after a still or a refined Live RT frame on either device. Move the slider from 0 (off) through 50 (normal) to 100 (strongest). Lower strengths keep more fine detail. Toggle it to compare with the original. Studio reuses the unfiltered pixels of the last full picture, so you can adjust it without tracing again. It requires no additional runtime.
+4. **Denoise** takes out bright specks and grain and keeps edges, engraving and shadows. It runs after a still or a refined Live RT frame on either device. Move the slider from 0 (off) through 50 (normal) to 100 (strongest). Less than 50 leaves some grain; more also smooths faint detail that could be grain. Toggle it to compare with the original. Studio keeps the last full picture, so you can adjust it without tracing again. It requires no additional runtime.
 
 For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.5)`. Add the following option to `render_view` or `pose_animate`. Omit it for raster output. These tools render square images with `longEdge` from 64 to 1024. Set `denoise` to an integer from 0 to 100. The booleans `true` and `false` select 50 and 0. For a film, also supply `out` with `gif`, `apng` or `frames`. You can cancel a running job with `slice_cancel`.
 
@@ -28,6 +28,12 @@ For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.
   }
 }
 ```
+
+### How Denoise works
+
+Both renderers measure how much the samples of a pixel differ: that is its grain. The filter (`src/denoise.rs`, one for both devices) averages neighbours in linear light, but only on the same part, in the same direction and on the same plane, and no further than the grain explains. It looks through clear glass and keeps the bed's grid. A pixel on an outline is put together again from the surfaces it covers. At 50, whatever differs by more than the grain can explain is brought back. With fewer than four samples the grain is guessed from the neighbours.
+
+It takes about 0.2 s per million pixels on a 24-thread CPU, and works in bands to keep a 4K picture's memory small.
 
 ### Browser development
 
@@ -54,7 +60,7 @@ Use an NVIDIA GPU with a compatible driver, the CUDA Toolkit with `nvcc.exe` on 
 $env:LIME_RAYTRACE_CUDA_DLL = (Resolve-Path .\target\raytrace-cuda\lime_raytrace_cuda.dll).Path
 ```
 
-Rebuild the DLL when upgrading from v9.9.0. Mesh lights require the v2 scene functions. A v1 DLL will leave Auto on CPU.
+Rebuild the DLL when upgrading from v10.2.0 or earlier: Denoise needs `lime_cuda_scene_linear`. An older DLL will leave Auto on CPU.
 
 Start the desktop app or helper from that shell. The loader reads the absolute DLL path once per process. If the variable is unset, it looks for `lime_raytrace_cuda.dll` beside the executable. Use only a trusted build from the matching source revision.
 

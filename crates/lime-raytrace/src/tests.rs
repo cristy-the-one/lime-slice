@@ -61,6 +61,17 @@ fn release_only_drops_the_matching_scene_and_is_idempotent() {
     let frame = render_session_rgba(&request).unwrap();
     assert_eq!(frame.device, "rust-cpu");
     assert_eq!(frame.rgba.len(), 64 * 64 * 4);
+    // Live RT's refined frame is the still, with or without Denoise.
+    for denoise in [0, 30, 50, 100] {
+        let mut ask = json!({
+            "sceneId": current, "device": "cpu", "engine": "cycles", "width": 64, "height": 64, "samples": 8,
+            "eye": [0, 0, 4], "target": [0, 0, 0], "up": [1, 0, 0], "denoise": denoise
+        });
+        let live = render_session_rgba(&ask.to_string()).unwrap().rgba;
+        ask["parts"] = json!([triangle()]);
+        ask["returnRgb"] = json!(true);
+        assert!(live == rgb_to_rgba(&raw_frame(&ask)), "at {denoise}");
+    }
     let release = json!({ "sceneId": current }).to_string();
     for _ in 0..2 {
         assert_eq!(release_scene_json(&release).unwrap(), r#"{"ok":true}"#);
@@ -271,6 +282,104 @@ fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
     }
 }
 
+/// Two boards of one colour stand side by side, the right one turned a little and carrying a thin rib; a lamp off to
+/// the side lights them.
+fn boards(device: &str, samples: u32, denoise: u8, glass: bool) -> Vec<u8> {
+    let part = |vertices: &str, color: &str, material: &str, glow: f32| {
+        json!({ "stlB64": STANDARD.encode(vertices), "color": color, "material": material, "glow": glow })
+    };
+    let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        [a, b, c, a, c, d].map(|[x, y, z]| format!("vertex {x} {y} {z}")).join("\n")
+    };
+    let left = quad([-40.0, -40.0, 0.0], [0.0, -40.0, 0.0], [0.0, 40.0, 0.0], [-40.0, 40.0, 0.0]);
+    let right = quad([0.0, -40.0, 0.0], [40.0, -40.0, 18.0], [40.0, 40.0, 18.0], [0.0, 40.0, 0.0]);
+    let rib = quad([-20.4, -40.0, 0.5], [-19.6, -40.0, 0.5], [-19.6, 40.0, 0.5], [-20.4, 40.0, 0.5]);
+    let lamp = quad([-60.0, -5.0, 40.0], [-60.0, 5.0, 40.0], [-50.0, 5.0, 50.0], [-50.0, -5.0, 50.0]);
+    let mut parts = vec![
+        part(&left, "#c0c0c0", "filament", 0.0), part(&right, "#c0c0c0", "filament", 0.0),
+        part(&rib, "#c03020", "filament", 0.0), part(&lamp, "#ffffff", "filament", 40.0),
+    ];
+    if glass { parts.push(part(&quad([-30.0, -30.0, 30.0], [30.0, -30.0, 30.0], [30.0, 30.0, 30.0], [-30.0, 30.0, 30.0]), "#ffffff", "glass", 0.0)); }
+    raw_frame(&json!({
+        "parts": parts, "engine": "cycles", "floor": "none", "device": device, "lighting": "lamps", "exposure": 1.5,
+        "width": 128, "height": 128, "samples": samples, "bounces": 4, "returnRgb": true, "denoise": denoise,
+        "eye": [0, 0, 100], "target": [0, 0, 0], "up": [0, 1, 0], "crease": 10
+    }))
+}
+
+/// How much neighbours differ on the open right board. The clean picture's shading and rounding count too.
+fn grain(image: &[u8]) -> f64 {
+    let at = |x: usize, y: usize| f64::from(image[(y * 128 + x) * 3 + 1]);
+    let sum: f64 = (4..124).flat_map(|y| (70..120).map(move |x| (x, y))).map(|(x, y)| (at(x, y) - at(x + 1, y)).abs()).sum();
+    sum / 6000.0
+}
+
+/// The mean of a column, in one channel.
+fn column(image: &[u8], x: usize, channel: usize) -> f64 {
+    (4..124).map(|y| f64::from(image[(y * 128 + x) * 3 + channel])).sum::<f64>() / 120.0
+}
+
+/// How red the rib is at its reddest.
+fn rib(image: &[u8]) -> f64 { (10..60).map(|x| column(image, x, 0) - column(image, x, 2)).fold(0.0, f64::max) }
+
+fn check_denoise(device: &str) {
+    let clean = boards(device, 1024, 0, false);
+    let [noisy, half, normal, strongest] = [0, 25, 50, 100].map(|strength| boards(device, 16, strength, false));
+    let [before, some, after, most] = [&noisy, &half, &normal, &strongest].map(|image| grain(image) - grain(&clean));
+    assert!(after < before * 0.1 && most < before * 0.1, "grain: {before:.2} before, {after:.2} after, {most:.2} at the strongest");
+    assert!(after < some && some < before, "25 lies between: {some:.2}");
+    for image in [&normal, &strongest] {
+        for x in [30, 60, 80, 110] {
+            let (is, was) = (column(image, x, 1), column(&clean, x, 1));
+            assert!((is - was).abs() < 2.5, "column {x} is {is:.1}, not {was:.1}");
+        }
+        // The fold between two boards of one colour stays as sharp as it was.
+        let [step, wanted] = [image, &clean].map(|i| column(i, 65, 1) - column(i, 62, 1));
+        assert!(wanted.abs() > 8.0 && (step - wanted).abs() < 2.5, "the fold: {step:.1} of {wanted:.1}");
+        // A rib little more than a pixel wide keeps its colour.
+        assert!(rib(image) > rib(&clean) * 0.9, "the rib: {:.1} of {:.1}", rib(image), rib(&clean));
+    }
+}
+
+#[test]
+fn denoise_takes_out_the_grain_and_keeps_folds_and_ribs() {
+    check_denoise("cpu");
+}
+
+#[test]
+#[ignore = "requires a CUDA GPU and matching LIME_RAYTRACE_CUDA_DLL"]
+fn gpu_denoise_gets_the_same_picture_as_the_cpu() {
+    check_denoise("gpu");
+    for strength in [0, 50, 100] {
+        let [gpu, cpu] = ["gpu", "cpu"].map(|device| boards(device, 16, strength, true));
+        let off = gpu.iter().zip(&cpu).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / gpu.len() as f64;
+        assert!(off < 1.0, "at {strength} the two differ by {off:.2}");
+    }
+}
+
+#[test]
+fn denoise_sees_what_lies_behind_clear_glass() {
+    let [clean, noisy, image] = [(1024, 0), (16, 0), (16, 50)].map(|(samples, strength)| boards("cpu", samples, strength, true));
+    assert!(grain(&image) < grain(&noisy) * 0.35, "grain: {:.2} of {:.2}", grain(&image), grain(&noisy));
+    assert!(rib(&image) > rib(&clean) * 0.9, "the rib: {:.1} of {:.1}", rib(&image), rib(&clean));
+}
+
+#[test]
+fn a_single_sample_still_loses_most_of_its_grain() {
+    let [noisy, image] = [0, 50].map(|strength| grain(&boards("cpu", 1, strength, false)));
+    assert!(image < noisy * 0.35, "grain: {image:.2} of {noisy:.2}");
+}
+
+#[test]
+fn denoise_in_bands_is_the_same_as_in_one_piece() {
+    let ball = |x: f32| json!({ "stlB64": STANDARD.encode(format!("vertex {x} -9 0\nvertex 9 {x} 4\nvertex -9 9 {x}")), "color": "#c08040" });
+    let scene = build_scene_data(&[ball(-9.0), ball(2.0)].map(|part| serde_json::from_value(part).unwrap()), "bed", 0.0, None).unwrap();
+    let params = build_camera_params(&scene, 64, 400, 4, 3, "cycles", "iso", None, None, None, 40.0, 0.0, 1.0, 1.0);
+    let pixels = render_cpu(&scene, &params);
+    let whole = denoise::in_bands(&scene, &params, &pixels, 400);
+    assert!(whole == denoise::in_bands(&scene, &params, &pixels, 90), "a band's edge shows");
+}
+
 #[test]
 fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
     let render = |strength: Value, retain: bool, raw: bool| {
@@ -319,7 +428,10 @@ fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
 #[test]
 fn late_render_cannot_replace_or_reopen_a_newer_still() {
     let mut slot = StillSlot { serial: 0, image: None };
-    let image = || RawStill { width: 1, height: 1, rgb: vec![0; 3] };
+    let image = || {
+        let params = build_camera_params(&scene(), 1, 1, 1, 1, "eevee", "iso", None, None, None, 40.0, 0.0, 1.0, 1.0);
+        Still::new(scene(), params, vec![[0.0; 4]])
+    };
     let id = slot.retain(3, image()).unwrap();
     assert!(slot.retain(1, image()).is_none());
     assert_eq!(slot.id(), id);

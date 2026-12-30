@@ -1,154 +1,206 @@
-//! A small bilateral filter for finished frames. Both backends produce sRGB8
-//! here, so one pass works without another trip to the GPU or a driver SDK.
-use std::borrow::Cow;
-
+//! Takes the grain out of a traced picture without softening what the scene draws.
+//!
+//! The renderers measure how grainy each pixel is. An à-trous filter then averages only over the same part, the same
+//! direction and the same plane, and no further than the grain explains. Both backends share this one pass.
 use rayon::prelude::*;
 
-// Spatial weights approximate a Gaussian with a radius of two pixels.
-const KERNEL: [f32; 5] = [1., 4., 6., 4., 1.];
+use super::*;
 
-fn difference(a: &[u8], b: &[u8]) -> u8 {
-    a[0].abs_diff(b[0])
-        .max(a[1].abs_diff(b[1]))
-        .max(a[2].abs_diff(b[2]))
+/// A pixel in linear light, exposed, and the variance of its brightness.
+pub(crate) type Pixel = [f32; 4];
+
+/// Each pass looks twice as far as the one before.
+const PASSES: usize = 5;
+const KERNEL: [f32; 5] = [1. / 16., 1. / 4., 3. / 8., 1. / 4., 1. / 16.];
+/// Rows filtered at a time, and how far a pixel's result can reach: it keeps a 4K picture's memory small.
+const BAND: usize = 384;
+const REACH: usize = 72;
+/// What a pixel shows, looked up this often across an outline.
+const PARTS: usize = 8;
+
+/// A picture without its grain: `normal` keeps what the grain cannot explain, `strongest` nothing.
+#[derive(PartialEq)]
+pub(crate) struct Clean {
+    normal: Vec<u8>,
+    strongest: Vec<u8>,
 }
 
-// A bright isolated sample rejects every neighbour in a bilateral filter.
-// Use the median-luminance pixel as its guide. Requiring two neighbours
-// of similar colour protects narrow lines, including diagonal detail.
-fn guide(src: &[u8], x: usize, y: usize, stride: usize) -> &[u8] {
-    let at = y * stride + x * 3;
-    let center = &src[at..at + 3];
-    if y == 0 || x == 0 || (x + 1) * 3 == stride || (y + 1) * stride == src.len() {
-        return center;
+impl Clean {
+    /// 0 is the traced picture, 50 the normal one and 100 the strongest.
+    pub(crate) fn at(&self, raw: &[u8], strength: u8) -> Vec<u8> {
+        let (from, to, part) = if strength <= 50 { (raw, &self.normal[..], strength) } else { (&self.normal[..], &self.strongest[..], strength - 50) };
+        let part = u32::from(part);
+        from.par_iter().zip(to).map(|(a, b)| ((u32::from(*a) * (50 - part) + u32::from(*b) * part + 25) / 50) as u8).collect()
     }
-    let mut near = 0;
-    let mut samples = [(0u32, 0usize); 9];
-    for (i, sample) in samples.iter_mut().enumerate() {
-        let start = (y + i / 3 - 1) * stride + (x + i % 3 - 1) * 3;
-        let p = &src[start..start + 3];
-        if i != 4 && difference(p, center) <= 35 {
-            near += 1;
-            if near == 2 {
-                return center;
-            }
+}
+
+/// What a pixel shows: the first surface that is not clear glass, and through which ones.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    normal: Vec3,
+    at: Vec3,
+    /// 0 is the sky.
+    key: u32,
+    /// How wide a pixel is there.
+    width: f32,
+}
+
+impl Look {
+    fn through(scene: &SceneData, p: &GpuRenderParams, x: f32, y: f32) -> Self {
+        let mut ray = camera_ray(p, x, y);
+        let (mut key, mut way) = (0u32, 0.0);
+        let mut look = Self::default();
+        for _ in 0..6 {
+            let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else { return Self { key, ..Self::default() } };
+            let mat = &scene.mats[hit.mat_id as usize];
+            way += hit.t;
+            // The bed's grid is drawn by its colour.
+            let drawn = if mat.is_bed_grid == 1 { surface_albedo(mat, hit.point).x.to_bits() } else { 0 };
+            key = (key ^ hit.mat_id.wrapping_add(1) ^ drawn).wrapping_mul(0x9E37_79B1).rotate_left(13);
+            look = Self { normal: hit.normal, at: hit.point, key: key.max(1), width: way * 2.0 * p.half_h / p.height as f32 };
+            if mat.transmission < 0.85 { break; }
+            let bent = refract_vec(ray.dir, hit.normal, if hit.front_face { 1.0 / mat.ior } else { mat.ior });
+            let off = if bent.is_some() { hit.geo_normal.neg() } else { hit.geo_normal };
+            ray = Ray::new(hit.point.add(off.scale(1e-3)), bent.unwrap_or_else(|| ray.dir.reflect(hit.normal).norm()));
         }
-        *sample = (
-            54 * u32::from(p[0]) + 183 * u32::from(p[1]) + 19 * u32::from(p[2]),
-            start,
-        );
+        look
     }
-    let median = samples.select_nth_unstable(4).1.1;
-    &src[median..median + 3]
+
+    /// How far `other` is from being the same surface, `step` pixels away: 0 is the same, 9 next to nothing in common.
+    #[inline(always)]
+    fn apart(&self, other: &Self, step: f32) -> f32 {
+        if self.key != other.key { return f32::INFINITY; }
+        if self.width == 0.0 { return 0.0; }
+        128.0 * (1.0 - self.normal.dot(other.normal)) + self.normal.dot(other.at.sub(self.at)).abs() / (self.width * step)
+    }
+
+    fn same(&self, other: &Self) -> bool { self.apart(other, 1.0) < 6.4 }
 }
 
-/// Read from the original frame for every adjustment. At zero strength the
-/// PNG encoder can use the original bytes directly.
-pub(crate) fn denoise_rgb(src: &[u8], width: usize, height: usize, strength: u8) -> Cow<'_, [u8]> {
-    if strength == 0 || width == 0 || height == 0 {
-        return Cow::Borrowed(src);
+fn brightness(c: &Pixel) -> f32 { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+
+/// Some rows of the picture with what they show.
+struct Rows<'a> {
+    width: usize,
+    height: usize,
+    /// The first row's place in the picture.
+    top: usize,
+    seen: &'a [Pixel],
+    looks: Vec<Look>,
+    /// Pixels beside another surface, so they may show two.
+    outline: Vec<bool>,
+}
+
+impl Rows<'_> {
+    /// The pixels around `i` that lie in the picture, `step` apart, and how many steps away they are.
+    #[inline(always)]
+    fn near(&self, i: usize, reach: i32, step: i32) -> impl Iterator<Item = (usize, i32, i32)> {
+        let inside = |at: usize, size: usize| -reach.min(at as i32 / step)..=reach.min((size - 1 - at) as i32 / step);
+        let (row, across) = (self.width as i32 * step, inside(i % self.width, self.width));
+        inside(i / self.width, self.height).flat_map(move |dy| across.clone().map(move |dx| ((i as i32 + dy * row + dx * step) as usize, dx, dy)))
     }
-    let stride = width * 3;
-    debug_assert_eq!(src.len(), stride * height);
-    // At 50 the original bilateral filter is unchanged. Above 50 widen
-    // both the spatial kernel and its colour tolerance in a single pass.
-    let blend = f32::from(strength.min(50)) / 50.;
-    let extra = f32::from(strength.saturating_sub(50)) / 50.;
-    let kernel = KERNEL.map(|k| k + extra * (6. - k) * 0.5);
-    let tolerance = 22. * (1. + extra);
-    // Weight by the largest channel difference to protect saturated edges
-    // (brass on painted parts, for instance), even at equal luminance.
-    let range: [f32; 256] = std::array::from_fn(|i| (-0.5 * (i as f32 / tolerance).powi(2)).exp());
-    let mut rgb = src.to_vec();
-    rgb.par_chunks_exact_mut(stride)
-        .enumerate()
-        .for_each(|(y, row)| {
-            for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
-                let guide = guide(src, x, y, stride);
-                let mut sum = [0.; 3];
-                let mut total = 0.;
-                let mut contrast = difference(pixel, guide);
-                let left = x.saturating_sub(2);
-                let right = (x + 3).min(width);
-                for yy in y.saturating_sub(2)..(y + 3).min(height) {
-                    let base = yy * stride;
-                    let neighbors = &src[base + left * 3..base + right * 3];
-                    for (i, p) in neighbors.chunks_exact(3).enumerate() {
-                        let d = difference(p, guide);
-                        contrast = contrast.max(d);
-                        let w = kernel[yy + 2 - y] * kernel[left + i + 2 - x] * range[d as usize];
-                        total += w;
-                        for c in 0..3 {
-                            sum[c] += w * f32::from(p[c]);
-                        }
+
+    fn all<T: Send>(&self, f: impl Fn(usize) -> T + Sync + Send) -> Vec<T> { (0..self.width * self.height).into_par_iter().map(f).collect() }
+
+    /// Too few samples say nothing about the grain; the neighbours on the same surface do.
+    fn guess_grain(&self) -> Vec<Pixel> {
+        self.all(|i| {
+            let (mut n, mut sum, mut squares) = (0.0, 0.0, 0.0);
+            for (q, ..) in self.near(i, 2, 1).filter(|&(q, ..)| self.looks[i].same(&self.looks[q])) {
+                let l = brightness(&self.seen[q]);
+                n += 1.0;
+                sum += l;
+                squares += l * l;
+            }
+            let [r, g, b, _] = self.seen[i];
+            [r, g, b, (squares / n - (sum / n) * (sum / n)).max(0.0)]
+        })
+    }
+
+    fn smooth(&self, from: &[Pixel], pass: usize) -> Vec<Pixel> {
+        let step = 1 << pass;
+        self.all(|i| {
+            let (look, here) = (&self.looks[i], brightness(&from[i]));
+            // One pixel's variance is grainy itself.
+            let (mut grain, mut parts) = (0.0, 0.0);
+            for (q, dx, dy) in self.near(i, 1, 1) {
+                let w = [0.25, 0.125, 0.0625][(dx.abs() + dy.abs()) as usize];
+                grain += w * from[q][3];
+                parts += w;
+            }
+            let least = 1.0 / (4.0 * (grain / parts).sqrt() + 1e-4);
+            let (mut sum, mut total) = ([0.0; 4], 0.0);
+            self.near(i, 2, step).for_each(|(q, dx, dy)| {
+                let c = &from[q];
+                let apart = look.apart(&self.looks[q], step as f32) + (brightness(c) - here).abs() * least;
+                let w = KERNEL[(dx + 2) as usize] * KERNEL[(dy + 2) as usize] * (-apart).exp();
+                sum = [sum[0] + w * c[0], sum[1] + w * c[1], sum[2] + w * c[2], sum[3] + w * w * c[3]];
+                total += w;
+            });
+            [sum[0] / total, sum[1] / total, sum[2] / total, sum[3] / (total * total)]
+        })
+    }
+
+    /// A pixel on an outline is put together again from the surfaces it covers, each as it looks beside the outline.
+    fn outlines(&self, scene: &SceneData, p: &GpuRenderParams, from: &[Pixel]) -> Vec<Pixel> {
+        self.all(|i| {
+            if !self.outline[i] { return from[i]; }
+            let (x, y) = ((i % self.width) as f32, (self.top + i / self.width) as f32);
+            let mut sum = [0.0; 4];
+            for part in 0..PARTS {
+                let look = Look::through(scene, p, x + (part as f32 + 0.5) / PARTS as f32, y + ((part * 3 % PARTS) as f32 + 0.5) / PARTS as f32);
+                let mut got = [0.0; 4];
+                for reach in 1..=2 {
+                    for (q, dx, dy) in self.near(i, reach, 1).filter(|&(q, ..)| !self.outline[q] && look.same(&self.looks[q])) {
+                        let w = 1.0 / (dx * dx + dy * dy).max(1) as f32;
+                        for (g, c) in got.iter_mut().zip(from[q]).take(3) { *g += w * c; }
+                        got[3] += w;
                     }
+                    if got[3] > 0.0 { break; }
                 }
-                // Leave one-level dithering alone on smooth backgrounds.
-                if contrast > 1 {
-                    for c in 0..3 {
-                        let original = f32::from(pixel[c]);
-                        pixel[c] = ((1. - blend) * original + blend * (sum[c] / total)).round() as u8;
-                    }
-                }
+                if got[3] == 0.0 { return from[i]; }
+                for (s, g) in sum.iter_mut().zip(got).take(3) { *s += g / got[3] / PARTS as f32; }
             }
-        });
-    Cow::Owned(rgb)
+            sum
+        })
+    }
+
+    /// Bring back what differs by more than the grain can explain.
+    fn unexplained(&self, smooth: &[Pixel]) -> Vec<Pixel> {
+        let seen = self.seen;
+        self.all(|i| {
+            let (mut off, mut grain) = (0.0, 0.0);
+            for (q, ..) in self.near(i, 1, 1) {
+                off += (brightness(&seen[q]) - brightness(&smooth[q])).powi(2);
+                grain += seen[q][3];
+            }
+            let keep = (1.0 - 2.0 * grain / off.max(1e-12)).max(0.0);
+            std::array::from_fn(|c| smooth[i][c] + (seen[i][c] - smooth[i][c]) * keep)
+        })
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) fn clean(scene: &SceneData, p: &GpuRenderParams, seen: &[Pixel]) -> Clean { in_bands(scene, p, seen, BAND) }
 
-    #[test]
-    fn smooths_noise_without_erasing_fine_edges() {
-        let mut pixels = Vec::new();
-        for i in 0..15 * 9 {
-            let v = if i % 2 == 0 { 109 } else { 91 };
-            pixels.extend(if i % 15 == 7 { [230, 40, 10] } else { [v; 3] });
-        }
-        let pixels = denoise_rgb(&pixels, 15, 9, 50);
-        for (i, p) in pixels.chunks_exact(3).enumerate() {
-            if i % 15 == 7 {
-                assert_eq!(p, [230, 40, 10]);
-            } else {
-                assert!(p[0].abs_diff(100) < 5);
-                assert_eq!(p, [p[0]; 3]);
-            }
-        }
+pub(crate) fn in_bands(scene: &SceneData, p: &GpuRenderParams, seen: &[Pixel], band: usize) -> Clean {
+    let (width, height) = (p.width as usize, p.height as usize);
+    let mut done = Clean { normal: Vec::with_capacity(width * height * 3), strongest: Vec::with_capacity(width * height * 3) };
+    for first in (0..height).step_by(band) {
+        let last = (first + band).min(height);
+        let (top, end) = (first.saturating_sub(REACH), (last + REACH).min(height));
+        let looks: Vec<Look> = (top * width..end * width).into_par_iter()
+            .map(|i| Look::through(scene, p, (i % width) as f32 + 0.5, (i / width) as f32 + 0.5)).collect();
+        let mut rows = Rows { width, height: end - top, top, seen: &seen[top * width..end * width], looks, outline: Vec::new() };
+        rows.outline = rows.all(|i| rows.near(i, 1, 1).any(|(q, ..)| !rows.looks[i].same(&rows.looks[q])));
+        let measured = p.samples >= 4;
+        let mut smooth = if measured { rows.smooth(rows.seen, 0) } else { rows.smooth(&rows.guess_grain(), 0) };
+        for pass in 1..PASSES { smooth = rows.smooth(&smooth, pass); }
+        let strongest = rows.outlines(scene, p, &smooth);
+        // A guess at the grain explains nothing.
+        let normal = if measured { rows.unexplained(&strongest) } else { strongest.clone() };
+        let mine = (first - top) * width..(last - top) * width;
+        done.normal.extend(develop(p, first, &normal[mine.clone()]));
+        done.strongest.extend(develop(p, first, &strongest[mine]));
     }
-
-    #[test]
-    fn isolated_highlights_do_not_survive_as_bright_speckles() {
-        let mut pixels = [12; 11 * 7 * 3];
-        let at = (3 * 11 + 5) * 3;
-        pixels[at..at + 3].copy_from_slice(&[255, 98, 36]);
-        let pixels = denoise_rgb(&pixels, 11, 7, 50);
-        assert!(pixels.iter().all(|&v| v < 18));
-    }
-
-    #[test]
-    fn keeps_flat_backdrops_and_dither() {
-        let pixels = [21, 22, 23, 21, 23, 23, 20, 22, 23];
-        for strength in [1, 50, 100] {
-            assert_eq!(denoise_rgb(&pixels, 1, 3, strength).as_ref(), pixels);
-        }
-    }
-
-    #[test]
-    fn strength_blends_then_smooths_wider_colour_variation_without_erasing_lines() {
-        let mut pixels = Vec::new();
-        for i in 0..15 * 9 {
-            let v = if i % 2 == 0 { 125 } else { 75 };
-            pixels.extend(if i % 15 == 7 { [0, 0, 255] } else { [v, v, 0] });
-        }
-        let sample = |strength| {
-            let filtered = denoise_rgb(&pixels, 15, 9, strength);
-            let line = (4 * 15 + 7) * 3;
-            assert_eq!(&filtered[line..line + 3], [0, 0, 255]);
-            filtered[(4 * 15 + 4) * 3]
-        };
-        assert_eq!(sample(0), 125);
-        assert!(sample(0) > sample(25) && sample(25) > sample(50));
-        assert!(sample(50) > sample(100));
-    }
+    done
 }

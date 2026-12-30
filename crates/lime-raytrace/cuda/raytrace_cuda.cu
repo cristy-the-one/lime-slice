@@ -815,13 +815,16 @@ __device__ __forceinline__ uint8_t to_srgb_u8(float x, float threshold) {
     return (uint8_t)clampf(s * 255.0f + threshold, 0.0f, 255.0f);
 }
 
+__device__ __forceinline__ float brightness(f3 c) { return dot3(c, mk3(0.2126f, 0.7152f, 0.0722f)); }
+
 __global__ void render_kernel(
     GpuRenderParams p,
     const GpuBvhNode* nodes, uint32_t node_count,
     const GpuTriangle* tris,
     const GpuMaterial* mats,
     LightSet set,
-    uint8_t* out_rgb
+    uint8_t* out_rgb, // one of the two: finished pixels,
+    float* out_linear // or linear light and its grain, for Denoise
 ) {
     uint32_t x = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -839,6 +842,7 @@ __global__ void render_kernel(
     f3 fwd = mk3(p.fwd_x, p.fwd_y, p.fwd_z);
 
     f3 acc = splat3(0.0f);
+    float squares = 0.0f;
     for (uint32_t s = 0; s < samples; ++s) {
         float jx = samples > 1 ? rng_next(rng) : 0.5f;
         float jy = samples > 1 ? rng_next(rng) : 0.5f;
@@ -863,10 +867,23 @@ __global__ void render_kernel(
             ? trace_cycles(p, nodes, node_count, tris, mats, set, ray, rng)
             : trace_eevee(p, nodes, node_count, tris, mats, set, ray, rng);
         acc = add3(acc, col);
+        float bright = brightness(col);
+        squares += bright * bright;
     }
 
     f3 exposed = scale3(acc, p.exposure / (float)samples);
-    size_t idx = ((size_t)y * (size_t)p.width + (size_t)x) * 3;
+    size_t pixel = (size_t)y * (size_t)p.width + (size_t)x;
+    if (out_linear) {
+        // The variance of the mean, from how much the samples differ.
+        float mean = brightness(exposed);
+        float grain = fmaxf(0.0f, squares * p.exposure * p.exposure / (float)samples - mean * mean) / fmaxf(1.0f, (float)samples - 1.0f);
+        out_linear[pixel * 4 + 0] = exposed.x;
+        out_linear[pixel * 4 + 1] = exposed.y;
+        out_linear[pixel * 4 + 2] = exposed.z;
+        out_linear[pixel * 4 + 3] = grain;
+        return;
+    }
+    size_t idx = pixel * 3;
     float threshold = ((float)(rng_seed(seed) >> 48) + 0.5f) / 65536.0f;
     out_rgb[idx + 0] = to_srgb_u8(exposed.x, threshold);
     out_rgb[idx + 1] = to_srgb_u8(exposed.y, threshold);
@@ -894,8 +911,8 @@ struct ResidentCudaScene {
     GpuLight* d_lights;
     uint32_t light_count;
     GpuEmitterFace* d_faces;
-    uint8_t* d_rgb;
-    size_t rgb_cap;
+    void* d_out;
+    size_t out_cap;
 };
 
 LIME_EXPORT void* lime_cuda_scene_create_v2(
@@ -916,8 +933,8 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
     s->d_lights = nullptr;
     s->light_count = (uint32_t)light_count;
     s->d_faces = nullptr;
-    s->d_rgb = nullptr;
-    s->rgb_cap = 0;
+    s->d_out = nullptr;
+    s->out_cap = 0;
 
     size_t nodes_sz = (size_t)node_count * sizeof(GpuBvhNode);
     size_t tris_sz = (size_t)tri_count * sizeof(GpuTriangle);
@@ -944,31 +961,37 @@ LIME_EXPORT void* lime_cuda_scene_create_v2(
     return (void*)s;
 }
 
-LIME_EXPORT int32_t lime_cuda_scene_render_v2(
-    void* handle,
-    const GpuRenderParams* params,
-    uint8_t* out_rgb
-) {
-    if (!handle || !params || !out_rgb || params->width == 0 || params->height == 0) return -1;
+static int32_t render_scene(void* handle, const GpuRenderParams* params, void* out, size_t pixel_size, bool linear) {
+    if (!handle || !params || !out || params->width == 0 || params->height == 0) return -1;
     ResidentCudaScene* s = (ResidentCudaScene*)handle;
-    size_t rgb_sz = (size_t)params->width * (size_t)params->height * 3;
-    if (rgb_sz > s->rgb_cap) {
-        if (s->d_rgb) cudaFree(s->d_rgb);
-        s->d_rgb = nullptr;
-        s->rgb_cap = 0;
-        if (cudaMalloc(&s->d_rgb, rgb_sz) != cudaSuccess) return -7;
-        s->rgb_cap = rgb_sz;
+    size_t size = (size_t)params->width * (size_t)params->height * pixel_size;
+    if (size > s->out_cap) {
+        if (s->d_out) cudaFree(s->d_out);
+        s->d_out = nullptr;
+        s->out_cap = 0;
+        if (cudaMalloc(&s->d_out, size) != cudaSuccess) return -7;
+        s->out_cap = size;
     }
     dim3 block(16, 16);
     dim3 grid((params->width + block.x - 1) / block.x, (params->height + block.y - 1) / block.y);
     render_kernel<<<grid, block>>>(
         *params, s->d_nodes, s->node_count, s->d_tris, s->d_mats,
-        LightSet{s->d_lights, s->light_count, s->d_faces}, s->d_rgb
+        LightSet{s->d_lights, s->light_count, s->d_faces},
+        linear ? nullptr : (uint8_t*)s->d_out, linear ? (float*)s->d_out : nullptr
     );
     if (cudaGetLastError() != cudaSuccess) return -12;
     if (cudaDeviceSynchronize() != cudaSuccess) return -13;
-    if (cudaMemcpy(out_rgb, s->d_rgb, rgb_sz, cudaMemcpyDeviceToHost) != cudaSuccess) return -14;
+    if (cudaMemcpy(out, s->d_out, size, cudaMemcpyDeviceToHost) != cudaSuccess) return -14;
     return 0;
+}
+
+LIME_EXPORT int32_t lime_cuda_scene_render_v2(void* handle, const GpuRenderParams* params, uint8_t* out_rgb) {
+    return render_scene(handle, params, out_rgb, 3, false);
+}
+
+// Four floats a pixel: exposed linear light, and the variance of its brightness.
+LIME_EXPORT int32_t lime_cuda_scene_linear(void* handle, const GpuRenderParams* params, float* out_linear) {
+    return render_scene(handle, params, out_linear, 4 * sizeof(float), true);
 }
 
 LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
@@ -979,6 +1002,6 @@ LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
     if (s->d_mats) cudaFree(s->d_mats);
     if (s->d_lights) cudaFree(s->d_lights);
     if (s->d_faces) cudaFree(s->d_faces);
-    if (s->d_rgb) cudaFree(s->d_rgb);
+    if (s->d_out) cudaFree(s->d_out);
     delete s;
 }
