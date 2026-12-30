@@ -3,7 +3,8 @@
  * Scale is applied to that one tessellation. A plate mesh is used only when
  * it is the same shape as the solid on screen.
  */
-import { scaledCanonical } from "../mesh-place.ts";
+import { boundsOf, scaledCanonical } from "../mesh-place.ts";
+import { type StudyFrame } from "./study.ts";
 
 /** Shown when the faces were picked on a solid this study cannot slice. */
 export const STUDY_MESH_REFUSAL =
@@ -80,4 +81,10 @@ export function chooseStudyMesh(input: StudyMeshInput): StudyMesh | { reason: st
   if (picked) return { positions: scaledCanonical(picked, factor), triangles: input.pickedTriangles, unscaled: picked };
   if (factor !== 1) return { reason: STUDY_MESH_REFUSAL };
   return null;
+}
+
+/** The frame of a study on `mesh`: `seat` is how far the plate's mesh was lowered onto the bed, 0 for the solid's own. */
+export function studyFrame(mesh: StudyMesh, scale: number, seat: number): StudyFrame {
+  const { min, max } = boundsOf(mesh.unscaled);
+  return { centre: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], scale: scale > 0 && Number.isFinite(scale) ? scale : 1, lift: seat };
 }

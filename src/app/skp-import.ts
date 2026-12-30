@@ -70,6 +70,7 @@ interface ReadPart {
   bytes: ArrayBuffer;
   sourcePos: Float32Array;
   dontPrint: boolean;
+  color?: string;
   counts: Omit<SkpNotePart, "name" | "dontPrint">;
 }
 
@@ -151,6 +152,7 @@ function landed(read: SkpImportReply): ReadPart[] | null {
       bytes,
       sourcePos,
       dontPrint: part.enclosesNothing,
+      ...(part.color ? { color: part.color } : {}),
       counts: { triangles: part.triangles, openEdges: part.openEdges, turnedFaces: part.turnedFaces, unturnablePieces: part.unturnablePieces },
     });
   }
@@ -158,7 +160,7 @@ function landed(read: SkpImportReply): ReadPart[] | null {
 }
 
 function meshes(parts: readonly ReadPart[]) {
-  return parts.map((part) => ({ name: part.name, fileName: part.fileName, bytes: part.bytes, sourcePos: part.sourcePos, stepTolerance: state.stepTolerance, dontPrint: part.dontPrint }));
+  return parts.map((part) => ({ name: part.name, fileName: part.fileName, bytes: part.bytes, sourcePos: part.sourcePos, stepTolerance: state.stepTolerance, dontPrint: part.dontPrint, color: part.color }));
 }
 
 /** The note, with each part's name as the plate has it: the new objects follow the ones that were there, in order. */

@@ -24,6 +24,8 @@ export interface SkpPartReply {
   turnedFaces: number;
   unturnablePieces: number;
   enclosesNothing: boolean;
+  /** The colour on most of its area, `#rrggbb`; absent when most is unpainted. */
+  color?: string;
   stlB64: string;
 }
 

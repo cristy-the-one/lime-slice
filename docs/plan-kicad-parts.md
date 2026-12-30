@@ -177,7 +177,8 @@ the owner wants Prepare too, it is a small addition, and it changes nothing else
   `solid_new {colour}` at birth. `plate_list` shows each part's `colour`. Anything that is not `#rrggbb` is refused:
   "colour is a hex colour like \"#1c1c1e\"."
 - **Set by a recipe.** `s.colour(&part, "#1c1c1e")` (recipe API bump). A rerun that replaces a part keeps the colour
-  the recipe sets; a colour set by hand on a part the recipe does not colour survives the rerun.
+  the recipe sets; a colour set by hand on a part the recipe does not colour survives the rerun. One the run before had
+  set, and this one does not, goes (since 10.2.0; its glow, material and fits too).
 - **Patterns in `partColours`.** `"Lead *"` matches as `rig.group("Lead *")` does, using the same matcher; a pattern
   that matches nothing is a warning, not a refusal.
 - **Exports.** STEP tree and flat, glb, 3MF assembly and OBJ take the colour by the order of D3.

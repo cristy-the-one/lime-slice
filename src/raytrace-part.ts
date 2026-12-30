@@ -14,6 +14,9 @@ export function visibleInRender(obj: Part): boolean {
   return !forShow(obj) || (obj.glow ?? 0) > 0;
 }
 
+/** Whether something of `parts` gives light in a raytraced view. */
+export const anyLamp = (parts: readonly Part[]): boolean => parts.some((part) => (part.glow ?? 0) > 0);
+
 export function raytraceAppearance(obj: Part, index: number, materialOverride = "auto", animation?: string, call?: string): { material: string; color: string; glow?: number } {
   const preset = obj.glass ? "glass" : typeof obj.material === "string" ? obj.material : "filament";
   const material = forShow(obj) && obj.glow ? "nothing" : materialOverride !== "auto" ? materialOverride : preset;

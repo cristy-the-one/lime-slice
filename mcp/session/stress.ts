@@ -5,13 +5,12 @@
 import { bytesToBase64 } from "../../src/base64.ts";
 import { fnv1aHex } from "../../src/slice-action.ts";
 import { ID_MATRIX, placeMesh, type Mat3, type RigidPose } from "../../src/mesh-place.ts";
-import { boundsOf } from "../../src/modeling/model-calls.ts";
 import { parseStressCells } from "../../src/sim/stress-cells.ts";
 import { patternBlend } from "../../src/sim/pattern-patch.ts";
 import { resolved } from "../../src/strategy.ts";
 import { recipeRefusal, simRecipe } from "../../src/sim/recipe.ts";
-import { chooseStudyMesh, STUDY_MESH_REFUSAL, type StudyMesh } from "../../src/sim/study-mesh.ts";
-import { beltLayerNormal, cloneStudy, namesFaces, placeRegion, readPlace, readRegion, type ObjectStudy, type SimRepresentation, type StudyConstraint, type StudyHold, type StudyLoad, type StudyRegion, type Vec3 as SimVec } from "../../src/sim/study.ts";
+import { chooseStudyMesh, STUDY_MESH_REFUSAL, studyFrame, type StudyMesh } from "../../src/sim/study-mesh.ts";
+import { beltLayerNormal, cloneStudy, namesFaces, placeRegion, readPlace, readRegion, type ObjectStudy, type SimRepresentation, type StudyConstraint, type StudyHold, type StudyLoad, type StudyRegion, type Vec3 as SimVec, type StudyFrame } from "../../src/sim/study.ts";
 import { LABEL } from "../../src/sim/label.ts";
 import { combineStudyBodies, studyCaseNumbers } from "../../src/sim/study-cases.ts";
 import { readBeadSection, withBeads } from "../../src/sim/cards.ts";
@@ -210,6 +209,7 @@ function simSetup(this: Session, input: Record<string, unknown>): Record<string,
   };
   if (namesFaces(study)) study.facesKey = this.shapeKey(obj);
   obj.sim = study;
+  this.studied = { object: obj.id, selected: this.selected };
   return { ok: true, object: obj.id, study, sentence: setupSentence(study, card.polymer, card.provisional), label: LABEL };
 }
 
@@ -466,11 +466,10 @@ function slicedStudyBody(this: Session, obj: PlateObject, saved: ObjectStudy, ch
   if (obj.objectSettings.walls !== undefined && !Array.isArray(body.objects)) body.walls = obj.objectSettings.walls;
   if (obj.objectSettings.infill !== undefined && !Array.isArray(body.objects)) body.infill = obj.objectSettings.infill;
   if (patch) this.patchSliceBody(body, obj, patch);
-  // A place is in the model frame; the sliced mesh is scaled about its source's centre.
-  const box = boundsOf(mesh.unscaled);
-  const centre: SimVec = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2];
+  // Places are the part's own, as faces_find gives them; the plate's mesh is lowered onto the bed and scaled.
+  const frame = studyFrame(mesh, obj.scale, mesh.unscaled === obj.source ? obj.seatMm : 0);
   const regionOf = (region: StudyRegion, role: "hold" | "load" | "target") =>
-    "faces" in region ? this.slicedRegion(obj, study, region.faces, role, mesh.positions, mesh.triangles) : placeRegion(region, centre, obj.scale);
+    "faces" in region ? this.slicedRegion(obj, study, region.faces, role, mesh.positions, mesh.triangles) : placeRegion(region, frame);
   const holds: Record<string, unknown>[] = [];
   for (const hold of study.holds) {
     if (hold.kind === "bed") {
@@ -484,7 +483,7 @@ function slicedStudyBody(this: Session, obj: PlateObject, saved: ObjectStudy, ch
   const loads: Record<string, unknown>[] = [];
   for (const load of study.loads) {
     const region = load.place
-      ? placeRegion(load.place, centre, obj.scale)
+      ? placeRegion(load.place, frame)
       : this.slicedRegion(obj, study, load.faces, "load", mesh.positions, mesh.triangles);
     if ("reason" in region) return refuse("bad-region", region.reason as string);
     if (load.kind === "pressure") {
@@ -525,7 +524,7 @@ function slicedStudyBody(this: Session, obj: PlateObject, saved: ObjectStudy, ch
       checkResolution,
     },
   });
-  return { payload, study };
+  return { payload, study, frame };
 }
 
 async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, checkResolution = true, patch?: SweepPatch): Promise<Record<string, unknown>> {
@@ -540,7 +539,7 @@ async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, 
     return refuse("solve-failed", err instanceof Error && err.message ? err.message : "The stress solve did not finish.");
   }
   this.stressCells = parseStressCells(text, obj.id) ?? this.stressCells;
-  return slicedRunReply(text, study.constraints ?? []);
+  return slicedRunReply(text, study.constraints ?? [], prepared.frame as StudyFrame);
 }
 
 /** One slice and stiffness factor for all loads; a refused/incompatible batch keeps the per-case behavior. */
@@ -668,7 +667,9 @@ function simField(this: Session, input: Record<string, unknown>): Record<string,
 
 function simTarget(this: Session, input: Record<string, unknown>): PlateObject | { reason: string } {
   const requested = typeof input.object === "string" ? input.object : "";
-  const obj = requested ? this.find(requested) : this.selectedObject();
+  // Without a name: the part set up last, until another one with a study is selected.
+  const now = this.selectedObject(), set = this.studied ? this.find(this.studied.object) : undefined;
+  const obj = requested ? this.find(requested) : set?.sim && (this.studied!.selected === this.selected || !now?.sim) ? set : now;
   if (!obj) return { reason: requested ? UNKNOWN_OBJECT : "Load a mesh first." };
   return obj;
 }

@@ -1821,7 +1821,7 @@ impl Session {
     /// Says that `part` and `to`, two parts of one assembly, are meant to be tight (API 1.30): `model_place {object: part,
     /// fit: {to, kind}}`, with kind `"pressed"`, `"glued"`, `"threaded"` or `"snapped"`. The crossing checks then leave the
     /// pair out, on every frame of an animation too, and "Can it go together?" takes it to come apart. Call it after both are
-    /// attached. A rerun keeps the fits set here and the ones a person set.
+    /// attached. A rerun keeps the fits a person set; one of these it no longer sets goes.
     #[track_caller]
     pub fn fit(&mut self, part: &Part, to: &Part, kind: &str) -> Result<Json, Refusal> {
         self.call("model_place", Json::obj().set("object", part.object.as_str()).set("fit", Json::obj().set("to", to.object.as_str()).set("kind", kind)))

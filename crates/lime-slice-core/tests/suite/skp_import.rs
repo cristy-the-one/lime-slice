@@ -110,6 +110,11 @@ fn parts_file_comes_in_part_by_part() {
         assert_eq!(import.left_out.loose_lines, 1, "{file}: the loose line");
         assert_eq!(import.left_out.images, 0, "{file}");
         assert_eq!(import.materials, ["Blue", "Red"], "{file}");
+        // Each part takes the colour that covers most of it; an unpainted one has none.
+        let color = |name: &str| import.parts.iter().find(|p| p.name == name).unwrap().color.clone();
+        assert_eq!(color("Red box").as_deref(), Some("#ff0000"), "{file}");
+        assert_eq!(color("Cube blue").as_deref(), Some("#0000ff"), "{file}");
+        assert_eq!(color("Cube plain"), None, "{file}");
         assert_eq!(
             import.placed_triangles, 70,
             "{file}: 5 cubes, 2 boxes and a box with no top"

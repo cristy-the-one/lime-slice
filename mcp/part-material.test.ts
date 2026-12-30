@@ -117,7 +117,7 @@ assert.equal((await call("model_mass", { object: bob, part: true })).sliced, und
 assert.equal((await call("object_place", { object: frame, material: "nothing" })).ok, true);
 assert.equal((await call("model_place", { object: frame, glass: true })).ok, true);
 assert.equal("glow" in (await rowOf(frame)), false);
-for (const glow of [-1, 101, "2", true]) assert.notEqual(validateTool("model_place", { object: frame, glow }), null, String(glow));
+for (const glow of [-1, 10_001, "2", true]) assert.notEqual(validateTool("model_place", { object: frame, glow }), null, String(glow));
 for (const glow of [0, 3.5, 100]) assert.equal(validateTool("model_place", { object: frame, glow }), null, String(glow));
 const light = await call("model_place", { object: frame, glow: 3.5, colour: "#ffe9a6" });
 assert.deepEqual([light.ok, light.glow, light.colour], [true, 3.5, "#ffe9a6"], show(light));

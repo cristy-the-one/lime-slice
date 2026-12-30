@@ -15,6 +15,7 @@ import {
   type SlicedMargin,
   type StressCheck,
   type StressField,
+  type StudyFrame,
   type StudyLoad,
   type Vec3,
 } from "./study.ts";
@@ -51,6 +52,8 @@ export interface StudyBodyInput {
   checkResolution?: boolean;
   /** Min safety and max deflection. Empty sends a safety factor of 1, so the worst spot is marked. */
   constraints?: StudyTarget[];
+  /** Where the sliced mesh lies against the part: places an agent gave are in the part's own frame. */
+  frame?: StudyFrame;
   /** The part's triangle corners in the model frame. The reply paints these instead of the solved cells. */
   paint?: Float32Array;
 }
@@ -85,6 +88,7 @@ function unitForce(load: StudyLoad, scale: number): Vec3 | { reason: string } {
 export function buildStudyBody(input: StudyBodyInput): string | { reason: string } {
   const scale = input.loadScale ?? 1;
   if (!(scale > 0)) return { reason: "The load scale has to be positive." };
+  const frame = input.frame ?? { centre: [0, 0, 0], scale: 1, lift: 0 };
   const holds: Record<string, unknown>[] = [];
   for (const hold of input.study.holds) {
     if (hold.kind === "bed") {
@@ -92,9 +96,8 @@ export function buildStudyBody(input: StudyBodyInput): string | { reason: string
       continue;
     }
     if (hold.kind === "plane") return { reason: PLANE_HOLD };
-    // A place the MCP set up. The panel's triangles are in the model frame, so it goes as it is.
     if (hold.place) {
-      holds.push({ kind: "region", region: placeRegion(hold.place, [0, 0, 0], 1) });
+      holds.push({ kind: "region", region: placeRegion(hold.place, frame) });
       continue;
     }
     const triangles = input.triangles(hold.faces);
@@ -105,7 +108,7 @@ export function buildStudyBody(input: StudyBodyInput): string | { reason: string
   const loads: Record<string, unknown>[] = [];
   for (const load of input.study.loads) {
     let region: Record<string, unknown>;
-    if (load.place) region = placeRegion(load.place, [0, 0, 0], 1);
+    if (load.place) region = placeRegion(load.place, frame);
     else {
       if (load.faces.length === 0) return { reason: LOAD_FACES_NEXT };
       const triangles = input.triangles(load.faces);

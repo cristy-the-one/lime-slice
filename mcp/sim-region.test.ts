@@ -141,4 +141,31 @@ function inside(at: number[] | undefined, centre: Vec, radius: number): boolean 
   }
 }
 
+{
+  // A bar modelled 12.4 mm above the bed. The plate's mesh is lowered onto it when the bar is committed; the places,
+  // and the hot spot, stay the bar's own, as faces_find gives them.
+  const session = new Session(engine);
+  const made = await session.call("solid_new", { primitive: "box", dx: 40, dy: 8, dz: 4.8, centre: [10, 5, 14.8] }).catch(() => null);
+  if (made?.ok === true) {
+    const object = String(made.object);
+    const end: Vec = [30, 5, 17.2];
+    const solve = async () => {
+      const setup = await session.call("sim_setup", {
+        object, representation: "sliced", hMm: 2, card: "inhouse-petg",
+        fixtures: [{ kind: "region", region: { box: { min: [-11, 0, 12], max: [-4, 10, 18] } } }],
+        loads: [{ kind: "force", region: { box: { min: [27, 0, 12], max: [31, 10, 18] } }, magnitude: 2, direction: [0, 0, -1] }],
+        constraints: [{ kind: "maxDeflectionMm", value: 5, region: { sphere: { centre: end, radiusMm: 3 } } }],
+      });
+      check("raised: the sentence says what is held", String(setup.sentence).startsWith("Held a place, 2 N on a place"), String(setup.sentence));
+      const reply = await session.call("sim_run", { checkResolution: false });
+      const margin = (reply.margins as Margin[] | undefined)?.[0];
+      check("raised: runs where the bar stands", reply.ok === true && inside(margin?.hotSpot?.at, end, 4), JSON.stringify([reply.reason, margin?.hotSpot]));
+      return margin?.value;
+    };
+    const before = await solve();
+    check("raised: committed", (await session.call("model_commit", { object })).ok === true);
+    check("raised: the same answer once it is on the plate", before !== undefined && before === (await solve()), String(before));
+  }
+}
+
 done("sim-region: ok");

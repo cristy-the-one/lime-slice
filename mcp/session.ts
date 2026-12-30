@@ -163,6 +163,8 @@ export class Session {
   }
   /** The last sliced study's cells, for `layer_image`'s stress and safety colours. */
   stressCells: StressCells | null = null;
+  /** The part sim_setup set up last, and what was selected then: the study sim_run without an object runs. */
+  studied: { object: string; selected: string | null } | null = null;
   lastPreview: SolidView | null = null;
   /** The last kernel fuse's plain and retried volumes. Tests read it. It is not a tool reply. */
   lastFuseTrace: Record<string, unknown> | null = null;

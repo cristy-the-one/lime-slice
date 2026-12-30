@@ -13,7 +13,7 @@ import { runAnimation } from "../animation-run.ts";
 import { GIF_END, gifHead } from "../animation-gif.ts";
 import { frameBackground, hexRgb } from "../frame-draw.ts";
 import { drawFrames, type FrameJob, frameWorkers } from "../frame-pool.ts";
-import { RaytraceError, raytraceFrames, type RaytraceOptions } from "../raytrace.ts";
+import { lampsRefusal, RaytraceError, raytraceFrames, type RaytraceOptions } from "../raytrace.ts";
 import { BACKGROUND, readBackground, readCamera } from "../render.ts";
 import { listExtra, parsePlugin, pluginsDir, readPlugin, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
@@ -211,6 +211,8 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   // GIF's palette is fixed (3/3/2 with that frame's background exact), so each frame is encoded on its own and written in
   // its turn. The few frames drawn ahead of that are all that is held, and memory does not grow with the frame count.
   const partial = (path: string) => `${path}.partial`;
+  const dark = rows ? lampsRefusal(rows, options.raytrace) : null;
+  if (dark) return refuse("bad-view", dark);
   // GIF and Animated PNG loop: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
   // hold that pose twice (endsWhereItStarts). The PNG frames keep every frame.
   const loopCount = (gifPath || apngPath) && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;

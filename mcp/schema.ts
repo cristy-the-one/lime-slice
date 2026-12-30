@@ -57,13 +57,13 @@ const raytrace = {
     device: { enum: ["auto", "cpu", "gpu"], description: "Auto uses CUDA when available. Explicit gpu requires CUDA." },
     samples: { type: "integer", minimum: 1, maximum: 512, description: "Samples per pixel, default 32." },
     bounces: { type: "integer", minimum: 1, maximum: 16, description: "Light bounces in Cycles. Default 6." },
-    lighting: { enum: ["day", "evening", "night"], description: "Ambient light preset. Default day." },
+    lighting: { enum: ["day", "evening", "night", "lamps"], description: "Ambient light preset, default day. lamps: only the parts that glow give light." },
     backdrop: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "#rrggbb, overrides background." },
     denoise: {
       description: "Denoising is off by default (false or 0). Use 1–49 to keep more detail, 50 or true for normal, and 51–100 for stronger smoothing.",
       oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { type: "boolean" }],
     },
-    exposure: { type: "number", minimum: 0.1, maximum: 8, description: "Brightness multiplier." },
+    exposure: { type: "number", minimum: 0.1, maximum: 64, description: "Brightness multiplier." },
     floor: { enum: ["bed", "studio", "none"], description: "Default none." },
   },
 };

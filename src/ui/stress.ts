@@ -33,6 +33,7 @@ import {
   restPositions,
   scalarOf,
   setupGap,
+  type StudyFrame,
   vertexColours,
   type CannedResult,
   type ConstraintLimits,
@@ -74,6 +75,8 @@ export interface StressHooks {
   sliceRequest(patch?: { walls?: number; infill?: number; pattern?: "lines" | "grid" | "gyroid" | "lightning" }): Record<string, unknown> | { reason: string } | null;
   /** Face triangles in the model frame, wound as the solid stores them. */
   faceTriangles(faces: readonly number[]): FaceTriangles;
+  /** Where the mesh a study slices lies against the part. */
+  studyFrame(): StudyFrame | null;
   /**
    * The part's triangles in the model frame, split to `edgeMm`, for the bridge to paint, and the map from that
    * frame to the frame the solid is drawn in. Null when no solid is on screen: the bridge then draws its cells.
@@ -800,6 +803,7 @@ function studyText(
     study: draft,
     card,
     triangles: (faces) => hooks?.faceTriangles(faces) ?? [],
+    frame: hooks?.studyFrame() ?? undefined,
     loadScale: patch?.loadScale,
     checkResolution: byId<HTMLInputElement>("#stressCheckResolution")?.checked !== false,
     constraints: panelTargets(),

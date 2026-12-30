@@ -131,6 +131,30 @@ test("A missing renderer leaves Pose usable", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("Only lamps waits for a part that glows, and falls back to Night without one", async ({ page }) => {
+  await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
+  await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: { ok: true, device: "rust-cpu", engine: "cycles", pngB64 } }));
+  await page.locator("#tabPose").click();
+  const only = page.locator('#rtLighting option[value="lamps"]'), lamp = page.locator('[data-pose-glow="part"]');
+  await page.keyboard.press("Control+Shift+r");
+  await expect(only).toBeDisabled();
+  await expect(only).toHaveAttribute("title", /Turn up a part's Glow/);
+  await page.locator("#rtClose").click();
+  await lamp.fill("2500");
+  await lamp.press("Tab");
+  await page.keyboard.press("Control+Shift+r");
+  await page.locator("#rtLighting").selectOption("lamps");
+  const lit = page.waitForRequest("**/api/raytrace/render");
+  await page.locator("#rtRun").click();
+  expect((await lit).postDataJSON()).toMatchObject({ lighting: "lamps", parts: [{ glow: 2500 }] });
+  await expect(page.locator("#rtRun")).toBeEnabled();
+  await page.locator("#rtClose").click();
+  await lamp.fill("0");
+  await lamp.press("Tab");
+  await page.keyboard.press("Control+Shift+r");
+  await expect(page.locator("#rtLighting")).toHaveValue("night");
+});
+
 test("lights, a square finish and denoising follow the saved camera into Live RT", async ({ page }) => {
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true } }));
   await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {

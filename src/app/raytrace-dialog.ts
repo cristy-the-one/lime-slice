@@ -7,7 +7,7 @@ import { base64ToBytes, bytesToBase64 } from "../base64.ts";
 import { encodeStl } from "../mesh-place.ts";
 import { isHidden } from "../model-hidden.ts";
 import { posedPositions } from "../model-space.ts";
-import { raytraceAppearance, visibleInRender } from "../raytrace-part.ts";
+import { anyLamp, raytraceAppearance, visibleInRender } from "../raytrace-part.ts";
 import type { PlateObject } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
@@ -27,7 +27,7 @@ interface RaytracePartPayload {
 }
 
 interface Lighting {
-  lighting: "day" | "evening" | "night";
+  lighting: "day" | "evening" | "night" | "lamps";
   backdrop?: string;
 }
 
@@ -119,12 +119,18 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     floor: parsed.floor === "studio" || parsed.floor === "none" ? parsed.floor : "bed",
     material: typeof parsed.material === "string" && parsed.material ? parsed.material : DEFAULT_PREFS.material,
     fov: number(parsed.fov, 15, 90, DEFAULT_PREFS.fov),
-    exposure: number(parsed.exposure, 0.2, 4, DEFAULT_PREFS.exposure),
-    lighting: parsed.lighting === "night" || parsed.lighting === "evening" ? parsed.lighting : "day",
+    exposure: number(parsed.exposure, 0.2, 64, DEFAULT_PREFS.exposure),
+    lighting: lightingOf(parsed.lighting),
     backdrop: typeof parsed.backdrop === "string" && /^#[\da-f]{6}$/i.test(parsed.backdrop) ? parsed.backdrop : undefined,
     denoise: parsed.denoise === true,
     denoiseStrength: Math.round(number(parsed.denoiseStrength, 1, 100, 50)),
   };
+}
+
+/** Only lamps needs one: without it the choice falls back to Night, and says why it is shut. */
+function lightingOf(value: unknown): Lighting["lighting"] {
+  if (value === "lamps") return anyLamp(state.plate.objects) ? value : "night";
+  return value === "night" || value === "evening" ? value : "day";
 }
 
 const RESOLUTIONS = new Map([
@@ -464,6 +470,7 @@ export function openRaytraceDialog(): void {
                 <option value="day">Day</option>
                 <option value="evening">Evening</option>
                 <option value="night">Night</option>
+                <option value="lamps">Only lamps</option>
               </select>
             </div>
             <div class="rt-field">
@@ -505,7 +512,7 @@ export function openRaytraceDialog(): void {
             </div>
             <div class="rt-field">
               <label for="rtExposure">Exposure</label>
-              <input id="rtExposure" type="number" min="0.2" max="4" step="0.05" value="1.05" />
+              <input id="rtExposure" type="number" min="0.2" max="64" step="0.05" value="1.05" />
             </div>
           </div>
         </fieldset>
@@ -608,6 +615,10 @@ export function openRaytraceDialog(): void {
     const camera = poseCamera();
     fovInput.disabled = camera !== null;
     if (camera) fovInput.value = String(camera.fov);
+    const lamps = lightingSel.querySelector<HTMLOptionElement>('[value="lamps"]')!;
+    lamps.disabled = !anyLamp(state.plate.objects);
+    lamps.title = lamps.disabled ? "No part glows. Turn up a part's Glow in Pose first." : "Only what glows gives light: no studio lights, no sky.";
+    lightingSel.value = lightingOf(lightingSel.value);
     bouncesInput.disabled = engineSel.value === "eevee";
     backdropInput.disabled = !useBackdrop.checked;
 
@@ -628,7 +639,7 @@ export function openRaytraceDialog(): void {
       engine: engineSel.value === "eevee" ? "eevee" : "cycles",
       device: deviceSel.value === "gpu" || deviceSel.value === "cpu" ? deviceSel.value : "auto",
       resolution: resSel.value,
-      lighting: lightingSel.value === "night" || lightingSel.value === "evening" ? lightingSel.value : "day",
+      lighting: lightingOf(lightingSel.value),
       backdrop: useBackdrop.checked ? backdropInput.value : undefined,
       denoise: denoiseInput.checked,
       denoiseStrength: preferredStrength,
@@ -638,7 +649,7 @@ export function openRaytraceDialog(): void {
       floor: floorSel.value === "studio" || floorSel.value === "none" ? floorSel.value : "bed",
       material: matSel.value,
       fov: Math.max(15, Math.min(90, Number(fovInput.value) || 40)),
-      exposure: Math.max(0.2, Math.min(4, Number(expInput.value) || 1.05)),
+      exposure: Math.max(0.2, Math.min(64, Number(expInput.value) || 1.05)),
     };
   }
   // Only process a full still. Coalesce edits while the backend filters the original pixels.

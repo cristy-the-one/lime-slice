@@ -15,7 +15,7 @@ import { ProtocolError } from "../engine.ts";
 import { layerPaths, pathsPng, type LayerStress, pathsSvg } from "../layer-out.ts";
 import { replyOffset } from "../../src/bed-offset.ts";
 import { pngFromRgb, renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
-import { RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
+import { lampsRefusal, RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
 import type { DimSpec } from "../render-dims.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
@@ -193,6 +193,8 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   let dimRows: Record<string, unknown>[] | undefined;
   const tracedParts = raytrace && raytraceParts(rows, meshes, chosen);
   if (tracedParts?.length === 0) return refuse("no-mesh", "There are no visible parts to raytrace.");
+  const dark = lampsRefusal(rows, raytrace);
+  if (dark) return refuse("bad-view", dark);
   const traceFit = raytrace && (fit ?? unionBox(meshes.map((part, i) => visibleInRender(rows[i]!) && part.length >= 9 ? boundsOf(part) : null)));
   const pending: { path: string; png: Uint8Array }[] = [];
   for (const [index, { label, camera }] of cameras.entries()) {

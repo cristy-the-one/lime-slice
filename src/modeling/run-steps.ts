@@ -9,7 +9,7 @@ import { runCombined, runComposite, runsAsComposite, isCellArray, storeGroup, wa
 import type { Box } from "./anchors.ts";
 import { nodeHandle, parseNode, type SolidView } from "./model-calls.ts";
 import { opLabel, type GroupOp, type ModelNode, type ModelOp, type NodeId } from "../model-tree.ts";
-import { groupSkipsMesh, guardReadsBefore, queuedGuardAt } from "../recipe/queue.ts";
+import { groupSkipsMesh, guardReadsBefore, lostTogether, queuedGuardAt } from "../recipe/queue.ts";
 
 type Body = Record<string, unknown>;
 
@@ -266,22 +266,27 @@ export async function runInOne(port: StepsPort, raws: Body[], combine: "cut" | "
   const name = label?.trim() || `${steps.length} ${combine}s in one boolean`;
   const source = { kind: "batch", combine, ops: raws.length };
   const group: GroupOp = { kind: "group", label: name.slice(0, 80), source, steps, combine };
+  const before = port.current();
+  const prior = port.solid();
   const { done } = await port.probeApply({ op: group, typed: source }, Math.max(port.budgetMs, steps.length * 250));
   if (done.ok !== true) return { ...done, applied: 0, ...(failures.length ? { failures } : {}) };
   const node = parseNode(done.node);
+  // One step's guard, for them all: Open CASCADE may drop the part and keep the tools, and say it is done.
+  const now = port.solid();
+  const lost = prior && now && node !== null ? lostTogether(steps, prior, now) : null;
+  if (lost) return { ok: false, code: "step-guard", reason: (await port.back(before, node!)) ?? lost.reason, applied: 0, ...(failures.length ? { failures } : {}) };
   if (label?.trim() && node !== null) port.rename(node, label);
   const failed = (done.combined as { failed?: { index: number; reason: string }[] } | undefined)?.failed ?? [];
   for (const row of failed) failures.push({ index: indexOf[row.index] ?? row.index, reason: row.reason });
   failures.sort((a, b) => Number(a.index) - Number(b.index));
   const { combined: _combined, ...rest } = done;
-  const solid = port.solid();
   return {
     ...rest,
     applied: steps.length - failed.length,
     combined: steps.length,
     ...(failures.length ? { failures, note: `${failures.length} op${several(failures.length, " was", "s were")} left out; the rest applied in one step.` } : {}),
-    fingerprint: solid?.fingerprint ?? null,
-    bounds: solid?.bounds ?? null,
+    fingerprint: now?.fingerprint ?? null,
+    bounds: now?.bounds ?? null,
   };
 }
 

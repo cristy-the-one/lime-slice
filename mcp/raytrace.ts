@@ -1,7 +1,7 @@
 /** The native raytracer uses the same posed meshes, camera directions and colour precedence as MCP's raster views. */
 import { encodeStl, type Bounds } from "../src/mesh-place.ts";
 import { rgbColour } from "../src/part-colour.ts";
-import { raytraceAppearance, visibleInRender } from "../src/raytrace-part.ts";
+import { anyLamp, raytraceAppearance, visibleInRender } from "../src/raytrace-part.ts";
 import { eventLoopTurn } from "./animation-run.ts";
 import { type Engine, NO_RAYTRACER } from "./engine.ts";
 import { encodeFrame, frameBackground, framePieces, isAnimated, type FrameBytes, type FramePixels } from "./frame-draw.ts";
@@ -14,7 +14,7 @@ export interface RaytraceOptions {
   device?: "auto" | "cpu" | "gpu";
   samples?: number;
   bounces?: number;
-  lighting?: "day" | "evening" | "night";
+  lighting?: "day" | "evening" | "night" | "lamps";
   backdrop?: string;
   denoise?: boolean | number;
   exposure?: number;
@@ -22,6 +22,11 @@ export interface RaytraceOptions {
 }
 
 export class RaytraceError extends Error {}
+
+/** Only lamps, and none of them lit: the picture would be black. */
+export function lampsRefusal(rows: readonly PlateObject[], options?: RaytraceOptions): string | null {
+  return options?.lighting === "lamps" && !anyLamp(rows) ? "lighting \"lamps\" shows only what the glowing parts light, and none glows. Give one a glow: model_place {object, glow}." : null;
+}
 
 export function raytraceParts(rows: readonly PlateObject[], meshes: readonly Float32Array[], overrides?: ReadonlyMap<string, [number, number, number]>, colors?: ReadonlyMap<string, string>) {
   return rows.flatMap((row, i) => {

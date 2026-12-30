@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { placementOthers } from "../../src/recipe/place-scope.ts";
 import { plainModelError } from "../../src/modeling/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
-import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
+import { evaluateMember, type Fit, memberFields, memberPose, samePose } from "../../src/assembly.ts";
 import { applyPose, copyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
 import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
 import { meshVolume } from "../../src/interference.ts";
@@ -38,7 +38,7 @@ import { builtText, onlySays, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { callsNear, DEFAULT_LIMITS, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT, looksOf, type Looks } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -1071,6 +1071,9 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const repositioned = new Set<string>();
   /** --- API 1.16. Each new part's id and the old handle it took: what the assemblies the run built name. */
   const handed = new Map<string, string>();
+  /** What this run said of its parts, before they take what a person had set. */
+  const looks: Record<string, Looks> = Object.fromEntries(created.flatMap((id) => { const part = this.find(id); return part ? [[id, looksOf(part)]] : []; }));
+  const fits = this.assemblies.flatMap((row) => (row.fits ?? []).filter((fit) => created.includes(fit.a) && created.includes(fit.b)));
   // The loops as they stood, before a part that is taken off the plate takes its own along, and what their parts are
   // called. The new run's own, still under its new ids, are not among them.
   const loopsBefore = replacing ? this.liveAssemblies().flatMap((row) => row.closures ?? []).filter((row) => !created.includes(row.a.member) && !created.includes(row.b.member)) : [];
@@ -1086,8 +1089,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
         continue;
       }
       used.add(oldId);
-      if (asItWas.has(newId)) await this.keepOwn(oldId, newId, placed.has(newId), modelPlaced.has(newId), rebuild!.run.id);
-      else await this.takeOver(oldId, newId, !placed.has(newId), !modelPlaced.has(newId), rebuild?.run.before === null && rebuild.obj.id === oldId);
+      looks[oldId] = looks[newId] ?? {};
+      const said = replacing.stored.looks?.[oldId];
+      if (asItWas.has(newId)) await this.keepOwn(oldId, newId, placed.has(newId), modelPlaced.has(newId), rebuild!.run.id, said);
+      else await this.takeOver(oldId, newId, !placed.has(newId), !modelPlaced.has(newId), rebuild?.run.before === null && rebuild.obj.id === oldId, said);
       handed.set(newId, oldId);
       if (modelPlaced.has(newId)) repositioned.add(oldId);
       if (object === newId) object = oldId;
@@ -1108,7 +1113,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   }
   // --- API 1.16. The assemblies the new run built take the place of the old run's, under the old handles, with their
   // joints and couplings (src/recipe/rerun-assembly.ts).
-  if (handed.size) this.assemblies = rerunAssemblies(this.assemblies, handed);
+  if (handed.size) this.assemblies = rerunAssemblies(this.assemblies, handed, replacing?.stored.fits);
   const lost = lostLoopsSentence(lostLoops(loopsBefore, this.liveAssemblies(), new Set(replacing?.stored.objects)), (id) => namesBefore.get(id) ?? id);
   const loopWarnings = lost ? [`${lost} Close ${/ \d+ loops /.test(lost) ? "them" : "it"} in the recipe (s.close_loop), or again with model_place {loop}.`] : [];
   // A replaced part can have a new assembled pose. Refresh its stored parent offset (and its children's offsets)
@@ -1155,7 +1160,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   // an entry whose parts are still on the plate, as `<name>@<part>`.
   const sha256 = bodyHash(built.source);
   const changed = [...touched].filter(([id, before]) => (this.find(id)?.tree?.current ?? null) !== before).map(([id]) => id);
-  const entry: RustRecipe = { source: built.source, params, objects: [...created], ...(data ? { data } : {}), ...(footprints ? { footprints } : {}), ...(file ? { path: file.path } : {}), sha256, at: (this.recipeSeq += 1), ...(changed.length ? { changed } : {}), ...(plugin ? { plugin: { id: plugin.id, version: plugin.version, sha256: plugin.sha256 } } : {}), ...(usedIngredients.length ? { ingredients: resolved.used } : {}), ...(usedPins ? { uses: usedPins } : {}) };
+  const entry: RustRecipe = { source: built.source, params, objects: [...created], ...(data ? { data } : {}), ...(footprints ? { footprints } : {}), ...(file ? { path: file.path } : {}), sha256, at: (this.recipeSeq += 1), ...(changed.length ? { changed } : {}), ...(plugin ? { plugin: { id: plugin.id, version: plugin.version, sha256: plugin.sha256 } } : {}), ...(usedIngredients.length ? { ingredients: resolved.used } : {}), ...(usedPins ? { uses: usedPins } : {}), ...saidOf(created, looks, fits, handed) };
   this.recipePreviewHashes.delete(name);
   this.recipePreviewSources.delete(name);
   let entryKey: string | null = null;
@@ -1387,11 +1392,18 @@ async function recipeDescribe(this: Session, body: string, limitMs?: number): Pr
   return { params, target };
 }
 
+/** What a run said of its parts, under the handles they have now, for its record. */
+function saidOf(parts: readonly string[], looks: Record<string, Looks>, fits: readonly Fit[], handed: ReadonlyMap<string, string>): Pick<RustRecipe, "looks" | "fits"> {
+  const to = (id: string) => handed.get(id) ?? id;
+  const said = Object.fromEntries(parts.flatMap((id) => (Object.keys(looks[id] ?? {}).length ? [[id, looks[id]!]] : [])));
+  return { ...(Object.keys(said).length ? { looks: said } : {}), ...(fits.length ? { fits: fits.map((fit) => ({ ...fit, a: to(fit.a), b: to(fit.b) })) } : {}) };
+}
+
 /**
  * --- I22. The object `newId` takes the handle `oldId`: the old one leaves the plate, and the new one takes its handle,
  * its place in the list, its name and, unless the run placed it, its place on the plate and in the model.
  */
-async function takeOver(this: Session, oldId: string, newId: string, keepPlace: boolean, keepModelPlace: boolean, keepOld = false): Promise<void> {
+async function takeOver(this: Session, oldId: string, newId: string, keepPlace: boolean, keepModelPlace: boolean, keepOld = false, said: Looks = {}): Promise<void> {
   const old = this.find(oldId);
   const made = this.find(newId);
   if (!old || !made) return;
@@ -1416,12 +1428,9 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   // "Don't print" is the person's after the part is first made: a rerun never sets it again.
   if (old.dontPrint) made.dontPrint = true;
   else delete made.dontPrint;
-  // A colour the run set (s.colour) is the recipe's and stands; a part the recipe does not colour keeps the one it had,
-  // set by hand or by an earlier run (docs/plan-kicad-parts.md, section 3).
-  if (!made.color && old.color) made.color = old.color;
-  if (made.glow === undefined && old.glow) made.glow = old.glow;
-  // What it is made of, the same.
-  if (made.material === undefined && old.material !== undefined) made.material = old.material;
+  // A colour, glow or material the run set is the recipe's and stands. One it does not set is kept when a person set it
+  // (docs/plan-kicad-parts.md, section 3), and goes when it is what the run before had said.
+  for (const [key, value] of Object.entries(looksOf(old))) if (!(key in looksOf(made)) && value !== said[key as keyof Looks]) Object.assign(made, { [key]: value });
   if (keepPlace) {
     made.orient = [...old.orient] as Mat3;
     made.scale = old.scale;
@@ -1439,15 +1448,15 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
  * The new part `newId` was built just as `oldId` had been, and `oldId` has steps or branches made by hand: it stays, on the
  * step it shows, under the new run's stamp, and where the new run set a place or a colour it takes that.
  */
-async function keepOwn(this: Session, oldId: string, newId: string, place: boolean, modelPlace: boolean, runId: string): Promise<void> {
+async function keepOwn(this: Session, oldId: string, newId: string, place: boolean, modelPlace: boolean, runId: string, said: Looks = {}): Promise<void> {
   const old = this.find(oldId);
   const made = this.find(newId);
   const ran = old?.tree ? runsOnPath(old.tree).find((row) => row.id === runId) : undefined;
   const now = made?.tree ? runsOnPath(made.tree).at(-1) : undefined;
   if (!old?.tree || !made || !ran || !now) return;
   old.tree = markedRun(old.tree, ran.ids, now.id, now.stamp ?? null);
-  if (made.color) old.color = made.color;
-  if (made.glow !== undefined) old.glow = made.glow;
+  for (const key of ["color", "glow", "material"] as const) if (said[key] !== undefined && old[key] === said[key]) delete old[key];
+  Object.assign(old, looksOf(made));
   if (place) {
     old.orient = [...made.orient] as Mat3;
     old.scale = made.scale;
