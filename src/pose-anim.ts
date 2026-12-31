@@ -1,4 +1,5 @@
 /** Shared, side-effect-free sampling of named assembly poses. Times and angles are seconds and degrees. */
+import type { Program } from "./material-nodes.ts";
 import { jointAt, memberPose, readJoint, rotationQuaternion, solveAssembly, type Assembly, type Member, type PoseOf } from "./assembly.ts";
 import { boundsOf, type Bounds } from "./mesh-place.ts";
 import { applyPose, boxUnder, type Affine } from "./model-space.ts";
@@ -38,7 +39,7 @@ export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, suc
 export const isBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 /** `positions` and `centre` are in the part frame, before its model pose. */
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
-export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true; /** A part for show (`forShow`): drawn, and in nobody's way. */ show?: true }
+export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** The steps of its material's pattern: the server's frames draw them (`src/pattern-paint.ts`). */ pattern?: Program; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true; /** A part for show (`forShow`): drawn, and in nobody's way. */ show?: true }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
 export interface AnimationIssue { line?: number; reason: string }
 /**

@@ -5,16 +5,17 @@
 import { apngFrame } from "../src/animation-png.ts";
 import type { Bounds } from "../src/mesh-place.ts";
 import { bearingGhostMesh } from "../src/model-bearing.ts";
-import { posedPositions } from "../src/model-space.ts";
+import { IDENTITY_POSE, inversePose, posedPositions } from "../src/model-space.ts";
+import { linearColour } from "../src/material-nodes.ts";
 import type { AnimationFrame, AnimationPart } from "../src/pose-anim.ts";
 import { gifFrameAfter } from "./animation-gif.ts";
-import { type Camera, type CameraSpec, partPaletteColour, renderMesh, renderRgb } from "./render.ts";
+import { type Camera, type CameraSpec, partPaletteColour, renderMesh, renderRgb, type RenderOptions } from "./render.ts";
 import { springMeshAt } from "./spring-meshes.ts";
 
 type Rgb = [number, number, number];
 
 /** What drawing reads of a part. */
-export type DrawPart = Pick<AnimationPart, "object" | "positions" | "spring" | "bearing" | "colour" | "glass">;
+export type DrawPart = Pick<AnimationPart, "object" | "positions" | "spring" | "bearing" | "colour" | "glass" | "pattern">;
 /** What drawing reads of a sampled frame. */
 export type DrawFrame = Pick<AnimationFrame, "poses" | "colors" | "background" | "springs" | "bearings" | "hidden">;
 
@@ -63,9 +64,9 @@ export function joinedPositions(parts: ArrayLike<number>[]): Float32Array {
  * length there, which the renderer draws smooth (`RenderOptions.smoothSpans`), as render_view and Pose do: no facet
  * stripes along the wire (PR #980 review). `glass` is the spans of the parts of glass, drawn see-through.
  */
-export function framePieces(parts: readonly DrawPart[], frame: DrawFrame, partColours?: ReadonlyMap<string, Rgb>): { meshes: Float32Array[]; tints: { start: number; end: number; rgb: Rgb }[]; smoothSpans: { start: number; end: number }[]; glass: { start: number; end: number }[] } {
+export function framePieces(parts: readonly DrawPart[], frame: DrawFrame, partColours?: ReadonlyMap<string, Rgb>): { meshes: Float32Array[]; tints: NonNullable<RenderOptions["partTints"]>; smoothSpans: { start: number; end: number }[]; glass: { start: number; end: number }[] } {
   let start = 0;
-  const tints: { start: number; end: number; rgb: Rgb }[] = [];
+  const tints: NonNullable<RenderOptions["partTints"]> = [];
   const smoothSpans: { start: number; end: number }[] = [];
   const glass: { start: number; end: number }[] = [];
   const meshes = parts.map((part, at) => {
@@ -79,7 +80,8 @@ export function framePieces(parts: readonly DrawPart[], frame: DrawFrame, partCo
     const end = start + mesh.length / 9;
     // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
     const color = frame.colors.get(part.object) ?? part.colour;
-    tints.push({ start, end, rgb: partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
+    const asked = partColours?.get(part.object), pattern = part.pattern && !asked && !spring && !bearingMesh ? { program: part.pattern, own: linearColour(color ?? "#b8c0cc"), toPart: inversePose(pose ?? IDENTITY_POSE) } : undefined;
+    tints.push({ start, end, rgb: asked ?? (color ? hexRgb(color) : partPaletteColour(at)), ...(pattern ? { pattern } : {}) });
     if (spring) smoothSpans.push({ start, end });
     if (part.glass && end > start) glass.push({ start, end });
     start = end;

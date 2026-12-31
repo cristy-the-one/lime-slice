@@ -6,6 +6,8 @@
  *
  * Pure TypeScript, shared by the desktop/web app and the MCP server.
  */
+import { colourAt, cutFine, type Finish } from "./pattern-paint.ts";
+import { linearColour } from "./material-nodes.ts";
 import { zipSync } from "fflate";
 import { exportParts, memberPose, rotationQuaternion, type Assembly, type Member } from "./assembly.ts";
 import { encodeStl, type Mat3 } from "./mesh-place.ts";
@@ -48,8 +50,6 @@ export interface PoseExportMember {
   /** How metal and how rough its material is. Absent is printed plastic. */
   finish?: Finish;
 }
-
-export interface Finish { metal: number; roughness: number }
 
 export interface OrderedPoseExport {
   assemblyName: string;
@@ -616,7 +616,7 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
   const materialByKey = new Map<string, number>();
   const materials: Record<string, unknown>[] = [];
   const materialFor = (hex: string | undefined, glass: boolean, finish?: Finish): number => {
-    const key = hex ?? DEFAULT_COLOR;
+    const key = finish?.pattern ? "#ffffff" : (hex ?? DEFAULT_COLOR);
     const mapKey = `${glass ? `${key}|glass` : key}${finish ? `|${finish.metal}|${finish.roughness}` : ""}`;
     const existing = materialByKey.get(mapKey);
     if (existing !== undefined) return existing;
@@ -640,17 +640,27 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
   const meshByKey = new Map<string, number>();
   const meshes: Record<string, unknown>[] = [];
   const meshFor = (partIndex: number, color: string | undefined, glass: boolean, finish?: Finish): number | undefined => {
-    const acc = partAccessors[partIndex];
+    let acc = partAccessors[partIndex] as { pos: number; norm: number; colour?: number } | null;
     if (!acc) return undefined;
     const matIdx = materialFor(color, glass, finish);
-    const key = `${partIndex}:${matIdx}`;
+    const key = `${partIndex}:${matIdx}${finish?.pattern ? `:${color}:${finish.pattern.code.join()}` : ""}`;
     const existing = meshByKey.get(key);
     if (existing !== undefined) return existing;
+    if (finish?.pattern) {
+      // The pattern's colour at each corner, on a mesh cut fine enough to show it.
+      const fine = cutFine(ordered.parts[partIndex]!.positions), own = linearColour(color ?? DEFAULT_COLOR), painted = new Uint16Array((fine.length / 3) * 4);
+      for (let i = 0; i * 3 < fine.length; i++) painted.set([...colourAt(finish.pattern, [fine[i * 3]!, fine[i * 3 + 1]!, fine[i * 3 + 2]!], own).map((v) => Math.round(v * 65535)), 65535], i * 4);
+      const span = bin.append(painted);
+      bufferViews.push({ buffer: 0, byteOffset: span.byteOffset, byteLength: span.byteLength, target: 34962 });
+      accessors.push({ bufferView: bufferViews.length - 1, componentType: 5123, normalized: true, count: fine.length / 3, type: "VEC4" });
+      const colour = accessors.length - 1;
+      acc = { pos: addFloatAccessor(fine, "VEC3", 34962, true), norm: addFloatAccessor(computeFlatNormals(fine), "VEC3", 34962), colour };
+    }
     const idx = meshes.length;
     meshByKey.set(key, idx);
     meshes.push({
       name: ordered.parts[partIndex]!.name,
-      primitives: [{ attributes: { POSITION: acc.pos, NORMAL: acc.norm }, material: matIdx }],
+      primitives: [{ attributes: { POSITION: acc.pos, NORMAL: acc.norm, ...(acc.colour === undefined ? {} : { COLOR_0: acc.colour }) }, material: matIdx }],
     });
     return idx;
   };

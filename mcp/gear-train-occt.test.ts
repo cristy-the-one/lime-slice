@@ -161,5 +161,16 @@ check("turned alone by half a tooth, the real gears cross", alone.ok === true &&
   const crossed = await exact(pin, bar);
   check("the rack moved alone by half a pitch, they cross", crossed?.verdict === "crossing", show(crossed));
 }
+{
+  // Said as model_apply says it, a gear or a primitive with nothing there yet to join is the part itself.
+  const volume = (made: Reply) => Number((made.fingerprint as { volumeMm3?: number } | undefined)?.volumeMm3);
+  const same = await call("solid_new", { feature: { kind: "gear", teeth: 12, module: 2, thickness: 6, bore: 5 }, name: "a first gear" });
+  const plain = await call("solid_new", { gear: { teeth: 12, module: 2, thickness: 6, bore: 5 }, name: "a plain gear" });
+  check("a gear as solid_new's feature is the same gear", same.ok === true && plain.ok === true && volume(same) > 0 && volume(same) === volume(plain), show([same, plain]));
+  const block = await call("solid_new", { feature: { kind: "boolean", op: "fuse", primitive: "box", dx: 10, dy: 10, dz: 10 }, name: "a first box" });
+  check("a fused primitive as solid_new's feature is that primitive", block.ok === true && Math.abs(volume(block) - 1000) < 1e-6, show(block));
+  const cut = await call("solid_new", { feature: { kind: "boolean", op: "cut", primitive: "box", dx: 10, dy: 10, dz: 10 } });
+  check("a cut has nothing to cut yet, and says so", cut.ok === false && /starts with something added/.test(show(cut)), show(cut));
+}
 done("gear-train-occt: a train of real gears turns without crossing, a planetary stage and a rack too");
 process.exit(0);

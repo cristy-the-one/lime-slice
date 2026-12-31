@@ -115,6 +115,29 @@ test("a push goes on past half a turn, and a hand that trembles there snaps noth
   expect(Math.abs(crank - (140 - 480)), "a turn and a third, the way the hand went").toBeLessThan(2);
 });
 
+test("an arrow pushes a part its joint holds: the crank turns, and there are no arcs to turn it with", async ({ page }) => {
+  await openDark(page);
+  await loadCrank(page, 140, true);
+  await page.locator("#posePanel [data-object='handle']").click();
+  await page.locator("[data-pose-tool='move']").click();
+  const canvas = page.locator("#pose");
+  await expect(page.locator("#posePanel [data-pose-move-by='push']")).toHaveAttribute("aria-pressed", "true");
+  await expect(canvas).toHaveAttribute("data-move-handles", /arrow-x:/);
+  await expect(canvas).not.toHaveAttribute("data-move-handles", /arc-/);
+  const before = boxOf(await canvas.getAttribute("data-posed"), "ram");
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const x = numbers((await canvas.getAttribute("data-move-handles"))!.split(" ").find((row) => row.startsWith("arrow-x:"))!.split(":")[1]!);
+  await page.mouse.move(x[0], x[1]);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step += 1) await page.mouse.move(x[0] + 6 * step, x[1] + 2 * step);
+  const crank = await letGo(page);
+  expect(Math.abs(crank - 140), "the crank turned").toBeGreaterThan(3);
+  expect(boxOf(await canvas.getAttribute("data-posed"), "ram"), "and the ram went with it").not.toEqual(before);
+  // Placed, it takes its joint along, and may be turned.
+  await page.locator("#posePanel [data-pose-move-by='place']").click();
+  await expect(canvas).toHaveAttribute("data-move-handles", /arc-/);
+});
+
 /** The handle of a crank with a loop on it, taken with Move: where the hand goes for so many degrees to the right. */
 async function holdHandle(page: Page): Promise<(deg: number) => [number, number]> {
   await openDark(page);

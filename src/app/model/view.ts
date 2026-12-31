@@ -41,7 +41,8 @@ import { livePlate, syncPlateView } from "../files";
 import { fx } from "../fx";
 import { paintModelInspect, setInspectVolume } from "../../ui/model-inspect";
 import { state } from "../state";
-import { assemblyOfObject } from "../assemblies.ts";
+import { assemblyOfObject, liveAssemblies } from "../assemblies.ts";
+import { plateColours } from "../../looks";
 import { chooseStudyMesh } from "../../sim/study-mesh.ts";
 import { closeSplitPrint, openSplitPrint } from "../../ui/split-print.ts";
 import { openPrepareCheck } from "../../ui/model-check-panel.ts";
@@ -179,6 +180,7 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
   closeTransitionCard();
   S.lens = view;
   S.picks = [];
+  S.bare = false;
   hideEmpty();
   if (!view) learnSeat(parsed);
   setModelLocked(view && !S.editing ? PEEK_LOCK : null);
@@ -298,7 +300,7 @@ export function refreshModelContext() {
     showExplode(false);
     fx.model?.setTags([]);
   } else {
-    fx.model?.setContext(partsInView(paintExplode(parts)));
+    fx.model?.setContext(partsInView(paintExplode(S.bare ? inFront(parts) : parts)));
   }
   const canvas = document.querySelector<HTMLElement>("#model");
   const obj = S.open ? state.plate.objects.find((item) => item.id === S.open!.objectId) : undefined;
@@ -385,6 +387,13 @@ export function viewFrame(): Affine {
 export function inView(pose: Affine): Affine {
   const frame = viewFrame();
   return isIdentity(frame) ? pose : thenPose(pose, frame);
+}
+
+/** With no solid open every part stands in its colour, as in Pose; with a mesh selected that one does, and the others step back. */
+function inFront(parts: ContextPart[]): ContextPart[] {
+  const colours = plateColours(state.plate.objects, liveAssemblies());
+  const chosen = state.plate.selectedId;
+  return parts.map((part) => (chosen && chosen !== part.id ? part : { ...part, colour: colours.get(part.id) ?? "" }));
 }
 
 /** Grey parts placed in model space, drawn in the view. */

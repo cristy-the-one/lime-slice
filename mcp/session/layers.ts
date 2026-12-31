@@ -8,7 +8,10 @@ import { existsSync, writeFileSync } from "node:fs";
 import { applyPose, inversePose, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { boundsOf } from "../../src/mesh-place.ts";
 import { unionBox } from "../../src/export-facts.ts";
-import { seeThrough } from "../../src/looks.ts";
+import { lookOf, ownColour, seeThrough } from "../../src/looks.ts";
+import { linearColour } from "../../src/material-nodes.ts";
+import { colourProgram } from "../../src/pattern-paint.ts";
+import { poseBetween } from "../../src/raytrace-part.ts";
 import { visibleInRender } from "../../src/raytrace-part.ts";
 import type { PathColumns } from "../../src/preview-wire.ts";
 import { readsStress, type ColorMode } from "../../src/colors.ts";
@@ -155,7 +158,14 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   }
   // docs/plan-kicad-parts.md D3: the call's colours first, then each part's own colour (PlateObject.color), which yields
   // to a label's colour or a highlight on its faces. A part with neither keeps the render's own look.
-  const own = new Map(rows.filter((row) => row.color && !chosen.has(row.id)).map((row) => [row.id, colourRgb(row.color!)] as const));
+  const own = new Map(rows.filter((row) => ownColour(row) && !chosen.has(row.id)).map((row) => [row.id, colourRgb(ownColour(row)!)] as const));
+  /** A part's pattern where the picture has the part. */
+  const patternOf = (id: string) => {
+    const at = rows.findIndex((row) => row.id === id), row = rows[at]!, program = colourProgram(lookOf(row).look), placed = meshes[at];
+    if (!program || !placed) return {};
+    const pose = poseBetween(row.solid?.positions.length === placed.length ? row.solid.positions : row.source, placed);
+    return pose ? { pattern: { program, own: linearColour(ownColour(row) ?? "#b8c0cc"), toPart: inversePose(pose) } } : {};
+  };
   if (mesh && (chosen.size > 0 || own.size > 0)) {
     looks.options.partTints = [];
     // Each part's span in the joined mesh as it was joined: a seated spring's at its length, not its print solid's.
@@ -163,7 +173,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
       const rgb = chosen.get(span.id);
       if (rgb) looks.options.partTints.push({ start: span.start, end: span.end, rgb });
       const mine = own.get(span.id);
-      if (mine) looks.options.partTints.push({ start: span.start, end: span.end, rgb: mine, under: true });
+      if (mine) looks.options.partTints.push({ start: span.start, end: span.end, rgb: mine, under: true, ...patternOf(span.id) });
     }
   }
   // A single solid is normally drawn in its own frame; fixed boxes are in model space.

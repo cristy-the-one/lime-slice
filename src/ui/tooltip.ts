@@ -17,7 +17,8 @@ function opensMenu(el: HTMLElement): boolean {
 
 /** Small tooltip for elements with `data-tip` and for the buttons of keyed commands, which show their first key. */
 export function mountTooltips(root: ParentNode = document) {
-  const hostSelector = `[data-tip], ${targetSelector()}`;
+  // Never a canvas: Model's publishes its sketch's state in attributes some buttons are found by (`data-sketch-look`).
+  const hostSelector = `[data-tip], :is(${targetSelector()}):not(canvas)`;
   const tip = make("div", { className: "lime-tip", role: "tooltip" });
   document.body.append(tip);
 

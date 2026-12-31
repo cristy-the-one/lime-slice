@@ -239,7 +239,7 @@ fn text_longer_than_the_way_round_is_refused_with_the_length() {
         false,
     )
     .unwrap_err();
-    assert_eq!(err, OFF_FACE);
+    assert_eq!(err, "The text is 136 mm long and this face has 40 mm. Make it smaller, or put it on a larger face.");
 }
 
 #[test]
@@ -255,6 +255,12 @@ fn text_off_the_face_is_refused() {
     s.full_ring = false;
     s.u_min = PI - 0.1;
     s.u_max = PI + 0.1;
+    assert_eq!(
+        wrap(&laid("LIME SLICE", 6.0), &s, How::default(), 0.8, false).unwrap_err(),
+        "The text is 43.5 mm long and this face has 4 mm. Make it smaller, or put it on a larger face."
+    );
+    // Long enough for it, but the text stands at its end.
+    s.u_max = PI + 5.0;
     assert_eq!(
         wrap(&laid("LIME SLICE", 6.0), &s, How::default(), 0.8, false).unwrap_err(),
         OFF_FACE

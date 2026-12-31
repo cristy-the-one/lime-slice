@@ -5,11 +5,17 @@ import { type Bounds, boundsOf } from "../mesh-place";
 import type { ContextPart } from "../model-context";
 import { boxUnder } from "../model-space";
 import { contextMaterial } from "../context-look";
+import { shadeGeometry } from "../plate-shading-carry";
+import { hexToThree } from "../theme";
 import type { ViewCtx } from "./ctx";
 
 export function installContext(ctx: ViewCtx): void {
   const { borrowed, camera, canvas, context } = ctx;
   ctx.contextHeld = contextHeld;
+  ctx.contextTheme = () => {
+    contextMat.color.setHex(hexToThree(ctx.colors.context));
+    fronts.get("")?.color.setHex(hexToThree(ctx.colors.mesh));
+  };
   ctx.placeTags = placeTags;
   ctx.setContext = setContext;
   ctx.setTags = setTags;
@@ -37,6 +43,18 @@ export function installContext(ctx: ViewCtx): void {
     return held;
   }
 
+  /** Solid, in a colour of its own: a part that steps back for nothing, as when none is open. */
+  const fronts = new Map<string, THREE.MeshStandardMaterial>();
+  function frontMat(colour: string) {
+    let mat = fronts.get(colour);
+    if (!mat) {
+      mat = contextMaterial(colour || ctx.colors.mesh, true);
+      Object.assign(mat, { transparent: false, opacity: 1, depthWrite: true, roughness: 0.8 });
+      fronts.set(colour, mat);
+    }
+    return mat;
+  }
+
   function setContext(parts: ContextPart[]) {
     const wanted = new Set(parts.map((part) => part.positions));
     if (ctx.ghost?.kind === "object") wanted.add(ctx.ghost.positions);
@@ -51,7 +69,9 @@ export function installContext(ctx: ViewCtx): void {
     const published: string[] = [];
     for (const part of parts) {
       const held = contextHeld(part.positions);
-      const mesh = new THREE.Mesh(held.geometry, contextMat);
+      // Smooth where its solid is, as in Prepare and Pose.
+      if (part.colour !== undefined) shadeGeometry(held.geometry, part.positions);
+      const mesh = new THREE.Mesh(held.geometry, part.colour === undefined ? contextMat : frontMat(part.colour));
       mesh.raycast = treeRaycast;
       const { m, t } = part.matrix;
       mesh.matrixAutoUpdate = false;
@@ -63,6 +83,8 @@ export function installContext(ctx: ViewCtx): void {
       published.push(`${part.id}:${[...box.min, ...box.max].map((value) => value.toFixed(2)).join(",")}`);
     }
     canvas.dataset.contextCount = String(parts.length);
+    // For a test: how many of them stand in front, in their colours.
+    canvas.dataset.contextFront = String(parts.filter((part) => part.colour !== undefined).length);
     if (published.length > 0) canvas.dataset.context = published.join(" ");
     else delete canvas.dataset.context;
     if (parts.length > 0) ctx.warmMeasure();

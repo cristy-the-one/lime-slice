@@ -1782,7 +1782,7 @@ export const TOOLS: ToolSpec[] = [
               properties: {
                 name: { type: "string", minLength: 1, maxLength: 60 }, density: { type: "number", minimum: DENSITY_RANGE.min, maximum: DENSITY_RANGE.max, description: "g/cm³. Default: the filament's." },
                 colour: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "Its colour in lists and files." }, roughness: { type: "number", minimum: 0.02, maximum: 1, description: "Where the graph gives none. 0.05 mirrors, 0.9 is matt." }, metal: { type: "number", minimum: 0, maximum: 1, description: "1 is metal." }, coat: { type: "number", minimum: 0, maximum: 1, description: "A clear layer on top." }, coatRoughness: { type: "number", minimum: 0.02, maximum: 1, description: "How matt that layer is." }, clear: { type: "number", minimum: 0, maximum: 1, description: "How much light goes through; glass is 0.92." }, ior: { type: "number", minimum: 1, maximum: 3, description: "Index of refraction, default 1.5." },
-                graph: { type: "object", additionalProperties: false, required: ["nodes", "surface"], description: "The nodes and what they give the surface.", properties: { nodes: { type: "array", maxItems: MAX_NODES, description: "In any order, joined by id.", items: { type: "object", description: `{id, kind, in, axis?, op?, stops?}. kind: ${NODE_KINDS.join(", ")}.` } }, surface: { type: "object", description: `What the nodes give the surface: ${SURFACE_INPUTS.join(", ")}. Each a value or {node: id}.` } } },
+                graph: { type: "object", additionalProperties: false, required: ["nodes", "surface"], description: "The nodes and what they give the surface.", properties: { nodes: { type: "array", maxItems: MAX_NODES, description: "In any order, joined by id.", items: { type: "object", description: `{id, kind, in, axis?, op?, stops?, hard?, shape?, form?, edge?}. kind: ${NODE_KINDS.join(", ")}.` } }, surface: { type: "object", description: `What the nodes give the surface: ${SURFACE_INPUTS.join(", ")}. Each a value or {node: id}.` } } },
               },
             },
           ],
@@ -2167,7 +2167,7 @@ export const TOOLS: ToolSpec[] = [
         description: { type: "string", maxLength: 80, description: "Optional primitive root caption in Model history, separate from the object name." },
         colour: { type: "string", description: "Display colour #rrggbb, as model_place {colour}." },
         gear: { type: "object", description: "guide {kind:\"gear\"}." },
-        feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },
+        feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },
         coupon: {
           type: "object",
           additionalProperties: false,

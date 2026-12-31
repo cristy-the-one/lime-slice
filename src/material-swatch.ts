@@ -21,10 +21,17 @@ export function swatchPixels(look: Look, partColour: string, size: number, acros
     const u = (2 * (x + 0.5)) / size - 1, w = 1 - (2 * (y + 0.5)) / size, r2 = (u * u + w * w) / 0.94 ** 2;
     const edge = Math.min(1, Math.max(0, (1 - Math.sqrt(r2)) / around));
     if (edge <= 0) continue;
-    const n: Vec3 = [u / 0.94, -Math.sqrt(Math.max(0, 1 - r2)), w / 0.94];
+    let n: Vec3 = [u / 0.94, -Math.sqrt(Math.max(0, 1 - r2)), w / 0.94];
     // Turned a little, so rings show their ends and their sides.
     const at: Vec3 = [n[0] * 0.92 + n[1] * 0.2, n[1] * 0.8 - n[2] * 0.52, n[2] * 0.82 + n[1] * 0.55].map((v) => (v * across) / 2 + 7) as Vec3;
     const s = program ? runProgram(program, at, own) : {};
+    if (program?.reach) {
+      // A relief leans the surface. It is read a pixel apart, so that what is finer does not flicker.
+      const reach = Math.max(program.reach, across / size / 2);
+      const [x1, y1, z1] = [0, 1, 2].map((k) => ((runProgram(program, at.map((v, i) => (i === k ? v + reach : v)) as Vec3, own).bump ?? 0) - (s.bump ?? 0)) / reach) as Vec3;
+      const lean: Vec3 = [0.92 * x1, 0.2 * x1 + 0.8 * y1 + 0.55 * z1, 0.82 * z1 - 0.52 * y1], along = dot(lean, n);
+      n = unit(n.map((v, i) => v - (lean[i]! - along * v)) as Vec3);
+    }
     const colour = s.colour ?? base, rough = Math.max(0.03, s.roughness ?? look.roughness), metal = s.metal ?? look.metal, coat = s.coat ?? look.coat, clear = s.clear ?? look.clear;
     const back = 2 * n[1] * -1, d: Vec3 = [n[0] * back, -1 * -1 + n[1] * back, n[2] * back];
     const facing = Math.max(0, -n[1]), rim = (1 - facing) ** 5;

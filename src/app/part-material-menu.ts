@@ -89,8 +89,8 @@ export function openMaterialMenu(): void {
       ...designedHere().map((one): [string, string, Look, Choice] => ["Yours", one.name, one, one]),
       ...[...LOOKS].map(([name, look]): [string, string, Look, Choice] => [look.group, name[0]!.toUpperCase() + name.slice(1), look, name]),
     ];
-    // Drawn again under the keyboard, the list keeps it: on the part's material.
-    const held = list.contains(document.activeElement);
+    // Drawn again under the keyboard, the list keeps it: on the same material.
+    const held = list.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.material ?? "") : null;
     choices.clear();
     list.replaceChildren();
     const groups = new Map<string, HTMLElement>();
@@ -111,7 +111,7 @@ export function openMaterialMenu(): void {
       box.append(one);
     }
     if (!groups.size) list.append(make("p", { textContent: "No material by that name. Material designer… makes one." }));
-    if (held) (list.querySelector<HTMLElement>('[aria-selected="true"]') ?? search).focus({ preventScroll: true });
+    if (held !== null) (list.querySelector<HTMLElement>(`[data-material="${CSS.escape(held)}"]`) ?? search).focus({ preventScroll: true });
     if (document.activeElement !== density) density.value = typeof part?.material === "number" && part.look === undefined ? String(part.material) : "";
     density.disabled = !part;
     design.disabled = !part;

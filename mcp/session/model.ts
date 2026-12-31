@@ -1486,15 +1486,22 @@ async function featureSolidNew(this: Session, input: Record<string, unknown>): P
   }
   if (input.centre !== undefined) return refuse("bad-argument", "solid_new's centre places a primitive; a feature starts in its own frame.");
   const feature = input.feature as Record<string, unknown>;
+  // A gear or a primitive said as model_apply says it, with nothing there yet to join: the same as solid_new {gear} or {primitive}.
+  if (feature.kind === "gear" || feature.kind === "boolean") {
+    const { kind, op, label: _label, centre, turn, ...own } = feature;
+    if (op !== undefined && op !== "fuse") return refuse("bad-op", "A part starts with something added. Leave op out, or give fuse.");
+    if (own.origin !== undefined) return refuse("bad-op", "Place a first gear or primitive with centre, not origin.");
+    return this.solidNew({ ...(input.name !== undefined ? { name: input.name } : {}), ...(centre !== undefined ? { centre } : {}), ...(turn !== undefined ? { turn } : {}), ...(kind === "gear" ? { gear: own } : own) });
+  }
   if (typeof feature.kind !== "string" || !FEATURE_ROOTS.has(feature.kind)) {
-    return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet.");
+    return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse of a primitive, a nurbsSurface or a sheet.");
   }
   const problem = organicFirstProblem(feature, "feature") ?? validate(OP_SCHEMA, feature, "feature") ?? organicProblem(feature, "feature") ?? nurbsSurfaceProblem(feature, "feature");
   if (problem) return refuse("bad-op", problem);
   const ctx = { pose: IDENTITY_POSE, solid: null, plane: GLOBAL_WORKPLANE, expand: () => ({ faces: [], faceBy: () => ({ reason: "A part that starts from a surface has no faces to pick yet." }) }) as never, nodeOf: () => null, hasNode: () => false };
   const baked = bakeOp(feature, ctx);
   if ("reason" in baked) return refusePartReason(baked.reason, "bad-op");
-  if (!isFeatureOp(baked.op)) return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet.");
+  if (!isFeatureOp(baked.op)) return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse of a primitive, a nurbsSurface or a sheet.");
   this.seq += 1;
   const id = `obj_${this.seq}`;
   const key = `mcp-${id}`;

@@ -65,7 +65,7 @@ Use an NVIDIA GPU with a compatible driver, the CUDA Toolkit with `nvcc.exe` on 
 $env:LIME_RAYTRACE_CUDA_DLL = (Resolve-Path .\target\raytrace-cuda\lime_raytrace_cuda.dll).Path
 ```
 
-Rebuild the DLL when upgrading from v10.3.1 or earlier: materials need `lime_cuda_scene_create_v3`. An older DLL will leave Auto on CPU.
+Rebuild the DLL when upgrading from v10.4.0 or earlier: glowing patterns and the newer nodes need `lime_cuda_scene_create_v4`. An older DLL will leave Auto on CPU.
 
 Start the desktop app or helper from that shell. The loader reads the absolute DLL path once per process. If the variable is unset, it looks for `lime_raytrace_cuda.dll` beside the executable. Use only a trusted build from the matching source revision.
 

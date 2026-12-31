@@ -28,7 +28,7 @@ export function toolTreeOf(obj: PlateObject): Promise<{ key: string; node: NodeI
 
 async function openToolTree(obj: PlateObject): Promise<{ key: string; node: NodeId } | string> {
   let source = rootSource(obj);
-  if (!source) return `${obj.name} is a mesh, so it cannot be a tool.`;
+  if (!source) return notATool(obj);
   if ("copies" in source) {
     const step = await stepOfCopy(source);
     if (typeof step === "string") return step;
@@ -36,7 +36,12 @@ async function openToolTree(obj: PlateObject): Promise<{ key: string; node: Node
   }
   const started = await startTree(obj.id, obj.name, source.from, source.mesh);
   if (typeof started === "string") return started;
-  return started.parsed.editable ? { key: started.key, node: ROOT } : `${obj.name} has surfaces but no closed solid, so it cannot be a tool.`;
+  return started.parsed.editable ? { key: started.key, node: ROOT } : notATool(obj, true);
+}
+
+/** Why `obj` cannot be a join's tool, and for a mesh what makes it one. */
+export function notATool(obj: PlateObject, surfaces = surfacesOnly.has(meshTokenOf(obj.bytes))): string {
+  return surfaces ? `${obj.name} has surfaces but no closed solid, so it cannot be a tool.` : `${obj.name} is a mesh, so it cannot be a tool. Open it in Model first.`;
 }
 
 /** Whether `obj` can be a join's tool: a solid, or a STEP or a copy that opens as one. Never a mesh, nor surfaces. */

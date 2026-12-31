@@ -462,6 +462,9 @@ src/dont-print.test.ts
 mcp/dont-print.test.ts # os
 src/part-material.test.ts
 src/material-nodes.test.ts # os
+src/material-hints.test.ts
+src/pattern-paint.test.ts
+src/move-guides.test.ts
 src/shadow.test.ts
 src/reveal-view.test.ts
 mcp/part-material.test.ts # os

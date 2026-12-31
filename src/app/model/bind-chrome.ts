@@ -15,7 +15,7 @@ import { applyPose, boxUnder, inversePose, isIdentity, thenPose, turnDir } from 
 import { toSolidOp } from "../../model-solid-op";
 import { type LetteringOp, ROOT } from "../../model-tree";
 import { type ModelPick } from "../../model-view";
-import { meshToModel, meshTokenOf, modelPoseOf } from "../../plate";
+import { meshToModel, modelPoseOf } from "../../plate";
 import { holeMarks, holeSizeRefusal, holesInModel } from "../../sketch/holes.ts";
 import { parallelMatches, parallelReason, parallelStep, rememberParallels } from "./parallels";
 import { mountModelChrome, onModelSelection, openModelTool, syncModelChrome } from "../../ui/model-chrome";
@@ -25,7 +25,7 @@ import { endStressPick, stressOpen, stressUndoState, takeStressRedo, takeStressU
 import { printOrient } from "../../workplane";
 import { livePlate, openMeshPicker, pickAddedMesh } from "../files";
 import { fx } from "../fx";
-import { sketchHistoryButtons, sketchRedo, sketchUndo } from "../sketch";
+import { sketchHistoryButtons, sketchOccupiesView, sketchRedo, sketchUndo } from "../sketch";
 import { state } from "../state";
 import { modelActionsEnabled } from "./actions";
 import { applyOp, applyTool } from "./apply";
@@ -41,7 +41,7 @@ import { cancelEdit } from "./edit";
 import { stepFileName } from "./export";
 import { curvedKind, featureNow, oneFeatureFace, paintTextAnchor } from "./features";
 import { drillAxis, holeSeat, shellSeat, splitLegal, splitState } from "./geometry";
-import { sayJoin, solidObject } from "./join";
+import { notATool, sayJoin, solidObject } from "./join";
 import { holeSizesNow } from "./ops";
 import { currentParams } from "./parameters";
 import { about, onPick, paintContextBar, readout } from "./pick";
@@ -50,15 +50,17 @@ import { scheduleProbe, sendPending } from "./probe";
 import { repeatNow } from "./repeat";
 import { editJoinGhost } from "./run-edit";
 import { userFontIdsOfTrees } from "./save";
-import { S, surfacesOnly } from "./shared";
+import { S } from "./shared";
 import { selectedEdges } from "../../model-blend";
 import { syncEdgeBadges } from "./surface-tools";
 import { setMode, step } from "./tree";
 import { syncUndo } from "./undo";
-import { openMeshInModel } from "./open-mesh";
+import { isMeshPart, openMeshInModel } from "./open-mesh";
 import { treeCall } from "./engine";
 import { boxOf, frameModel, ghostId, inView, openBox, openPose, present, refreshModelContext, viewFrame, viewed } from "./view";
 import { cancelWorkplane, endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
+
+const plateObject = (id: string) => state.plate.objects.find((item) => item.id === id);
 
 /** The readout says why the sketch holes' sizes cannot drill, so it is put back once they can. */
 let holeRefused = false;
@@ -371,11 +373,21 @@ export function bindChrome() {
       return obj ? { id, positions: obj.sourcePos, matrix: inView(meshToModel(obj)) } : null;
     },
     notATool(id) {
-      const obj = state.plate.objects.find((item) => item.id === id);
+      const obj = plateObject(id);
       if (!obj) return;
-      readout(surfacesOnly.has(meshTokenOf(obj.bytes)) ? `${obj.name} has surfaces but no closed solid, so it cannot be a tool.` : `${obj.name} is a mesh, so it cannot be a tool.`);
+      readout(notATool(obj));
       S.joinSaid = "";
     },
+    toolRefusal(id) {
+      const obj = plateObject(id);
+      return obj && !solidObject(obj) ? notATool(obj) : null;
+    },
+    nothingOpen: () => !S.open && state.plate.objects.length > 0 && !sketchOccupiesView(),
+    meshName(id) {
+      const obj = plateObject(id);
+      return obj && isMeshPart(obj) ? obj.name : null;
+    },
+    isSelected: (id) => id === state.plate.selectedId,
     editClosed: cancelEdit,
     editJoinGhost,
     parallelReason,

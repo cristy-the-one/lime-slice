@@ -50,7 +50,8 @@ import { openSheetRefusal } from "./sheet.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { resolveWrite } from "../workspace.ts";
 import { CHORD, posedPositions, shownName, type CallMeta, type PlateObject, type ToolHandler } from "./shared.ts";
-import { finishOf, ownColour, seeThrough } from "../../src/looks.ts";
+import { ownColour, seeThrough } from "../../src/looks.ts";
+import { finishOf } from "../../src/pattern-paint.ts";
 import { paletteWarning, partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 

@@ -3,7 +3,7 @@
  * so a tool rename cannot leave the prompt naming a field that is gone.
  */
 import { LOOKS } from "../src/looks.ts";
-import { MATH_OPS, NODES, SURFACE_INPUTS } from "../src/material-nodes.ts";
+import { FORMS, MATH_OPS, NODES, SHAPES, SURFACE_INPUTS } from "../src/material-nodes.ts";
 import { isHersheyFont, PEN_FONTS, TEXT_FONTS } from "../src/modeling/text-fonts.ts";
 import { recipeApiSection } from "./recipe-api.ts";
 
@@ -443,6 +443,7 @@ export const TEXT_FONT_LINES: string[] = [
 export const TEXT_REFUSALS: string[] = [
   "This font has no ‘ñ’. Pick another font, or take it out.",
   "The text runs off this face. Move it, make it smaller, or put it on one face.",
+  "The text is 55.7 mm long and this face has 54.2 mm. Make it smaller, or put it on a larger face.",
   "The text is longer than the way round this cylinder (126 mm). Make it smaller or use two lines.",
   "Letters this deep would fold over inside this curve. Use a depth under 4.5 mm.",
   "The text crosses the pole of this sphere. Move it away from the pole, or make it smaller.",
@@ -603,9 +604,9 @@ GUIDES.push({
     ...[...new Set([...LOOKS.values()].map((look) => look.group))].map((group) => `${group}: ${[...LOOKS].filter(([, look]) => look.group === group).map(([name, look]) => `${name}${look.graph ? "*" : ""}`).join(", ")}.`),
     "* has a pattern. It lies in the part's own millimetres: rings and grain run along its Z, so a board cut along Z shows long grain on its sides and rings on its ends. print lines follow Z, 0.2 mm apart.",
     "One of your own: material:{name:\"striped\", density:1.1, graph:{nodes:[{id:\"lines\", kind:\"stripes\", axis:\"z\", in:{size:2}}, {id:\"two\", kind:\"ramp\", in:{value:{node:\"lines\"}}, stops:[[0, \"#202020\"], [1, \"#e0e0e0\"]]}], surface:{colour:{node:\"two\"}, roughness:0.4}}}. Once a part is made of it, its name will do for the next one. The app's Material designer opens and changes it.",
-    `Nodes, with what they take (default) and give. ${Object.entries(NODES).map(([kind, node]) => `${kind}{${Object.entries(node.in as Record<string, { value?: unknown }>).map(([key, slot]) => `${key}${slot.value === undefined ? "" : ` ${String(slot.value)}`}`).join(", ")}}${"axis" in node ? " axis" : ""}${"op" in node ? ` op ${MATH_OPS.join("|")}` : ""}${"stops" in node ? " stops [[place, colour], ...]" : ""} -> ${node.gives}`).join("; ")}. Without a place a node reads the place in the part. Numbers from 0 to 1 unless they are lengths, in mm. An input is a value or {node: id}.`,
+    `Nodes, with what they take (default) and give. ${Object.entries(NODES).map(([kind, node]) => `${kind}{${Object.entries(node.in as Record<string, { value?: unknown }>).map(([key, slot]) => `${key}${slot.value === undefined ? "" : ` ${String(slot.value)}`}`).join(", ")}}${"axis" in node ? " axis" : ""}${"op" in node ? ` op ${MATH_OPS.join("|")}` : ""}${"stops" in node ? " stops [[place, colour], ...], hard: true for no fading between them" : ""}${"shape" in node ? ` shape ${SHAPES.join("|")}` : ""}${"form" in node ? ` form ${FORMS.join("|")}` : ""}${"edge" in node ? " edge: true for how far to the cell's edge" : ""} -> ${node.gives}`).join("; ")}. Without a place a node reads the place in the part. Numbers from 0 to 1 unless they are lengths, in mm. An input is a value or {node: id}.`,
     `surface takes ${SURFACE_INPUTS.join(", ")}. bump is a height in mm: 0.02 to 0.2 for a fine relief. It shades, and does not change the shape.`,
-    "Wood is rings in a bent place, with noise in a stretched one for the grain; marble is noise folded about its middle; print lines are stripes as a bump.",
+    "Wood is rings in a bent place, with noise in a stretched one for the grain; marble is noise folded about its middle; print lines are stripes as a bump. distance from a plane has a sign, so with size 1 it is x, y or z in mm; angle is 0 to 1 once round, times times; repeat starts a number over every size, or with form step says 1 from size on. A part that glows gives light in its pattern's colours.",
     "A lamp's shadow: model_check {object:\"Stone\", shadow:{from:\"Lamp\", onto:{point:[0, 80, 0], normal:[0, -1, 0]}, drawing:[[[u, v], ...]]}} gives the outline on the wall in mm, with its size, area and holes, and against a drawing what is covered, missing and spilled.",
   ].join("\n"),
 });

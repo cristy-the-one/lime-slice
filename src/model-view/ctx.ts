@@ -185,6 +185,8 @@ export interface ViewCtx {
   applyScale: () => void;
   ghostMaterial: (opacity: number, flat?: boolean) => THREE.MeshStandardMaterial;
   contextMat: THREE.MeshStandardMaterial;
+  /** The theme changed: the parts beside the open solid take its colours. */
+  contextTheme: () => void;
   objectPicking: boolean;
   objectPickCb: (id: string) => void;
   contextHeld: (positions: Float32Array) => { geometry: THREE.BufferGeometry; box: Bounds; edges?: THREE.EdgesGeometry; };

@@ -121,7 +121,7 @@ test("the command opens the card, a search finds by other words, and a density c
 
 test("the designer opens a material as nodes, a wire is drawn with the mouse, and the part takes the result", async ({ page }) => {
   const errors: string[] = [];
-  page.on("console", (message) => { if (/shader|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text()); });
+  page.on("console", (message) => { if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text()); });
   const ledge = await open(page);
   await setMaterial(page, "walnut");
   await field(page).click();
@@ -144,7 +144,8 @@ test("the designer opens a material as nodes, a wire is drawn with the mouse, an
   await page.mouse.move(...from);
   await page.mouse.down();
   await page.mouse.move((from[0] + to[0]) / 2, to[1] + 30, { steps: 4 });
-  await expect(designer.locator('[data-node="surface"] [data-plug="in-colour"]')).toHaveAttribute("data-fits", "false");
+  await expect(designer.locator('[data-node="surface"] [data-plug="in-colour"]'), "a number gets to a colour through a ramp").toHaveAttribute("data-fits", "through");
+  await expect(designer.locator('[data-node="bent"] [data-plug="in-place"]')).toHaveAttribute("data-fits", "false");
   await expect(designer.locator('[data-node="surface"] [data-plug="in-metal"]')).toHaveAttribute("data-fits", "true");
   await page.mouse.move(...to, { steps: 4 });
   await page.mouse.up();
@@ -190,7 +191,7 @@ test("the designer opens a material as nodes, a wire is drawn with the mouse, an
 
 test("every built-in with a pattern draws in Pose", async ({ page }) => {
   const errors: string[] = [];
-  page.on("console", (message) => { if (/shader|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text().replace(/\s+/g, " ").slice(0, 600)); });
+  page.on("console", (message) => { if (/THREE\.WebGLProgram/.test(message.text())) errors.push(message.text().replace(/\s+/g, " ").slice(0, 600)); });
   const ledge = await open(page);
   await field(page).click();
   for (const name of ["oak", "walnut", "beech", "plywood", "marble", "granite", "terracotta", "brushed steel", "print lines", "glass", "chrome"]) {

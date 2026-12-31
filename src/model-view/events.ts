@@ -291,8 +291,9 @@ export function installEvents(ctx: ViewCtx): void {
       ctx.objectPickCb(object);
       return;
     }
-    // Ctrl-click on a grey object selects it, as picking its row in the plate does. The camera stays where it is.
-    const other = ctx.grabHooks && grabIntent(ev) === "move" ? ctx.objectAt(ev) : null;
+    // Ctrl-click on a grey object selects it, as picking its row in the plate does. With nothing open a plain click does.
+    // The camera stays where it is.
+    const other = ctx.grabHooks && (grabIntent(ev) === "move" || ctx.grabHooks.idle()) ? ctx.objectAt(ev) : null;
     if (other) {
       ctx.grabHooks!.select(other);
       return;

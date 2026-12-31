@@ -93,3 +93,21 @@
 /* The panel field a hot ring writes, in the ring's colour. */
 .gizmo-lit input, .gizmo-lit select { outline: 2px solid var(--gizmo-lit); outline-offset: 1px; }
 .gizmo-lit > span { color: var(--gizmo-lit); }
+
+/* Move's guides and readout in Pose: how far to the next part along an axis, and how far the part has gone. */
+.move-guides { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.move-guides span, .move-readout {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--stage) 78%, transparent);
+  font: 600 12px/16px var(--font-mono);
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.move-guides .is-into { color: var(--amber); }
+.move-readout { padding: 3px 8px; color: var(--on-stage); font-size: 13px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-stage) 45%, transparent), 0 2px 6px #0009; }
+.move-readout.is-typing { text-decoration: underline 2px; text-underline-offset: 3px; }

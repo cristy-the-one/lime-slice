@@ -41,7 +41,11 @@ for (const [name, look] of LOOKS) {
     assert.ok((said.colour ?? [0.5]).every((v) => v >= 0 && v <= 1), `${name}: colour ${said.colour}`);
     assert.ok(said.roughness === undefined || (said.roughness >= 0 && said.roughness <= 1), `${name}: roughness ${said.roughness}`);
   }
-  assert.match(patternShader(program), /void limePattern\(/);
+  const shader = patternShader(program);
+  assert.match(shader.source, /void limePattern\(/);
+  // Another number is another table, not another shader: dragging one does not build anew.
+  const wider = structuredClone(look.graph), sized = wider.nodes.find((node) => typeof node.in?.size === "number");
+  if (sized) { sized.in!.size = 7.123; const next = patternShader(compileMaterial(wider) as Program); assert.equal(next.source, shader.source, name); assert.notDeepEqual(next.numbers, shader.numbers, name); }
   record(name, program);
 }
 // Every step once, for the renderers to be held to.
@@ -55,6 +59,25 @@ const all: Graph = graph([
   { id: "mixed", kind: "mix", in: { a: { node: "own" }, b: { node: "ramp" }, share: { node: "bricks" } } }, { id: "range", kind: "range", in: { value: { node: "high" }, from: 0.2, to: 0.9 } },
 ], { colour: { node: "mixed" }, roughness: { node: "range" }, metal: { node: "checks" }, coat: { node: "cells" }, clear: { node: "curve" }, bump: { node: "stripes" } });
 record("every step", compileMaterial(all) as Program);
+const later: Graph = graph([
+  { id: "off", kind: "move", in: { x: 1.5, y: -2, z: 3 } }, { id: "ball", kind: "distance", in: { x: 2, y: 1, z: -3, size: 25 } }, { id: "pole", kind: "distance", shape: "line", axis: "y", in: { place: { node: "off" }, size: 30 } }, { id: "floor", kind: "distance", shape: "plane", axis: "z", in: { z: -20, size: 50 } },
+  { id: "round", kind: "angle", axis: "z", in: { times: 3 } }, { id: "roundX", kind: "angle", axis: "x", in: { place: { node: "off" }, times: 1 } }, { id: "saw", kind: "repeat", form: "saw", in: { value: { node: "round" }, size: 0.7 } }, { id: "sine", kind: "repeat", form: "sine", in: { value: { node: "ball" }, size: 0.3 } },
+  { id: "tri", kind: "repeat", in: { value: { node: "pole" }, size: 0.4 } }, { id: "step", kind: "repeat", form: "step", in: { value: { node: "floor" }, size: 0.51 } }, { id: "edge", kind: "cells", edge: true, in: { place: { node: "off" }, size: 9 } },
+  { id: "hard", kind: "ramp", hard: true, in: { value: { node: "roundX" } }, stops: [[0, "#102030"], [0.31, "#c08040"], [0.62, "#f0f0e0"]] }, { id: "both", kind: "math", op: "multiply", in: { a: { node: "saw" }, b: { node: "sine" } } },
+], { colour: { node: "hard" }, roughness: { node: "both" }, metal: { node: "tri" }, coat: { node: "step" }, clear: { node: "edge" }, bump: { node: "floor" } });
+record("the later steps", compileMaterial(later) as Program);
+// By hand: 3-4-5 from the origin, a quarter turn, and the way to a plane with its sign.
+const one = (node: MaterialNode, at: [number, number, number]) => runProgram(compileMaterial(graph([node], { roughness: { node: node.id } })) as Program, at, own).roughness!;
+const near = (is: number, wanted: number) => assert.ok(Math.abs(is - wanted) < 1e-9, `${is}, not ${wanted}`);
+near(one({ id: "d", kind: "distance", in: { size: 1 } }, [3, 4, 0]), 5);
+near(one({ id: "d", kind: "distance", shape: "line", axis: "z", in: { size: 10 } }, [3, 4, 99]), 0.5);
+near(one({ id: "d", kind: "distance", shape: "plane", axis: "x", in: { x: 5, size: 2 } }, [1, 7, 7]), -2);
+near(one({ id: "a", kind: "angle", axis: "z", in: { times: 4 } }, [0, 2, 1]), 1);
+near(one({ id: "a", kind: "angle", axis: "z", in: { times: 1 } }, [0, -2, 1]), 0.75);
+near(one({ id: "r", kind: "repeat", form: "step", in: { value: 2, size: 3 } }, [0, 0, 0]), 0);
+near(one({ id: "r", kind: "repeat", form: "saw", in: { value: 7.25, size: 1 } }, [0, 0, 0]), 0.25);
+refused(graph([{ id: "d", kind: "distance", shape: "ball" as "point" }]), /shape is point, line, plane/);
+refused(graph([{ id: "n", kind: "noise", edge: true }]), /edge is true or false, on cells/);
 
 // `crates/lime-raytrace/src/tests.rs` runs the same places through the Rust renderer. LIME_WRITE=1 writes the file again.
 const file = new URL("../crates/lime-raytrace/src/pattern-samples.json", import.meta.url), text = `${JSON.stringify(samples)}\n`;

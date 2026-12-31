@@ -111,7 +111,7 @@ check(
   const both = await s.call("solid_new", { primitive: "box", dx: 1, dy: 1, dz: 1, feature: { kind: "nurbsSurface", poles: grid } });
   check("a feature and a primitive together are refused", both.ok === false && both.code === "conflicting-arguments", JSON.stringify(both));
   const hole = await s.call("solid_new", { feature: { kind: "hole", origin: [0, 0, 0], axis: [0, 0, -1], diameterMm: 4, depth: 2 } });
-  check("a feature that cannot start a part is refused", hole.ok === false && hole.reason === "solid_new's feature is an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet.", JSON.stringify(hole));
+  check("a feature that cannot start a part is refused", hole.ok === false && hole.reason === "solid_new's feature is an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse of a primitive, a nurbsSurface or a sheet.", JSON.stringify(hole));
   const sheet = await s.call("solid_new", { feature: { kind: "sheet", mode: "planar", curves: [{ kind: "polyline", points: [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]], closed: true }] } });
   check("solid_new {feature: sheet} starts a part from a sheet", sheet.ok === true && sheet.root === "sheet" && (opens.at(-1)?.feature as { kind?: string })?.kind === "sheet", JSON.stringify(sheet));
   // model_edit on the root: a new grid, a thicken above it replayed.
