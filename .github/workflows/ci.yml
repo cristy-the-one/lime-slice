@@ -1299,7 +1299,7 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-mech.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-horology.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-kicad-l1.test.ts
-          # Epson FA-128, blocks only: lust 0.4.2 checks and builds it in the sandbox, and rustc sends the same calls.
+          # Epson FA-128, blocks only: lust checks and builds it in the sandbox, and rustc sends the same calls.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-fa128.test.ts
           # Contact in poses (docs/plan-contact-poses.md): model_place {until}, sweep on a train, an escapement animation keyed from rig reads, lust and rustc alike.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/contact.test.ts

@@ -141,6 +141,9 @@ fn main() {
     let (rb, t) = (15.0f64, 0.3f64);
     let (px, py) = (rb * (t.cos() + t * t.sin()), rb * (t.sin() - t * t.cos()));
     s.log(&format!("involute {:?} {:?} {:?} {:?}", px, py, py.atan2(px).to_degrees(), (px * px + py * py).ln().exp()));
+    // Refused before lust 0.4.3: sin_cos, and an &if of two Strings where a &str is asked.
+    let (sine, cosine) = t.sin_cos();
+    s.log(&if px > py { format!("sin_cos {:?} {:?} {:?}", sine, cosine, 0.3f32.sin_cos()) } else { String::from("sin_cos") });
     s.done(&part);
 }
 `;
@@ -178,7 +181,7 @@ if (lib.status === 0) {
     const lines = (log: RecipeCallSite[]) => log.filter((c) => c.tool === "log").map((c) => JSON.stringify(c.args));
     const la = lines(viaLust);
     const lb = lines(viaRustc);
-    check("19 log lines under each", la.length === 19 && lb.length === 19, { lust: la.length, rustc: lb.length });
+    check("20 log lines under each", la.length === 20 && lb.length === 20, { lust: la.length, rustc: lb.length });
     for (let i = 0; i < Math.max(la.length, lb.length); i++) {
       const name = String(la[i] ?? lb[i]).match(/"(\w+) /)?.[1] ?? `line ${i + 1}`;
       check(`${name}: the same bits under lust and rustc`, la[i] === lb[i], { lust: la[i], rustc: lb[i] });

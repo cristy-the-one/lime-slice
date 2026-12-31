@@ -1,4 +1,4 @@
-x86_64-windows 17fc66bf28ab65d2227d17d1f70f2f9c80ec1a28596a40e58fa16c45319bef96 lust-0.4.2-x86_64-windows.zip
-x86_64-linux b9cd5b8f5cb9a2635defa6d4d85304b5d1e3472ec677ddf0ddcf45f8309d3606 lust-0.4.2-x86_64-linux.tar.gz
-aarch64-macos b1d308d75b437cdc0d9e298da2048917e07fa8fc15713df4538d7ee9252f189a lust-0.4.2-aarch64-macos.tar.gz
-x86_64-macos c704066078e3f08603a7819d4bd1ce91d6410836e68093cad2f08ec687f88cba lust-0.4.2-x86_64-macos.tar.gz
+x86_64-windows a7dc27905c494d982b7d365f0e4f38284648012d0fd473ab58062213c5359dd7 lust-0.4.3-x86_64-windows.zip
+x86_64-linux 031ce031d5ae8dfbb2533bc2cc092d52c286e51ea586a71c9f69ffcaa66d5108 lust-0.4.3-x86_64-linux.tar.gz
+aarch64-macos 4ec6330e0753cca6cbc3fd05dab9440fde4fa53a5fb587d249c712c005370aa7 lust-0.4.3-aarch64-macos.tar.gz
+x86_64-macos dc6fb0b9878798e94cc3e3a31f74dd6aa656f1f983cba673238a24a393b13a0f lust-0.4.3-x86_64-macos.tar.gz
