@@ -137,6 +137,14 @@ interface ModelChromeHooks {
   joinGhost(id: string): ContextPart | null;
   /** A grey object was clicked that cannot be the tool: say why. */
   notATool(id: string): void;
+  /** Why the plate object cannot be Boolean's tool and what helps, or null when it can. */
+  toolRefusal(id: string): string | null;
+  /** The plate has parts, none of them is open, and no sketch is being drawn: a click is for opening one. */
+  nothingOpen(): boolean;
+  /** The plate object's name when it is a mesh, which Model cannot edit yet; else null. */
+  meshName(id: string): string | null;
+  /** Whether the plate object is the selected one. */
+  isSelected(id: string): boolean;
   /** An edited step's panel closed without Update: Cancel, Esc, or another tool. The view goes back. */
   editClosed(): void;
   /** While a join is edited: its tool where the join placed it, for its ghost. */
@@ -734,6 +742,21 @@ export function mountModelChrome(next: ModelChromeHooks) {
   const grab: ModelGrabHooks = {
     select: (id) => hooks?.openObject(id),
     frame: (id) => hooks?.frameObject(id),
+    idle: () => !tool && !!hooks?.nothingOpen(),
+    over(id) {
+      if (!hooks) return null;
+      if (picksObject()) {
+        const why = hooks.toolRefusal(id);
+        return why ? { ok: false, text: why } : { ok: true };
+      }
+      if (tool) return null;
+      const mesh = hooks.meshName(id);
+      const idle = hooks.nothingOpen();
+      if (mesh === null) return idle ? { ok: true } : null;
+      // The selected mesh has the card that says the rest.
+      if (hooks.isSelected(id)) return { ok: false };
+      return { ok: false, text: `${mesh} is a mesh. ${idle ? "Click" : "Ctrl-click"} it for Open in Model.` };
+    },
   };
   fx.model?.onGrab(grab);
   fx.model?.onObjectPick((id: string) => {

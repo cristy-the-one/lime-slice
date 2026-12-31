@@ -34,7 +34,7 @@ import { make } from "../ui/dom.ts";
 
 export type MoveEvent =
   | { phase: "start"; kind: "move" | "turn"; object: string }
-  | { phase: "change"; kind: "move"; delta: [number, number, number]; shift: boolean; alt: boolean; screen: Screen }
+  | { phase: "change"; kind: "move"; delta: [number, number, number]; shift: boolean; alt: boolean; screen: Screen; snap?: GrabAxis[] }
   | { phase: "change"; kind: "turn"; axis: GrabAxis; degrees: number; shift: boolean }
   | { phase: "end" }
   | { phase: "cancel" };
@@ -157,6 +157,14 @@ export function moveTurnHandle(): { object: string; axis: GrabAxis; frame: "mode
   return { object: obj.id, axis: drag.turning, frame, centre: applyPose(drag.start, drag.pivot), axes, radius: drag.radius, turned: drag.turned ?? 0 };
 }
 
+/** Where Move's handles stand on a part, and which way they point: the frame its switch sets. */
+export function moveHandles(id: string): { centre: Vec3; axes: [Vec3, Vec3, Vec3]; turns: boolean } | null {
+  const obj = objectOf(id);
+  if (!obj) return null;
+  const pose = modelPoseOf(obj), own = turnFrame(obj) === "part";
+  return { centre: applyPose(pose, pivotOf(obj)) as Vec3, axes: (["x", "y", "z"] as const).map((axis) => (own ? turnDir(pose, AXES[axis]) : AXES[axis])) as [Vec3, Vec3, Vec3], turns: !pushes(id) };
+}
+
 /**
  * A Move tool pose for `id`, through the seated springs' stop (`followAssemblyMove`, src/app/assemblies.ts): it may put
  * the part short of where it was asked, or leave it, and Pose's status line reads the sentence.
@@ -206,11 +214,11 @@ export function onPoseMove(event: MoveEvent): void {
   if (!drag) return;
   const obj = objectOf(drag.id);
   if (!obj) return;
-  if (event.kind === "move") applyMove(obj, event.delta, event.shift, event.alt, event.screen);
+  if (event.kind === "move") applyMove(obj, event.delta, event.shift, event.alt, event.screen, event.snap);
   else applyTurn(obj, event.axis, event.degrees, event.shift);
 }
 
-function applyMove(obj: PlateObject, raw: Vec3, shift: boolean, alt: boolean, screen: Screen) {
+function applyMove(obj: PlateObject, raw: Vec3, shift: boolean, alt: boolean, screen: Screen, axes: GrabAxis[] = ["x", "y"]) {
   if (!drag) return;
   const stepped: Vec3 = shift ? [snapStep(raw[0], true, 1), snapStep(raw[1], true, 1), snapStep(raw[2], true, 1)] : [raw[0], raw[1], raw[2]];
   const candidate: Affine = { m: [...drag.start.m] as Affine["m"], t: [drag.start.t[0] + stepped[0], drag.start.t[1] + stepped[1], drag.start.t[2] + stepped[2]] };
@@ -224,7 +232,7 @@ function applyMove(obj: PlateObject, raw: Vec3, shift: boolean, alt: boolean, sc
       name: item.name,
       foot: footprintOf(item.sourcePos, meshToModel(item)),
     }));
-    const hit = snapMove({ moving, targets, bed: null, axes: ["x", "y"], screen });
+    const hit = snapMove({ moving, targets, bed: null, axes, screen });
     if (hit) {
       next = { m: candidate.m, t: [candidate.t[0] + hit.delta[0], candidate.t[1] + hit.delta[1], candidate.t[2] + hit.delta[2]] };
       label = hit.label;

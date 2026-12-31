@@ -122,6 +122,8 @@ struct Ray {
     orig: Vec3,
     dir: Vec3,
     inv: Vec3,
+    along: [usize; 3],
+    slant: [f32; 2],
 }
 
 impl Ray {
@@ -133,7 +135,10 @@ impl Ray {
             if d.y.abs() > 1e-8 { 1.0 / d.y } else { 1e8 },
             if d.z.abs() > 1e-8 { 1.0 / d.z } else { 1e8 },
         );
-        Self { orig, dir: d, inv }
+        // The axis it runs along most, and how far it slants aside: `hit_tri` looks at a triangle along the ray.
+        let far = if d.x.abs() > d.y.abs() { if d.x.abs() > d.z.abs() { 0 } else { 2 } } else if d.y.abs() > d.z.abs() { 1 } else { 2 };
+        let (aside, up) = ((far + 1) % 3, (far + 2) % 3);
+        Self { orig, dir: d, inv, along: [aside, up, far], slant: [d.axis(aside) / d.axis(far), d.axis(up) / d.axis(far)] }
     }
 }
 
@@ -246,9 +251,13 @@ fn print_bed_mat() -> GpuMaterial {
 // ---------------- STL parsing & Smooth Normals ----------------
 
 fn make_tri(v0: Vec3, v1: Vec3, v2: Vec3, mat_id: u32) -> Option<GpuTriangle> {
-    let gn = v1.sub(v0).cross(v2.sub(v0));
-    if gn.len_sq() <= 1e-14 { return None; }
-    let n = gn.norm();
+    // In doubles: a needle's normal is a small difference of large products, and hits are taken from its plane.
+    let side = |to: Vec3| [f64::from(to.x) - f64::from(v0.x), f64::from(to.y) - f64::from(v0.y), f64::from(to.z) - f64::from(v0.z)];
+    let (a, b) = (side(v1), side(v2));
+    let gn = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let long = gn.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if long <= 1e-7 { return None; }
+    let n = Vec3::new((gn[0] / long) as f32, (gn[1] / long) as f32, (gn[2] / long) as f32);
     Some(GpuTriangle {
         v0x: v0.x, v0y: v0.y, v0z: v0.z,
         v1x: v1.x, v1y: v1.y, v1z: v1.z,
@@ -486,24 +495,27 @@ fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, 
 
 // ---------------- CPU BVH Traversal & Shading (Rayon fallback) ----------------
 
+/// What a box is grown by along the ray, so that rounding never cuts off a hit that lies on its wall (PBRT's 2 γ(3)).
+const GROW: f32 = 1.000_000_4;
+
 #[inline(always)]
 fn hit_aabb(n: &GpuBvhNode, r: &Ray, t_min: f32, t_max: f32) -> bool {
     let tx0 = (n.lo_x - r.orig.x) * r.inv.x;
     let tx1 = (n.hi_x - r.orig.x) * r.inv.x;
     let tmin = t_min.max(tx0.min(tx1));
-    let tmax = t_max.min(tx0.max(tx1));
+    let tmax = t_max.min(tx0.max(tx1) * GROW);
     if tmax < tmin { return false; }
 
     let ty0 = (n.lo_y - r.orig.y) * r.inv.y;
     let ty1 = (n.hi_y - r.orig.y) * r.inv.y;
     let tmin = tmin.max(ty0.min(ty1));
-    let tmax = tmax.min(ty0.max(ty1));
+    let tmax = tmax.min(ty0.max(ty1) * GROW);
     if tmax < tmin { return false; }
 
     let tz0 = (n.lo_z - r.orig.z) * r.inv.z;
     let tz1 = (n.hi_z - r.orig.z) * r.inv.z;
     let tmin = tmin.max(tz0.min(tz1));
-    let tmax = tmax.min(tz0.max(tz1));
+    let tmax = tmax.min(tz0.max(tz1) * GROW);
     tmax >= tmin
 }
 
@@ -526,22 +538,27 @@ fn hit_tri(tri: &GpuTriangle, mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: 
         return None;
     }
     let v0 = Vec3::new(tri.v0x, tri.v0y, tri.v0z);
-    let e1 = Vec3::new(tri.v1x - tri.v0x, tri.v1y - tri.v0y, tri.v1z - tri.v0z);
-    let e2 = Vec3::new(tri.v2x - tri.v0x, tri.v2y - tri.v0y, tri.v2z - tri.v0z);
-    let h = r.dir.cross(e2);
-    let a = e1.dot(h);
-    if a.abs() < 1e-8 { return None; }
-    let f = 1.0 / a;
-    let s = r.orig.sub(v0);
-    let u = f * s.dot(h);
-    if !(0.0..=1.0).contains(&u) { return None; }
-    let q = s.cross(e1);
-    let v = f * r.dir.dot(q);
-    if v < 0.0 || u + v > 1.0 { return None; }
-    let t = f * e2.dot(q);
-    if t < t_min || t > t_max { return None; }
+    // Along the ray, each side is one product less another. Two triangles that share a side work out the same two products,
+    // so one of them has the ray, or both: none falls through between them (Woop, Benthin and Wald, 2013).
+    let flat = |x: f32, y: f32, z: f32| {
+        let to = [x - r.orig.x, y - r.orig.y, z - r.orig.z];
+        let deep = to[r.along[2]];
+        (to[r.along[0]] - r.slant[0] * deep, to[r.along[1]] - r.slant[1] * deep)
+    };
+    let (a, b, c) = (flat(tri.v0x, tri.v0y, tri.v0z), flat(tri.v1x, tri.v1y, tri.v1z), flat(tri.v2x, tri.v2y, tri.v2z));
+    let side = |p: (f32, f32), q: (f32, f32)| p.0 * q.1 - p.1 * q.0;
+    let (wa, wb, wc) = (side(c, b), side(a, c), side(b, a));
+    if (wa < 0.0 || wb < 0.0 || wc < 0.0) && (wa > 0.0 || wb > 0.0 || wc > 0.0) { return None; }
+    let whole = wa + wb + wc;
+    if whole == 0.0 { return None; }
+    // From the plane, not from the sides: in a needle a metre long and a tenth of a millimetre wide the sides put the
+    // hit up to 0.02 mm under the surface, and it then lies in its own shadow.
+    let t = v0.sub(r.orig).dot(gn) / dir_dot_gn;
+    if !(t >= t_min && t <= t_max) { return None; }
+    let along = r.orig.add(r.dir.scale(t));
+    let point = along.sub(gn.scale(along.sub(v0).dot(gn)));
 
-    let w = 1.0 - u - v;
+    let (w, u, v) = (wa / whole, wb / whole, wc / whole);
     let interp = Vec3::new(
         tri.n0x * w + tri.n1x * u + tri.n2x * v,
         tri.n0y * w + tri.n1y * u + tri.n2y * v,
@@ -550,7 +567,7 @@ fn hit_tri(tri: &GpuTriangle, mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: 
     let front_face = dir_dot_gn < 0.0;
     let geo_normal = if front_face { gn } else { gn.neg() };
     let normal = if interp.dot(geo_normal) < 0.0 { interp.neg() } else { interp };
-    Some(Hit { t, point: r.orig.add(r.dir.scale(t)), normal, geo_normal, front_face, mat_id: tri.mat_id })
+    Some(Hit { t, point, normal, geo_normal, front_face, mat_id: tri.mat_id })
 }
 
 fn bvh_intersect(nodes: &[GpuBvhNode], tris: &[GpuTriangle], mats: &[GpuMaterial], r: &Ray, t_min: f32, t_max: f32) -> Option<Hit> {
@@ -765,9 +782,10 @@ fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Option
         || bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, d2.sqrt() - 2e-3) {
         return None;
     }
+    let glows = &scene.mats[t.mat_id as usize];
     Some(Lamp {
         dir: ray.dir,
-        light: Vec3::new(lt.cr, lt.cg, lt.cb),
+        light: if glows.steps > 0 { pattern::light(glows, &scene.steps, point) } else { Vec3::new(lt.cr, lt.cg, lt.cb) },
         pdf: lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing),
     })
 }
@@ -1386,15 +1404,16 @@ const STUDIO_LIGHTS: usize = 3;
 
 // Build after BVH partitioning, which changes triangle indices. Each material
 // belongs to exactly one part, even when two parts share the same preset.
-fn add_mesh_lights(lights: &mut Vec<GpuLight>, tris: &[GpuTriangle], mats: &[GpuMaterial]) -> Vec<GpuEmitterFace> {
+fn add_mesh_lights(lights: &mut Vec<GpuLight>, tris: &[GpuTriangle], mats: &[GpuMaterial], steps: &[f32]) -> Vec<GpuEmitterFace> {
     let mut faces = Vec::new();
-    if !mats.iter().any(|m| m.emit_r.max(m.emit_g).max(m.emit_b) > 0.0) {
+    let gives = |m: &GpuMaterial| if m.steps > 0 { m.glow > 0.0 } else { m.emit_r.max(m.emit_g).max(m.emit_b) > 0.0 };
+    if !mats.iter().any(gives) {
         return faces;
     }
     let mut by_part = vec![Vec::new(); mats.len()];
     for (i, t) in tris.iter().enumerate() {
         let m = &mats[t.mat_id as usize];
-        if m.emit_r.max(m.emit_g).max(m.emit_b) > 0.0 {
+        if gives(m) {
             by_part[t.mat_id as usize].push(i);
         }
     }
@@ -1402,19 +1421,28 @@ fn add_mesh_lights(lights: &mut Vec<GpuLight>, tris: &[GpuTriangle], mats: &[Gpu
         let mut bounds = Aabb::empty();
         let mut area = 0.0;
         let first = faces.len() as u32;
+        // How bright a patterned one is as a whole, from up to 512 of its faces: how often it is sampled goes by that.
+        let (mut mean, mut weight, every) = (Vec3::default(), 0.0, indices.len().div_ceil(512));
         for i in indices {
             let t = &tris[i];
             let a = Vec3::new(t.v0x, t.v0y, t.v0z);
             let b = Vec3::new(t.v1x, t.v1y, t.v1z);
             let c = Vec3::new(t.v2x, t.v2y, t.v2z);
-            area += b.sub(a).cross(c.sub(a)).len() * 0.5;
+            let own = b.sub(a).cross(c.sub(a)).len() * 0.5;
+            area += own;
+            if m.steps > 0 && (faces.len() - first as usize).is_multiple_of(every) {
+                mean = mean.add(pattern::light(m, steps, a.add(b).add(c).scale(1.0 / 3.0)).scale(own));
+                weight += own;
+            }
             bounds = bounds.grow_box(tri_bounds(t));
             faces.push(GpuEmitterFace { triangle: i as u32, cumulative_area: area });
         }
         if area > 0.0 {
             let c = bounds.center();
+            // A dark one with a few bright spots is still looked at now and then.
+            let light = if m.steps > 0 { mean.scale(1.0 / f32::max(weight, 1e-12)).max_elem(Vec3::splat(0.02 * m.glow)) } else { Vec3::new(m.emit_r, m.emit_g, m.emit_b) };
             lights.push(GpuLight {
-                px: c.x, py: c.y, pz: c.z, cr: m.emit_r, cg: m.emit_g, cb: m.emit_b,
+                px: c.x, py: c.y, pz: c.z, cr: light.x, cg: light.y, cb: light.z,
                 intensity: area, radius: (area / (4.0 * PI)).sqrt(),
                 first, count: faces.len() as u32 - first,
             });
@@ -1445,6 +1473,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
     for p in parts {
         let mut m = p.look.material(&p.color, &mut steps)?;
         let glow = p.glow.clamp(0.0, 10_000.0);
+        m.glow = glow;
         m.emit_r = m.base_r * glow;
         m.emit_g = m.base_g * glow;
         m.emit_b = m.base_b * glow;
@@ -1502,7 +1531,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
 
     let nodes = build_bvh(&mut all_tris);
     let mut lights = default_lights(subject_bounds);
-    let faces = add_mesh_lights(&mut lights, &all_tris, &mats);
+    let faces = add_mesh_lights(&mut lights, &all_tris, &mats, &steps);
     Ok(SceneData { nodes, tris: all_tris, mats, steps, lights, faces, subject_bounds, gpu: OnceLock::new() })
 }
 

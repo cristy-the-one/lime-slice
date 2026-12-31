@@ -42,7 +42,7 @@ import { syncOpenMeshButton } from "./open-mesh";
 import { about, readout } from "./pick";
 import type { Opened } from "./shared";
 import { syncUndo } from "./undo";
-import { boxOf, openBox, openPose, present, settleSplitPrint, viewFrame } from "./view";
+import { boxOf, openBox, openPose, present, refreshModelContext, settleSplitPrint, viewFrame } from "./view";
 import { forgetWorkplaneSteps } from "./workplane";
 import { setText } from "../../ui/dom.ts";
 
@@ -195,15 +195,20 @@ export function showEmpty(mesh: boolean, meshStep = false) {
   const card = document.querySelector<HTMLElement>("#modelEmpty");
   const title = document.querySelector("#modelEmptyTitle");
   const text = document.querySelector("#modelEmptyText");
-  if (title) title.textContent = mesh ? "This object is a mesh" : "No solid open";
-  if (text && meshStep) text.textContent = "This STEP file holds a mesh with open edges, not a solid. Open in Model sews its flat faces as drawn: a sheet where it is open. Or start a new solid from a primitive.";
-  else if (text) text.textContent = mesh ? "Model edits solids. Open in Model sews this mesh's flat faces as drawn: a solid where it closes, a sheet where it is open. Or start a new solid from a primitive." : "Start a solid from a primitive, or open a STEP file.";
-  // On a mesh, Open in Model is the card's first action; with nothing selected, New solid is.
+  // With parts on the plate the card stands below them: they are what to click.
+  const parts = state.plate.objects.length > 0;
+  card?.toggleAttribute("data-parts", parts);
+  if (title) title.textContent = mesh ? "This object is a mesh" : parts ? "Click a part to edit it" : "No solid open";
+  if (text && meshStep) text.textContent = "This STEP file holds a mesh with open edges, not a solid. Open in Model sews its flat faces as drawn: a sheet where it is open.";
+  else if (text) text.textContent = mesh ? "Model edits solids. Open in Model sews this mesh's flat faces as drawn: a solid where it closes, a sheet where it is open." : parts ? "" : "Start a solid from a primitive, or open a STEP file.";
+  // On a mesh, Open in Model is the card's first action; on an empty plate, New solid is.
   document.querySelector("#modelEmptyOpenMesh")?.classList.toggle("primary", mesh);
-  document.querySelector("#modelEmptyNew")?.classList.toggle("primary", !mesh);
+  document.querySelector("#modelEmptyNew")?.classList.toggle("primary", !parts);
   syncOpenMeshButton();
-  setText("modelEmptyOpen", state.plate.objects.length > 0 ? "Add a file" : "Open a file");
+  setText("modelEmptyOpen", parts ? "Add a file" : "Open a file");
   if (card) card.hidden = false;
+  S.bare = true;
+  refreshModelContext();
   S.framedFor = null;
   const boxes = plateBoxes();
   // A Ctrl-click that selected a mesh keeps the camera where it was; so does a new object that is already in view.

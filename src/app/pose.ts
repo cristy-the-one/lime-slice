@@ -18,7 +18,7 @@ import { densityOf, forShow, materialPhrase } from "../part-material.ts";
 import { materialField, openMaterialMenu } from "./part-material-menu.ts";
 import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
-import { createPoseView, type MoveEvent, type PoseCamera, type PoseCameraState, type PoseScene, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
+import { createPoseView, type MoveEvent, type PoseCamera, type PoseCameraState, type PoseScene, type PoseGizmo, type PoseHit, type PoseMover, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
 import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
@@ -41,7 +41,7 @@ import type { BuildStep } from "../build-steps.ts";
 import { posePartsList, showSelectedPart } from "./pose-parts.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
-import { alignMove, appendMoveCard, highlightAlign, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
+import { alignMove, appendMoveCard, highlightAlign, moveFieldChanged, moveHandles, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
 import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
@@ -903,6 +903,12 @@ function replaceMember(assembly: Assembly, member: Member): void {
   if ("reason" in next) { message = next.reason; renderPanel(); return; }
   editAssembly(next);
 }
+/** The parts that sit on this one, straight or through others: they go where it goes. */
+function ridesWith(id: string): Set<string> {
+  const members = assemblyOf(liveAssemblies(), id)?.members ?? [], rides = new Set<string>();
+  for (let grew = true; grew;) { grew = false; for (const { object, parent } of members) if (parent !== null && !rides.has(object) && (parent === id || rides.has(parent))) { rides.add(object); grew = true; } }
+  return rides;
+}
 function poseMove(event: MoveEvent): void {
   if (tool !== "move") return;
   if (event.phase === "start" || event.phase === "change") dragging = true;
@@ -1249,7 +1255,7 @@ export function runPoseMoveBy(by: MoveBy): void {
   if (state.stage !== "pose") return;
   if (!view) showPose();
   setMoveBy(by);
-  if (tool === "move") renderPanel();
+  if (tool === "move") syncPose();
   else setTool("move");
 }
 /** The palette's Plant, and the Reach panel's button. Opens Reach, then arms the next click. */
@@ -1540,6 +1546,8 @@ export function syncPose(): void {
   if (grab && sceneShift) {
     gizmo = { key: grab.object, kind: "grab", frame: grab.frame, pivot: applyPose(sceneShift, grab.centre), axes: grab.axes, radius: grab.radius, hot: "xyz".indexOf(grab.axis), turned: grab.turned, fields: grab.object === state.plate.selectedId };
   }
+  const movedId = tool === "move" && !animation && sceneShift ? state.plate.selectedId : null, handles = movedId ? moveHandles(movedId) : null;
+  const mover: PoseMover | undefined = handles && movedId ? { key: movedId, pivot: applyPose(sceneShift!, handles.centre), axes: handles.axes, turns: handles.turns, rides: ridesWith(movedId), nameOf: loopNames } : undefined;
   angleFlash = null;
   const chain = poseChain(assemblies, state.plate.selectedId);
   const marks: { pivot: Vec3; axis?: Vec3; plant?: number }[] = [];
@@ -1649,7 +1657,7 @@ export function syncPose(): void {
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
   const background = frame ? animation?.background ?? frame.background : undefined;
-  showScene({ parts: shown, ...(dragging || frame ? { moving: true } : {}), ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(surfaces.size ? { surfaces } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  showScene({ parts: shown, ...(dragging || frame ? { moving: true } : {}), ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(surfaces.size ? { surfaces } : {}), ...(partColors.size ? { partColors } : {}), palette: plateColours(state.plate.objects, assemblies), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(background ? { background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}), ...(!frame && mover ? { mover } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();

@@ -302,13 +302,15 @@ fn patterns_say_what_the_app_says() {
 }
 
 /// A wall of a pattern: `mine` is where the part's own millimetres lie, a quarter turn about Z and a move.
-fn patterned(device: &str, samples: u32, denoise: u8, turned: bool) -> Vec<u8> {
+fn patterned(device: &str, samples: u32, denoise: u8, turned: bool) -> Vec<u8> { patterned_as("walnut", device, samples, denoise, turned) }
+
+fn patterned_as(name: &str, device: &str, samples: u32, denoise: u8, turned: bool) -> Vec<u8> {
     let all: Vec<Value> = serde_json::from_str(include_str!("pattern-samples.json")).unwrap();
-    let walnut = all.iter().find(|s| s["name"] == "walnut").unwrap();
+    let sample = all.iter().find(|s| s["name"] == name).unwrap();
     let wall = "vertex -20 -20 0\nvertex 20 -20 0\nvertex 20 20 0\nvertex -20 -20 0\nvertex 20 20 0\nvertex -20 20 0";
     let frame = if turned { json!([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0]) } else { json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]) };
     raw_frame(&json!({
-        "parts": [{ "stlB64": STANDARD.encode(wall), "color": "#806040", "look": { "roughness": 0.6, "coat": 0, "code": walnut["code"], "reach": walnut["reach"], "frame": frame } }],
+        "parts": [{ "stlB64": STANDARD.encode(wall), "color": "#806040", "look": { "roughness": 0.6, "coat": 0, "code": sample["code"], "reach": sample["reach"], "frame": frame } }],
         "engine": "cycles", "floor": "none", "device": device, "width": 128, "height": 128, "samples": samples, "bounces": 2, "returnRgb": true, "denoise": denoise,
         "eye": [0, 0, 60], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 34
     }))
@@ -334,8 +336,10 @@ fn a_pattern_turns_with_its_part_and_denoise_keeps_it() {
 #[test]
 #[ignore = "requires a CUDA GPU and matching LIME_RAYTRACE_CUDA_DLL"]
 fn gpu_draws_the_same_pattern_as_the_cpu() {
-    let off = apart(&patterned("gpu", 16, 0, true), &patterned("cpu", 16, 0, true));
-    assert!(off < 0.5, "the two differ by {off:.2}");
+    for name in ["walnut", "every step", "the later steps"] {
+        let off = apart(&patterned_as(name, "gpu", 16, 0, true), &patterned_as(name, "cpu", 16, 0, true));
+        assert!(off < 0.5, "{name}: the two differ by {off:.2}");
+    }
 }
 
 #[test]
@@ -515,4 +519,90 @@ fn late_render_cannot_replace_or_reopen_a_newer_still() {
     slot.image = None;
     assert!(slot.retain(2, image()).is_none());
     assert!(slot.image.is_none());
+}
+
+/// A glowing ceiling, red on the left and green on the right, over a white floor: it is seen in both colours, and the floor
+/// takes each of them on its own side. Until 10.4.0 a glowing part gave the light of its plain colour.
+fn check_glowing_pattern(device: &str) {
+    let quad = |z: f32, h: f32| format!("vertex -{h} -{h} {z}\nvertex {h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} {h} {z}");
+    // The place, how far it is from the plane x = 0, and one colour or the other.
+    let code = json!([
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 17, 2, 0, 1, 0, 0, 0, 0, 4, 0, 3, 0, 0, 0, 0.9, 0.02, 0.02, 0, 0, 4, 0, 0, 0, 0.02, 0.9, 0.02, 0,
+        11, 5, 2, 3, 4, 0, 0, 0, 0, 15, 0, 5, 0, 0, 0, 0, 0, 0
+    ]);
+    let frame = raw_frame(&json!({
+        "parts": [
+            { "stlB64": STANDARD.encode(quad(16.0, 20.0)), "color": "#000000", "glow": 4, "look": { "roughness": 0.9, "code": code, "reach": 0, "frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } },
+            { "stlB64": STANDARD.encode(quad(0.0, 20.0)), "color": "#ffffff", "look": { "roughness": 0.9 } }
+        ],
+        "engine": "cycles", "lighting": "lamps", "floor": "none", "device": device, "width": 96, "height": 96, "samples": 256, "bounces": 1, "returnRgb": true, "denoise": 0,
+        "eye": [0, -70, 8], "target": [0, 0, 8], "up": [0, 0, 1], "fov": 34
+    }));
+    let mean = |x0: usize, y0: usize| {
+        let mut sum = [0u32; 3];
+        for y in y0..y0 + 6 { for x in x0..x0 + 10 { for (k, sum) in sum.iter_mut().enumerate() { *sum += u32::from(frame[(y * 96 + x) * 3 + k]); } } }
+        sum.map(|v| v as f32 / 60.0)
+    };
+    let rows = |lit: &dyn Fn([f32; 3]) -> bool| (0..90).filter(|y| lit(mean(20, *y))).collect::<Vec<_>>();
+    let (ceiling, floor) = (rows(&|c| c[0] > 150.0 && c[1] < 90.0), rows(&|c| c[0] > 25.0 && c[0] < 240.0));
+    assert!(!ceiling.is_empty(), "{device}: the ceiling is red on the left");
+    let low = *floor.last().unwrap();
+    let (left, right, up) = (mean(20, low), mean(66, low), mean(66, ceiling[0]));
+    assert!(up[1] > 150.0 && up[0] < 90.0, "{device}: and green on the right: {up:?}");
+    assert!(left[0] > 1.25 * left[1] && right[1] > 1.25 * right[0], "{device}: the floor takes each colour on its side: {left:?} {right:?}");
+}
+
+#[test]
+fn a_glowing_pattern_shows_and_lights_in_its_colours() { check_glowing_pattern("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_glowing_pattern_shows_and_lights_in_its_colours() { check_glowing_pattern("gpu"); }
+
+/// A disc of 480 mm in needles from rim to rim, as the kernel meshes a large flat face, turned by `lean`.
+fn needle_disc(lean: f32) -> (String, Vec3) {
+    let (count, (sin, cos)) = (720, lean.sin_cos());
+    let at = |i: usize| {
+        let (y, x) = (i as f32 / count as f32 * std::f32::consts::TAU).sin_cos();
+        Vec3::new(480.0 * x, 480.0 * y * cos, 480.0 * y * sin)
+    };
+    let mut stl = String::new();
+    let (mut a, mut b) = (0, count - 1);
+    while b > a + 1 {
+        let c = if a < count - 1 - b { a + 1 } else { b - 1 };
+        for p in [at(b), at(a), at(c)] { stl += &format!("vertex {} {} {}\n", p.x, p.y, p.z); }
+        if c == a + 1 { a = c } else { b = c }
+    }
+    (stl, Vec3::new(0.0, -sin, cos))
+}
+
+/// Found on 10.4.0: hits up to 0.016 mm under a large disc, which then lay in its own shadow: dark wedges.
+#[test]
+fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
+    for lean in [0.0, 0.4, 1.1] {
+        let (stl, up) = needle_disc(lean);
+        let parts: Vec<PartInput> = serde_json::from_value(json!([{ "stlB64": STANDARD.encode(stl), "color": "#808080", "look": { "roughness": 0.6 } }])).unwrap();
+        let scene = build_scene_data(&parts, "none", 38.0, None).unwrap();
+        let eye = up.scale(1900.0).add(Vec3::new(900.0, -700.0, 300.0));
+        let mut rng = 7u64;
+        let (mut deepest, mut lost) = (0.0f32, 0);
+        for t in &scene.tris {
+            let corner = [Vec3::new(t.v0x, t.v0y, t.v0z), Vec3::new(t.v1x, t.v1y, t.v1z), Vec3::new(t.v2x, t.v2y, t.v2z)];
+            for n in 0..60 {
+                // Twenty points inside each needle, and twenty on each of two edges it shares with its neighbours.
+                let (u, v) = (rng_next(&mut rng), rng_next(&mut rng));
+                let to = match n % 3 {
+                    0 => corner[0].scale(1.0 - u.sqrt()).add(corner[1].scale(u.sqrt() * (1.0 - v))).add(corner[2].scale(u.sqrt() * v)),
+                    k => corner[k - 1].lerp(corner[k], 0.05 + 0.9 * u),
+                };
+                if to.len_sq() > 470.0 * 470.0 { continue; }
+                match bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &Ray::new(eye, to.sub(eye)), 1e-3, 1e18) {
+                    None => lost += 1,
+                    Some(hit) => deepest = deepest.max(-hit.point.dot(up)),
+                }
+            }
+        }
+        assert!(deepest < 4e-4, "lean {lean}: a hit lies {deepest} mm under the face");
+        assert_eq!(lost, 0, "lean {lean}: rays that fell through between two needles");
+    }
 }

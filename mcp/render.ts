@@ -2,6 +2,8 @@ import { deflateSync } from "node:zlib";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
+import type { Program } from "../src/material-nodes.ts";
+import { colourAt, onScreen } from "../src/pattern-paint.ts";
 import { colourRgb, GLASS, glassRgb, paletteColour } from "../src/part-colour.ts";
 import { DIM_INK, drawDims, type DimRow, type DimSpec } from "./render-dims.ts";
 import { cross, dot } from "../src/vec.ts";
@@ -67,6 +69,9 @@ export interface Tint {
   rgb: Vec;
 }
 
+/** A part's pattern: its colour at a place, which `toPart` finds in the part's own millimetres. */
+export interface PartPattern { program: Program; own: Vec; toPart: Affine }
+
 export interface RenderOptions {
   /** A fixed box in the same space as the mesh, projected for this camera. */
   fit?: { min: Vec; max: Vec };
@@ -87,7 +92,7 @@ export interface RenderOptions {
    */
   glass?: { start: number; end: number }[];
   /** Triangle ranges in the joined mesh; unlike tint boxes these do not bleed between overlapping parts. */
-  partTints?: { start: number; end: number; rgb: Vec; under?: boolean }[];
+  partTints?: { start: number; end: number; rgb: Vec; under?: boolean; pattern?: PartPattern }[];
   /** Each triangle's face, as the solid's reply numbers them: a tint then takes whole faces, mostly inside its box. */
   faces?: ArrayLike<number>;
   /** Only the side of the plane the normal points away from is drawn; the inside shows where it is cut, in red. */
@@ -479,7 +484,13 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
       let rVal: number, gVal: number, bVal: number;
       const tinted = shade ? tintAt[pixel]! : 0;
       if (tinted) {
-        const hue = tinted === 0xffffffff ? CUT : tintRgb(tinted);
+        const pattern = tinted === 0xffffffff || tinted <= tints.length ? undefined : partTints[tinted - tints.length - 1]!.pattern;
+        let hue: Vec;
+        if (pattern) {
+          // The place this pixel shows, back through the camera.
+          const px = (x + 0.5 - halfW) / fit + midX, py = (halfH - y - 0.5) / fit + midY, pz = depth[pixel]!;
+          hue = onScreen(colourAt(pattern.program, applyPose(pattern.toPart, [px * r0 + py * u0 + pz * e0, px * r1 + py * u1 + pz * e1, px * r2 + py * u2 + pz * e2]), pattern.own));
+        } else hue = tinted === 0xffffffff ? CUT : tintRgb(tinted);
         const lit = tinted === 0xffffffff ? 0.85 : Math.min(1.15, shade / 200);
         rVal = Math.round(Math.min(255, hue[0] * lit) * dark);
         gVal = Math.round(Math.min(255, hue[1] * lit) * dark);

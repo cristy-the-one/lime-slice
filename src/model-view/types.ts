@@ -150,6 +150,10 @@ export interface ModelGrabHooks {
   select(id: string): void;
   /** Ctrl+double-click: frame that object (opened first when it is grey), or with null the open one. */
   frame(id: string | null): void;
+  /** Nothing is open and nothing else wants the click: a plain one opens the part under it. */
+  idle(): boolean;
+  /** What the pointer says over a part: whether a click there is of use, and else why not. Null says nothing. */
+  over(id: string): { ok: boolean; text?: string } | null;
 }
 
 /** P2. A press, move, or release on the lit edge. `x` and `y` are client pixels. */

@@ -463,8 +463,17 @@ pub fn wrap(
         ));
     }
     let eps = 1e-6;
+    // How much room there is and how much the letters take, one way or the other. A text that would fit elsewhere on the
+    // face is only in the wrong place.
+    let off = |what: &str, ink: f64, room: f64| {
+        if ink > room {
+            format!("The text is {} mm {what} and this face has {} mm. Make it smaller, or put it on a larger face.", mm(ink), mm(room))
+        } else {
+            OFF_FACE.to_string()
+        }
+    };
     if v_lo < s.v_min - eps || v_hi > s.v_max + eps {
-        return Err(OFF_FACE.into());
+        return Err(off(if how.along { "long" } else { "high" }, v_hi - v_lo, s.v_max - s.v_min));
     }
     let mut crosses_seam = false;
     if s.full_ring {
@@ -477,7 +486,8 @@ pub fn wrap(
                 .max(1.0);
         crosses_seam = u_lo < s.u_min + margin || u_hi > s.u_max - margin;
     } else if u_lo < s.u_min - eps || u_hi > s.u_max + eps {
-        return Err(OFF_FACE.into());
+        let r = s.ring_radius(s.v0).abs();
+        return Err(off(if how.along { "high" } else { "long" }, (u_hi - u_lo) * r, (s.u_max - s.u_min) * r));
     }
     // Letters this deep fold over inside the curve.
     let inward = if s.convex() { cut } else { !cut };

@@ -199,6 +199,8 @@ export const S = {
   framedFor: null as string | null,
   /** A Ctrl-click in the view selected this object: opening it leaves the camera where it is. Taken by `takeKeepView`. */
   keepViewFor: null as string | null,
+  /** The empty card was the last thing shown: nothing is open for the parts to step back for, until a solid is on screen. */
+  bare: false as boolean,
   /** The plate objects Model has listed, to tell one that was added from one that was there. Null until it first lists a plate. */
   seenIds: null as Set<string> | null,
   /** Objects added while Model was open, whose first look reveals them (the least camera move) instead of framing them. */

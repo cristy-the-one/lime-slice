@@ -23,6 +23,9 @@ import { SPRING_CREASE_DEG } from "./model-spring";
 import type { Bounds } from "./mesh-place";
 import { GLASS } from "./part-colour";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
+import { interference } from "./interference";
+import { moveGizmo, type MoveGizmoSpec, type MoveHandle } from "./move-gizmo";
+import { moveGuides } from "./move-guides";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
 import { orbitGlide } from "./orbit-glide";
 import { cornersOf, partWatch, revealPart } from "./reveal-view";
@@ -59,6 +62,8 @@ export interface PoseScene extends PoseLooks {
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: PoseGizmo;
+  /** Move's handles on the selected part, and what its guides need. */
+  mover?: PoseMover;
   /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
   /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
@@ -66,6 +71,9 @@ export interface PoseScene extends PoseLooks {
   /** Seated bearings drawn with instanced rolling elements and rotating cage placed by `part.matrix` (§4 B6). */
   bearings?: readonly PoseBearingDraw[];
 }
+
+/** `rides`: the parts that go with it, which are never in its way. */
+export interface PoseMover extends MoveGizmoSpec { rides: ReadonlySet<string>; nameOf(id: string): string }
 
 export type ReachEvent =
   | { phase: "start"; object: string; point: [number, number, number] }
@@ -112,7 +120,7 @@ export type MoveAxis = "x" | "y" | "z";
 /** A Move drag. The view reports it; Pose decides the pose. */
 export type MoveEvent =
   | { phase: "start"; kind: "move" | "turn"; object: string }
-  | { phase: "change"; kind: "move"; delta: [number, number, number]; shift: boolean; alt: boolean; screen: Screen }
+  | { phase: "change"; kind: "move"; delta: [number, number, number]; shift: boolean; alt: boolean; screen: Screen; /** The axes it may snap along: a handle's own. All of the bed's plane when absent. */ snap?: MoveAxis[] }
   | { phase: "change"; kind: "turn"; axis: MoveAxis; degrees: number; shift: boolean }
   | { phase: "end" }
   | { phase: "cancel" };
@@ -346,6 +354,15 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const markBall = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markSphere = new THREE.SphereGeometry(1.5, 10, 8);
   const rings = rotationGizmo(canvas, camera, kick);
+  const mover = moveGizmo(camera, canvas), guides = moveGuides(renderer, canvas, (id) => sceneMover?.nameOf(id) ?? id);
+  let sceneMover: PoseMover | null = null;
+  scene.add(guides.group);
+  const tintMover = () => {
+    const axes = [colors.axisX, colors.axisY, colors.axisZ].map(hexToThree) as [number, number, number];
+    mover.setColors(axes, colors.stage);
+    guides.setColors(axes, hexToThree(colors.context));
+  };
+  tintMover();
   // The slide arrow is the standard arrow, both ways from its seat, in the joint colour with the stage-coloured outline
   // (docs/plan-rotation-gizmo.md, rule 5). It uses its own material so a hover can light it without recolouring a
   // hinge's ring. Transparent, so it draws after a see-through part, over it.
@@ -638,6 +655,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         marks.add(dot);
       }
     }
+    sceneMover = next.mover ?? null;
+    // While an arc turns the part, the full ring of the rotation gizmo stands in for the handles.
+    mover.set(next.gizmo ? null : sceneMover);
     gizmos.clear();
     if (next.gizmo?.kind !== "ball" && next.gizmo?.kind !== "hinge" && next.gizmo?.kind !== "grab") rings.set(null, selectedBox);
     // A drag whose handle went away or now belongs to another part or joint (the tool changed, MCP or Tandem selected
@@ -731,6 +751,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     canvas.dataset.looks = looks.join(" ");
     publishShading();
     sceneParts = next.parts;
+    paintGuides();
     if (next.colors?.size) canvas.dataset.animationColors = [...next.colors].map(([id, color]) => `${id}:${color}`).join(" ");
     else delete canvas.dataset.animationColors;
     // For a test: the parts drawn in their own colour (PlateObject.color).
@@ -864,17 +885,24 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
-      if (pairOutline && pair.length) {
-        for (const hit of pair) {
+      if (pairOutline && (pair.length || meeting.length)) {
+        for (const hit of [...pair, ...meeting]) {
           pairOutline.show(hit);
           pairOutline.paint(renderer, camera);
         }
-        canvas.dataset.collisionPair ??= pair.map((hit) => hit.id).join(" ");
+        if (pair.length) canvas.dataset.collisionPair ??= pair.map((hit) => hit.id).join(" ");
       }
       if (handles) {
         gizmos.visible = true;
         drawOnTop(renderer, gizmos, camera);
       }
+      if (mover.group.visible) {
+        mover.fit();
+        drawOnTop(renderer, mover.group, camera);
+        canvas.dataset.moveHandles = mover.places(canvas.getBoundingClientRect());
+      } else delete canvas.dataset.moveHandles;
+      guides.fit(camera);
+      placeReadout();
       // For a test: where the camera stands, to a tenth of a millimetre, so a select can be shown to leave it alone.
       const eye = camera.position, look = controls.target;
       const where = `${[eye.x, eye.y, eye.z].map((value) => value.toFixed(1)).join(",")};${[look.x, look.y, look.z].map((value) => value.toFixed(1)).join(",")}`;
@@ -1011,6 +1039,174 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     kick();
   }
 
+  // --- Move's handles: an arrow, a square or an arc on the selected part. What it does is on the handle, and nothing else moves.
+  /** `from`: where the press lies along the arrow, or its place in the plane. `turned`: the arc's degrees so far. */
+  let grip: { pointer: number; handle: MoveHandle; object: string; x: number; y: number; pivot: THREE.Vector3; axes: THREE.Vector3[]; plane: THREE.Plane; from: THREE.Vector3; started: boolean; push: boolean; turned: number; last: number; typed: string | null; ev: { x: number; y: number; shift: boolean; alt: boolean } } | null = null;
+  let hovered: MoveHandle | null = null;
+  const readout = document.createElement("div");
+  readout.className = "move-readout";
+  readout.hidden = true;
+  canvas.parentElement!.append(readout);
+  const angleIn = (at: THREE.Vector3) => {
+    const { pivot, axes, handle } = grip!, a = axes[(handle.axis + 1) % 3]!, b = axes[(handle.axis + 2) % 3]!, off = at.clone().sub(pivot);
+    return THREE.MathUtils.radToDeg(Math.atan2(off.dot(b), off.dot(a)));
+  };
+  function takeHandle(ev: PointerEvent): boolean {
+    rayAt(ev.clientX, ev.clientY);
+    const handle = mover.pick(raycaster), spec = mover.spec;
+    if (!handle || !spec) return false;
+    const pivot = new THREE.Vector3(...spec.pivot), axes = spec.axes.map((axis) => new THREE.Vector3(...axis)), axis = axes[handle.axis]!;
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(handle.kind === "arrow" ? slidePlane(axis) : axis, pivot), from = raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!from) return false;
+    grip = { pointer: ev.pointerId, handle, object: spec.key, x: ev.clientX, y: ev.clientY, pivot, axes, plane, from, started: false, push: !!pushed?.(spec.key), turned: 0, last: 0, typed: null, ev: { x: ev.clientX, y: ev.clientY, shift: ev.shiftKey, alt: ev.altKey } };
+    grip.last = angleIn(from);
+    controls.enabled = false;
+    canvas.setPointerCapture(ev.pointerId);
+    mover.light(handle, true);
+    paintGuides();
+    kick();
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    return true;
+  }
+  /** Where the pointer, or the typed number, has the part now. */
+  function dragHandle(): void {
+    if (!grip) return;
+    const { handle, pivot, axes, plane, from, ev } = grip, letter = "xyz"[handle.axis] as MoveAxis;
+    rayAt(ev.x, ev.y);
+    const at = raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!at) return;
+    if (!grip.started) {
+      if (grip.typed === null && Math.hypot(ev.x - grip.x, ev.y - grip.y) < 3) return;
+      grip.started = true;
+      if (grip.push) {
+        if (reachCb?.({ phase: "start", object: grip.object, point: pivot.toArray() as [number, number, number] }) === false) return finishHandle(true);
+      } else moveCb?.({ phase: "start", kind: handle.kind === "arc" ? "turn" : "move", object: grip.object });
+    }
+    const typed = grip.typed !== null && /\d/.test(grip.typed) ? Number.parseFloat(grip.typed) : null;
+    if (handle.kind === "arc") {
+      const now = angleIn(at);
+      grip.turned += ((((now - grip.last + 540) % 360) + 360) % 360) - 180;
+      grip.last = now;
+      moveCb?.({ phase: "change", kind: "turn", axis: letter, degrees: typed ?? grip.turned, shift: ev.shift && typed === null });
+      return;
+    }
+    // Along the arrow, or along the two sides of the square: whole millimetres with Shift.
+    const ways = handle.kind === "arrow" ? [handle.axis] : [(handle.axis + 1) % 3, (handle.axis + 2) % 3], off = at.sub(from), delta = new THREE.Vector3();
+    for (const way of ways) {
+      const along = off.dot(axes[way]!);
+      delta.addScaledVector(axes[way]!, typed !== null && handle.kind === "arrow" ? typed : ev.shift ? Math.round(along) : along);
+    }
+    if (grip.push) { reachCb?.({ phase: "change", target: pivot.clone().add(delta).toArray() as [number, number, number] }); return; }
+    // Snapping goes along the model's axes. A part's own, turned out of them, has none.
+    const square = ways.every((way) => Math.max(...axes[way]!.toArray().map(Math.abs)) > 0.9999);
+    moveCb?.({ phase: "change", kind: "move", delta: delta.toArray() as [number, number, number], shift: false, alt: ev.alt || ev.shift || typed !== null || !square, screen: screenBasis(pivot), snap: ways.map((way) => "xyz"[axes[way]!.toArray().findIndex((v) => Math.abs(v) > 0.9)] as MoveAxis).filter(Boolean) });
+  }
+  function finishHandle(cancel: boolean): void {
+    if (!grip) return;
+    const { pointer, started, push } = grip;
+    grip = null;
+    controls.enabled = true;
+    if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    mover.light(null);
+    readout.hidden = true;
+    if (started && push) reachCb?.({ phase: cancel ? "cancel" : "end" });
+    else if (started) moveCb?.({ phase: cancel ? "cancel" : "end" });
+    paintGuides();
+    kick();
+  }
+  /** How far the part has gone, beside the handle. An arc's degrees stand on its ring. */
+  function placeReadout(): void {
+    readout.hidden = !grip?.started || grip.handle.kind === "arc" || !mover.spec;
+    if (readout.hidden) return;
+    const { handle, pivot, axes, typed } = grip!, now = new THREE.Vector3(...mover.spec!.pivot), gone = now.clone().sub(pivot), ways = handle.kind === "arrow" ? [handle.axis] : [(handle.axis + 1) % 3, (handle.axis + 2) % 3];
+    readout.textContent = typed !== null ? `${"XYZ"[handle.axis]} ${typed} mm` : ways.sort().map((way) => { const v = gone.dot(axes[way]!); return `${"XYZ"[way]} ${v < 0 ? "\u2212" : "+"}${Math.abs(v).toFixed(2)}`; }).join("  ") + " mm";
+    readout.classList.toggle("is-typing", typed !== null);
+    const at = now.project(camera);
+    readout.style.transform = `translate(${(((at.x + 1) * canvas.clientWidth) / 2).toFixed(1)}px, ${(((1 - at.y) * canvas.clientHeight) / 2 + 26).toFixed(1)}px) translate(-50%, 0)`;
+  }
+  canvas.addEventListener("pointermove", (ev) => {
+    if (grip?.pointer === ev.pointerId) {
+      grip.ev = { x: ev.clientX, y: ev.clientY, shift: ev.shiftKey, alt: ev.altKey };
+      if (grip.typed === null) dragHandle();
+      kick();
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
+    if (!mover.spec || ev.buttons) return;
+    rayAt(ev.clientX, ev.clientY);
+    const over = mover.pick(raycaster);
+    if (over?.kind === hovered?.kind && over?.axis === hovered?.axis) return;
+    hovered = over;
+    mover.light(over);
+    canvas.style.cursor = over ? "grab" : "";
+    paintGuides();
+    kick();
+  }, true);
+  canvas.addEventListener("pointerleave", () => { if (hovered && !grip) { hovered = null; mover.light(null); canvas.style.cursor = ""; paintGuides(); kick(); } });
+  canvas.addEventListener("pointerup", (ev) => {
+    if (grip?.pointer !== ev.pointerId) return;
+    finishHandle(false);
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
+  canvas.addEventListener("pointercancel", (ev) => { if (grip?.pointer === ev.pointerId) finishHandle(true); }, true);
+  // Held: Esc puts the part back, a number is the way or the angle, Enter keeps it.
+  window.addEventListener("keydown", (ev) => {
+    if (!grip || ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ev.key === "Escape") return finishHandle(true);
+    if (ev.key === "Enter") return finishHandle(false);
+    if (ev.key === "Shift") { if (!ev.repeat) { grip.ev.shift = true; if (grip.started) dragHandle(); } return; }
+    if (grip.handle.kind === "plane") return;
+    const char = typedAngleChar(ev);
+    let text = grip.typed;
+    if (char !== null) text = (text ?? "") + char;
+    else if (typedAngleMinus(ev)) text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
+    else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
+    else return;
+    grip.typed = text;
+    dragHandle();
+    kick();
+  }, true);
+  window.addEventListener("keyup", (ev) => { if (grip && ev.key === "Shift") { grip.ev.shift = false; if (grip.started) dragHandle(); } }, true);
+
+  // --- What the part lines up with, and what it runs into, while it is moved or a handle is pointed at.
+  let meeting: HoverHit[] = [], meetTimer = 0, meetCost = 0;
+  function paintGuides(): void {
+    const spec = sceneMover, part = spec && sceneParts.find((one) => one.id === spec.key), about = grip?.handle ?? hovered, body = moveDrag?.kind === "move";
+    if (!moveEnabled || !spec || !part) {
+      guides.set(null);
+      meeting = [];
+      delete canvas.dataset.guides;
+      return;
+    }
+    const others = sceneParts.filter((one) => one.id !== spec.key && !spec.rides.has(one.id) && one.positions.length >= 9);
+    const on = [0, 1, 2].map((axis) => (body ? axis < 2 : about?.kind === "arrow" ? axis === about.axis : about?.kind === "plane" ? axis !== about.axis : false)), busy = body || !!about;
+    clearTimeout(meetTimer);
+    // The exact test of two meshes. Quick ones run with the drag, a slow one when the hand rests.
+    if (!busy) meeting = []; else if (meetCost < 8) meet(); else meetTimer = window.setTimeout(() => { meet(); show(); kick(); }, 120);
+    show();
+    /** What it stands in is outlined and named. A way to that part means nothing then. */
+    function show(): void {
+      guides.set({ part: part!, others: others.filter((other) => !meeting.some((hit) => hit.id === other.id)), axes: body ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : spec!.axes, on, floorZ: 0, into: meeting.map((hit) => hit.id) });
+      canvas.dataset.guides = guides.said;
+      if (meeting.length) { canvas.dataset.runsInto = meeting.map((hit) => hit.id).join(" "); needPairOutline(); } else delete canvas.dataset.runsInto;
+    }
+    function meet(): void {
+      const start = performance.now(), box = posedBounds(part!.positions, part!.matrix);
+      meeting = !box ? [] : others.filter((other) => {
+        const its = posedBounds(other.positions, other.matrix);
+        if (!its || [0, 1, 2].some((k) => its.min[k]! > box.max[k]! - 1e-3 || its.max[k]! < box.min[k]! + 1e-3)) return false;
+        const met = interference({ positions: part!.positions, pose: part!.matrix }, { positions: other.positions, pose: other.matrix });
+        return met.verdict === "crossing" || !!met.nested;
+      }).flatMap((other) => { const matrixWorld = partMatrixWorld.get(other.id); return matrixWorld ? [{ id: other.id, positions: other.positions, matrixWorld }] : []; });
+      meetCost = performance.now() - start;
+    }
+  }
+
   // Move: a drag on a part translates it on a horizontal plane; a right-drag turns it. A short press still picks.
   type MovePending = { pointer: number; x: number; y: number; button: number; object: string; point: THREE.Vector3; axis: MoveAxis };
   let pushed: ((id: string) => boolean) | null = null;
@@ -1051,8 +1247,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
   }
   canvas.addEventListener("pointerdown", (ev) => {
-    if (!moveEnabled || moveDrag || movePending || (ev.button !== 0 && ev.button !== 2)) return;
+    if (!moveEnabled || moveDrag || movePending || grip || (ev.button !== 0 && ev.button !== 2)) return;
     if (viewHelperHit(viewHelper, canvas, ev)) return;
+    if (ev.button === 0 && takeHandle(ev)) return;
     rayAt(ev.clientX, ev.clientY);
     const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
     // A part a joint holds is pushed: the handler below follows the hand, in the plane that faces the view.
@@ -1387,13 +1584,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const matrixWorld = partMatrixWorld.get(id);
       if (part && matrixWorld) pair.push({ id, positions: part.positions, matrixWorld });
     }
-    if (pair.length && !pairOutline) {
-      void import("./hover-outline").then(({ createHoverOutline }) => {
-        pairOutline ??= createHoverOutline(scene, canvas, colors.amber);
-        kick();
-      });
-    }
+    if (pair.length) needPairOutline();
     kick();
+  }
+  function needPairOutline(): void {
+    if (!pairOutline) void import("./hover-outline").then(({ createHoverOutline }) => {
+      pairOutline ??= createHoverOutline(scene, canvas, colors.amber);
+      kick();
+    });
   }
 
   /** The part under the pointer that a click would select, but for the selected one: its outline is drawn over everything. */
@@ -1404,8 +1602,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const hover = mountHover({
     canvas,
     pick(x, y) {
-      if (turnDrag || rings.pick(x, y)) return null;
+      if (turnDrag || grip || rings.pick(x, y)) return null;
       rayAt(x, y);
+      if (mover.pick(raycaster)) return null;
       const hit = raycaster.intersectObjects(group.children, false).find((row) => hitObjectId(row) !== null);
       const id = hitObjectId(hit);
       if (!hit || id === null || id === sceneSelected) return null;
@@ -1430,6 +1629,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     paintGlass(glassMaterials.selected, colors.pose);
     paintGlass(glassMaterials.chain, colors.poseChain);
     pairOutline?.setColor(colors.amber);
+    tintMover();
     for (const entry of ownMaterials.values()) paintOwn(entry);
     outline.recolor();
     paintHandle(slideMaterial, hexToThree(colors.pose), slideHot);
@@ -1510,6 +1710,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     setMove(on) {
       moveEnabled = on;
       if (!on) {
+        finishHandle(true);
+        hovered = null;
+        canvas.style.cursor = "";
         finishMove(true);
         delete canvas.dataset.snap;
         delete canvas.dataset.snapTarget;
@@ -1520,7 +1723,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       kick();
     },
     onMove(cb) { moveCb = cb; },
-    cancelMove() { finishMove(true); },
+    cancelMove() { finishHandle(true); finishMove(true); },
     setPushed(cb) { pushed = cb; },
     getCameraState,
     onCameraChange(cb) {

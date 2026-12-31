@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { assemblyOf } from "../../src/assembly.ts";
 import { boxUnder, seatLift } from "../../src/model-space.ts";
 import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
-import { ownColour, seeThrough } from "../../src/looks.ts";
+import { lookOf, ownColour, seeThrough } from "../../src/looks.ts";
+import { colourProgram } from "../../src/pattern-paint.ts";
 import { forShow } from "../../src/part-material.ts";
 import { visibleInRender } from "../../src/raytrace-part.ts";
 import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
@@ -96,7 +97,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
     const bearing = bearingParamsOfTree(row.tree);
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(ownColour(row) ? { colour: ownColour(row) } : {}), ...(seeThrough(row) ? { glass: true as const } : {}), ...(forShow(row) ? { show: true as const } : {}) });
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(ownColour(row) ? { colour: ownColour(row) } : {}), ...(colourProgram(lookOf(row).look) ? { pattern: colourProgram(lookOf(row).look)! } : {}), ...(seeThrough(row) ? { glass: true as const } : {}), ...(forShow(row) ? { show: true as const } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;

@@ -37,6 +37,7 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Shell.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <Extrema_ExtPS.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFill.hxx>
 #include <BRepLib.hxx>
@@ -146,6 +147,35 @@ struct SkinHandle {
 };
 
 namespace {
+
+/// Where a point falls on a face. BRepClass_FaceClassifier with a point in space takes the nearest foot it finds within the face's own
+/// range, however far that is: for a piece of a cylinder it answers IN for a point of the piece opposite. Here the foot has to be the point.
+TopAbs_State state_on(const TopoDS_Face& face, const gp_Pnt& point, double tol) {
+    const BRepAdaptor_Surface surface(face);
+    double u0 = 0.0;
+    double u1 = 0.0;
+    double v0 = 0.0;
+    double v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    Extrema_ExtPS feet(point, surface, u0, u1, v0, v1, tol, tol);
+    if (!feet.IsDone()) {
+        return TopAbs_UNKNOWN;
+    }
+    int nearest = 0;
+    for (int i = 1; i <= feet.NbExt(); ++i) {
+        if (nearest == 0 || feet.SquareDistance(i) < feet.SquareDistance(nearest)) {
+            nearest = i;
+        }
+    }
+    const double reach = 10.0 * tol;
+    if (nearest == 0 || feet.SquareDistance(nearest) > reach * reach) {
+        return TopAbs_OUT;
+    }
+    double u = 0.0;
+    double v = 0.0;
+    feet.Point(nearest).Parameter(u, v);
+    return BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), tol).State();
+}
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -643,8 +673,7 @@ public:
 
     /// The 3D classifier's verdict, the slow way.
     TopAbs_State exact(double u, double v) const {
-        BRepClass_FaceClassifier classify(face_, surface_->Value(u, v), 1e-6);
-        return classify.State();
+        return state_on(face_, surface_->Value(u, v), 1e-6);
     }
 
 private:
@@ -940,8 +969,8 @@ int find_face(const TopoDS_Shape& shape, const gp_Pnt& p, double tol, Curved& ou
         if (distance > tol || distance >= best) {
             continue;
         }
-        BRepClass_FaceClassifier classify(face, on, 1e-6);
-        if (classify.State() != TopAbs_IN && classify.State() != TopAbs_ON) {
+        const TopAbs_State state = state_on(face, on, 1e-6);
+        if (state != TopAbs_IN && state != TopAbs_ON) {
             continue;
         }
         best = distance;
@@ -1213,8 +1242,8 @@ bool find_skin(const TopoDS_Shape& shape, const gp_Pnt& p, double tol, SkinHandl
         double u = 0.0;
         double v = 0.0;
         project.LowerDistanceParameters(u, v);
-        BRepClass_FaceClassifier classify(face, project.NearestPoint(), 1e-6);
-        if (classify.State() != TopAbs_IN && classify.State() != TopAbs_ON) {
+        const TopAbs_State state = state_on(face, project.NearestPoint(), 1e-6);
+        if (state != TopAbs_IN && state != TopAbs_ON) {
             continue;
         }
         best = distance;

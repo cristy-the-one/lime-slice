@@ -11,23 +11,23 @@
     "interface": 66538
   },
   "budget": {
-    "tools and CI": 6665,
-    "engine": 114597,
-    "tests: Rust": 101689,
-    "tests: browser": 53179,
-    "tests: TypeScript": 82607,
-    "MCP server": 30558,
-    "modelling and plate logic": 106856,
-    "interface": 65182
+    "tools and CI": 6690,
+    "engine": 114757,
+    "tests: Rust": 101718,
+    "tests: browser": 53604,
+    "tests: TypeScript": 82768,
+    "MCP server": 30586,
+    "modelling and plate logic": 107881,
+    "interface": 65563
   },
   "raised": {
-    "tools and CI": "S0: the ledger; S7: tools/ci/specs.mjs, which says where each browser spec runs; the README pictures turn supports on from the issues pill; 10.4.0: the README's pictures of the materials",
-    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part; S5: src/model-fields.ts took what the card and its editing each had; src/orbit-glide.ts lets the camera see as far as it stands back, after a clock laid out on a belt left the view empty; 10.2.0: the guard of a batch in one boolean, the frame of a stress study; 10.4.0: the table of materials, their nodes and patterns, Pose's surfaces, a lamp's shadow, the rule that keeps parts in view",
-    "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards; S8: src/modeling/box-tree.test.ts, and the undo of a part's marks in mcp/plate-keep.test.ts; src/orbit-glide.test.ts, a camera framed from beyond its far plane, and empty preview chunks that share their buffers; 10.2.0: a grouped fuse that loses the part, a study above the bed, what a rerun keeps; 10.4.0: material graphs, a lamp's shadow, parts in view",
-    "tests: browser": "Pose's coupling list stays folded when another part is selected; 10.2.0: Only lamps in the Raytrace dialog; 10.4.0: materials in Pose, the designer, parts in view, keys after a click",
-    "interface": "Pose's couplings and gears fold and take one line each; 10.2.0: Only lamps; 10.4.0: the Material card in Pose and the material designer, who a key belongs to after a click",
-    "engine": "10.2.0: a lamp's highlight shared by its shadow ray and the glossy rays (CPU and CUDA), a SketchUp part's colour; 10.3.0: Denoise knows the parts and measures the grain (CPU and CUDA); 10.3.1: an outline that crosses itself is found at the step, with the place; 10.4.0: a material as numbers and small steps in the renderer (CPU and CUDA), and Denoise keeps a pattern",
-    "tests: Rust": "10.2.0: a small lamp leaves no specks, Only lamps, the colours of a SketchUp file; 10.3.1: outlines that cross themselves",
-    "MCP server": "10.2.0: what a run said of its parts, so a rerun can let it go; a study's places in the part's own frame; 10.4.0: a lamp's shadow, materials of one's own"
+    "tools and CI": "S0: the ledger; S7: tools/ci/specs.mjs, which says where each browser spec runs; the README pictures turn supports on from the issues pill; 10.4.0: the README's pictures of the materials; 10.5.0: the README's picture of Move, and Effects in the designer's",
+    "modelling and plate logic": "S6: src/light-pool.ts, the light under each part; S5: src/model-fields.ts took what the card and its editing each had; src/orbit-glide.ts lets the camera see as far as it stands back, after a clock laid out on a belt left the view empty; 10.2.0: the guard of a batch in one boolean, the frame of a stress study; 10.4.0: the table of materials, their nodes and patterns, Pose's surfaces, a lamp's shadow, the rule that keeps parts in view; 10.5.0: what the material designer proposes at a plug and its twenty effects, the nodes for a distance, an angle, a move and a repeat, patterns in plain pictures and in glb, Move's handles and what stands in the way of a part",
+    "tests: TypeScript": "S5: src/ui/model-cards.test.ts, which checks the table of tool cards; S8: src/modeling/box-tree.test.ts, and the undo of a part's marks in mcp/plate-keep.test.ts; src/orbit-glide.test.ts, a camera framed from beyond its far plane, and empty preview chunks that share their buffers; 10.2.0: a grouped fuse that loses the part, a study above the bed, what a rerun keeps; 10.4.0: material graphs, a lamp's shadow, parts in view; 10.5.0: every offer of the designer builds, patterns painted on a mesh, clearances in Move, a gear as a part's first feature",
+    "tests: browser": "Pose's coupling list stays folded when another part is selected; 10.2.0: Only lamps in the Raytrace dialog; 10.4.0: materials in Pose, the designer, parts in view, keys after a click; 10.5.0: the designer's hints, Move's handles, Model with nothing open",
+    "interface": "Pose's couplings and gears fold and take one line each; 10.2.0: Only lamps; 10.4.0: the Material card in Pose and the material designer, who a key belongs to after a click; 10.5.0: the designer's hints and effects, a part's hint in Model with nothing open",
+    "engine": "10.2.0: a lamp's highlight shared by its shadow ray and the glossy rays (CPU and CUDA), a SketchUp part's colour; 10.3.0: Denoise knows the parts and measures the grain (CPU and CUDA); 10.3.1: an outline that crosses itself is found at the step, with the place; 10.4.0: a material as numbers and small steps in the renderer (CPU and CUDA), and Denoise keeps a pattern; 10.5.0: the renderer's watertight edges and a glowing pattern (CPU and CUDA), text on a wall cut into pieces",
+    "tests: Rust": "10.2.0: a small lamp leaves no specks, Only lamps, the colours of a SketchUp file; 10.3.1: outlines that cross themselves; 10.5.0: no dark wedges on a large disc, a pattern that glows, text on cut walls",
+    "MCP server": "10.2.0: what a run said of its parts, so a rerun can let it go; a study's places in the part's own frame; 10.4.0: a lamp's shadow, materials of one's own; 10.5.0: patterns in plain renders and frames, a gear as a part's first feature"
   }
 }

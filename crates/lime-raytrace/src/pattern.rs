@@ -18,7 +18,7 @@ pub(crate) fn refusal(code: &[f32]) -> Option<&'static str> {
     let whole = |v: f32, most: usize| v >= 0.0 && v < most as f32 && v.fract() == 0.0;
     let fine = code.len() % STEP == 0
         && code.len() <= MAX_SLOTS * STEP
-        && code.chunks_exact(STEP).all(|s| s.iter().all(|v| v.is_finite()) && whole(s[0], 16) && s[1..5].iter().all(|v| whole(*v, MAX_SLOTS)) && (s[0] != 15.0 || whole(s[5], 6)) && (!(s[0] == 6.0 || s[0] == 7.0) || whole(s[5], 3)));
+        && code.chunks_exact(STEP).all(|s| s.iter().all(|v| v.is_finite()) && whole(s[0], 21) && s[1..5].iter().all(|v| whole(*v, MAX_SLOTS)) && (s[0] != 15.0 || whole(s[5], 6)) && (!(s[0] == 6.0 || s[0] == 7.0 || s[0] == 18.0) || whole(s[5], 3)) && (s[0] != 17.0 || whole(s[8], 7)) && (s[0] != 19.0 || whole(s[5], 4)));
     (!fine).then_some("A material's steps are damaged.")
 }
 
@@ -68,6 +68,33 @@ fn cell(p: Vec3) -> f32 {
         }
     }
     value
+}
+
+/// How far from a place to the edge of its cell, 0 at the edge and about 1 in the middle: the nearest plane halfway to
+/// another cell's point.
+fn cell_edge(p: Vec3) -> f32 {
+    let base = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
+    let mut points = [Vec3::default(); 27];
+    let (mut best, mut near, mut away, mut n) = (1e30, Vec3::default(), 1e30_f32, 0);
+    for k in -1..=1 {
+        for j in -1..=1 {
+            for i in -1..=1 {
+                let at = [base[0].wrapping_add(i), base[1].wrapping_add(j), base[2].wrapping_add(k)];
+                let h = hash(at[0], at[1], at[2]);
+                let place = |axis: usize, bits: u32| at[axis] as f32 + (bits & 1023) as f32 / 1023.0;
+                let to = Vec3::new(place(0, h), place(1, h >> 10), place(2, h >> 20)).sub(p);
+                points[n] = to;
+                n += 1;
+                if to.len_sq() < best { (best, near) = (to.len_sq(), to); }
+            }
+        }
+    }
+    for to in points {
+        let across = to.sub(near);
+        let long = across.len_sq();
+        if long > 1e-8 { away = away.min(0.5 * across.dot(to.add(near)) / long.sqrt()); }
+    }
+    (2.0 * away).clamp(0.0, 1.0)
 }
 
 /// What the steps give at `at`, in the part's own millimetres. A field no step sets stays None.
@@ -125,6 +152,27 @@ fn run(code: &[f32], at: Vec3, own: Vec3) -> [Option<Vec3>; 6] {
                 _ => a.x.max(0.0).powf(b.x),
             }),
             14 => Vec3::splat(b.x + (c.x - b.x) * one(a.x)),
+            16 => a.sub(Vec3::new(k[0], k[1], k[2])),
+            17 => {
+                let mut d = a.sub(Vec3::new(k[0], k[1], k[2]));
+                match k[3] as u32 { 1 => d.x = 0.0, 2 => d.y = 0.0, 3 => d.z = 0.0, _ => {} }
+                Vec3::splat(if k[3] > 3.0 { d.axis(k[3] as usize - 4) } else { d.len_sq().sqrt() } / b.x.max(1e-4))
+            }
+            18 => {
+                let (u, v) = match k[0] as u32 { 0 => (a.y, a.z), 1 => (a.x, a.z), _ => (a.x, a.y) };
+                let turn = v.atan2(u) / std::f32::consts::TAU;
+                Vec3::splat(if turn < 0.0 { turn + 1.0 } else { turn } * b.x)
+            }
+            19 => {
+                let v = a.x / b.x.max(1e-4);
+                Vec3::splat(match k[0] as u32 {
+                    0 => wave(v),
+                    1 => v - v.floor(),
+                    2 => 0.5 - 0.5 * (std::f32::consts::TAU * v).cos(),
+                    _ => if v >= 1.0 { 1.0 } else { 0.0 },
+                })
+            }
+            20 => Vec3::splat(cell_edge(scaled())),
             _ => {
                 out[k[0] as usize] = Some(a);
                 continue;
@@ -140,16 +188,24 @@ fn in_part(m: &GpuMaterial, p: Vec3) -> Vec3 {
     Vec3::new(row(0), row(4), row(8))
 }
 
+fn code_of<'a>(m: &GpuMaterial, steps: &'a [f32]) -> &'a [f32] { &steps[m.first_step as usize * STEP..(m.first_step + m.steps) as usize * STEP] }
+
+/// The light a glowing pattern gives at a place: its colour there, as bright as the part glows.
+pub(crate) fn light(m: &GpuMaterial, steps: &[f32], point: Vec3) -> Vec3 {
+    let colour = run(code_of(m, steps), in_part(m, point), Vec3::new(m.own_r, m.own_g, m.own_b))[COLOUR].unwrap_or(Vec3::new(m.base_r, m.base_g, m.base_b));
+    Vec3::new(colour.x.clamp(0.0, 1.0), colour.y.clamp(0.0, 1.0), colour.z.clamp(0.0, 1.0)).scale(m.glow)
+}
+
 impl SceneData {
-    fn code_of(&self, m: &GpuMaterial) -> &[f32] { &self.steps[m.first_step as usize * STEP..(m.first_step + m.steps) as usize * STEP] }
 
     /// The material at a hit, with what its pattern says there, and the hit turned by its bump.
     pub(crate) fn surface(&self, hit: &mut Hit) -> GpuMaterial {
         let mut m = self.mats[hit.mat_id as usize];
         if m.steps == 0 { return m; }
-        let (code, own, at) = (self.code_of(&m), Vec3::new(m.own_r, m.own_g, m.own_b), in_part(&m, hit.point));
+        let (code, own, at) = (code_of(&m, &self.steps), Vec3::new(m.own_r, m.own_g, m.own_b), in_part(&m, hit.point));
         let said = run(code, at, own);
         if let Some(c) = said[COLOUR] { (m.base_r, m.base_g, m.base_b) = (c.x.clamp(0.0, 1.0), c.y.clamp(0.0, 1.0), c.z.clamp(0.0, 1.0)); }
+        (m.emit_r, m.emit_g, m.emit_b) = (m.base_r * m.glow, m.base_g * m.glow, m.base_b * m.glow);
         let share = |v: Option<Vec3>, was: f32, least: f32| v.map_or(was, |v| v.x.clamp(least, 1.0));
         m.roughness = share(said[ROUGHNESS], m.roughness, 0.02);
         m.metallic = share(said[METAL], m.metallic, 0.0);
@@ -170,7 +226,7 @@ impl SceneData {
     pub(crate) fn drawn(&self, hit: &Hit, width: f32) -> Vec3 {
         let m = &self.mats[hit.mat_id as usize];
         if m.steps == 0 { return Vec3::splat(1.0); }
-        let (code, own, basis) = (self.code_of(m), Vec3::new(m.own_r, m.own_g, m.own_b), Onb::from_normal(hit.normal));
+        let (code, own, basis) = (code_of(m, &self.steps), Vec3::new(m.own_r, m.own_g, m.own_b), Onb::from_normal(hit.normal));
         let plain = Vec3::new(m.base_r, m.base_g, m.base_b);
         let sum = [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)].iter().fold(Vec3::default(), |sum, (u, v)| {
             let at = hit.point.add(basis.to_world(Vec3::new(u * width, v * width, 0.0)));

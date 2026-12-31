@@ -45,39 +45,71 @@ float limeCell(vec3 p) {
   }
   return value;
 }
+float limeEdge(vec3 p) {
+  ivec3 base = ivec3(floor(p));
+  float best = 1e30, away = 1e30; vec3 near = vec3(0.0), points[27]; int n = 0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec3 at = base + ivec3(i, j, k);
+    uint h = limeHash(at);
+    vec3 to = vec3(at) + vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0 - p;
+    points[n++] = to;
+    if (dot(to, to) < best) { best = dot(to, to); near = to; }
+  }
+  for (n = 0; n < 27; n++) {
+    vec3 across = points[n] - near;
+    float far = dot(across, across);
+    if (far > 1e-8) away = min(away, 0.5 * dot(across, points[n] + near) / sqrt(far));
+  }
+  return clamp(2.0 * away, 0.0, 1.0);
+}
+float limeTurn(vec2 p) { float t = atan(p.y, p.x) / 6.283185307; return t < 0.0 ? t + 1.0 : t; }
 float limeBricks(vec3 p, vec3 size) {
   float row = floor(p.z / size.y), along = (p.x + p.y) / size.x + 0.5 * float(int(row) & 1);
   return fract(along) * size.x < size.z || (p.z / size.y - row) * size.y < size.z ? 0.0 : 1.0;
 }
 `;
 
-const number = (v: number): string => (Number.isInteger(v) ? `${v}.0` : v.toPrecision(9));
+export interface PatternShader {
+  /** The functions and `limePattern`, which writes what the material's nodes give and leaves the rest. */
+  source: string;
+  /** The material's numbers, four for each entry of `limeK`. They are not in the source: a number that is dragged needs no new shader. */
+  numbers: Float32Array;
+}
 
-/** The functions and `limePattern`, which writes what the material's nodes give and leaves the rest. */
-export function patternShader(program: Program): string {
+export function patternShader(program: Program): PatternShader {
+  const numbers: number[] = [], held = (...v: number[]): string => { numbers.push(...[0, 1, 2, 3].map((i) => v[i] ?? 0)); return `limeK[${numbers.length / 4 - 1}]`; };
   const lines: string[] = [], { code } = program, names = ["colour", "roughness", "metal", "coat", "clear", "bump"];
   for (let i = 0; i < code.length; i += STEP_SIZE) {
     const [op, to, ia, ib, ic, ...k] = code.slice(i, i + STEP_SIZE) as [number, number, number, number, number, ...number[]];
-    const a = `s${ia}`, b = `s${ib}`, c = `s${ic}`, k3 = `vec3(${k.slice(0, 3).map(number).join(", ")})`, scaled = `${a} / max(${b}.x, 1e-4)`, axis = "xyz"[k[0]!];
+    const a = `s${ia}`, b = `s${ib}`, c = `s${ic}`, k3 = () => `${held(...k.slice(0, 3))}.xyz`, scaled = `${a} / max(${b}.x, 1e-4)`, axis = "xyz"[k[0]!];
     const one = (v: string) => `vec3(${v})`;
     const step: Record<number, () => string> = {
-      [STEP.set]: () => k3,
+      [STEP.set]: k3,
       [STEP.place]: () => "at",
       [STEP.partColour]: () => "own",
-      [STEP.stretch]: () => `${a} / ${k3}`,
+      [STEP.stretch]: () => `${a} / ${k3()}`,
       [STEP.bend]: () => `${a} + ${c}.x * vec3(limeNoise(${scaled}), limeNoise(${scaled} + vec3(17.3, 0.0, 0.0)), limeNoise(${scaled} + vec3(0.0, 31.7, 0.0)))`,
       [STEP.noise]: () => one(`limeCloud(${scaled}, ${c}.x)`),
       [STEP.rings]: () => one(`limeWave(length(${a}.${["yz", "xz", "xy"][k[0]!]}) / max(${b}.x, 1e-4))`),
       [STEP.stripes]: () => one(`limeWave(${a}.${axis} / max(${b}.x, 1e-4))`),
       [STEP.checks]: () => one(`float((int(floor(${a}.x / max(${b}.x, 1e-4))) + int(floor(${a}.y / max(${b}.x, 1e-4))) + int(floor(${a}.z / max(${b}.x, 1e-4)))) & 1)`),
-      [STEP.bricks]: () => one(`limeBricks(${a}, ${k3})`),
+      [STEP.bricks]: () => one(`limeBricks(${a}, ${k3()})`),
       [STEP.cells]: () => one(`limeCell(${scaled})`),
-      [STEP.stop]: () => `mix(${b}, ${c}, clamp((${a}.x - ${number(k[0]!)}) / ${number(Math.max(k[1]! - k[0]!, 1e-5))}, 0.0, 1.0))`,
+      [STEP.move]: () => `${a} - ${k3()}`,
+      [STEP.distance]: () => { const d = `(${a} - ${k3()})`, m = k[3]!; return one(`${m > 3 ? `${d}.${"xyz"[m - 4]}` : `length(${d}${m ? `.${["yz", "xz", "xy"][m - 1]}` : ""})`} / max(${b}.x, 1e-4)`); },
+      [STEP.angle]: () => one(`limeTurn(${a}.${["yz", "xz", "xy"][k[0]!]}) * ${b}.x`),
+      [STEP.repeat]: () => { const v = `(${a}.x / max(${b}.x, 1e-4))`; return one([`limeWave(${v})`, `fract(${v})`, `0.5 - 0.5 * cos(6.283185307 * ${v})`, `step(1.0, ${v})`][k[0]!]!); },
+      [STEP.edge]: () => one(`limeEdge(${scaled})`),
+      [STEP.stop]: () => { const from = held(k[0]!, Math.max(k[1]! - k[0]!, 1e-5)); return `mix(${b}, ${c}, clamp((${a}.x - ${from}.x) / ${from}.y, 0.0, 1.0))`; },
       [STEP.mix]: () => `mix(${a}, ${b}, clamp(${c}.x, 0.0, 1.0))`,
       [STEP.math]: () => one([`${a}.x + ${b}.x`, `${a}.x - ${b}.x`, `${a}.x * ${b}.x`, `${a}.x / (abs(${b}.x) < 1e-6 ? 1e-6 : ${b}.x)`, `min(${a}.x, ${b}.x)`, `max(${a}.x, ${b}.x)`, `pow(max(${a}.x, 0.0), ${b}.x)`][k[0]!]!),
       [STEP.range]: () => one(`mix(${b}.x, ${c}.x, clamp(${a}.x, 0.0, 1.0))`),
     };
     lines.push(op === STEP.out ? `  ${names[SURFACE_INPUTS.indexOf(SURFACE_INPUTS[k[0]!]!)]} = ${a}${k[0] === 0 ? "" : ".x"};` : `  vec3 s${to} = ${step[op]!()};`);
   }
-  return `${FUNCTIONS}\nvoid limePattern(vec3 at, vec3 own, inout vec3 colour, inout float roughness, inout float metal, inout float coat, inout float clear, inout float bump) {\n${lines.join("\n")}\n}\n`;
+  if (!numbers.length) held();
+  return {
+    source: `uniform vec4 limeK[${numbers.length / 4}];\n${FUNCTIONS}\nvoid limePattern(vec3 at, vec3 own, inout vec3 colour, inout float roughness, inout float metal, inout float coat, inout float clear, inout float bump) {\n${lines.join("\n")}\n}\n`,
+    numbers: Float32Array.from(numbers),
+  };
 }

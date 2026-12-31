@@ -112,9 +112,6 @@ export function lookOf(part: Shown | null | undefined): { name: string | null; l
   return look ? { name: named!, look } : { name: null, look: PRINTED };
 }
 
-/** How metal and how rough a part of a material is, for a file that carries it. None for the filament. */
-export const finishOf = (part: Shown | null | undefined): { metal: number; roughness: number } | undefined => { const { name, look } = lookOf(part); return name === null || part?.glass ? undefined : { metal: look.metal, roughness: look.roughness }; };
-
 /** Whether what is behind a part shows through it. */
 export const seeThrough = (part: Shown | null | undefined): boolean => lookOf(part).look.clear > 0.5;
 

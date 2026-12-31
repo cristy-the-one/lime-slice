@@ -1040,9 +1040,32 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   text-align: center;
   pointer-events: auto;
 }
+/* Parts are on the plate: the card leaves them the view. */
+.model-empty[data-parts] { top: auto; bottom: var(--space-4); width: min(620px, calc(100% - 32px)); padding: var(--space-3); transform: translateX(-50%); }
+.layout-compact .model-empty[data-parts] { bottom: 72px; }
+/* Beside the pointer: why a click on this part is of no use, and what helps. It waits a moment, so a pass over a part says nothing. */
+.model-says {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  max-width: min(420px, calc(100% - 16px));
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--fs-3);
+  pointer-events: none;
+  animation: model-says 120ms 250ms both;
+}
+.model-says[hidden] { display: none; }
+@keyframes model-says { from { opacity: 0; } }
 .model-empty[hidden], #modelBar[data-tool] .model-empty { display: none; }
 .model-empty-title { margin: 0 0 var(--space-1); color: var(--text); font-size: var(--fs-4); font-weight: 600; }
 .model-empty-text { margin: 0 0 var(--space-3); color: var(--text-dim); font-size: var(--fs-3); line-height: 1.4; }
+.model-empty-text:empty { display: none; }
 .model-empty-actions { display: flex; justify-content: center; gap: var(--space-2); flex-wrap: wrap; }
 /* --- S2 sketch --- in the Model dock since E3. */
 .sketch-cards {

@@ -23,7 +23,8 @@ import {
   type ExportScope,
 } from "../export-scope.ts";
 import { exportStem } from "../modeling/partition-export.ts";
-import { finishOf, ownColour, seeThrough } from "../looks.ts";
+import { ownColour, seeThrough } from "../looks.ts";
+import { finishOf } from "../pattern-paint.ts";
 import { partColourOf } from "../part-colour.ts";
 import { IDENTITY_POSE, type Affine } from "../model-space.ts";
 import { meshSeat, meshTokenOf, modelPoseOf, NOTHING_PRINTS } from "../plate.ts";

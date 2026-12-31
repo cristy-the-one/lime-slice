@@ -17,7 +17,7 @@ import type { ViewCtx } from "./ctx";
 import { createZebraMaterial, syncZebraMaterial } from "./analysis-shaders";
 
 export function buildApi(ctx: ViewCtx): ModelView {
-  const { alignLine, pinDot, hinge, outline, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
+  const { alignLine, pinDot, hinge, outline, bedRef, body, camera, canvas, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
   // --- S6. The live NURBS preview: one Zebra mesh in the open part's frame (inside `posed`), drawn by the frame loop
   // like everything else. A drag rewrites its arrays in place; a new knot layout gets a new geometry, the old one disposed.
   const nurbsMaterial = createZebraMaterial();
@@ -263,7 +263,7 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.colors = themeColors();
       ctx.accent = readAccent();
       ctx.paintBedColors();
-      contextMat.color.setHex(hexToThree(ctx.colors.context));
+      ctx.contextTheme();
       renderer.setClearColor(hexToThree(ctx.colors.stage), 1);
       ctx.hoverTheme();
       ctx.syncRings();

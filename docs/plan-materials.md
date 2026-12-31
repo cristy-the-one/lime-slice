@@ -84,6 +84,8 @@ A window over Pose: nodes on the left, the part or a ball on the right, redrawn 
 - **MCP and recipes** get the same thing: `object_place {material: {name, density, graph}}` and `s.material(&part, …)`, by its name once a part is made of it. As built, that needs no tool of its own and no new recipe API level.
 - Written here, on plain HTML and SVG: no new library.
 
+**Hints, added after 10.4.0.** The owner could make simple materials with it and nothing more. So the graph helps where you are: point at a plug and small balls show your own material with each node that fits there, one click away; **Effects** lays a finished look (rust, veins, bricks, cracks) over what is there and names the nodes it used; **Hints** switches it off, and stays off. New nodes: **Move**, **Distance**, **Angle** and **Repeat**. Cells can give the way to their edge, and a colour ramp holds sixteen stops and can change hard.
+
 **Proof:** build walnut from nothing in the designer and get the built-in one; save, open and export; a browser spec for adding, joining, dragging and undo.
 
 ## 8. Decisions

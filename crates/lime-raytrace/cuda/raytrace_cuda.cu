@@ -51,6 +51,7 @@ struct GpuMaterial {
     float reach;
     float own_r, own_g, own_b;
     float frame[12];
+    float glow;
 };
 
 struct GpuLight {
@@ -193,7 +194,12 @@ __device__ __forceinline__ void sample_disk(uint64_t& rng, float& dx, float& dy)
 
 struct Ray {
     f3 orig, dir, inv_dir;
+    // The axis it runs along most, and how far it slants aside: hit_tri looks at a triangle along the ray.
+    int far;
+    float slant_u, slant_v;
 };
+
+__device__ __forceinline__ float axis3(f3 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : v.z; }
 
 __device__ __forceinline__ Ray make_ray(f3 orig, f3 dir) {
     f3 d = norm3(dir);
@@ -202,26 +208,31 @@ __device__ __forceinline__ Ray make_ray(f3 orig, f3 dir) {
         fabsf(d.y) > 1e-8f ? 1.0f / d.y : 1e8f,
         fabsf(d.z) > 1e-8f ? 1.0f / d.z : 1e8f,
     };
-    return {orig, d, inv};
+    int far = fabsf(d.x) > fabsf(d.y) ? (fabsf(d.x) > fabsf(d.z) ? 0 : 2) : (fabsf(d.y) > fabsf(d.z) ? 1 : 2);
+    float deep = axis3(d, far);
+    return {orig, d, inv, far, axis3(d, (far + 1) % 3) / deep, axis3(d, (far + 2) % 3) / deep};
 }
+
+// What a box is grown by along the ray: see lib.rs.
+constexpr float GROW = 1.0000004f;
 
 __device__ __forceinline__ bool hit_aabb(const GpuBvhNode& n, const Ray& r, float t_min, float t_max) {
     float tx0 = (n.lo_x - r.orig.x) * r.inv_dir.x;
     float tx1 = (n.hi_x - r.orig.x) * r.inv_dir.x;
     float tmin = fmaxf(t_min, fminf(tx0, tx1));
-    float tmax = fminf(t_max, fmaxf(tx0, tx1));
+    float tmax = fminf(t_max, fmaxf(tx0, tx1) * GROW);
     if (tmax < tmin) return false;
 
     float ty0 = (n.lo_y - r.orig.y) * r.inv_dir.y;
     float ty1 = (n.hi_y - r.orig.y) * r.inv_dir.y;
     tmin = fmaxf(tmin, fminf(ty0, ty1));
-    tmax = fminf(tmax, fmaxf(ty0, ty1));
+    tmax = fminf(tmax, fmaxf(ty0, ty1) * GROW);
     if (tmax < tmin) return false;
 
     float tz0 = (n.lo_z - r.orig.z) * r.inv_dir.z;
     float tz1 = (n.hi_z - r.orig.z) * r.inv_dir.z;
     tmin = fmaxf(tmin, fminf(tz0, tz1));
-    tmax = fminf(tmax, fmaxf(tz0, tz1));
+    tmax = fminf(tmax, fmaxf(tz0, tz1) * GROW);
     return tmax >= tmin;
 }
 
@@ -233,6 +244,16 @@ struct Hit {
     bool front_face;
     uint32_t mat_id;
 };
+
+// A corner as the ray sees it, and one side of a triangle between two of them. The rounded products are written out, or the
+// compiler fuses one of the two, and the triangles beside a side no longer agree on it.
+struct Flat { float u, v; };
+__device__ __forceinline__ Flat flat_of(const Ray& r, float x, float y, float z) {
+    f3 to = sub3(mk3(x, y, z), r.orig);
+    float deep = axis3(to, r.far);
+    return {__fsub_rn(axis3(to, (r.far + 1) % 3), __fmul_rn(r.slant_u, deep)), __fsub_rn(axis3(to, (r.far + 2) % 3), __fmul_rn(r.slant_v, deep))};
+}
+__device__ __forceinline__ float side_of(Flat p, Flat q) { return __fsub_rn(__fmul_rn(p.u, q.v), __fmul_rn(p.v, q.u)); }
 
 __device__ __forceinline__ bool hit_tri(
     const GpuTriangle& tri,
@@ -248,27 +269,19 @@ __device__ __forceinline__ bool hit_tri(
     if (mats[tri.mat_id].is_bed_grid != 0 && dir_dot_gn >= 0.0f) return false;
 
     f3 v0 = mk3(tri.v0x, tri.v0y, tri.v0z);
-    f3 v1 = mk3(tri.v1x, tri.v1y, tri.v1z);
-    f3 v2 = mk3(tri.v2x, tri.v2y, tri.v2z);
-    f3 e1 = sub3(v1, v0);
-    f3 e2 = sub3(v2, v0);
-    f3 h = cross3(r.dir, e2);
-    float a = dot3(e1, h);
-    if (fabsf(a) < 1e-8f) return false;
+    // Two triangles that share a side agree on it, so no ray falls through between them: see lib.rs.
+    Flat a = flat_of(r, tri.v0x, tri.v0y, tri.v0z), b = flat_of(r, tri.v1x, tri.v1y, tri.v1z), c = flat_of(r, tri.v2x, tri.v2y, tri.v2z);
+    float wa = side_of(c, b), wb = side_of(a, c), wc = side_of(b, a);
+    if ((wa < 0.0f || wb < 0.0f || wc < 0.0f) && (wa > 0.0f || wb > 0.0f || wc > 0.0f)) return false;
+    float whole = wa + wb + wc;
+    if (whole == 0.0f) return false;
 
-    float f = 1.0f / a;
-    f3 s = sub3(r.orig, v0);
-    float u = f * dot3(s, h);
-    if (u < 0.0f || u > 1.0f) return false;
+    // From the plane, not from the sides: see hit_tri in lib.rs.
+    float t = dot3(sub3(v0, r.orig), gn) / dir_dot_gn;
+    if (!(t >= t_min && t <= t_max)) return false;
+    f3 along = add3(r.orig, scale3(r.dir, t));
 
-    f3 q = cross3(s, e1);
-    float v = f * dot3(r.dir, q);
-    if (v < 0.0f || u + v > 1.0f) return false;
-
-    float t = f * dot3(e2, q);
-    if (t < t_min || t > t_max) return false;
-
-    float w = 1.0f - u - v;
+    float w = wa / whole, u = wb / whole, v = wc / whole;
     f3 n0 = mk3(tri.n0x, tri.n0y, tri.n0z);
     f3 n1 = mk3(tri.n1x, tri.n1y, tri.n1z);
     f3 n2 = mk3(tri.n2x, tri.n2y, tri.n2z);
@@ -278,7 +291,7 @@ __device__ __forceinline__ bool hit_tri(
     f3 shade_n = dot3(interp, geo_n) < 0.0f ? neg3(interp) : interp;
 
     out.t = t;
-    out.point = add3(r.orig, scale3(r.dir, t));
+    out.point = sub3(along, scale3(gn, dot3(sub3(along, v0), gn)));
     out.normal = shade_n;
     out.geo_normal = geo_n;
     out.front_face = front;
@@ -461,6 +474,27 @@ __device__ float pattern_cell(f3 p) {
     return value;
 }
 
+// How far to the edge of the cell: the nearest plane halfway to another cell's point.
+__device__ float pattern_edge(f3 p) {
+    int32_t bx = (int32_t)floorf(p.x), by = (int32_t)floorf(p.y), bz = (int32_t)floorf(p.z);
+    f3 points[27], near = splat3(0.0f);
+    float best = 1e30f, away = 1e30f;
+    int n = 0;
+    for (int k = -1; k <= 1; ++k) for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
+        int32_t x = bx + i, y = by + j, z = bz + k;
+        uint32_t h = pattern_hash(x, y, z);
+        f3 to = sub3(mk3(x + (h & 1023u) / 1023.0f, y + ((h >> 10) & 1023u) / 1023.0f, z + ((h >> 20) & 1023u) / 1023.0f), p);
+        points[n++] = to;
+        if (len_sq3(to) < best) { best = len_sq3(to); near = to; }
+    }
+    for (n = 0; n < 27; ++n) {
+        f3 across = sub3(points[n], near);
+        float far = len_sq3(across);
+        if (far > 1e-8f) away = fminf(away, 0.5f * dot3(across, add3(points[n], near)) / sqrtf(far));
+    }
+    return clampf(2.0f * away, 0.0f, 1.0f);
+}
+
 struct Said {
     f3 value[6];
     uint32_t has;
@@ -534,6 +568,34 @@ __device__ Said pattern_run(const float* code, uint32_t steps, f3 at, f3 own) {
                 break;
             }
             case 14: r = splat3(b.x + (c.x - b.x) * clampf(a.x, 0.0f, 1.0f)); break;
+            case 16: r = mk3(a.x - k[0], a.y - k[1], a.z - k[2]); break;
+            case 17: {
+                f3 d = mk3(a.x - k[0], a.y - k[1], a.z - k[2]);
+                int mode = (int)k[3];
+                float v;
+                if (mode > 3) v = mode == 4 ? d.x : mode == 5 ? d.y : d.z;
+                else v = sqrtf((mode == 1 ? 0.0f : d.x * d.x) + (mode == 2 ? 0.0f : d.y * d.y) + (mode == 3 ? 0.0f : d.z * d.z));
+                r = splat3(v / fmaxf(b.x, 1e-4f));
+                break;
+            }
+            case 18: {
+                float u = k[0] == 0.0f ? a.y : a.x, v = k[0] == 2.0f ? a.y : a.z;
+                float turn = atan2f(v, u) / (2.0f * PI_F);
+                r = splat3((turn < 0.0f ? turn + 1.0f : turn) * b.x);
+                break;
+            }
+            case 19: {
+                float v = a.x / fmaxf(b.x, 1e-4f);
+                switch ((int)k[0]) {
+                    case 0: v = pattern_wave(v); break;
+                    case 1: v = v - floorf(v); break;
+                    case 2: v = 0.5f - 0.5f * cosf(2.0f * PI_F * v); break;
+                    default: v = v >= 1.0f ? 1.0f : 0.0f; break;
+                }
+                r = splat3(v);
+                break;
+            }
+            case 20: r = splat3(pattern_edge(scale3(a, 1.0f / fmaxf(b.x, 1e-4f)))); break;
             default:
                 said.value[(int)k[0]] = a;
                 said.has |= 1u << (int)k[0];
@@ -549,6 +611,13 @@ __device__ f3 in_part(const GpuMaterial& m, f3 p) {
     return mk3(f[0] * p.x + f[1] * p.y + f[2] * p.z + f[3], f[4] * p.x + f[5] * p.y + f[6] * p.z + f[7], f[8] * p.x + f[9] * p.y + f[10] * p.z + f[11]);
 }
 
+// The light a glowing pattern gives at a place: its colour there, as bright as the part glows.
+__device__ f3 pattern_light(const GpuMaterial& m, const float* steps, f3 point) {
+    Said said = pattern_run(steps + m.first_step * STEP_SIZE, m.steps, in_part(m, point), mk3(m.own_r, m.own_g, m.own_b));
+    f3 c = (said.has & 1u) ? said.value[0] : mk3(m.base_r, m.base_g, m.base_b);
+    return scale3(mk3(clampf(c.x, 0.0f, 1.0f), clampf(c.y, 0.0f, 1.0f), clampf(c.z, 0.0f, 1.0f)), m.glow);
+}
+
 // The material at a hit, with what its pattern says there, and the hit turned by its bump.
 __device__ GpuMaterial surface_at(const GpuMaterial* mats, const float* steps, Hit& hit) {
     GpuMaterial m = mats[hit.mat_id];
@@ -561,6 +630,9 @@ __device__ GpuMaterial surface_at(const GpuMaterial* mats, const float* steps, H
         m.base_g = clampf(said.value[0].y, 0.0f, 1.0f);
         m.base_b = clampf(said.value[0].z, 0.0f, 1.0f);
     }
+    m.emit_r = m.base_r * m.glow;
+    m.emit_g = m.base_g * m.glow;
+    m.emit_b = m.base_b * m.glow;
     if (said.has & 2u) m.roughness = clampf(said.value[1].x, 0.02f, 1.0f);
     if (said.has & 4u) m.metallic = clampf(said.value[2].x, 0.0f, 1.0f);
     if (said.has & 8u) m.clearcoat = clampf(said.value[3].x, 0.0f, 1.0f);
@@ -716,7 +788,8 @@ __device__ bool mesh_light(
         return false;
     }
     out.dir = ray.dir;
-    out.light = mk3(lt.cr, lt.cg, lt.cb);
+    const GpuMaterial& glows = mats[t.mat_id];
+    out.light = glows.steps > 0 ? pattern_light(glows, set.steps, point) : mk3(lt.cr, lt.cg, lt.cb);
     out.pdf = lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing);
     return true;
 }
@@ -1094,7 +1167,7 @@ struct ResidentCudaScene {
     size_t out_cap;
 };
 
-LIME_EXPORT void* lime_cuda_scene_create_v3(
+LIME_EXPORT void* lime_cuda_scene_create_v4(
     const GpuBvhNode* nodes, uint64_t node_count,
     const GpuTriangle* tris, uint64_t tri_count,
     const GpuMaterial* mats, uint64_t mat_count,

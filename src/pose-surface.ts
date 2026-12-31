@@ -61,12 +61,15 @@ export function poseSurfaces(renderer: THREE.WebGLRenderer): PoseSurfaces {
     });
     const program = programOf(look);
     if (program) {
-      const shader = patternShader(program);
-      material.customProgramCacheKey = () => program.code.join();
+      const { source, numbers } = patternShader(program);
+      // Two materials that differ in their numbers alone share one shader.
+      material.customProgramCacheKey = () => `${program.reach > 0}${source}`;
       material.onBeforeCompile = (parts) => {
+        parts.uniforms.limeK = { value: numbers };
+        parts.uniforms.limeReach = { value: program.reach };
         parts.vertexShader = parts.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLimeAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLimeAt = position;");
         parts.fragmentShader = parts.fragmentShader
-          .replace("#include <common>", `#include <common>\nvarying vec3 vLimeAt;\nuniform mat3 normalMatrix;\n${shader}`)
+          .replace("#include <common>", `#include <common>\nvarying vec3 vLimeAt;\nuniform mat3 normalMatrix;\nuniform float limeReach;\n${source}`)
           .replace("#include <color_fragment>", "#include <color_fragment>\nfloat limeRough = roughness, limeMetal = metalness, limeCoat = 0.0, limeClear = 0.0, limeBump = 0.0;\n#ifdef USE_CLEARCOAT\nlimeCoat = clearcoat;\n#endif\nlimePattern(vLimeAt, diffuse, diffuseColor.rgb, limeRough, limeMetal, limeCoat, limeClear, limeBump);")
           .replace("#include <roughnessmap_fragment>", "float roughnessFactor = limeRough;")
           .replace("#include <metalnessmap_fragment>", "float metalnessFactor = limeMetal;")
@@ -74,7 +77,7 @@ export function poseSurfaces(renderer: THREE.WebGLRenderer): PoseSurfaces {
           .replace("#include <normal_fragment_maps>", program.reach > 0 ? `#include <normal_fragment_maps>
 {
   // As the renderers read it, and fading out where the pattern is finer than a pixel.
-  vec3 c; float r, m, o, s; vec3 slope; const float reach = ${program.reach.toPrecision(6)};
+  vec3 c; float r, m, o, s; vec3 slope; float reach = limeReach;
   for (int axis = 0; axis < 3; axis++) {
     float there = limeBump; vec3 to = vec3(0.0); to[axis] = reach;
     limePattern(vLimeAt + to, diffuse, c, r, m, o, s, there);

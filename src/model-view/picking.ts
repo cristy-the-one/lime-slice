@@ -369,9 +369,36 @@ export function installPicking(ctx: ViewCtx): void {
 
   // The grey object a Ctrl-click would select is outlined while the pointer is over it (src/hover.ts). Not in a sketch.
   const outline = hoverDrawer(ctx.scene, canvas, () => ctx.colors.hover, () => ctx.kick());
+  // Over a part that a click cannot use, the pointer says so, and a line beside it says why and what helps.
+  const says = document.createElement("div");
+  says.className = "model-says";
+  says.hidden = true;
+  canvas.parentElement?.append(says);
+  let spot = { x: 0, y: 0 };
+  let cursor = "";
+  function seatSays() {
+    const box = canvas.parentElement!.getBoundingClientRect();
+    const x = Math.max(8, Math.min(spot.x - box.left + 16, box.width - says.offsetWidth - 8));
+    const y = Math.min(spot.y - box.top + 20, box.height - says.offsetHeight - 8);
+    says.style.transform = `translate(${x}px, ${y}px)`;
+  }
+  function say(id: string | null) {
+    const told = id && !ctx.measureOpen ? (ctx.grabHooks?.over(id) ?? null) : null;
+    says.hidden = !told?.text;
+    if (told?.text) {
+      says.textContent = told.text;
+      seatSays();
+    }
+    // Only the cursor set here is taken back: a handle under the pointer by now has set its own.
+    if (cursor && canvas.style.cursor === cursor) canvas.style.cursor = "";
+    cursor = told ? (told.ok ? "pointer" : "not-allowed") : "";
+    if (cursor) canvas.style.cursor = cursor;
+  }
   const hover = mountHover({
     canvas,
     pick(x, y) {
+      spot = { x, y };
+      if (!says.hidden) seatSays();
       if (!ctx.grabHooks && !ctx.objectPicking) return null;
       if (ctx.sketchCapture || ctx.sketchLock) return null;
       const id = objectAt({ clientX: x, clientY: y });
@@ -382,7 +409,10 @@ export function installPicking(ctx: ViewCtx): void {
       context.updateMatrixWorld(true);
       return { id, positions: part.positions, matrixWorld: node.matrixWorld };
     },
-    draw: outline.draw,
+    draw(hit) {
+      outline.draw(hit);
+      say(hit?.id ?? null);
+    },
   });
   ctx.hoverRefresh = () => hover.refresh();
   ctx.hoverTheme = outline.recolor;

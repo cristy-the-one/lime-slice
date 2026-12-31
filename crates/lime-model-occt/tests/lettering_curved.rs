@@ -80,7 +80,11 @@ fn ink(op: &Value) -> f64 {
 }
 
 fn probe(key: &str, op: &Value) -> Value {
-    call(json!({ "call": "probe", "key": key, "node": 0, "op": op }))
+    probe_at(key, 0, op)
+}
+
+fn probe_at(key: &str, node: i32, op: &Value) -> Value {
+    call(json!({ "call": "probe", "key": key, "node": node, "op": op }))
 }
 
 /// Apply `op` as the step after the root, and check through the probe that the result is one closed solid.
@@ -288,6 +292,37 @@ fn text_across_the_seam_builds_with_the_boolean_and_is_still_valid() {
         let expect = ink(&op) * DEPTH * (1.0 + sign * DEPTH / 40.0);
         near(moved, expect, 0.02 * expect);
     }
+}
+
+/// Found on 10.4.0: with a wall cut into pieces, some texts went to the piece across the axis and were refused there.
+#[test]
+fn text_on_a_piece_of_a_wall_goes_to_the_piece_under_it() {
+    const KEY: &str = "lettering-pieces";
+    if cylinder(KEY).is_none() {
+        return;
+    }
+    // Eight notches, so eight pieces of 45 degrees less a notch each. The first takes the seam with it.
+    let mut parent = 0;
+    for k in 0..8 {
+        let (sin, cos) = (f64::from(k) * 45.0).to_radians().sin_cos();
+        let reply = call(json!({ "call": "apply", "key": KEY, "parent": parent, "node": 900 + k, "op": {
+            "kind": "boolean", "op": "cut", "primitive": "cylinder", "origin": [21.0 * cos, 21.0 * sin, -1.0], "turn": [0.0, 0.0, 0.0], "radius": 2.0, "height": 42.0,
+        } }));
+        assert!(reply.get("error").is_none(), "{reply}");
+        parent = 900 + k;
+    }
+    for k in 0..8 {
+        let (sin, cos) = (f64::from(k) * 45.0 + 22.5).to_radians().sin_cos();
+        let op = lettering("fuse", &format!("{k}0"), [20.0 * cos, 20.0 * sin, 20.0], 6.0, DEPTH);
+        let reply = call(json!({ "call": "apply", "key": KEY, "parent": parent, "node": 950 + k, "op": op }));
+        assert!(reply.get("error").is_none(), "piece {k}: {reply}");
+        let raised: Vec<_> = letter_points(&reply).into_iter().filter(|p| p[0].hypot(p[1]) > 20.0 + 0.5 * DEPTH).collect();
+        assert!(raised.len() > 20 && raised.iter().all(|p| p[0] * cos + p[1] * sin > 15.0), "piece {k}: the letters stand on it");
+    }
+    // One that is longer than its piece says so, with both lengths.
+    let reply = probe_at(KEY, parent, &lettering("fuse", "LONGER", [18.4776, 7.6537, 20.0], 6.0, DEPTH));
+    let said = reply.to_string();
+    assert!(said.contains(" mm long and this face has 12.3 mm"), "{said}");
 }
 
 #[test]

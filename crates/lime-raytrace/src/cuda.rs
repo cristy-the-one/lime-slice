@@ -50,6 +50,7 @@ pub struct GpuMaterial {
     pub reach: f32,
     pub own_r: f32, pub own_g: f32, pub own_b: f32,
     pub frame: [f32; 12],
+    pub glow: f32,
 }
 
 #[repr(C)]
@@ -159,7 +160,7 @@ fn api() -> Option<&'static CudaApi> {
             let module = win_dl::load()?;
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
             // v3 takes the patterns of the materials.
-            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v3")?);
+            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v4")?);
             let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v2")?);
             let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
