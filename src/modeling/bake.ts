@@ -22,7 +22,7 @@ import { toSolidOp } from "../model-solid-op.ts";
 import { formatMm } from "../model-plane.ts";
 import { transitionAngleLimit, transitionBuild, transitionFloorMm, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM } from "../model-transition.ts";
 import type { BeltSettings } from "../belt.ts";
-import { isEdgeStep } from "../model-tree.ts";
+import { addsShape, isEdgeStep } from "../model-tree.ts";
 import { LOOPS_MAX, LOOP_SEGMENTS_MAX } from "../sketch/geom.ts";
 import type { Curve3D, Curve3DSegment, DraftNeutral, EdgePick, FilletContinuity, LoftBoundary, LoftSection, ModelOp, ProfileLoop, ProfileSegment, SheetSpec, SurfaceBoundary, SurfaceContinuity, SweepMode, SweepTransition, ThickenDirection, TrimKeep, Vec2, Vec3 } from "../model-tree.ts";
 import { drillDown, isGlobalFrame, planePoint, readNamedPlane, type Workplane } from "../workplane.ts";
@@ -170,7 +170,7 @@ export function readLoopsField(value: unknown): { loops?: ProfileLoop[] } | { re
     if (!start) return { reason: "A loop starts at [u, v]." };
     const pieces = spec.segments as unknown[];
     if (pieces.length < 1) return { reason: "A loop needs a segment." };
-    if (pieces.length > LOOP_SEGMENTS_MAX) return { reason: "A loop takes at most 1000 segments." };
+    if (pieces.length > LOOP_SEGMENTS_MAX) return { reason: `A loop takes at most ${LOOP_SEGMENTS_MAX} segments.` };
     const segments: ProfileSegment[] = [];
     for (const seg of pieces) {
       if (!seg || typeof seg !== "object") return { reason: "A loop segment is incomplete." };
@@ -546,7 +546,16 @@ export function readProfile(value: unknown): Vec2[] | null {
   return out;
 }
 
+export const SEPARATE_ADDS = "separate lets an added shape stand apart from the part, so it goes with op: \"fuse\".";
+
 export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string } {
+  const baked = bakeBody(raw, ctx);
+  if ("reason" in baked || (raw as Record<string, unknown>).separate !== true) return baked;
+  if (!addsShape(baked.op as { kind: string; op?: string })) return { reason: SEPARATE_ADDS };
+  return { ...baked, op: { ...baked.op, separate: true }, typed: { ...baked.typed, separate: true } };
+}
+
+function bakeBody(raw: unknown, ctx: BakeContext): Baked | { reason: string } {
   if (!raw || typeof raw !== "object") return { reason: "The edit needs an op." };
   const spec = raw as Record<string, unknown>;
   const kind = spec.kind;

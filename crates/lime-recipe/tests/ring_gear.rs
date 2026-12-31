@@ -40,7 +40,7 @@ fn the_ring_outline_is_a_toothed_hole_between_its_tip_and_root_circles() {
         assert_eq!(last, outline.start);
         assert!(outline.pieces.len() >= 4 * teeth as usize);
     }
-    assert_eq!(Ring::new(12, 1.0).refusal().as_deref(), Some("A ring gear takes 20 to 150 teeth."));
+    assert_eq!(Ring::new(12, 1.0).refusal().as_deref(), Some("A ring gear takes 20 to 1000 teeth."));
 }
 
 #[test]

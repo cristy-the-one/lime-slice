@@ -6675,6 +6675,8 @@ constexpr double kProfileMm = 1e-6;
 
 /// The most loops one profile takes: outlines and holes together, a lattice of cells in one extrude.
 constexpr size_t kMaxLoops = 1000;
+/// The most segments one loop takes: a gear of a thousand teeth is six a tooth.
+constexpr size_t kMaxSegments = 10000;
 
 double cross2(double ax, double ay, double bx, double by) { return ax * by - ay * bx; }
 
@@ -6945,6 +6947,9 @@ TopoDS_Face profile_face(const ProfileFrame& frame, const ProfileSpec& spec, dou
     return face.Face();
 }
 
+/// The step being built may leave what it adds as a body of its own, apart from the part (`separate`).
+thread_local bool t_separate = false;
+
 /// A swept tool combined with `current`. Beyond `combine`'s refusals, an extrude or revolve that changes nothing, or
 /// a fuse that leaves a body apart from the part, is refused, since the step would do nothing the user meant.
 /// A null `current` is a feature root (K2): the tool is the solid, after the same kind and volume checks.
@@ -6991,7 +6996,7 @@ TopoDS_Shape combine_profile(
         error = std::string("The ") + noun + " does not change the part.";
         return {};
     }
-    if (which == "fuse" && count_of(result, TopAbs_SOLID) > bodies) {
+    if (which == "fuse" && !t_separate && count_of(result, TopAbs_SOLID) > bodies) {
         error = "This would add a separate body; place it touching the part.";
         try {
             BRepExtrema_DistShapeShape gap(current, tool);
@@ -7068,7 +7073,7 @@ TopoDS_Shape combine_profile_tools(
         error = std::string("The ") + noun + " does not change the part.";
         return {};
     }
-    if (which == "fuse" && count_of(result, TopAbs_SOLID) > bodies) {
+    if (which == "fuse" && !t_separate && count_of(result, TopAbs_SOLID) > bodies) {
         error = "This would add a separate body; place it touching the part.";
         return {};
     }
@@ -7112,7 +7117,7 @@ TopoDS_Shape combine_tools_checked(
         error = std::string("The ") + which + " does not change the part.";
         return {};
     }
-    if (which == "fuse" && count_of(result, TopAbs_SOLID) > bodies) {
+    if (which == "fuse" && !t_separate && count_of(result, TopAbs_SOLID) > bodies) {
         error = "This would add a separate body; place it touching the part.";
         return {};
     }
@@ -8327,8 +8332,8 @@ bool loops_readable(std::vector<ProfileLoop>& loops, std::string& error) {
             error = "A loop needs a segment.";
             return false;
         }
-        if (loop.segments.size() > 1000) {
-            error = "A loop takes at most 1000 segments.";
+        if (loop.segments.size() > kMaxSegments) {
+            error = "A loop takes at most 10000 segments.";
             return false;
         }
         if (!finite2(loop.start)) {
@@ -9206,8 +9211,8 @@ bool decode_profile_loops(const double* data, int count, std::vector<ProfileLoop
         loop.start[0] = data[at++];
         loop.start[1] = data[at++];
         const int nseg = static_cast<int>(std::llround(data[at++]));
-        if (nseg < 1 || nseg > 1000) {
-            error = nseg < 1 ? "A loop needs a segment." : "A loop takes at most 1000 segments.";
+        if (nseg < 1 || nseg > static_cast<int>(kMaxSegments)) {
+            error = nseg < 1 ? "A loop needs a segment." : "A loop takes at most 10000 segments.";
             return false;
         }
         for (int s = 0; s < nseg; ++s) {
@@ -16883,6 +16888,8 @@ extern "C" char* lime_fuse_trace() {
 }
 
 extern "C" void lime_fuse_trace_clear() { g_fuse_trace = {}; }
+
+extern "C" void lime_tree_separate(int on) { t_separate = on != 0; }
 
 /// Non-zero meshes every face of a solid, as before a step meshed only around the faces it made. For tests.
 extern "C" void lime_model_occt_whole_meshes(int on) { g_whole_meshes = on != 0; }

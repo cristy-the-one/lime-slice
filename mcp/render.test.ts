@@ -9,11 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
-import { renderMesh, renderRgb } from "./render.ts";
+import { filmView, pictureSize, readAspect, renderMesh, renderRgb } from "./render.ts";
 import { resolveSpring, springMesh, type SpringParams } from "../src/model-spring.ts";
 import { Session } from "./session.ts";
+import { compileMaterial, type Program } from "../src/material-nodes.ts";
 import { framePieces } from "./frame-draw.ts";
 import type { AnimationFrame } from "../src/pose-anim.ts";
+import { IDENTITY_POSE } from "../src/model-space.ts";
 import { check, done } from "../src/test-kit.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-render-"));
@@ -350,6 +352,40 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
     const got = hash.digest("hex").slice(0, 16);
     check(`the same pixels as ever: ${name}`, got === want, `${got} against ${want}`);
   }
+}
+
+// A pattern is read where the pixel's depth was measured. A wall at x = 10 is blue, and gold from 0.1 mm further out, so
+// no pixel of it is gold however steeply it is seen (half a pixel off, the wall of a lettered ring turned gold).
+{
+  const gold = compileMaterial({ nodes: [{ id: "out", kind: "distance", shape: "plane", axis: "x", in: { x: 10.1, size: 0.01 } }, { id: "far", kind: "range", in: { value: { node: "out" }, from: 0, to: 1 } }, { id: "c", kind: "mix", in: { a: "#2040a0", b: "#ffd040", share: { node: "far" } } }], surface: { colour: { node: "c" } } }) as Program;
+  const wall = box([-10, -10, -10], [10, 10, 10]), pattern = { program: gold, own: [0.5, 0.5, 0.5] as [number, number, number], toPart: IDENTITY_POSE };
+  for (const direction of [[1, -8, 0], [1, 8, 3], [1, -20, 0], [1, 1, 1]] as [number, number, number][]) {
+    const rgb = renderRgb(wall, { direction }, 240, { partTints: [{ start: 0, end: wall.length / 9, rgb: [128, 128, 128], pattern }] });
+    let golden = 0, blue = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i]! > rgb[i + 2]! + 20) golden += 1;
+      else if (rgb[i + 2]! > rgb[i]! + 20) blue += 1;
+    }
+    check(`a pattern stays on its own side of a wall seen along ${direction}`, golden === 0 && blue > 1000, `${golden} gold, ${blue} blue`);
+  }
+}
+
+// Pictures that are not square, and a film's camera: the same scale from every side, and right way up overhead.
+{
+  const sizes = [pictureSize(1920, 16 / 9), pictureSize(1024), pictureSize(1000, 9 / 16), pictureSize(5000, 2)];
+  check("a picture's sides from its long one", JSON.stringify(sizes.map((s) => [s.width, s.height])) === "[[1920,1080],[1024,1024],[562,1000],[1920,960]]", JSON.stringify(sizes));
+  check("an aspect is width to height", readAspect("4:3") === 4 / 3 && ["wide", "16x9", "0:1", "9:1", 1.5].every((raw) => typeof readAspect(raw) === "object"));
+  const cube = box([-10, -10, -10], [10, 10, 10]), fit = { min: [-10, -10, -10] as [number, number, number], max: [10, 10, 10] as [number, number, number] };
+  const drawn = (turn: number, height: number, zoom: number, at?: [number, number, number]) => {
+    const { camera, lens } = filmView({ turn, height, zoom, at: at ?? [0, 0, 0], middle: at ? 0 : 1 }, fit), rgb = renderRgb(cube, camera, 320, { fit, lens, aspect: 16 / 9, background: [0, 0, 0] });
+    let [x0, x1, y0, y1] = [320, -1, 180, -1];
+    for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) if (rgb[(y * 320 + x) * 3]! > 0) [x0, x1, y0, y1] = [Math.min(x0, x), Math.max(x1, x), Math.min(y0, y), Math.max(y1, y)];
+    return { wide: x1 - x0, high: y1 - y0, x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  };
+  const [front, right, top, near, aside] = [drawn(0, 0, 1), drawn(90, 0, 1), drawn(0, 90, 1), drawn(0, 0, 1.4), drawn(0, 0, 1, [10, 0, 0])];
+  check("one scale from the front, the right and overhead", [right, top].every((d) => Math.abs(d.wide - front.wide) <= 1 && Math.abs(d.high - front.high) <= 1) && front.wide > 60 && Math.abs(front.wide - front.high) <= 1, JSON.stringify([front, right, top]));
+  check("twice as near is twice as large", Math.abs(near.wide / front.wide - 1.4) < 0.05, JSON.stringify(near));
+  check("the point it looks at is in the middle", Math.abs(front.x - 159.5) <= 1 && Math.abs(aside.x + front.wide / 2 - 159.5) <= 2, JSON.stringify(aside));
 }
 
 done("render: ok");

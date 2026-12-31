@@ -8,6 +8,7 @@ import { STILL_FRAMES } from "./constants";
 import { lerpPose } from "../sketch/frame";
 import { onMeasureChange } from "../measure-pref";
 import { renderViewHelper } from "../viewport-chrome";
+import { tenths } from "../values";
 import type { ViewCtx } from "./ctx";
 
 export function installFrame(ctx: ViewCtx): void {
@@ -86,7 +87,7 @@ export function installFrame(ctx: ViewCtx): void {
   function publishCamera() {
     const p = camera.position;
     const t = controls.target;
-    const text = `${[p.x, p.y, p.z].map((value) => value.toFixed(1)).join(",")};${[t.x, t.y, t.z].map((value) => value.toFixed(1)).join(",")}`;
+    const text = `${tenths(p)};${tenths(t)}`;
     if (canvas.dataset.camera !== text) canvas.dataset.camera = text;
     // --- S2: the grid follows the camera, and only when the camera actually moved. ---
     if (sketchGroup.visible && text !== sketchViewCamera && !sketchViewing) {

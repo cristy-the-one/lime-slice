@@ -104,7 +104,7 @@ export function ringGhostOutline(gear: GearFields, perFlank = 6): [number, numbe
 }
 
 export const GEAR_DEFAULTS = { teeth: 20, module: 1.5, thickness: 6, pressureDeg: 20, backlash: 0.1, profileShift: 0, phaseDeg: 0 } as const;
-export const GEAR_TEETH = { min: 6, max: 150 } as const;
+export const GEAR_TEETH = { min: 6, max: 1000 } as const;
 
 export function isBoreShape(value: unknown): value is BoreShape {
   return value === "round" || value === "hex" || value === "d";

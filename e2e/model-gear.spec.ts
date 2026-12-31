@@ -77,7 +77,7 @@ test("5 teeth is refused on the card, and Apply waits", async ({ page }) => {
   const tree = await start(page);
   await pickGear(page);
   await page.locator("#modelGearTeeth").fill("5");
-  await expect(page.locator("#modelNote")).toHaveText("A gear takes 6 to 150 teeth.");
+  await expect(page.locator("#modelNote")).toHaveText("A gear takes 6 to 1000 teeth.");
   await expect(page.locator("#modelNote")).toHaveClass(/is-bad/);
   await expect(apply(page)).toBeDisabled();
   await page.locator("#modelGearTeeth").press("Enter");
@@ -85,7 +85,7 @@ test("5 teeth is refused on the card, and Apply waits", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(tree.of("open"), "nothing is sent").toHaveLength(0);
   await page.locator("#modelGearTeeth").fill("6");
-  await expect(page.locator("#modelNote")).not.toHaveText("A gear takes 6 to 150 teeth.");
+  await expect(page.locator("#modelNote")).not.toHaveText("A gear takes 6 to 1000 teeth.");
   await expect(apply(page)).toBeEnabled();
 });
 
@@ -204,7 +204,7 @@ test("a ring gear: Ring hides the bore, hub and shift, shows Rim, draws the rim'
   await page.locator("#modelGearMore > summary").click();
   await expect(page.locator("#modelGearShift"), "nor a profile shift").toBeHidden();
   await page.locator("#modelGearTeeth").fill("12");
-  await expect(page.locator("#modelNote")).toHaveText("A ring gear takes 20 to 150 teeth.");
+  await expect(page.locator("#modelNote")).toHaveText("A ring gear takes 20 to 1000 teeth.");
   await expect(apply(page)).toBeDisabled();
   await page.locator("#modelGearTeeth").fill("36");
   await page.locator("#modelGearModule").fill("1");

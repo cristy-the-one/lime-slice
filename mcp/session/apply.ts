@@ -8,7 +8,7 @@ import { probeKey } from "../../src/model-feasibility.ts";
 import { rootSpec } from "../../src/model-primitive.ts";
 import { applyRequest, gotoRequest } from "../../src/model-request.ts";
 import { engineToolMm } from "./probe.ts";
-import { appliedReply, partExpandContext, settledPlace, typedPlaneOf, typedPointIn, stepGuard, storedOp, parseNode } from "../../src/modeling/model-calls.ts";
+import { appliedReply, partExpandContext, settledPlace, typedPlaneOf, typedPointIn, stepGuard, stepRefusal, storedOp, parseNode } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import { profilePlane } from "../../src/modeling/bake.ts";
 import { bakeCells } from "../../src/modeling/composite-apply.ts";
@@ -174,7 +174,7 @@ async function applyBaked(this: Session, obj: PlateObject, tree: ModelTree, bake
   if (typeof reply.error === "string" && reply.error) {
     // --- A9. The kernel's failedStep is the piece inside a group, counting from 1. ---
     const failedStep = Number.isInteger(reply.failedStep) ? { failedStep: reply.failedStep as number } : {};
-    return { ok: false, code: "kernel-refused", reason: plainModelError(reply.error, baked.op.kind), ...failedStep };
+    return { ok: false, code: "kernel-refused", reason: stepRefusal(reply.error, baked.op.kind), ...failedStep };
   }
   const stored = storedOp(baked.op, reply);
   obj.tree = withChild(obj.tree, tree.current, { id: node, op: stored, label: opLabel(stored), fingerprint: null });

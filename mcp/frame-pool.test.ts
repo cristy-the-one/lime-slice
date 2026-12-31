@@ -20,6 +20,8 @@ import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
 
 import { apngFrames } from "../src/animation-png.ts";
+import { LOOKS } from "../src/looks.ts";
+import { colourProgram } from "../src/pattern-paint.ts";
 import { type AnimationResult, sampleAnimation } from "../src/pose-anim.ts";
 import { GIF_END, gifFrames, gifHead } from "./animation-gif.ts";
 import { madeStage } from "./bench/made-stage.ts";
@@ -33,6 +35,11 @@ import { check, done } from "../src/test-kit.ts";
 const PAPER: [number, number, number] = [248, 248, 255];
 // Three seconds, with the background, a hidden part and the presses all changing on the way.
 const stage = madeStage({ size: 0.04, seconds: 3, fps: 8 });
+// One plain part has a pattern: a thread draws it as the server does.
+stage.parts.find((part) => !part.spring && !part.bearing && !part.glass)!.pattern = colourProgram(LOOKS.get("walnut")!)!;
+// And the camera goes round, so a thread that is not told of it draws another picture.
+stage.animation.keys.at(-1)!.camera = { turn: 200, height: 20, zoom: 1.5 };
+stage.animation.keys[0]!.camera = { turn: 0 };
 const sampled = sampleAnimation(stage.animation, stage.assembly, stage.poseOf, stage.parts, { interference: false }) as AnimationResult;
 check("the stage has every kind of frame", sampled.frames.length === 25 && sampled.frames.some((frame) => frame.background) && sampled.frames.some((frame) => frame.hidden?.size) && sampled.frames.every((frame) => frame.springs?.size && frame.bearings?.size) && stage.parts.some((part) => part.glass), sampled.frames.length);
 

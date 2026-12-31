@@ -26,6 +26,7 @@ use super::ffi::{
     lime_tree_split,
     lime_tree_unify,
     lime_fuse_trace_clear,
+    lime_tree_separate,
     RawShape,
 };
 use super::group::{build_combined, build_group};
@@ -143,8 +144,11 @@ pub(super) fn build(
     edge_steps: &Steps,
 ) -> Result<Built, BuildFail> {
     // A fuse records its plain and retried volumes for this step's probe. Drop the previous step's first.
-    unsafe { lime_fuse_trace_clear() };
     let Resolved { op, picks } = resolved;
+    unsafe {
+        lime_fuse_trace_clear();
+        lime_tree_separate(c_int::from(op.separate()));
+    }
     // --- A1 group: built here, so the match below stays the single-op arms. ---
     if matches!(op, Op::Group { .. }) {
         let Op::Group { label, source, steps, combine } = op else {
@@ -198,6 +202,7 @@ pub(super) fn build(
             op: which,
             tool,
             merge,
+            ..
         } => {
             let which = which.name();
             let p = tool.numbers();

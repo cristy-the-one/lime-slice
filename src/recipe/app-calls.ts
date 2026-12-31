@@ -23,10 +23,11 @@ import { FILAMENT, type PartMaterial } from "../part-material.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells } from "../modeling/composite-apply.ts";
+import { firstFeatureRefusal, firstOp, firstPrimitive } from "../modeling/first-feature.ts";
 import { cleanOp, isComposite, primitiveFrom, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
 import { exactFrom } from "../model-reply.ts";
-import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, settledPlace, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
+import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, settledPlace, solidSections, solidView, stepGuard, stepRefusal, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
 import { clampPieces } from "../modeling/partition.ts";
 import { checkReply, historyReply, keptSide, labelBox, measureReply, splitCheck, splitKeep, type StepGroup } from "../modeling/part-reads.ts";
 import { assembledBox, frameWhere, placeOnPlate, placedBounds, type PlatePlace } from "../modeling/placing.ts";
@@ -42,11 +43,11 @@ import { probeKey } from "../model-feasibility.ts";
 import type { BeltSettings } from "../belt.ts";
 import { isFeatureTool } from "../model-features.ts";
 import { ID_MATRIX, type Mat3 } from "../mesh-place.ts";
-import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal } from "../model-primitive.ts";
+import { askedCentre, askedTurn, gearOf, solidNewRoot, sphereTurnRefusal } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
-import { applyRequest, gotoRequest, joinOp, newSolidRequest, probeRequest } from "../model-request.ts";
+import { applyRequest, gotoRequest, joinOp, newSolidRequest, openRequest, probeRequest } from "../model-request.ts";
 import { applyPose, copyPose, IDENTITY_POSE, typedPoseOf, type Affine, type ObjectFrame } from "../model-space.ts";
-import { dropped, jumped, newTree, opLabel, pathTo, rechained, reserveId, withChild, withNode, type ModelOp, type ModelTree, type NodeId, type PartitionModelOp } from "../model-tree.ts";
+import { dropped, featureObjectName, jumped, newTree, opLabel, pathTo, rechained, reserveId, withChild, withNode, type ModelOp, type ModelRoot, type ModelTree, type NodeId, type PartitionModelOp } from "../model-tree.ts";
 import { runEndingAt } from "../plugin-step.ts";
 import { copyWorkplane, GLOBAL_WORKPLANE, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
@@ -55,7 +56,7 @@ import { roundedCornersAsLoops } from "../modeling/profile-corners.ts";
 import type { RecipeCall, RecipeCallSite, RecipeReply } from "./host.ts";
 import { answerPick, sketchOutline, type PickReads } from "./picks.ts";
 import { answerTextOutline } from "./text-outline.ts";
-import { liteSolid, queueableOp, RecipeQueue } from "./queue.ts";
+import { liteSolid, queueableOp, RecipeQueue, typedFrameOf } from "./queue.ts";
 import { roundTo } from "../values.ts";
 
 type Body = Record<string, unknown>;
@@ -315,7 +316,8 @@ export class AppRecipeCalls {
       },
       applyOne: (site) => this.answer(site),
       nameOf: (object) => this.parts.get(object)?.name,
-    }, unread, { silent, timeLimitS, selected: () => this.selected, signal });
+      frameOf: (object) => typedFrameOf(this.parts.get(object), this.assemblies),
+    }, unread, { source: this.source, silent, timeLimitS, selected: () => this.selected, signal });
     return this.queue;
   }
 
@@ -517,6 +519,16 @@ export class AppRecipeCalls {
   private async solidNew(args: Body): Promise<Body> {
     if (args.coupon !== undefined) return { ok: false, reason: "A fit coupon makes its plate and pins as parts of their own, which a plugin run in the app cannot place yet. Run it over MCP." };
     if (args.colour !== undefined && !readPartColour(args.colour)) return { ok: false, reason: COLOUR_REFUSAL };
+    if (args.feature && typeof args.feature === "object") {
+      const { feature, ...rest } = args as Body & { feature: Body };
+      const refused = firstFeatureRefusal(args);
+      if (refused) return { ok: false, reason: refused.reason };
+      const first = firstPrimitive(feature);
+      if (first) return "reason" in first ? { ok: false, reason: first.reason } : this.solidNew({ ...rest, ...first });
+      const baked = firstOp(feature);
+      if ("reason" in baked) return { ok: false, reason: baked.reason };
+      return this.firstPart(args, { kind: "feature", op: baked.op }, baked.op.kind, featureObjectName(this.all.map((row) => row.name), baked.op.kind), false);
+    }
     // A gear: the gear op's fields, its base on Z = 0, centred on its axis, as the MCP session makes one. Before 6.8.0
     // the window read the gear's fields as a box's.
     const gear = args.gear && typeof args.gear === "object" ? (args.gear as Body) : null;
@@ -524,24 +536,28 @@ export class AppRecipeCalls {
     const refusedTurn = sphereTurnRefusal(gear ? "gear" : args.primitive, args.turn);
     if (refusedTurn) return { ok: false, reason: refusedTurn };
     const turn = askedTurn(args.turn) ?? [0, 0, 0];
-    const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn }, "gear") : primitiveFrom(args);
+    const { centre: _centre, ...sizes } = args, centre = askedCentre(args.centre);
+    const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn }, "gear") : primitiveFrom(sizes);
     if ("reason" in typed) return { ok: false, reason: typed.reason };
     const gearWhy = gear ? gearRefusal(gearOf(typed)!, typed.height) : null;
     if (gearWhy) return { ok: false, reason: gearWhy };
-    const kind = typed.primitive;
+    return this.firstPart(args, { kind: "primitive", solid: solidNewRoot(typed, centre) }, typed.primitive, typed.primitive, usuallyBought(typed));
+  }
+
+  /** The part a run starts with `root`, opened in the engine. */
+  private async firstPart(args: Body, root: Extract<ModelRoot, { kind: "primitive" | "feature" }>, kind: string, plainName: string, bought: boolean): Promise<Body> {
     this.seq += 1;
     const named = this.env.newPart?.() ?? { id: `run_${this.seq}`, key: `run-${Date.now().toString(36)}-${this.seq}` };
-    const root = solidNewRoot(typed);
-    const reply = await this.engine.open({ ...newSolidRequest(named.key, typed, this.env.chordMm), primitive: root });
+    const reply = await this.engine.open(root.kind === "feature" ? openRequest(named.key, root, this.env.chordMm) : { ...newSolidRequest(named.key, root.solid, this.env.chordMm), primitive: root.solid });
     const error = typeof reply.error === "string" ? reply.error : "";
     if (error) return { ok: false, reason: plainModelError(error, "create") };
     const solid = solidView(reply);
-    const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().slice(0, NAME_LIMIT) : kind;
+    const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().slice(0, NAME_LIMIT) : plainName;
     this.add({
       id: named.id,
       name,
       origin: "made",
-      tree: newTree(named.key, { kind: "primitive", solid: root }, kind, null, args.description),
+      tree: newTree(named.key, root, root.kind === "feature" ? name : kind, null, args.description),
       solid,
       body: reply,
       modelPose: IDENTITY_POSE,
@@ -553,7 +569,7 @@ export class AppRecipeCalls {
       posed: false,
       placed: false,
       consumed: false,
-      dontPrint: typeof args.dontPrint === "boolean" ? args.dontPrint : usuallyBought(typed),
+      dontPrint: typeof args.dontPrint === "boolean" ? args.dontPrint : bought,
       ...(readPartColour(args.colour) ? { color: readPartColour(args.colour)! } : {}),
     });
     this.selected = named.id;
@@ -788,7 +804,7 @@ export class AppRecipeCalls {
     const blend = (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "transition") && op.edges.length > 1;
     const preview = measure || blend ? this.env.chordMm : undefined;
     const reply = await this.engine.tree(p.tree.key, p.tree.current, probeRequest(p.tree.key, p.tree.current, op, preview));
-    if (typeof reply.error === "string" && reply.error) return answer({ ok: false, reason: plainModelError(reply.error, op.kind) });
+    if (typeof reply.error === "string" && reply.error) return answer({ ok: false, reason: stepRefusal(reply.error, op.kind) });
     const verdict = probeVerdict(op, reply, this.typed(p), composite);
     if (verdict.ok === false) return answer(verdict.body);
     return answer({ ok: true, reason: verdict.text, ...(verdict.firstFaces ? { firstFaces: verdict.firstFaces } : {}), ...(verdict.settled ? { settled: verdict.settled } : {}) });
@@ -862,7 +878,7 @@ export class AppRecipeCalls {
     if (typeof reply.error === "string" && reply.error) {
       // --- A9. The kernel's failedStep is the piece inside a group, counting from 1. ---
       const failedStep = Number.isInteger(reply.failedStep) ? { failedStep: reply.failedStep as number } : {};
-      return { ok: false, reason: plainModelError(reply.error, baked.op.kind), ...failedStep };
+      return { ok: false, reason: stepRefusal(reply.error, baked.op.kind), ...failedStep };
     }
     const stored = storedOp(baked.op, reply);
     const applied = reply;

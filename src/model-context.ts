@@ -10,6 +10,8 @@ export interface ContextPart {
   self?: boolean;
   positions: Float32Array;
   matrix: Affine;
+  /** How far `positions` were lowered from the part's own zero (`meshSeat`). A material's pattern is placed from there. */
+  seat?: number;
   /**
    * `#rrggbb`, where the view tells the parts apart (Prepare, and Model with nothing open). Omitted, the part is the
    * neutral grey; in Model "" is a part that stands in front with no colour of its own.

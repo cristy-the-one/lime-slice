@@ -288,7 +288,7 @@ export function groupFromPieces(label: string, source: Record<string, unknown>, 
     kind: "group",
     label,
     source,
-    steps: pieces.map((piece) => (piece.step ? (piece.step as unknown as ModelOp) : { kind: "boolean", op: piece.op, ...piece.spec, ...(piece.merge ? { merge: true as const } : {}) })),
+    steps: pieces.map((piece) => (piece.step ? (piece.step as unknown as ModelOp) : { kind: "boolean", op: piece.op, ...piece.spec, ...(piece.merge ? { merge: true as const } : {}), ...(piece.separate ? { separate: true as const } : {}) })),
   };
 }
 

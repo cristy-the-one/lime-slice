@@ -1091,8 +1091,8 @@ function toggleTool(next: ModelTool, editing = false) {
   if (next === "shell" && !editing) tick("modelShellClosed", false);
   // Open faces, and the walls a draft leans, are face picks.
   if (next === "shell" || next === "draft") pickMode("Face");
-  // Keep the tool object is asked per op: it opens off.
-  if (next === "boolean") tick("modelKeepTool", false);
+  // Keep the tool object and Separate piece are asked per op: they open off.
+  if (next === "boolean") for (const id of ["modelKeepTool", "modelSeparate"]) tick(id, false);
   if (next === "measure") applyMeasureDefaults();
   if (next === "workplane") {
     wpProblem = null;
@@ -1143,6 +1143,7 @@ function fillEdit() {
   const panel = edit?.panel;
   if (!panel) return;
   if (panel.boolOp) choose("modelBoolOp", panel.boolOp);
+  if (panel.boolOp) tick("modelSeparate", panel.separate === true);
   if (panel.flats !== undefined) choose("modelAcrossModes", panel.flats ? "flats" : "corners");
   if (panel.primitive === "gear") {
     put("modelGearBoreShape", panel.boreShape ?? "round");
@@ -1410,6 +1411,7 @@ function cardFacts(): Partial<Record<(typeof CONDITIONS)[number], string | reado
     flat: curved ? null : "1",
     bore: ticked("modelCounterbore") ? "on" : null,
     chamfer: choice("modelChamferForm"),
+    bool: choice("modelBoolOp"),
     filletProfile: choice("modelFilletProfile"),
     filletVar: ticked("modelFilletVariable") ? "1" : null,
     when: tool === "fillet" || tool === "chamfer" ? edgeMode() : null,
@@ -2479,6 +2481,7 @@ function refreshNote() {
     text = `${lead}${status?.text ?? ""}`.trim();
     bad = status?.bad ?? false;
   }
+  if (bad && tool === "boolean" && text.startsWith("This would add a separate")) text += " Or tick Separate piece.";
   note.textContent = text;
   note.classList.toggle("is-bad", bad);
   note.classList.toggle("is-prompt", /^(Pick|Select|Switch|Choose) /.test(text));

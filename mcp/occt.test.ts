@@ -715,5 +715,23 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
   check("a typed shift is a phase: 12.5 mm on a 10 mm pitch starts the period 2.5 mm in", typed.ok === true && near(typedU0, -15.45 + 2.5, 1e-6), JSON.stringify(typed).slice(0, 400));
   console.log(`occt: profile shift on the thin-walled box, Auto ${volumes(autoProbe).map((v) => v.toFixed(3)).join(", ")} mm³`);
 }
+// --- The edges of a curved face: its rims, not its seam nor a pole, and not a neighbour's edge.
+{
+  const cross = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 3, height: 40, centre: [0, 0, 15], turn: [90, 0, 0] };
+  const half = { kind: "boolean", op: "cut", primitive: "box", dx: 40, dy: 40, dz: 40, centre: [0, 0, -8] };
+  for (const [name, first, op, wants] of [
+    ["a cylinder bored across", { primitive: "cylinder", radius: 10, height: 30 }, cross, "cylinder 4, plane 1, plane 1, cylinder 2"],
+    ["a dome", { primitive: "sphere", radius: 12 }, half, "sphere 1, plane 1"],
+    ["a cone", { primitive: "cone", radius: 10, topRadius: 4, height: 12 }, null, "cone 2, plane 1, plane 1"],
+  ] as const) {
+    const object = String((await call("solid_new", first)).object);
+    if (op) await call("model_apply", { object, probe: true, op });
+    const faces = (await call("faces_find", { object })).faces as { index: number; kind: string }[], rows: string[] = [];
+    for (const face of faces) rows.push(`${face.kind} ${(await call("edges_find", { object, onFace: face.index })).total}`);
+    check(`${name}: each face has its own edges`, rows.join(", ") === wants, rows.join(", "));
+    const bevel = await call("model_apply", { object, probe: true, op: { kind: "chamfer", size: 0.4, edges: { select: { onFace: faces.find((face) => face.kind !== "plane")!.index } } } });
+    check(`${name}: a chamfer takes the edges of its curved face`, bevel.ok === true, JSON.stringify(bevel).slice(0, 300));
+  }
+}
 done("occt: ok");
 process.exit(0);

@@ -105,14 +105,16 @@ export const SURFACE_INPUTS = Object.keys(SURFACE) as SurfaceInput[];
 export const STEP = { set: 0, place: 1, partColour: 2, stretch: 3, bend: 4, noise: 5, rings: 6, stripes: 7, checks: 8, bricks: 9, cells: 10, stop: 11, mix: 12, math: 13, range: 14, out: 15, move: 16, distance: 17, angle: 18, repeat: 19, edge: 20 } as const;
 /** Each step: its number, where its result goes, three places it reads, and four constants. */
 export const STEP_SIZE = 9;
-/** What a renderer has room for. */
-export const MAX_STEPS = 96;
-export const MAX_NODES = 40;
+/** How many of a step's three places it reads. */
+const READS: Record<number, number> = { ...Object.fromEntries(Object.values(STEP).map((op) => [op, 2])), [STEP.set]: 0, [STEP.place]: 0, [STEP.partColour]: 0, [STEP.stretch]: 1, [STEP.bricks]: 1, [STEP.move]: 1, [STEP.out]: 1, [STEP.bend]: 3, [STEP.noise]: 3, [STEP.stop]: 3, [STEP.mix]: 3, [STEP.range]: 3 };
+/** What a renderer has room for: one material's steps, and the results it holds at a time (`pattern.rs`, `raytrace_cuda.cu`). */
+const MAX_STEPS = 512, MAX_HELD = 96;
+export const MAX_NODES = 200;
 
 export interface Program {
   /** `STEP_SIZE` numbers a step. */
   code: number[];
-  /** How many results it holds. */
+  /** How many results it holds at a time. */
   slots: number;
   /** How far apart the bump is read, mm. 0 without a bump. */
   reach: number;
@@ -183,6 +185,24 @@ export function graphRefusal(graph: unknown): string | null {
   };
   const looped = g.nodes.find((node) => turns(node.id));
   return looped ? `"${looped.id}" takes its own result, through other nodes.` : null;
+}
+
+/** Gives each result a place only until it is read for the last time, and says how many places that takes. */
+function pack(code: number[]): number {
+  const last = new Map<number, number>(), place = new Map<number, number>(), free: number[] = [];
+  const read = (i: number) => code.slice(i + 2, i + 2 + READS[code[i]!]!);
+  let used = 0;
+  for (let i = 0; i < code.length; i += STEP_SIZE) for (const from of read(i)) last.set(from, i);
+  for (let i = 0; i < code.length; i += STEP_SIZE) {
+    const from = read(i);
+    from.forEach((one, n) => (code[i + 2 + n] = place.get(one)!));
+    for (const one of new Set(from)) if (last.get(one) === i) free.push(place.get(one)!);
+    if (code[i] === STEP.out) continue;
+    const to = free.pop() ?? used++;
+    place.set(code[i + 1]!, to);
+    code[i + 1] = to;
+  }
+  return used;
 }
 
 /** The nodes the surface uses, as a list of steps. */
@@ -272,8 +292,9 @@ export function compileMaterial(graph: Graph): Program | { reason: string } {
     }
   }
   if (failed) return { reason: failed };
-  if (code.length / STEP_SIZE > MAX_STEPS || slots > MAX_STEPS) return { reason: "This material has too many steps. Take some nodes out." };
-  return { code, slots, reach: isLink(graph.surface.bump) ? Math.min(0.2, Math.max(0.002, (Number.isFinite(least) ? least : 1) * 0.02)) : 0 };
+  const held = pack(code);
+  if (code.length / STEP_SIZE > MAX_STEPS || held > MAX_HELD) return { reason: "This material has too many steps. Take some nodes out." };
+  return { code, slots: held, reach: isLink(graph.surface.bump) ? Math.min(0.2, Math.max(0.002, (Number.isFinite(least) ? least : 1) * 0.02)) : 0 };
 }
 
 // --- The steps, as every renderer does them. Whole numbers wrap at 32 bits.

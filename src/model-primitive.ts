@@ -230,6 +230,11 @@ export function placedRoot(spec: PrimitiveSpec, centre?: readonly number[]): Pri
   return { ...stood, origin };
 }
 
+/** `solid_new`'s centre: the bounding-box centre the root is shifted to, or undefined when it is not three numbers. */
+export function askedCentre(value: unknown): Vec3 | undefined {
+  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n)) ? [value[0], value[1], value[2]] : undefined;
+}
+
 /** A turn the caller sent, or null when it is missing, not three numbers, or all zero. */
 export function askedTurn(value: unknown): Vec3 | null {
   if (!Array.isArray(value) || value.length < 3) return null;

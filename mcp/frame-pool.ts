@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { eventLoopTurn } from "./animation-run.ts";
-import { type DrawFrame, drawFrame, encodeFrame, frameBackground, type FrameBytes, type FramePixels, type FrameScene, isAnimated } from "./frame-draw.ts";
+import { type DrawFrame, type DrawPart, drawFrame, encodeFrame, frameBackground, type FrameBytes, type FramePixels, type FrameScene, isAnimated } from "./frame-draw.ts";
+import { pictureSize } from "./render.ts";
 import type { FrameAnswer, FrameTask, FrameWorkerData } from "./frame-worker.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -24,14 +25,14 @@ export interface FrameJob {
   count: number;
 }
 
-/** The side of the picture the renderer makes for a `longEdge` (mcp/render.ts). */
-const pictureEdge = (edge: number) => Math.max(32, Math.min(1024, Math.round(edge)));
+/** How many pixels the renderer's picture has. */
+const pixelCount = ({ edge, aspect }: FrameScene) => { const { width, height } = pictureSize(edge, aspect); return width * height; };
 const trianglesOf = (job: FrameJob) => job.scene.parts.reduce((sum, part) => sum + (part.positions?.length ?? 0) / 9, 0);
 
 /** The memory a thread takes while it draws, in bytes: measured at 25,000 to 3.5 million triangles and 1024 pixels, rounded up. */
-const workerBytes = (triangles: number, edge: number) => 100 * 2 ** 20 + triangles * 220 + edge * edge * 50;
+const workerBytes = (triangles: number, pixels: number) => 100 * 2 ** 20 + triangles * 220 + pixels * 50;
 /** About how long one thread takes for a small frame, in ms, on the machine that was measured; a big one takes longer. */
-const frameMs = (triangles: number, edge: number) => triangles * 0.0006 + edge * edge * 0.00003;
+const frameMs = (triangles: number, pixels: number) => triangles * 0.0006 + pixels * 0.00003;
 
 /** The number of threads LIME_MCP_FRAME_WORKERS asks for outright, 0 for none, or null when it does not say. */
 export function askedWorkers(env: NodeJS.ProcessEnv = process.env): number | null {
@@ -52,8 +53,8 @@ export function workersFor(useful: number, bytes: number, cores = availableParal
 
 /** How many threads draw `job`: as many as LIME_MCP_FRAME_WORKERS says, else as many as it keeps busy (`workersFor`). */
 export function frameWorkers(job: FrameJob, env: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), freeBytes = freemem()): number {
-  const triangles = trianglesOf(job), edge = pictureEdge(job.scene.edge);
-  return Math.min(job.count, askedWorkers(env) ?? workersFor(Math.floor(job.count * frameMs(triangles, edge) / 250), workerBytes(triangles, edge), cores, freeBytes));
+  const triangles = trianglesOf(job), pixels = pixelCount(job.scene);
+  return Math.min(job.count, askedWorkers(env) ?? workersFor(Math.floor(job.count * frameMs(triangles, pixels) / 250), workerBytes(triangles, pixels), cores, freeBytes));
 }
 
 /** A thread that runs `name` beside this file (`frame-worker`, `crossing-worker`). */
@@ -121,11 +122,14 @@ export function sharedMeshes(): (positions: Float32Array) => Float32Array {
   };
 }
 
+/** Every field that drawing reads, by name: one left out here would be lost on the threads alone, so it does not compile. */
+type Every<T> = { [K in keyof Required<T>]: T[K] };
+
 /** The scene with its meshes shared. */
 function sharedScene(scene: FrameScene): FrameScene {
   const share = sharedMeshes();
   // Only what drawing reads: a caller's part can carry more, which would be copied to every thread.
-  return { ...scene, parts: scene.parts.map(({ object, positions, spring, bearing, colour, glass }) => ({ object, ...(positions ? { positions: share(positions) } : {}), spring, bearing, colour, glass })) };
+  return { ...scene, parts: scene.parts.map(({ object, positions, spring, bearing, colour, glass, pattern }): Every<DrawPart> => ({ object, positions: positions && share(positions), spring, bearing, colour, glass, pattern })) };
 }
 
 class FramePool {
@@ -152,8 +156,8 @@ class FramePool {
     this.signal = signal;
     // Cores differ in speed, so the quick ones run ahead of the slowest by about its share again.
     this.window = Math.min(job.count, workers * 2);
-    const side = pictureEdge(job.scene.edge), animated = job.scene.gif || job.scene.apng;
-    this.slots = animated ? Array.from({ length: this.window + 1 }, () => new Uint8Array(new SharedArrayBuffer(side * side * 3))) : [];
+    const animated = job.scene.gif || job.scene.apng;
+    this.slots = animated ? Array.from({ length: this.window + 1 }, () => new Uint8Array(new SharedArrayBuffer(pixelCount(job.scene) * 3))) : [];
     signal?.addEventListener("abort", this.aborted);
     const data: FrameWorkerData = { scene: sharedScene(job.scene), slots: this.slots };
     for (let k = 0; k < workers; k += 1) this.start(data);
@@ -215,8 +219,8 @@ class FramePool {
   private nextTask(): FrameTask | null {
     const { scene, frames, count } = this.job;
     const draw = (index: number): FrameTask => {
-      const { poses, colors, background, springs, bearings, hidden } = frames[index]!;
-      return { step: "draw", index, slot: this.slotOf(index), frame: { poses, colors, background, springs, bearings, hidden } };
+      const { poses, colors, background, camera, springs, bearings, hidden } = frames[index]!, frame: Every<DrawFrame> = { poses, colors, background, camera, springs, bearings, hidden };
+      return { step: "draw", index, slot: this.slotOf(index), frame };
     };
     const lost = this.again.shift();
     if (lost !== undefined) return draw(lost);

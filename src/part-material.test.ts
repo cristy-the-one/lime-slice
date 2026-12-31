@@ -32,6 +32,9 @@ const mine = readMade({ name: "my walnut", density: 0.64, graph: LOOKS.get("waln
 for (const choice of [null, "steel", "copper", 7.2, "matte plastic", mine] as Choice[]) assert.deepEqual(readWord(materialWord(withChoice({}, choice))), choice, `${String(materialWord(withChoice({}, choice))).slice(0, 30)} comes back as it went`);
 assert.equal(readWord("from a newer app"), undefined);
 assert.equal(readMade({ name: "copper", graph: mine.graph }), null, "a built-in's name is taken");
+// One plain colour and no nodes: what draws no nodes has it too, and a file that kept a grey beside it is read right.
+const blue = readMade({ name: "plain blue", colour: "#b8b8b8", roughness: 0.5, graph: { nodes: [], surface: { colour: "#1B5FE0", roughness: 0.3, metal: 1 } } })!;
+assert.deepEqual([blue.colour, blue.roughness, blue.metal, ownColour({ look: blue })], ["#1b5fe0", 0.3, 1, "#1b5fe0"]);
 assert.deepEqual([askedChoice("my walnut", [mine]), askedChoice({ name: "my walnut", density: 0.64, graph: mine.graph })], [{ choice: mine }, { choice: mine }]);
 assert.match((askedChoice({ name: "x", graph: { nodes: [{ id: "a", kind: "swirl" }], surface: {} } }) as { reason: string }).reason, /is not a node/);
 // A part for show is made of nothing: no weight, but a body a joint swings has that of air.

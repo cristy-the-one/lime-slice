@@ -728,6 +728,9 @@ pub struct ProfileLoop {
 pub enum Op {
     Boolean {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         #[serde(flatten)]
         tool: Solid,
         /// Faces and edges that now lie on one surface or curve are merged after the boolean, so a pad flush with a rim
@@ -803,6 +806,9 @@ pub enum Op {
     /// worked out once at Apply, so moving either part later never moves a cut already made.
     Join {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         tool: ToolRef,
         relative: Affine,
         #[serde(default)]
@@ -818,6 +824,9 @@ pub enum Op {
     /// `depth` along W (−W when negative), or centred on the plane with `symmetric`, and combined by `op`.
     Extrude {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         origin: [f64; 3],
         #[serde(default)]
         turn: [f64; 3],
@@ -859,6 +868,9 @@ pub enum Op {
     /// when absent) along `axisDir` (V, [0, 1], when absent), and combined by `op`.
     Revolve {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         origin: [f64; 3],
         #[serde(default)]
         turn: [f64; 3],
@@ -882,6 +894,9 @@ pub enum Op {
     /// A solid through `sections` in order, smooth or `ruled`, combined by `op`.
     Loft {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         sections: Vec<LoftSection>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ruled: bool,
@@ -907,6 +922,9 @@ pub enum Op {
     /// --- Organic surfaces S2: real kernel sweep (`BRepOffsetAPI_MakePipeShell`) of `sections` along exact 3D `spine`.
     Sweep {
         op: BooleanOp,
+        /// What this adds may stand apart from the part, a body of its own in the same solid, as a second leg does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
         sections: Vec<LoftSection>,
         spine: Curve3D,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1237,6 +1255,16 @@ fn is_false(v: &bool) -> bool {
 }
 
 impl Op {
+    /// Whether what this adds may stand apart from the part.
+    pub(super) fn separate(&self) -> bool {
+        match self {
+            Op::Boolean { separate, .. } | Op::Join { separate, .. } | Op::Extrude { separate, .. } | Op::Revolve { separate, .. } | Op::Loft { separate, .. } | Op::Sweep { separate, .. } => *separate,
+            // One boolean of many tools can only be asked once, for all of them.
+            Op::Group { steps, combine: Some(_), .. } => !steps.is_empty() && steps.iter().all(Op::separate),
+            _ => false,
+        }
+    }
+
     /// S4: Whether this operation can run directly on an open surface ("Sheet") with no closed solid.
     pub(super) fn allows_sheet(&self) -> bool {
         matches!(

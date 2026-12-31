@@ -8,6 +8,9 @@ export function roundTo(value: number, places: number): number {
   return Math.round(value * by) / by + 0;
 }
 
+/** A place as `x,y,z` to a tenth, the same text for the same place: never a minus zero. */
+export const tenths = ({ x, y, z }: { x: number; y: number; z: number }): string => [x, y, z].map((value) => roundTo(value, 1).toFixed(1)).join(",");
+
 export const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
 
 export const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);

@@ -208,8 +208,8 @@ fn small_gears_are_undercut_by_the_rack() {
 #[test]
 fn refusals_are_one_sentence() {
     let cases = [
-        (Gear::new(5, 1.0), "A gear takes 6 to 150 teeth."),
-        (Gear::new(151, 1.0), "A gear takes 6 to 150 teeth."),
+        (Gear::new(5, 1.0), "A gear takes 6 to 1000 teeth."),
+        (Gear::new(1001, 1.0), "A gear takes 6 to 1000 teeth."),
         (Gear::new(20, 0.0), "A gear's module is 0.05 to 50 mm."),
         (Gear::new(20, 1.0).pressure(40.0), "A gear's pressure angle is 10 to 30 degrees."),
         (Gear::new(20, 1.0).shift(1.5), "A gear's profile shift is -1 to 1, times the module."),

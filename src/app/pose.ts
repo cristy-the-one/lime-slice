@@ -1615,7 +1615,7 @@ export function syncPose(): void {
     const mesh = frameSpring && params ? springSolver.springMeshAt(part.id, frameSpring.length, true) : null;
     if (mesh) {
       keep.add(mesh);
-      return { ...part, positions: mesh, matrix: thenPose(pose, sceneShift!) };
+      return { ...part, positions: mesh, seat: 0, matrix: thenPose(pose, sceneShift!) };
     }
     const seated = thenPose(seatLift(meshSeat(object.bytes) ?? 0), pose);
     return { ...part, matrix: thenPose(seated, sceneShift!) };

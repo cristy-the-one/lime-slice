@@ -8,7 +8,7 @@ import { modelTrees } from "./model-trees.ts";
 import type { Bounds } from "../mesh-place.ts";
 import type { ContextPart } from "../model-context.ts";
 import { movedPose, posedBounds, thenPose, type Affine } from "../model-space.ts";
-import { meshToModel, modelPoseOf, withModelPose } from "../plate.ts";
+import { meshSeat, meshToModel, modelPoseOf, withModelPose } from "../plate.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { SpringParams } from "../model-spring.ts";
 import { fx } from "./fx.ts";
@@ -261,7 +261,7 @@ export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine, 
   const placed = state.plate.objects.flatMap((obj) => {
     const over = overrides?.get(obj.id);
     const positions = over?.positions && over.positions.length >= 9 ? over.positions : obj.sourcePos;
-    return positions.length >= 9 ? [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }] : [];
+    return positions.length >= 9 ? [{ obj, positions, pose: over?.pose ?? meshToModel(obj), seat: positions === obj.sourcePos ? (meshSeat(obj.bytes) ?? 0) : 0 }] : [];
   });
   let box: Bounds | null = null;
   for (const { positions, pose } of placed) {
@@ -273,7 +273,7 @@ export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine, 
   }
   if (!box) return { parts: [], bounds: null };
   const shift: Affine = fixedShift ?? { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [bedX / 2 - (box.min[0] + box.max[0]) / 2, bedY / 2 - (box.min[1] + box.max[1]) / 2, -box.min[2]] };
-  const parts = placed.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions, matrix: thenPose(pose, shift) }));
+  const parts = placed.map(({ obj, positions, pose, seat }) => ({ id: obj.id, name: obj.name, positions, matrix: thenPose(pose, shift), seat }));
   const bounds: Bounds = { min: [box.min[0] + shift.t[0], box.min[1] + shift.t[1], box.min[2] + shift.t[2]], max: [box.max[0] + shift.t[0], box.max[1] + shift.t[1], box.max[2] + shift.t[2]] };
   return { parts, bounds, shift };
 }

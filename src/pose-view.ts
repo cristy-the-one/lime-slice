@@ -37,6 +37,7 @@ import { poseSurfaces } from "./pose-surface";
 import { grabDegrees } from "./viewport-grab";
 import { isCreased, isShaded, onShading, plateGeometry, shadeGeometry } from "./plate-shading-carry";
 import type { Screen } from "./place-snap";
+import { tenths } from "./values";
 import { hoverDrawer, mountHover, type HoverHit } from "./hover";
 import { bearingCageMatrix, cachedBearingParts, elementGeometryKey, writeBearingElementMatrices, type PoseBearingDraw } from "./bearing-rig";
 
@@ -520,7 +521,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const own = color ? undefined : next.partColors?.get(part.id);
       const surface = next.surfaces?.get(part.id);
       if (surface) {
-        material = surfaces.of(surface, color ?? own ?? next.palette?.get(part.id) ?? colors.context, color ? "part" : look);
+        material = surfaces.of(surface, color ?? own ?? next.palette?.get(part.id) ?? colors.context, color ? "part" : look, part.seat);
         if (own) drawnOwn.push(`${part.id}:${own}`);
       } else if (color) {
         const held = glass ? animationGlass : animationMaterials;
@@ -904,8 +905,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       guides.fit(camera);
       placeReadout();
       // For a test: where the camera stands, to a tenth of a millimetre, so a select can be shown to leave it alone.
-      const eye = camera.position, look = controls.target;
-      const where = `${[eye.x, eye.y, eye.z].map((value) => value.toFixed(1)).join(",")};${[look.x, look.y, look.z].map((value) => value.toFixed(1)).join(",")}`;
+      const where = `${tenths(camera.position)};${tenths(controls.target)}`;
       if (canvas.dataset.camera !== where) canvas.dataset.camera = where;
       if (moveEnabled && sceneParts.length) {
         const rect = canvas.getBoundingClientRect();

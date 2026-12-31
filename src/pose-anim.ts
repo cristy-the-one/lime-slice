@@ -31,8 +31,18 @@ export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: numb
  * A key's `colors` and its `background` change at its time, a cut. With `fade` they run there from the last key that set
  * each, over the time between and with the key's `ease`, as an angle does: a member no earlier key or palette colours from
  * its own colour, else its palette colour; a background from the script's.
+ *
+ * `camera` is where the film is seen from, and runs there from the last key that set one, as an angle does: a cut takes
+ * two keys, a frame apart. What a key leaves out stays as it was.
  */
-export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; background?: string; fade?: boolean; apart?: Record<string, Vec3>; hide?: string[]; show?: string[] }
+export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; background?: string; fade?: boolean; apart?: Record<string, Vec3>; hide?: string[]; show?: string[]; camera?: Partial<FilmCamera> & { direction?: Vec3 } }
+/**
+ * `turn` in degrees round the model from its front, 90 from its right; `height` in degrees above level; `zoom` so many
+ * times nearer than the whole model in the picture; `at` the point in the middle of the picture, the model's own without.
+ */
+export interface FilmCamera { turn: number; height: number; zoom: number; at?: Vec3 }
+/** A frame's camera: `at` and so much (`middle`) of the model's middle, so that one runs into the other. */
+export interface FrameCamera { turn: number; height: number; zoom: number; at: Vec3; middle: number }
 export interface PoseAnimation { fps: number; keys: PoseKey[]; colors?: Record<string, string>; background?: string }
 /** A background as a script, a tool call or the save dialog gives it. */
 export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, such as #e07040.";
@@ -54,7 +64,7 @@ export interface AnimationWarning extends AnimationIssue { pair?: [string, strin
 export interface FrameSpring { length: number; force: number; solidHeight: number; minLength: number; freeGap: number; belowMin: boolean }
 /** A seated bearing on one frame: its unwrapped inner angle, cage orbit angle, and ball spin angle (degrees). */
 export interface FrameBearing { seatId: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number }
-export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; /** The background on this frame, `#rrggbb`: only where a key sets one, else the script's own (`PoseAnimation.background`) is every frame's. */ background?: string; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing>; /** Members that are not there on this frame (`PoseKey.hide`). */ hidden?: ReadonlySet<string> }
+export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; /** Where it is seen from, only where a key says. */ camera?: FrameCamera; /** The background on this frame, `#rrggbb`: only where a key sets one, else the script's own (`PoseAnimation.background`) is every frame's. */ background?: string; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing>; /** Members that are not there on this frame (`PoseKey.hide`). */ hidden?: ReadonlySet<string> }
 export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
@@ -63,7 +73,7 @@ export interface AnimationSpringSummary { object: string; name: string; shortest
  * `apartLeftOut`: how many parts stood away from their place on some frame (`PoseKey.apart`), where nothing was checked.
  */
 export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; apartLeftOut?: number; springs?: AnimationSpringSummary[] }
-type Value = { kind: "apart"; by: Vec3 } | { kind: "colour"; hex: string } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
+type Value = { kind: "camera"; of: number[] } | { kind: "apart"; by: Vec3 } | { kind: "colour"; hex: string } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 /** `cut`: the value before it stands until its time, with nothing in between. */
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number; cut?: true };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -183,6 +193,7 @@ function atTime(points: Point[], time: number, activeTime: (time: number) => num
   if (after.ease === "inOut") f = f * f * (3 - 2 * f);
   if (after.value.kind === "reach" && before.value.kind !== "reach") return { ...after.value, blend: f, segment: after.key };
   if (before.value.kind === "apart" && after.value.kind === "apart") return { kind: "apart", by: pointLerp(before.value.by, after.value.by, f) };
+  if (before.value.kind === "camera" && after.value.kind === "camera") { const to = after.value.of; return { kind: "camera", of: before.value.of.map((v, i) => lerp(v, to[i]!, f)) }; }
   if (before.value.kind === "colour" && after.value.kind === "colour") return { kind: "colour", hex: mixColours(before.value.hex, after.value.hex, f) };
   if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
   if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
@@ -234,16 +245,36 @@ export function frameTiming(sampled: { frames: { time: number }[]; keys: { t: nu
   return `${between} of ${sampled.keys.length} keys fall between frames: frames are at whole multiples of 1/${sampled.fps} s, and a frame between two keys is interpolated between them, so a pose checked at such a key is not one a frame shows. Key at k/${sampled.fps} s (anim::frame_times) to put each key on a frame. A warning gives its frame and time.`;
 }
 
+/** What a key says of the camera, from what the one before it said. The turn is a number, not a direction, so 0 to 360 goes all the way round. */
+function cameraFrom(raw: unknown, before: FilmCamera): FilmCamera | null {
+  if (!isRecord(raw) || Object.keys(raw).some((key) => !["turn", "height", "zoom", "at", "direction"].includes(key))) return null;
+  const { turn = before.turn, height = before.height, zoom = before.zoom, at = before.at, direction } = raw;
+  const next = { turn, height, zoom, ...(at === undefined ? {} : { at }) } as FilmCamera;
+  if (direction !== undefined) {
+    if (!isPoint(direction) || Math.hypot(...direction) < 1e-9 || raw.turn !== undefined || raw.height !== undefined) return null;
+    const [x, y, z] = direction, level = Math.hypot(x, y);
+    next.height = (Math.atan2(z, level) * 180) / Math.PI;
+    // The way round that is nearer to where it was.
+    if (level > 1e-9) { const to = (Math.atan2(x, -y) * 180) / Math.PI; next.turn = to + 360 * Math.round((before.turn - to) / 360); }
+  }
+  const fine = [next.turn, next.height, next.zoom].every((v) => typeof v === "number" && Number.isFinite(v)) && Math.abs(next.height) <= 90 && next.zoom >= 0.1 && next.zoom <= 100 && (next.at === undefined || isPoint(next.at));
+  return fine ? next : null;
+}
+const cameraNumbers = ({ turn, height, zoom, at }: FilmCamera): number[] => [turn, height, Math.log(zoom), ...(at ? [...at, 0] : [0, 0, 0, 1])];
+
+/** Whether two frames are seen from the same place, once round being the same. */
+const seenAlike = (a?: FrameCamera, b?: FrameCamera): boolean => (!a || !b ? a === b : Math.abs(Math.sin(((a.turn - b.turn) * Math.PI) / 360)) < 1e-9 && [a.height - b.height, a.zoom - b.zoom, a.middle - b.middle, ...a.at.map((v, i) => v - b.at[i]!)].every((v) => Math.abs(v) < 1e-9));
+
 /**
  * Whether the last frame shows what the first does: the same parts, every pose within 1e-9 (rotation) and 1e-6 mm, and
  * the same colours and background. A GIF loops, so such a last frame is left out of it: a gear train keyed through whole turns would
  * otherwise hold its start pose for two frames at every pass, a visible stutter. A one-frame animation never ends where
  * it starts in this sense.
  */
-export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors" | "hidden" | "background">[]): boolean {
+export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors" | "hidden" | "background" | "camera">[]): boolean {
   if (frames.length < 2) return false;
   const first = frames[0]!, last = frames[frames.length - 1]!;
-  if (first.poses.size !== last.poses.size || first.colors.size !== last.colors.size || first.background !== last.background) return false;
+  if (first.poses.size !== last.poses.size || first.colors.size !== last.colors.size || first.background !== last.background || !seenAlike(first.camera, last.camera)) return false;
   for (const [id, a] of first.poses) {
     const b = last.poses.get(id);
     if (!b || !a.m.every((v, k) => Math.abs(v - b.m[k]!) <= 1e-9) || !a.t.every((v, k) => Math.abs(v - b.t[k]!) <= 1e-6)) return false;
@@ -329,7 +360,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const members = new Map(original.members.map((member) => [member.object, member]));
   const keyed = new Map<string, Map<number, Point>>();
   const colourKeys = new Map<string, Map<number, Point>>(), backgroundKeys = new Map<number, Point>();
-  const apartKeys = new Map<string, Map<number, Point>>();
+  const apartKeys = new Map<string, Map<number, Point>>(), cameraRows: { key: PoseKey; index: number }[] = [];
   const hideEvents: { time: number; id: string; hidden: boolean }[] = [];
   // What a key says twice is said once with a count: a film's shots meet at one time, and colour every part there.
   const twice = new Map<"colour" | "aim", { warning: AnimationWarning; more: number }>();
@@ -396,7 +427,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     for (const id of train) if (id !== lead.object) followers.add(id);
   }
   const rigName = (id: string) => rig.find((row) => row.object === id)?.name ?? id;
-  if (original.closures?.length) for (const id of loopFollowerIds(original, poseOf)) followers.add(id);
+  if (original.closures?.length) for (const id of loopFollowerIds(original, poseOf, named)) followers.add(id);
   const keys = animation.keys.map((key) => ({ t: isRecord(key) && typeof key.t === "number" ? key.t : 0, ...(isRecord(key) && typeof key.line === "number" ? { line: key.line } : {}) } as AnimationResult["keys"][number]));
   animation.keys.forEach((key, index) => {
     if (!isRecord(key)) { issues.push({ reason: "Each key must be an object." }); return; }
@@ -413,6 +444,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       if (isBackground(key.background)) backgroundKeys.set(key.t, colourPoint(key.background, key.t, index, key));
       else issue(BACKGROUND_REFUSAL);
     }
+    if (key.camera !== undefined) cameraRows.push({ key: key as PoseKey, index });
     if (key.apart !== undefined && !isRecord(key.apart)) issue("apart maps member names to three numbers, in mm.");
     else for (const [pattern, by] of Object.entries(key.apart ?? {})) {
       const matched = rigGroup(rig, pattern);
@@ -532,6 +564,21 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const line = keys[backgroundTrack[0].key]?.line;
     issues.push({ ...(line !== undefined ? { line } : {}), reason: "This background has none to fade from: give the animation one, or an earlier key." });
   }
+  // The camera stands where its first key puts it until then.
+  const cameraTrack: Point[] = [];
+  let seen: FilmCamera = { turn: 45, height: (Math.atan(Math.SQRT1_2) * 180) / Math.PI, zoom: 1 };
+  for (const { key, index } of cameraRows.sort((a, b) => a.key.t - b.key.t)) {
+    const next = cameraFrom(key.camera, seen);
+    if (!next) { issues.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason: "A camera has turn and height in degrees (height from -90 to 90), or a direction [x, y, z]; zoom from 0.1 to 100; and at, the point [x, y, z] in the middle of the picture." }); continue; }
+    seen = next;
+    cameraTrack.push({ time: key.t, until: key.t + (key.hold ?? 0), ease: key.ease ?? "linear", value: { kind: "camera", of: cameraNumbers(next) }, key: index });
+  }
+  const cameraAt = (time: number): FrameCamera | undefined => {
+    const value = cameraTrack[0] && (cameraTrack[0].time <= time ? atTime(cameraTrack, time, activeTime) : cameraTrack[0].value);
+    if (value?.kind !== "camera") return undefined;
+    const [turn, height, zoom, x, y, z, middle] = value.of as [number, number, number, number, number, number, number];
+    return { turn, height, zoom: Math.exp(zoom), at: [x, y, z], middle };
+  };
   const colourAt = (points: Point[], time: number): string | undefined => {
     const value = points[0] && points[0].time <= time ? atTime(points, time, activeTime) : undefined;
     return value?.kind === "colour" ? value.hex : undefined;
@@ -618,6 +665,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         assembly = turned.assembly;
         continue;
       }
+      if (value.kind !== "angle" && value.kind !== "rotation") continue;
       const result = value.kind === "angle" ? turnHinge(member, value.value - (member.joint?.kind === "hinge" ? member.joint.angle ?? 0 : 0)) : rotateBall(member, value.value, centre(id) ?? member.joint!.pivot);
       if ("reason" in result) return { issues: [{ reason: `${rig.find((row) => row.object === id)!.name}: ${result.reason}` }] };
       assembly = { ...assembly, members: assembly.members.map((row) => row.object === id ? result : row) };
@@ -877,9 +925,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
     const colors = new Map<string, string>();
     for (const [id, points] of colourTracks) { const hex = colourAt(points, time); if (hex) colors.set(id, hex); }
-    const background = colourAt(backgroundTrack, time);
+    const background = colourAt(backgroundTrack, time), camera = cameraAt(time);
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses: shown, ...(hidden.size ? { hidden } : {}), colors, ...(background ? { background } : {}), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
+    frames.push({ time, assembly, poses: shown, ...(hidden.size ? { hidden } : {}), colors, ...(background ? { background } : {}), ...(camera ? { camera } : {}), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
     yield { frame: frames.length, count, ...(wait ? { wait } : {}) };
   }
   const checked = crossings?.end();

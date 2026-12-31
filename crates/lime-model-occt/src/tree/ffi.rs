@@ -389,6 +389,8 @@ extern "C" {
     pub(super) fn lime_tree_pieces(from: *const RawShape, built: *const RawShape) -> *mut c_char;
     pub(super) fn lime_fuse_trace() -> *mut c_char;
     pub(super) fn lime_fuse_trace_clear();
+    /// Whether the next fuse on this thread may leave a body apart from the part.
+    pub(super) fn lime_tree_separate(on: c_int);
     pub(super) fn lime_tree_shell(
         from: *const RawShape,
         faces: *const c_int,

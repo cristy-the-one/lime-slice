@@ -83,7 +83,11 @@ API facts that bite:
 - A part can **start from a feature**: `solid_new {feature:{kind:"extrude"|"revolve"|"loft"|"sweep", …}}` (also
   `nurbsSurface` / `sheet`). No more burying a primitive or `common` with a huge box. Loft plane `turn:[0,90,0]` → U=−Z,
   V=+Y; workplane and section replies echo the plane's `u`/`v` axes. Uneven section spacing: keep the default
-  chord-length loft (`maxDegree:5` was measured worse; `maxDegree:3` with `smoothing` is refused).
+  chord-length loft (`maxDegree:5` was measured worse; `maxDegree:3` with `smoothing` is refused). A gear can start one
+  too, as `ops::gear` writes it (10.6.0).
+- **Two legs, one part** (10.6.0): `.set("separate", true)` on any step that adds (`op:"fuse"`) lets its shape stand apart
+  from the part, a body of its own in the same solid. Trousers, a pair of hands, ragged patches of snow. Inside a
+  `mirror` it makes the other one.
 - Keep neighbouring skins ≥0.75 mm apart (near-coincident skins → 90 s boolean timeouts). Since 7.3.0 a fuse the quick
   volume measure calls "lost" is measured again exactly, so a fuse that really adds material is kept; a real
   "would be lost" refusal still means move the piece. Thin sweeps running *along* a spline skin can still meet it along
@@ -111,6 +115,8 @@ API facts that bite:
 - `s.section(&part, origin, normal)` → `Section{area, region, loops, frame}`; `sec.extrude("fuse", depth, loops)` builds in that plane.
 - A fused body that only *touches* (coincident skins) is refused — inset it so it overlaps.
 - `s.run_plugin(id, params)?.part` runs a kept plugin nested; `s.attach(&child,&parent,[x,y,z],[rx,ry,rz])` (parent frame), `s.joint(&p, {kind:"hinge", pivot, axis, min, max})`. Don't `hold` the root.
+  `s.attach_with(&child, &parent, at, turn, Json::obj().set("joint", …).set("material", "walnut"))` (API 1.34) is all of it
+  in one call; placing and jointing no longer count against the 2000 calls.
 
 ## 4. NURBS (the showcase feature)
 
@@ -161,6 +167,8 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 `Animation::new(fps)`, `a.key(t, Pose::new().set(name, deg).colour(name,"#hex")).ease(Ease::InOut)`, `.hold(s)`,
 `a.camera(Camera::looking(x,y,z))`, `a.background("#…")`, `s.animate(&a)`. A key's colour is a cut; with `//! api: 1.32`
 `Pose::new().colour(name,"#hex").background("#hex").fade()` runs both there from the last key's (a sunset is two keys).
+With `//! api: 1.34` the camera moves: `Pose::new().camera(Camera::round(turn, height).zoom(2.0).at([x,y,z]))`, and
+`pose_animate {aspect:"16:9", longEdge:1920}` makes it wide (3840 raytraced).
 - `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames).
   Iterate params until warnings are empty, then export `out:{gif, frames}`, `fit:{min,max}`, `longEdge`.
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.

@@ -685,12 +685,13 @@ export function loopKeyRefusals(assembly: Assembly, keyed: ReadonlySet<string>, 
 }
 
 /** Joints a rest key should leave alone: the loop sets them from the joints it keeps. */
-export function loopFollowerIds(assembly: Assembly, poseOf: PoseOf = () => undefined): Set<string> {
+export function loopFollowerIds(assembly: Assembly, poseOf: PoseOf = () => undefined, keyed: ReadonlySet<string> = new Set()): Set<string> {
   const out = new Set<string>();
   for (const group of closureGroups(assembly)) {
     const span = groupSpan(assembly, group, poseOf);
     const held: string[] = [];
-    for (const id of [...span.joints].sort((a, b) => depth(assembly, a) - depth(assembly, b))) {
+    // What a key sets comes first: the rest follows it, however near the frame it is.
+    for (const id of [...span.joints].sort((a, b) => Number(keyed.has(b)) - Number(keyed.has(a)) || depth(assembly, a) - depth(assembly, b))) {
       if (driverInSpan(span, held, id)) held.push(id);
       else out.add(id);
     }

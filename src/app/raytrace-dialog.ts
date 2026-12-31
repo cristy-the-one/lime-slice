@@ -6,10 +6,10 @@
 import { base64ToBytes, bytesToBase64 } from "../base64.ts";
 import { encodeStl } from "../mesh-place.ts";
 import { isHidden } from "../model-hidden.ts";
-import { posedPositions } from "../model-space.ts";
-import { anyLamp, poseBetween, raytraceAppearance, visibleInRender, type Appearance } from "../raytrace-part.ts";
+import { posedPositions, seatLift, thenPose } from "../model-space.ts";
+import { anyLamp, ownPose, raytraceAppearance, visibleInRender, type Appearance } from "../raytrace-part.ts";
 import type { Affine } from "../model-space.ts";
-import type { PlateObject } from "../plate.ts";
+import { meshSeat, type PlateObject } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
 import { pushToast } from "../ui/toasts.ts";
@@ -379,7 +379,7 @@ function buildPartPayload(
 
 const layFlat = (obj: PlateObject, index: number, clay: boolean): RaytracePartPayload => {
   const { positions } = objectPlacement(obj);
-  return buildPartPayload(obj, positions, index, clay, poseBetween(obj.sourcePos, positions) ?? undefined);
+  return buildPartPayload(obj, positions, index, clay, ownPose(obj.sourcePos, meshSeat(obj.bytes) ?? 0, positions));
 };
 
 export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): RaytracePartPayload[] {
@@ -395,7 +395,7 @@ export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): Raytr
     if (layout === "selected" && part.id !== state.plate.selectedId) return [];
     const obj = byId.get(part.id);
     if (!obj || !visibleInRender(obj) || part.positions.length < 9) return [];
-    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, clay, part.matrix, scene.colors?.get(part.id))];
+    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, clay, thenPose(seatLift(-(part.seat ?? 0)), part.matrix), scene.colors?.get(part.id))];
   });
 }
 

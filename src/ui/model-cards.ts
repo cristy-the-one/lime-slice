@@ -14,7 +14,7 @@ import { kebab } from "./dom.ts";
 import { type Html, escapeHtml, html, joinHtml, raw } from "./html.ts";
 
 /** What a row can ask before it shows, as its `data-` attribute. Several words: any of them will do. `for` is the open tool. */
-export const CONDITIONS = ["for", "with", "prim", "partKind", "gearKind", "gearBore", "springPrint", "bearingKind", "bearingSeat", "shape", "cell", "fontkind", "round", "curved", "flat", "bore", "chamfer", "filletProfile", "filletVar", "when", "mode", "hole"] as const;
+export const CONDITIONS = ["for", "with", "prim", "partKind", "gearKind", "gearBore", "springPrint", "bearingKind", "bearingSeat", "shape", "cell", "fontkind", "round", "curved", "flat", "bore", "chamfer", "bool", "filletProfile", "filletVar", "when", "mode", "hole"] as const;
 type Show = Partial<Record<(typeof CONDITIONS)[number], string>>;
 /** A row of the table, written under the conditions of the scopes around it. */
 type Row = (outer: Show) => Html;
@@ -159,7 +159,7 @@ const PRIMITIVE_FIELDS = scope(PRIMITIVE,
   num("modelAcross", "Across flats", 10, { prim: "polygon", aria: "Width across flats", min: 0 }),
   // A gear: teeth, module and thickness first; the bore and the hub next; the tooth form under More.
   scope({ prim: "gear" },
-    num("modelGearTeeth", "Teeth", 20, { tip: "6 to 150.", aria: "Teeth, 6 to 150", ...COUNT, min: 6, max: 150 }),
+    num("modelGearTeeth", "Teeth", 20, { tip: "6 to 1000.", aria: "Teeth, 6 to 1000", ...COUNT, min: 6, max: 1000 }),
     num("modelGearModule", "Module", 1.5, { tip: "Tooth size: the pitch diameter over the teeth.", aria: "Module, mm", step: 0.05, min: 0.05, max: 50, snap: 0.25 }),
     pick("modelGearKind", "Gear", { external: "External", ring: "Ring (internal)", rack: "Rack" }, "external", { tip: "External: teeth out. Ring: teeth in, an internal gear a pinion turns inside, the same way round. Rack: straight, along X, teeth up Y; a pinion moves it pi m z / 360 mm a degree.", aria: "Gear kind" }),
     num("modelGearBack", "Back", 0, { gearKind: "rack", tip: "The rack's bar under its roots. 0 for 1.5 modules.", aria: "Rack back under the roots, mm; 0 for 1.5 modules", min: 0 }),
@@ -418,6 +418,7 @@ export function toolCard(): Html {
     (outer) => html`<div class="model-fields">${[PRIMITIVE_FIELDS, PART_FIELDS, TOOL_FIELDS].map((row) => row(outer))}</div>\n`,
     modes("modelEdgeFilter"), line("modelEdgeOf", { for: "fillet chamfer", when: "step", hidden: true }),
     modes("modelAcrossModes"), modes("modelBoolOp"),
+    tick("modelSeparate", "Separate piece", false, { for: "boolean", bool: "fuse", tip: "The shape may stand apart from the part, as a second leg does. Both stay one object." }),
     tick("modelKeepTool", "Keep the tool object", false, { for: "boolean", with: "object" }),
     line("modelHolePoints", { for: "hole", hole: "points", hidden: true }),
     as(html`<div class="model-hole-opts" data-for="hole">${tick("modelThrough", "Through all", false)({})}${tick("modelCounterbore", "Counterbore", false)({})}</div>\n`),

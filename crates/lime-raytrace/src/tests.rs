@@ -336,7 +336,7 @@ fn a_pattern_turns_with_its_part_and_denoise_keeps_it() {
 #[test]
 #[ignore = "requires a CUDA GPU and matching LIME_RAYTRACE_CUDA_DLL"]
 fn gpu_draws_the_same_pattern_as_the_cpu() {
-    for name in ["walnut", "every step", "the later steps"] {
+    for name in ["walnut", "every step", "the later steps", "a long material"] {
         let off = apart(&patterned_as(name, "gpu", 16, 0, true), &patterned_as(name, "cpu", 16, 0, true));
         assert!(off < 0.5, "{name}: the two differ by {off:.2}");
     }
@@ -605,4 +605,24 @@ fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
         assert!(deepest < 4e-4, "lean {lean}: a hit lies {deepest} mm under the face");
         assert_eq!(lost, 0, "lean {lean}: rays that fell through between two needles");
     }
+}
+
+#[test]
+fn the_tree_is_the_same_on_one_thread_and_on_many() {
+    // A lumpy cloud of 20,000 triangles, with many at one place: more than one thread's share.
+    let mut seed = 7u32;
+    let mut next = || { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 8) as f32 / 16_777_216.0 };
+    let cloud: Vec<GpuTriangle> = (0..20_000).filter_map(|i| {
+        let at = if i % 5 == 0 { Vec3::new(3.0, 4.0, 5.0) } else { Vec3::new(next() * 200.0, next() * next() * 90.0, (i % 40) as f32) };
+        make_tri(at, at.add(Vec3::new(next(), 0.2, 0.0)), at.add(Vec3::new(0.0, next(), 0.7)), i % 9)
+    }).collect();
+    let (mut one, mut many) = (cloud.clone(), cloud);
+    let mut nodes = vec![GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: 0, count: one.len() as u32 }];
+    update_node_bounds(&mut nodes, &one, 0);
+    subdivide(&mut nodes, &mut one, 0, 0);
+    let grown = build_bvh(&mut many);
+    let words = |n: &GpuBvhNode| ([n.lo_x, n.lo_y, n.lo_z, n.hi_x, n.hi_y, n.hi_z].map(f32::to_bits), n.first, n.count);
+    assert_eq!(grown.len(), nodes.len());
+    assert!(grown.iter().zip(&nodes).all(|(a, b)| words(a) == words(b)), "the nodes differ");
+    assert!(one.iter().zip(&many).all(|(a, b)| [a.v0x, a.v1y, a.v2z, a.n0x].map(f32::to_bits) == [b.v0x, b.v1y, b.v2z, b.n0x].map(f32::to_bits)), "the triangles are in another order");
 }

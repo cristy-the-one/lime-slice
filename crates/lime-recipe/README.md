@@ -255,6 +255,28 @@ that set it for that member, wherever that is, so a key with the same colour mar
 from. Half way is the middle of the two colours, channel by channel. The corpus plugin is
 `mcp/fixtures/plugins/api-1.32-fade.rs`.
 
+## Placed in one call, and a camera that moves (API 1.34)
+
+`attach_with` is `attach` with what goes with it: a joint, a colour, a glow, glass and a material. A part whose joint is
+refused is not attached either.
+
+```rust
+s.attach_with(&door, &frame, [30.0, 0.0, 0.0], [0.0; 3], Json::obj()
+    .set("joint", Json::obj().set("kind", "hinge").set("pivot", [0.0; 3]).set("axis", [0.0, 0.0, 1.0]))
+    .set("material", "walnut")).unwrap();
+```
+
+In an animation, `Pose::camera` says where the film is seen from at a key. It runs there from the last key that set one,
+with the key's ease. `Camera::round(turn, height)` is in degrees, the turn from the front, so 0 to 360 goes all the way
+round. `zoom` is so many times nearer than the whole model in the picture, and `at` is the point in the middle of it.
+
+```rust
+a.camera(Camera::round(0.0, 15.0));
+a.key(6.0, Pose::rest().camera(Camera::round(360.0, 30.0).zoom(1.5))).ease(Ease::InOut);
+```
+
+The corpus plugin is `mcp/fixtures/plugins/api-1.34-attach-with.rs`.
+
 ## Glow (API 1.33)
 
 Use the part's colour to light a raytraced scene. Set the strength from 0 (off) to 100.

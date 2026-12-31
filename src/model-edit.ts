@@ -325,6 +325,8 @@ export interface EditPanel {
   fields: Record<string, number>;
   primitive?: PrimitiveKind;
   boolOp?: BooleanKind;
+  /** What a fuse adds may stand apart from the part. */
+  separate?: boolean;
   /** A polygon sized across flats. */
   flats?: boolean;
   /** A gear's bore shape, for the select beside Bore. */
@@ -450,7 +452,7 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
       const placed = fromSolidOp(op, pose) as typeof op;
       const fields = { ...sizeFields(placed), modelX: placed.origin[0], modelY: placed.origin[1], modelZ: placed.origin[2] };
       const turned: Record<string, number> = placed.primitive === "sphere" ? {} : { modelRx: placed.turn[0], modelRy: placed.turn[1], modelRz: placed.turn[2] };
-      return { tool: "boolean", fields: { ...fields, ...turned }, primitive: placed.primitive, boolOp: placed.op, ...shapeChoices(placed) };
+      return { tool: "boolean", fields: { ...fields, ...turned }, primitive: placed.primitive, boolOp: placed.op, ...(op.separate ? { separate: true } : {}), ...shapeChoices(placed) };
     }
     case "hole": {
       const placed = fromSolidOp(op, pose) as typeof op;
@@ -523,7 +525,7 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
       // Nothing to type: the step has no numbers. The check panel is the one with no fields.
       return { tool: "check", fields: {} };
     case "join":
-      return { tool: "boolean", fields: {}, boolOp: op.op, join: { name: op.tool.name, keepTool: op.keepTool } };
+      return { tool: "boolean", fields: {}, boolOp: op.op, ...(op.separate ? { separate: true } : {}), join: { name: op.tool.name, keepTool: op.keepTool } };
     // P1. Push/Pull opens on the step's faces with its distance. A prism stays a prism when it is updated.
     case "faceExtrude":
       return { tool: "pushpull", fields: { modelPull: op.distance }, faces: [op.face] };

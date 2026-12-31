@@ -1695,6 +1695,7 @@ fn upright(turn: [f64; 3]) -> [f64; 3] {
 fn full_turn(origin: [f64; 3], turn: [f64; 3], profile: Vec<[f64; 2]>, loops: Vec<ProfileLoop>) -> Result<Shape, String> {
     Shape::feature(&Op::Revolve {
         op: BooleanOp::Fuse,
+        separate: false,
         origin,
         turn,
         profile,

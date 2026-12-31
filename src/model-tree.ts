@@ -140,7 +140,15 @@ type ModelOpBase =
  * The op's numbers stay the evaluated values. Absent when every number was typed as a number.
  * Stripped before the engine sees the op.
  */
-export type ModelOp = ModelOpBase & { exprs?: Record<string, string> };
+export type ModelOp = ModelOpBase & {
+  exprs?: Record<string, string>;
+  /** On a step that adds: what it adds may stand apart from the part, a body of its own in the same solid. */
+  separate?: true;
+};
+
+/** The steps that add a shape of their own, which may stand apart (`separate`). */
+const ADDS_SHAPE = new Set(["boolean", "join", "extrude", "revolve", "loft", "sweep"]);
+export const addsShape = (op: { kind?: unknown; op?: unknown }): boolean => op.op === "fuse" && ADDS_SHAPE.has(String(op.kind));
 
 /**
  * --- Split to print (docs/plan-split-connectors.md, D1). The solid cut along every plane at once, in its own frame. The

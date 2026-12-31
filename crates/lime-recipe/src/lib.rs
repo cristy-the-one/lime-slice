@@ -527,7 +527,10 @@ pub struct Part {
 /// place of the cut a key makes; `anim::Pose::background` sets the frames' background at a key, a cut or a fade the same
 /// way. A key that uses neither sends the call it always sent.
 /// 1.33: `Session::glow` gives a part a light strength for raytraced views.
-pub const API: (u32, u32) = (1, 33);
+/// 1.34: a part put on another with its joint, colour and material in one call (`Session::attach_with`), and a film whose
+/// camera moves: `anim::Pose::camera` with `anim::Camera::round`, `zoom` and `at`. `separate: true` on any step that adds
+/// lets its shape stand apart from the part, and `ops::gear` may start a part.
+pub const API: (u32, u32) = (1, 34);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1678,7 +1681,16 @@ impl Session {
     /// this run's, and the host must allow assembling (`context.limits.canAssemble`).
     #[track_caller]
     pub fn attach(&mut self, part: &Part, parent: &Part, at: [f64; 3], turn: [f64; 3]) -> Result<Json, Refusal> {
-        let args = Json::obj()
+        self.attach_with(part, parent, at, turn, Json::obj())
+    }
+
+    /// `attach` with what goes with it, in one call (API 1.34): `more` holds any of `joint` (as `joint` takes it),
+    /// `colour`, `glow`, `glass` and `material`.
+    /// `s.attach_with(&door, &frame, at, turn, Json::obj().set("joint", Json::obj().set("kind", "hinge").set("pivot", p).set("axis", a)).set("material", "walnut"))`.
+    /// A part whose joint is refused is not attached either.
+    #[track_caller]
+    pub fn attach_with(&mut self, part: &Part, parent: &Part, at: [f64; 3], turn: [f64; 3], more: Json) -> Result<Json, Refusal> {
+        let mut args = Json::obj()
             .set("object", part.object.as_str())
             .set("to", parent.object.as_str())
             .set("x", at[0])
@@ -1687,7 +1699,16 @@ impl Session {
             .set("turnX", turn[0])
             .set("turnY", turn[1])
             .set("turnZ", turn[2]);
-        self.call("model_place", args)
+        for key in ["joint", "colour", "glow", "glass"] {
+            if let Some(value) = more.get(key) {
+                args = args.set(key, value.clone());
+            }
+        }
+        let placed = self.call("model_place", args)?;
+        if let Some(material) = more.get("material") {
+            self.material(part, material.clone())?;
+        }
+        Ok(placed)
     }
 
     /// Sets `part`'s joint to its parent (API 1.16): `joint` as `model_place {joint}` takes it (`kind` hinge, slide,
@@ -4641,7 +4662,7 @@ pub mod gears {
 
     /// The fewest and the most teeth a `Gear` takes.
     pub const MIN_TEETH: u32 = 6;
-    pub const MAX_TEETH: u32 = 150;
+    pub const MAX_TEETH: u32 = 1000;
 
     /// Steps along a root fillet and along an involute flank: the spline goes through one point more than this.
     const FILLET_STEPS: usize = 6;
@@ -7832,7 +7853,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 33));
+        assert_eq!(API, (1, 34));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
@@ -11693,10 +11714,10 @@ pub mod anim {
 
     /// A sparse pose: unmentioned joints keep the value interpolated by the host.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)>, apart: Vec<(String, [f64; 3])>, hide: Vec<String>, show: Vec<String>, background: Option<String>, fade: bool }
+    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)>, apart: Vec<(String, [f64; 3])>, hide: Vec<String>, show: Vec<String>, background: Option<String>, fade: bool, camera: Option<Camera> }
     impl Default for Pose { fn default() -> Self { Self::new() } }
     impl Pose {
-        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new(), apart: Vec::new(), hide: Vec::new(), show: Vec::new(), background: None, fade: false } }
+        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new(), apart: Vec::new(), hide: Vec::new(), show: Vec::new(), background: None, fade: false, camera: None } }
         pub fn rest() -> Self { let mut pose = Pose::new(); pose.rest = true; pose }
         pub fn set(mut self, name: &str, aim: impl Into<Aim>) -> Self { self.set.push((name.to_string(), aim.into())); self }
         pub fn set_all(mut self, group: &Group, aim: Aim) -> Self { self.set.push((group.pattern.clone(), aim)); self }
@@ -11717,6 +11738,10 @@ pub mod anim {
         /// ease, as an angle does (API 1.32). A member that had none runs from its own colour; a background needs one
         /// to run from, `Animation::background` or an earlier key's.
         pub fn fade(mut self) -> Self { self.fade = true; self }
+        /// Where the film is seen from at this key (API 1.34). It runs there from the last key that set a camera, with this
+        /// key's ease, as an angle does; what this camera leaves out stays as it was. A cut takes two keys, a frame apart.
+        /// The camera a caller gives overrides them all.
+        pub fn camera(mut self, camera: Camera) -> Self { self.camera = Some(camera); self }
         /// The pose a read of the rig is taken at (API 1.15): rest and the named aims, as a key at time 0 would pose them.
         pub(crate) fn read_json(&self) -> Json {
             let (set, _) = self.json();
@@ -11732,11 +11757,31 @@ pub mod anim {
 
     /// A camera direction from the assembly toward the camera, with an optional up direction.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct Camera { direction: [f64; 3], up: Option<[f64; 3]> }
+    pub struct Camera { direction: Option<[f64; 3]>, up: Option<[f64; 3]>, round: Option<[f64; 2]>, zoom: Option<f64>, at: Option<[f64; 3]> }
+    impl Default for Camera { fn default() -> Self { Self::new() } }
     impl Camera {
-        pub fn looking(x: f64, y: f64, z: f64) -> Self { Camera { direction: [x, y, z], up: None } }
+        /// A camera that says nothing yet: on a key, everything stays as the last one left it (API 1.34).
+        pub fn new() -> Self { Camera { direction: None, up: None, round: None, zoom: None, at: None } }
+        pub fn looking(x: f64, y: f64, z: f64) -> Self { let mut camera = Camera::new(); camera.direction = Some([x, y, z]); camera }
+        /// `turn` degrees round the model from its front (90 is its right side) and `height` degrees above level (API 1.34).
+        /// From a turn of 0 to one of 360 the camera goes all the way round.
+        pub fn round(turn: f64, height: f64) -> Self { let mut camera = Camera::new(); camera.round = Some([turn, height]); camera }
+        /// So many times nearer than the whole model in the picture (API 1.34).
+        pub fn zoom(mut self, times: f64) -> Self { self.zoom = Some(times); self }
+        /// The point in the middle of the picture, in model space (API 1.34).
+        pub fn at(mut self, point: [f64; 3]) -> Self { self.at = Some(point); self }
         pub fn up(mut self, x: f64, y: f64, z: f64) -> Self { self.up = Some([x, y, z]); self }
-        fn json(&self) -> Json { let mut out = Json::obj().set("direction", self.direction); if let Some(up) = self.up { out = out.set("up", up); } out }
+        /// Whether it says what only a key's camera does.
+        fn moves(&self) -> bool { self.round.is_some() || self.zoom.is_some() || self.at.is_some() }
+        fn json(&self) -> Json {
+            let mut out = Json::obj();
+            if let Some(direction) = self.direction { out = out.set("direction", direction); }
+            if let Some(up) = self.up { out = out.set("up", up); }
+            if let Some([turn, height]) = self.round { out = out.set("turn", turn).set("height", height); }
+            if let Some(zoom) = self.zoom { out = out.set("zoom", zoom); }
+            if let Some(at) = self.at { out = out.set("at", at); }
+            out
+        }
     }
     #[derive(Clone, Debug, PartialEq)]
     pub struct Key { t: f64, line: u32, pose: Pose, ease: Ease, hold: f64 }
@@ -11755,6 +11800,7 @@ pub mod anim {
             if !self.pose.show.is_empty() { out = out.set("show", Json::arr(self.pose.show.clone())); }
             if let Some(background) = &self.pose.background { out = out.set("background", background.as_str()); }
             if self.pose.fade { out = out.set("fade", true); }
+            if let Some(camera) = &self.pose.camera { out = out.set("camera", camera.json()); }
             out
         }
     }
@@ -11768,6 +11814,7 @@ pub mod anim {
             self.keys.push(Key { t: time, line: std::panic::Location::caller().line(), pose, ease: Ease::Linear, hold: 0.0 });
             self.keys.last_mut().unwrap()
         }
+        /// Where the film is seen from. A `round`, a `zoom` or an `at` (API 1.34) is the first key's, unless that has its own.
         pub fn camera(&mut self, camera: Camera) -> &mut Self { self.camera = Some(camera); self }
         pub fn colour(&mut self, name: &str, hex: &str) -> &mut Self { self.colors.push((name.to_string(), hex.to_string())); self }
         /// The frames' background, "#rrggbb" (recipe API 1.9). The host refuses any other form; a caller's own choice overrides it.
@@ -11775,8 +11822,22 @@ pub mod anim {
         pub fn to_json(&self) -> Json {
             let mut colors = Json::obj();
             for (name, color) in &self.colors { colors = colors.set(name, color.as_str()); }
-            let mut out = Json::obj().set("fps", self.fps).set("keys", Json::Arr(self.keys.iter().map(Key::json).collect())).set("colors", colors);
-            if let Some(camera) = &self.camera { out = out.set("camera", camera.json()); }
+            let mut keys: Vec<Json> = self.keys.iter().map(Key::json).collect();
+            let still = match &self.camera {
+                Some(camera) if camera.moves() => {
+                    let mut first: Option<usize> = None;
+                    for (i, key) in self.keys.iter().enumerate() {
+                        if first.is_none_or(|f| key.t < self.keys[f].t) { first = Some(i); }
+                    }
+                    if let Some(i) = first {
+                        if self.keys[i].pose.camera.is_none() { keys[i] = keys[i].clone().set("camera", camera.json()); }
+                    }
+                    None
+                }
+                other => other.as_ref(),
+            };
+            let mut out = Json::obj().set("fps", self.fps).set("keys", Json::Arr(keys)).set("colors", colors);
+            if let Some(camera) = still { out = out.set("camera", camera.json()); }
             if let Some(background) = &self.background { out = out.set("background", background.as_str()); }
             out
         }
@@ -11785,7 +11846,7 @@ pub mod anim {
 
 #[cfg(test)]
 mod animation_tests {
-    use super::{anim::{frame_times, Aim, Animation, ContactAsk, Ease, Pose, Rig}, Json};
+    use super::{anim::{frame_times, Aim, Animation, Camera, ContactAsk, Ease, Pose, Rig}, Json};
 
     #[test]
     fn animation_encodes_keys_and_rig_groups() {
@@ -11842,6 +11903,25 @@ mod animation_tests {
         for name in ["background", "fade"] {
             assert!(data.at(&format!("keys.0.{name}")).is_none(), "a 1.31 key must send the same call as before");
         }
+    }
+
+    #[test]
+    fn a_camera_is_sent_only_where_it_is_said() {
+        let mut anim = Animation::new(24);
+        anim.camera(Camera::looking(1.0, -1.0, 1.0));
+        anim.key(0.0, Pose::rest());
+        assert_eq!(anim.to_json().at("camera.direction").and_then(Json::as_f64s), Some(vec![1.0, -1.0, 1.0]));
+        assert!(anim.to_json().at("keys.0.camera").is_none(), "a 1.33 animation must send the same call as before");
+        anim.key(4.0, Pose::new().camera(Camera::round(360.0, 20.0).zoom(2.0).at([0.0, 0.0, 30.0])));
+        let data = anim.to_json();
+        assert_eq!(data.at("keys.1.camera.turn").and_then(Json::as_f64), Some(360.0));
+        assert_eq!(data.at("keys.1.camera.at").and_then(Json::as_f64s), Some(vec![0.0, 0.0, 30.0]));
+        assert!(data.at("keys.1.camera.direction").is_none());
+        // The film's own camera, when it says more than a direction, is where its first key stands.
+        anim.camera(Camera::round(0.0, 10.0));
+        let data = anim.to_json();
+        assert_eq!(data.at("keys.0.camera.height").and_then(Json::as_f64), Some(10.0));
+        assert!(data.at("camera").is_none());
     }
 
     #[test]

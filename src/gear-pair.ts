@@ -6,6 +6,7 @@
 
 import type { Affine } from "./model-space.ts";
 import { applyPose, IDENTITY_POSE } from "./model-space.ts";
+import { GEAR_TEETH } from "./model-gear.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
 import { pathTo, type ModelOp, type ModelTree, type Vec3 } from "./model-tree.ts";
 import { cross, dot, polar, turn2 } from "./vec.ts";
@@ -221,7 +222,7 @@ const FILLET = "The root fillet does not meet the involute for these numbers.";
 
 /** The sentence `Gear::refusal` gives, or null when these numbers build an outline. */
 function numberRefusal(gear: Spur): string | null {
-  if (!Number.isInteger(gear.teeth) || gear.teeth < 6 || gear.teeth > 150) return "A gear takes 6 to 150 teeth.";
+  if (!Number.isInteger(gear.teeth) || gear.teeth < GEAR_TEETH.min || gear.teeth > GEAR_TEETH.max) return `A gear takes ${GEAR_TEETH.min} to ${GEAR_TEETH.max} teeth.`;
   if (!(gear.module >= 0.05 && gear.module <= 50)) return "A gear's module is 0.05 to 50 mm.";
   if (!(gear.pressureDeg >= 10 && gear.pressureDeg <= 30)) return "A gear's pressure angle is 10 to 30 degrees.";
   if (!(gear.shift >= -1 && gear.shift <= 1)) return "A gear's profile shift is -1 to 1, times the module.";
@@ -486,7 +487,7 @@ function ringSpaceHalf(ring: Spur, rho: number): number {
 
 /** The sentence `Ring::refusal` gives, or null when these numbers build a ring. */
 export function ringRefusal(ring: Spur): string | null {
-  if (!Number.isInteger(ring.teeth) || ring.teeth < 20 || ring.teeth > 150) return "A ring gear takes 20 to 150 teeth.";
+  if (!Number.isInteger(ring.teeth) || ring.teeth < 20 || ring.teeth > GEAR_TEETH.max) return `A ring gear takes 20 to ${GEAR_TEETH.max} teeth.`;
   if (!(ring.module >= 0.05 && ring.module <= 50)) return "A gear's module is 0.05 to 50 mm.";
   if (!(ring.pressureDeg >= 10 && ring.pressureDeg <= 30)) return "A gear's pressure angle is 10 to 30 degrees.";
   if (!(ring.backlash >= 0 && ring.backlash <= ring.module)) return "A gear's backlash is 0 to one module, in mm at the pitch circle.";

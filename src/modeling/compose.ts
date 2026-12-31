@@ -26,6 +26,8 @@ export interface Piece {
   spec: PrimitiveSpec;
   /** The boolean merges the faces it leaves on one surface: a pad flush with a rim leaves one top face. */
   merge?: true;
+  /** What a fuse adds may stand apart from the part. */
+  separate?: true;
   /**
    * A step that is not a primitive boolean: the lettering of a text in a bundled font, typed in the part's frame. When it is
    * set, `spec` is a unit box at the letters' anchor that is never built, and `op` is the letters' fuse or cut.
@@ -1154,7 +1156,7 @@ export function expand(raw: Record<string, unknown>, ctx: ExpandContext, toPart:
   const kind = raw.kind;
   if (kind === "boolean") {
     const piece = toPart(raw);
-    return "reason" in piece ? piece : [piece];
+    return "reason" in piece ? piece : [raw.separate === true && piece.op === "fuse" ? { ...piece, separate: true } : piece];
   }
   if (kind === "pocket" || kind === "boss") return capped(pocketPieces(raw, ctx, kind === "boss"));
   if (kind === "texture") return capped(texturePieces(raw, ctx));

@@ -80,6 +80,7 @@ function adoptMcpModel(this: Session, value: Record<string, unknown> | undefined
   this.parts.clear();
   this.rustRecipes.clear();
   this.animations.clear();
+  this.animationRuns.clear();
   this.recipePreviewHashes.clear();
   this.recipePreviewSources.clear();
   this.recipeCheckpoints.clear();

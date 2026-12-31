@@ -168,7 +168,7 @@ check("reopening keeps the committed mesh", reopened.ok === true && keptMesh, JS
   const nested = await refusal("model_apply_batch", { object: box.object, ops: [{ kind: "scale", factor: 1 }, { kind: "pattern", op: { kind: "boolean", op: "cut", primitive: "box", size: 2 }, linear: { step: [5, 0, 0], count: 2 } }] });
   check(
     "a wrong field in a pattern's op names the inner kind's fields",
-    nested.startsWith("ops[1].op.size is not a field of this tool.") && nested.includes("A boolean op takes op (required, fuse|cut|common), primitive (required, box|"),
+    nested.startsWith("ops[1].op.size is not a field of this tool.") && nested.includes("A boolean op takes op (required, fuse|cut|common), separate (true or false), primitive (required, box|"),
     nested,
   );
   const right = await lean.call("model_apply", { object: box.object, op: { kind: "fillet", edges: [0], size: 1 }, probe: true });
