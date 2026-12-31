@@ -206,7 +206,7 @@ Each rule says what it is and why it has to be shared. A person who has learned 
 | What a ring means | In Prepare, Pose and Preview, a ring is a fixed axis and the drag turns about it. In Model, a ring is one Euler field (a gimbal), so it tilts with the other angles (D7). | Model's numbers *are* the op; it stores "Turn X, then Y, then Z". There, a ring must change exactly one field. Elsewhere the part is what matters and the numbers are read back from it. |
 | What the readout counts | The drag's total for fixed rings ("+30°"). The absolute value where one exists: the hinge angle ("H 25°"), Model's field and Split's tilt. | The readout shows the number that the snap rounds and the field shows. |
 | Limits | Only joints (Minimum, Maximum, cone) and Split tilts (±85°). | Only they have stops. |
-| When the rings show | The tool's rings show while the tool is on: Prepare Rotate, Pose Turn, Model's cards, Section. The grab turns (Prepare Ctrl+right-drag, Pose Move right-drag) show the rings only during the gesture. | A grab is a shortcut over a part with no tool open. Its rings appear the moment it starts, so the axis and the X, Y, Z keys are seen. |
+| When the rings show | The tool's rings show while the tool is on: Prepare Rotate, Pose Turn, Model's cards, Section. So do Pose Move's, round its arrows (since 10.6.0). Prepare's Ctrl+right-drag shows them only during the gesture. | A grab is a shortcut over a part with no tool open. Its rings appear the moment it starts, so the axis and the X, Y, Z keys are seen. |
 | Print helpers | Lay flat, Settle, Orient, the 90° buttons and the nudges stay in Prepare and draw no rings. A click flashes the wedge on the rings if they are visible. | They are the print layout's job and have no axis to drag. |
 | Undo stack | Prepare and Pose use the plate's history. Model uses the tool's steps until Apply, then one Model step. Section has no undo. | Section aims a view, like the camera. Esc and the Axis select put it back. |
 
@@ -259,7 +259,7 @@ A grip's letter is always the letter its field uses. Split's grips read A and B 
 | Prepare Ctrl+right-drag | 3, during the gesture; the keyed axis hot | X Y Z | bed | same | delta | — | same | one step per gesture |
 | Pose Turn, ball | 3, the part's own axes | X Y Z | part | joint pivot | delta | cone | Cone ° | one step per drag |
 | Pose Turn, hinge | 1 | H | joint | joint pivot | absolute angle | Minimum, Maximum | Angle ° | one step per drag |
-| Pose Move right-drag | 3, during the gesture, in the switch's frame | X Y Z | model or part | bounds centre | delta | — | Turn X Y Z | one step per gesture |
+| Pose Move, a ring or a right-drag | 3, while Move is on, in the switch's frame | X Y Z | model or part | bounds centre | delta | — | Turn X Y Z | one step per gesture |
 | Model Workplane, Set origin | 3, gimbal | X Y Z | model (or part for Set origin) | frame origin or new origin | absolute | — | Turn X Y Z | Workplane: a step per gesture; Set origin: on Apply |
 | Model Boolean primitive | 3, gimbal, on the tool | X Y Z or U V W | model or workplane | the tool's turn centre | absolute | — | Turn X Y Z or U V W | on Apply |
 | Model Split, Split to print | 2, in-plane | A B | model or workplane | the plane's origin | absolute | ±85° | Tilt A, Tilt B | on Apply, or the card's steps |

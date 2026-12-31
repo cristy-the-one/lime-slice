@@ -1541,12 +1541,13 @@ export function syncPose(): void {
       gizmo = { key: object.id, kind: "ball", pivot, axes, radius, ...(rest ? { cone: { rest: turnDir(pose, rest), arm: turnDir(pose, local), deg: joint.cone! } } : {}), ...(dragging && turnStopped ? { stopped: true } : {}) };
     }
   }
-  // Move's right-drag draws the rings during the gesture, in the frame its switch sets, the keyed axis hot (step R2).
+  // Move has the rings round its arrows, in the frame its switch sets. One that turns the part, or a right-drag, is hot.
   const grab = tool === "move" && sceneShift ? moveTurnHandle() : null;
   if (grab && sceneShift) {
     gizmo = { key: grab.object, kind: "grab", frame: grab.frame, pivot: applyPose(sceneShift, grab.centre), axes: grab.axes, radius: grab.radius, hot: "xyz".indexOf(grab.axis), turned: grab.turned, fields: grab.object === state.plate.selectedId };
   }
   const movedId = tool === "move" && !animation && sceneShift ? state.plate.selectedId : null, handles = movedId ? moveHandles(movedId) : null;
+  if (handles?.turns && movedId && !grab) gizmo = { key: movedId, kind: "grab", frame: handles.frame, pivot: applyPose(sceneShift!, handles.centre), axes: handles.axes, radius: handles.radius, fields: true };
   const mover: PoseMover | undefined = handles && movedId ? { key: movedId, pivot: applyPose(sceneShift!, handles.centre), axes: handles.axes, turns: handles.turns, rides: ridesWith(movedId), nameOf: loopNames } : undefined;
   angleFlash = null;
   const chain = poseChain(assemblies, state.plate.selectedId);

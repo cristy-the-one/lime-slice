@@ -157,12 +157,18 @@ export function moveTurnHandle(): { object: string; axis: GrabAxis; frame: "mode
   return { object: obj.id, axis: drag.turning, frame, centre: applyPose(drag.start, drag.pivot), axes, radius: drag.radius, turned: drag.turned ?? 0 };
 }
 
+/** How far out a part's rings stand, before the view fits them to the screen. */
+function ringRadius(obj: PlateObject): number {
+  const box = boundsOf(obj.sourcePos);
+  return box ? Math.max(8, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) * 0.55) : 8;
+}
+
 /** Where Move's handles stand on a part, and which way they point: the frame its switch sets. */
-export function moveHandles(id: string): { centre: Vec3; axes: [Vec3, Vec3, Vec3]; turns: boolean } | null {
+export function moveHandles(id: string): { centre: Vec3; axes: [Vec3, Vec3, Vec3]; frame: "model" | "part"; radius: number; turns: boolean } | null {
   const obj = objectOf(id);
   if (!obj) return null;
-  const pose = modelPoseOf(obj), own = turnFrame(obj) === "part";
-  return { centre: applyPose(pose, pivotOf(obj)) as Vec3, axes: (["x", "y", "z"] as const).map((axis) => (own ? turnDir(pose, AXES[axis]) : AXES[axis])) as [Vec3, Vec3, Vec3], turns: !pushes(id) };
+  const pose = modelPoseOf(obj), frame = turnFrame(obj), own = frame === "part";
+  return { frame, radius: ringRadius(obj), centre: applyPose(pose, pivotOf(obj)) as Vec3, axes: (["x", "y", "z"] as const).map((axis) => (own ? turnDir(pose, AXES[axis]) : AXES[axis])) as [Vec3, Vec3, Vec3], turns: !pushes(id) };
 }
 
 /**
@@ -249,10 +255,7 @@ function applyTurn(obj: PlateObject, axis: GrabAxis, degrees: number, shift: boo
     drag.start = modelPoseOf(obj);
     drag.turn = turnOf(placeFields(drag.start, drag.pivot, shownTurnFor(obj.id, drag.start)));
   }
-  if (drag.radius === undefined) {
-    const box = boundsOf(obj.sourcePos);
-    drag.radius = box ? Math.max(8, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) * 0.55) : 8;
-  }
+  drag.radius ??= ringRadius(obj);
   drag.turning = axis;
   const angle = snapStep(degrees, shift, 15);
   drag.turned = angle;
