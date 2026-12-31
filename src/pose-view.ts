@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { treeRaycast } from "./model-view/solid-ray.ts";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { arrowUnitPx, gizmoRadiusForPixels, typedAngleChar, typedAngleMinus } from "./gizmo-math";
-import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
+import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -1048,14 +1048,19 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   readout.className = "move-readout";
   readout.hidden = true;
   canvas.parentElement!.append(readout);
-  /** The handle under the pointer. An arrow comes first, then a ring's letter, a square, and the ring itself. */
-  function handleAt(ev: PointerEvent): MoveHandle | null {
-    rayAt(ev.clientX, ev.clientY);
-    const inner = mover.pick(raycaster), ring = !sceneGrab || inner?.kind === "arrow" ? undefined : rings.pick(ev.clientX, ev.clientY, inner ? "grip" : undefined);
+  /**
+   * The handle under the pointer. An arrow comes first, then a ring's letter, a square, and the ring itself. The middle is
+   * the part's own, to drag it by: seen along an axis, two rings cross there.
+   */
+  function handleAt(x: number, y: number): MoveHandle | null {
+    rayAt(x, y);
+    const rect = canvas.getBoundingClientRect(), at = mover.spec && new THREE.Vector3(...mover.spec.pivot).project(camera);
+    const middle = !!at && Math.hypot(rect.left + ((at.x + 1) * rect.width) / 2 - x, rect.top + ((1 - at.y) * rect.height) / 2 - y) < RINGED_ARROW_FROM * arrowUnitPx(rect.width, rect.height);
+    const inner = mover.pick(raycaster), ring = !sceneGrab || inner?.kind === "arrow" ? undefined : rings.pick(x, y, inner || middle ? "grip" : undefined);
     return ring ? { kind: "ring", axis: ring.userData.axis as number } : inner;
   }
   function takeHandle(ev: PointerEvent): boolean {
-    const handle = handleAt(ev), spec = mover.spec;
+    const handle = handleAt(ev.clientX, ev.clientY), spec = mover.spec;
     if (!handle || !spec) return false;
     const follow = handle.kind === "ring" ? rings.follow(gizmos.children[handle.axis]!, ev.clientX, ev.clientY) : undefined;
     const pivot = new THREE.Vector3(...spec.pivot), axes = spec.axes.map((axis) => new THREE.Vector3(...axis)), axis = axes[handle.axis]!;
@@ -1140,7 +1145,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       return;
     }
     if (!mover.spec || ev.buttons) return;
-    const over = handleAt(ev);
+    const over = handleAt(ev.clientX, ev.clientY);
     if (over?.kind === hovered?.kind && over?.axis === hovered?.axis) return;
     hovered = over;
     mover.light(over);
@@ -1609,9 +1614,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const hover = mountHover({
     canvas,
     pick(x, y) {
-      if (turnDrag || grip || rings.pick(x, y)) return null;
-      rayAt(x, y);
-      if (mover.pick(raycaster)) return null;
+      if (turnDrag || grip || handleAt(x, y) || (!sceneGrab && rings.pick(x, y))) return null;
       const hit = raycaster.intersectObjects(group.children, false).find((row) => hitObjectId(row) !== null);
       const id = hitObjectId(hit);
       if (!hit || id === null || id === sceneSelected) return null;

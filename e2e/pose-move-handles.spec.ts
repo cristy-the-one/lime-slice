@@ -155,4 +155,11 @@ test("from any side the squares stand in the corner that faces the camera, and n
   // The X and Y rings are edge-on there and run along the arrows.
   const heads = [await handle(page, "arrow-x"), await handle(page, "arrow-y")];
   for (const ring of [0, 1]) for (const head of heads) { const at = await letter(page, ring); expect(Math.hypot(at[0] - head[0], at[1] - head[1])).toBeGreaterThan(24); }
+  // They cross over the part's middle, and there it is the part that is taken: both ways at once, and no turn.
+  const over = (await pose(page).getAttribute("data-turn-center"))!.split(",").map(Number) as XY;
+  await drag(page, over, [40, 30]);
+  const [x, y, z, ...turn] = await place(page);
+  expect(Math.abs(x! - 70)).toBeGreaterThan(1);
+  expect(Math.abs(y! - 40)).toBeGreaterThan(1);
+  expect([z, ...turn]).toEqual([0, 0, 0, 0]);
 });
