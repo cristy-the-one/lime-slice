@@ -164,7 +164,7 @@ export function mountHints(stage: Stage): Hints {
     foot.replaceChildren(make("p", { textContent: "Point at one to try it on. A click lays it over what is there, and the next one over that." }));
     drawCard();
   };
-  effects.addEventListener("click", () => showCard(card.hidden));
+  effects.addEventListener("click", () => showCard(!!card.hidden));
 
   const say = () => {
     toggle.setAttribute("aria-pressed", String(on));
