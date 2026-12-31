@@ -79,6 +79,11 @@ assert.equal((await call("object_place", { object: bob, material: "striped" })).
 assert.deepEqual([(await rowOf(rod)).material, (await rowOf(bob)).material], ["striped", "striped"]);
 await call("object_place", { object: bob, material: "filament" });
 assert.match(String((await call("object_place", { object: rod, material: { name: "wrong", graph: { nodes: [{ id: "a", kind: "swirl" }], surface: {} } } })).reason), /"swirl" is not a node/);
+// A material of one's own with a fault is told that fault, not that a name was wanted (201 nodes, found on 10.6.0).
+const own = (material: unknown) => validateTool("object_place", { object: rod, material });
+assert.equal(own({ name: "long", graph: { nodes: Array.from({ length: 201 }, (_, i) => ({ id: `n${i}`, kind: "noise" })), surface: {} } }), "input.material.graph.nodes is too long: at most 200, got 201.");
+assert.equal(own({ name: "no graph" }), "input.material.graph is required.");
+assert.match(String(own(99)), /^material must be at most /);
 assert.match(String((await call("object_place", { object: rod, material: { name: "copper", graph } })).reason), /"copper" is a built-in material/);
 await call("object_place", { object: bob, material: "glass" });
 assert.match(String((await call("model_place", { object: bob, glass: false })).note), /^Still see-through: it is made of glass\./, "the switch does not undo the material");

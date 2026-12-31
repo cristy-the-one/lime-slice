@@ -3763,13 +3763,16 @@ export function validate(schema: Record<string, unknown>, value: unknown, path =
       return expect === undefined || expect === kind;
     });
     const tryThese = matched.length > 0 ? matched : branches;
-    let first: string | null = null;
+    // Of the forms a value may take, the one it was given in says what is wrong with it.
+    const form = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
+    let first: string | null = null, meant: string | null = null;
     for (const branch of tryThese) {
       const problem = validate(branch, value, path);
       if (!problem) return null;
       first ??= problem;
+      if ((branch.type === "integer" ? "number" : branch.type) === form) meant ??= problem;
     }
-    return first ?? `${path} does not match.`;
+    return meant ?? first ?? `${path} does not match.`;
   }
   if (schema.const !== undefined && value !== schema.const) return `${fieldName(path)} must be ${JSON.stringify(schema.const)}.`;
   if (Array.isArray(schema.enum) && !schema.enum.some((item) => item === value)) {
@@ -3815,7 +3818,7 @@ export function validate(schema: Record<string, unknown>, value: unknown, path =
     if (schema.maxItems === 3 && value && typeof value === "object" && !Array.isArray(value) && typeof (value as { anchor?: unknown }).anchor === "string") return null;
     if (!Array.isArray(value)) return `${path} must be a list.`;
     if (typeof schema.minItems === "number" && value.length < schema.minItems) return `${path} is too short.`;
-    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} is too long.`;
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} is too long: at most ${schema.maxItems}, got ${value.length}.`;
     if (schema.items && typeof schema.items === "object") {
       for (let i = 0; i < value.length; i += 1) {
         const problem = validate(schema.items as Record<string, unknown>, value[i], `${path}[${i}]`);
