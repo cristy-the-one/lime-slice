@@ -83,15 +83,17 @@ export function typedFrameOf(part: { id: string; frame?: ObjectFrame; modelPose:
   return part && isIdentity(part.modelPose) && !assemblies.some((row) => row.members.some((member) => member.object === part.id)) ? "free" : "model";
 }
 
-/** Why a run is built again one by one: the refused tool's line, and the part it was for. */
+/** Why a run is built again one by one: the refused tool's line, and the part it was for. `mesh`: a part that `mesh_at_end` left for later had no mesh to give. */
 export interface QueueReplay {
   line: number;
   reason: string;
   part?: string;
+  mesh?: true;
 }
 
 /** What the reply says of a run built again one by one; `line` is the recipe's own. */
 export function replayNote(replay: QueueReplay, line = replay.line): string {
+  if (replay.mesh) return `Built one by one, with a mesh after each step: meshing at the end failed (${replay.reason}).`;
   return `Built one by one: the tool at line ${line} was refused inside a queued boolean${replay.part ? ` on ${replay.part}` : ""} (${replay.reason}).`;
 }
 

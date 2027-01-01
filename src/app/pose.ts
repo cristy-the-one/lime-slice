@@ -54,6 +54,7 @@ import { transport } from "./pose-transport.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { AnimationResult, AnimationPart, PoseAnimation } from "../pose-anim.ts";
 import type { AnimationStage } from "../recipe/animation-run.ts";
+import { declaredApi } from "../modeling/placement.ts";
 import { bodySha256, pluginFileText, readPluginFile, type PluginFileInfo, type PluginParam } from "../plugin-file.ts";
 import { apiVerdict } from "../recipe/api-level.ts";
 import { RECIPE_API } from "../plugin-step.ts";
@@ -633,9 +634,15 @@ function animationTick(): void {
   if (animation.clock.playing) animationRequest = requestAnimationFrame(animationTick);
   else { animationRequest = 0; renderPanel(); }
 }
+/** The project's animations and plugins the list was last filled from: a project that opens, or Tandem, brings others. */
+let listedFrom: [unknown, unknown] = [undefined, undefined], listing = 0;
+const animationsMoved = (): boolean => listedFrom[0] !== session.mcpModel?.animations || listedFrom[1] !== session.plugins;
 async function refreshAnimations(): Promise<void> {
+  const ticket = ++listing;
+  listedFrom = [session.mcpModel?.animations, session.plugins];
   const { loadLibrary, pluginLibrary } = await import("../ui/plugins-panel.ts");
   await loadLibrary();
+  if (ticket !== listing) return;
   if (animationParameterProject !== session.mcpModel || animationParameterPlugins !== session.plugins) {
     animationParameters.clear(); animationMembers.clear(); animationParameterProject = session.mcpModel; animationParameterPlugins = session.plugins;
   }
@@ -647,7 +654,7 @@ async function refreshAnimations(): Promise<void> {
   const saved = session.mcpModel?.animations;
   if (saved && typeof saved === "object" && !Array.isArray(saved)) {
     for (const [name, value] of Object.entries(saved)) {
-      const row = value as { source?: unknown; api?: unknown; params?: unknown; assembly?: unknown } | null;
+      const row = value as { source?: unknown; title?: unknown; api?: unknown; params?: unknown; assembly?: unknown } | null;
       if (!row || typeof row.source !== "string") continue;
       const existing = readPluginFile(row.source);
       const id = existing?.kind === "animation" ? existing.plugin : name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "animation";
@@ -667,10 +674,11 @@ async function refreshAnimations(): Promise<void> {
       }
       const code = lfOnly(row.source).replace(/^\n+/, "");
       const sha256 = await bodySha256(code);
-      const text = pluginFileText({ plugin: id, kind: "animation", title: name, version: 1, description: "Saved with this project.", author: "unknown", api: typeof row.api === "string" ? row.api : "1.8", sha256, created: "", target: "object", params }, code);
+      const text = pluginFileText({ plugin: id, kind: "animation", title: typeof row.title === "string" && row.title ? row.title : name, version: 1, description: "Saved with this project.", author: "unknown", api: typeof row.api === "string" ? row.api : declaredApi(row.source) ?? "1.8", sha256, created: "", target: "object", params }, code);
       const file = readPluginFile(text); if (file) files.push(file);
     }
   }
+  if (ticket !== listing) return;
   const unique = new Map<string, PluginFileInfo>();
   for (const file of files) if (file.kind === "animation") unique.set(file.plugin, file);
   animationFiles = [...unique.values()].sort((a, b) => a.title.localeCompare(b.title));
@@ -1501,6 +1509,7 @@ export function syncPose(): void {
   if (!view || state.stage !== "pose") return;
   // Turn's rail state follows the selection even while an animation holds the panel still.
   paintTurnTool();
+  if (animationsMoved()) void refreshAnimations();
   const { bedX, bedY, bedZ } = state.profile;
   const assemblies = liveAssemblies();
   const springState = currentSpringOverrides(assemblies);

@@ -504,4 +504,24 @@ function zrOf(theta: number): number {
   check("a hinge at its limit is named as such", /is at its limit/.test(limited(forks)) && !/follows the loop/.test(limited(forks)), limited(forks));
 }
 
+// A body on a rail and a ball, one leg of three hinges under it, its foot pinned to a second rail. A film may start far
+// from the parked pose: the first frame is walked there, the ball with the rest (a car on legs, found 2027-01-01).
+{
+  const o = [0, 0, 0] as [number, number, number], hinge = (axis: [number, number, number]) => ({ kind: "hinge" as const, pivot: o, axis, angle: 0 });
+  const rail = { kind: "slide" as const, pivot: o, axis: [1, 0, 0] as [number, number, number], travel: 0 }, reach = Math.sqrt(80 ** 2 - 50 ** 2);
+  const bare: Assembly = { id: "leg", name: "Leg", members: [
+    { object: "ground", parent: null, offset: o, turn: o }, { object: "carriage", parent: "ground", offset: [0, 0, 100], turn: o, joint: rail }, { object: "foot", parent: "ground", offset: o, turn: o, joint: rail },
+    { object: "body", parent: "carriage", offset: o, turn: o, joint: { kind: "ball", pivot: o, rest: [0, 0, 0, 1] } }, { object: "abductor", parent: "body", offset: [0, 30, 0], turn: o, joint: hinge([1, 0, 0]) },
+    { object: "thigh", parent: "abductor", offset: o, turn: o, joint: hinge([0, 1, 0]) }, { object: "shank", parent: "thigh", offset: [reach, 0, -50], turn: o, joint: hinge([0, 1, 0]) },
+  ] };
+  const poseOf = (id: string) => (id === "ground" ? IDENTITY_POSE : undefined), closed = closeLoop(bare, { member: "shank", at: [-reach, 0, -50], to: "foot", toAt: [0, 30, 0] }, undefined, poseOf);
+  if ("reason" in closed) throw new Error(closed.reason);
+  const leg = closed.assembly, parts: AnimationPart[] = leg.members.map((row) => ({ object: row.object, name: row.object }));
+  const turned = (deg: number): { rotation: [number, number, number, number] } => ({ rotation: [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)] });
+  for (const deg of [10, 40, 70, 100]) {
+    const start = sampleAnimation({ fps: 12, keys: [{ t: 0, set: { carriage: 340, foot: 260, body: turned(deg) } }, { t: 0.5, set: { carriage: 345, foot: 265, body: turned(deg) } }] }, leg, poseOf, parts, { interference: false });
+    check(`a film starts 340 mm away with the body turned ${deg}°`, !("issues" in start) && closureGapMm(start.frames[0]!.assembly, poseOf) < 0.001 && Math.abs(start.frames[0]!.poses.get("body")!.m[0] - Math.cos((deg * Math.PI) / 180)) < 1e-9, "issues" in start ? start.issues[0]!.reason : start.frames[0]!.poses.get("body"));
+  }
+}
+
 done("pose loops: four-bar, crank-slider, toggle, line, limits, timing, save and animation ok");

@@ -207,7 +207,7 @@ const ok = async (site: RecipeCallSite): Promise<RecipeReply> => (site.tool === 
     if (JSON.parse(line).v === 1) io.say(`{"note":"${"x".repeat(2000)}"}`);
   });
   const big = await runRecipe(long.spawn, {}, ok, { timeoutS: 5, maxCalls: 10, maxLineBytes: 1000 });
-  check("a line past the byte limit stops the recipe", big.reason === "A recipe line passed 1000 bytes.", big.reason);
+  check("a line past the byte limit stops the recipe", /^The recipe sent more than \S+ MB in one call\. Split it: an animation into shots/.test(String(big.reason)), big.reason);
 
   const junk = scripted((line, io) => {
     if (JSON.parse(line).v === 1) io.say("hello");

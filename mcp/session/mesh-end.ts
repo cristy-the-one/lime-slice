@@ -22,7 +22,7 @@ import { opBox, unionBox } from "../../src/modeling/anchors.ts";
 import { type SolidView } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import type { ModelOp } from "../../src/model-tree.ts";
-import { CHORD } from "./shared.ts";
+import { CHORD, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { roundTo } from "../../src/values.ts";
 
@@ -200,22 +200,23 @@ export function lightSolid(reply: Record<string, unknown>, prior: SolidView | nu
   };
 }
 
-/** The mesh of every part whose newest step has none yet: a `goto` of that step. A sentence when the engine would not. */
+/** The mesh of every part whose newest step has none yet: a `goto` of that step. A sentence that names the part when the engine would not. */
 export async function ensureMeshes(session: Session): Promise<string | null> {
   for (const [id, node] of [...session.meshPending]) {
     session.meshPending.delete(id);
     const obj = session.find(id);
     const tree = obj?.tree;
     if (!obj || !tree || obj.treeStale || tree.current !== node) continue;
+    const failed = (why: string) => `${shownName(obj.name)} has no mesh: ${why}`;
     let reply: Record<string, unknown>;
     try {
       reply = await session.treeCall(gotoRequest(tree.key, node, CHORD), "edit");
     } catch (err) {
-      return err instanceof Error ? err.message : String(err);
+      return failed(err instanceof Error ? err.message : String(err));
     }
-    if (typeof reply.error === "string" && reply.error) return reply.error;
+    if (typeof reply.error === "string" && reply.error) return failed(reply.error);
     const solid = solidView(reply);
-    if (!solid) return "The part's mesh could not be read.";
+    if (!solid) return failed("it could not be read.");
     obj.solid = solid;
   }
   return null;

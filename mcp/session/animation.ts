@@ -1,5 +1,6 @@
 /** MCP animation execution and export; sampling is always performed on a copy of the rig. */
-import { slugOf } from "../../src/plugin-file.ts";
+import { oneLine, scriptTitle, slugOf, TITLE_MAX } from "../../src/plugin-file.ts";
+import { declaredApi } from "../../src/modeling/placement.ts";
 import { closeSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { assemblyOf } from "../../src/assembly.ts";
@@ -146,15 +147,20 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     if (meta?.signal?.aborted) return { keepRefused: "The run was cancelled, so the animation was not kept." };
     return this.keepAnimation(keep, source, typeof input.plugin === "string" ? input.plugin : typeof input.name === "string" ? slugOf(input.name) : undefined, result.used, params, typeof input.name === "string" && input.fromProject !== true ? input.name : undefined, result.colourOnly);
   };
-  // A run that writes no file is not the project's, but this session can still export or film it by its name.
-  this.animationRuns.set(name, { source, assembly: assembly.id, params, ...(api ? { api } : {}), ...(typeof input.plugin === "string" ? { plugin: input.plugin } : {}) });
+  // A name given is the project's, as it was typed: the lists show it, and its slug is how a call names it. So is a run
+  // that wrote a file. The rest this session can still export or film.
+  const typed = typeof input.name === "string" ? oneLine(input.name, TITLE_MAX) : "", level = api ?? declaredApi(source);
+  const title = typed ? (typed === name ? this.animations.get(name)?.title : typed) : scriptTitle(source);
+  const record = { source, assembly: assembly.id, params, ...(title ? { title } : {}), ...(level ? { api: level } : {}), ...(typeof input.plugin === "string" ? { plugin: input.plugin } : {}) };
+  this.animationRuns.set(name, record);
+  if (typed) { this.animations.set(name, record); this.autosaveDirty = true; }
   if (!out) return finish({ ...summary, ...(await keepNow()), rig: rig.map(({ name, parent, joint, aligned }) => ({ name, parent, joint, ...(aligned === undefined ? {} : { aligned }) })) });
   const trace = raytrace && { ...raytrace, backdrop: (backdrop ?? result.background) as string | undefined };
   const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, still: input.camera !== undefined, longEdge: input.longEdge, aspect: input.aspect, background, raytrace: trace, ...looks }, meta);
   if ("ok" in written) return written;
   const kept = await keepNow();
   const keptAs = "kept" in kept ? kept.kept as { id: string } : undefined;
-  this.animations.set(name, { source, assembly: assembly.id, params, ...(api ? { api } : {}), ...(keptAs ? { plugin: keptAs.id } : typeof input.plugin === "string" ? { plugin: input.plugin } : {}) });
+  this.animations.set(name, { ...record, ...(keptAs ? { plugin: keptAs.id } : {}) });
   if (pluginCopy) this.projectPlugins.set(pluginCopy.sha256, pluginCopy.text);
   if (keptAs) {
     const file = readPlugin(keptAs.id, pluginsDir());

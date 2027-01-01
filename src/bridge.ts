@@ -131,6 +131,11 @@ export interface BridgeMessage {
    */
   assemblies?: unknown[];
   /**
+   * The animations MCP keeps with the project, by name, as the project file keeps them (`mcpModel.animations`). Sent
+   * with any call after which they changed, and with a full resend. An older window ignores the field.
+   */
+  animations?: Record<string, unknown>;
+  /**
    * Parts MCP changed that this snapshot does not carry (a mesh over the message's bound, a part with no shape yet):
    * the window keeps its last version of each and marks its slice stale. At most 20, text only.
    */
@@ -919,9 +924,10 @@ export function foldBridge(older: BridgeMessage, newer: BridgeMessage): BridgeMe
   if (older.activity || newer.activity || bridgeSettings(older) || bridgeSettings(newer)) return null;
   if (typeof older.seq !== "number" || typeof newer.seq !== "number") return null;
   if ((older.session ?? "") !== (newer.session ?? "") || newer.seq <= older.seq) return null;
-  // A read, or a call that failed, changes nothing here.
-  if (!bridgeHasPlateUpdate(newer)) return older;
-  if (!bridgeHasPlateUpdate(older)) return newer;
+  // A read, or a call that failed, changes nothing here but the animations it may carry.
+  if (!bridgeHasPlateUpdate(newer)) return newer.animations ? { ...older, animations: newer.animations } : older;
+  const animations = newer.animations ?? older.animations;
+  if (!bridgeHasPlateUpdate(older)) return animations === newer.animations ? newer : { ...newer, animations };
   // A run is one undo step from its first snapshot on, so its first must not swallow the end of what came before.
   if ((older.run ?? "") !== (newer.run ?? "")) return null;
   const before = new Map(older.plate!.map((row) => [row.object, row]));
@@ -962,6 +968,7 @@ export function foldBridge(older: BridgeMessage, newer: BridgeMessage): BridgeMe
     ...(Object.keys(histories).length ? { modelHistories: histories } : {}),
     ...(tools.size ? { modelTools: [...tools.values()] } : {}),
     ...(assemblies ? { assemblies } : {}),
+    ...(animations ? { animations } : {}),
     ...(leftOut.length ? { leftOut } : {}),
     folded: [...(older.folded ?? []), older.seq, ...(newer.folded ?? [])],
   };

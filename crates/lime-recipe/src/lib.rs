@@ -3098,6 +3098,12 @@ pub mod geom2d {
         }
     }
 
+    /// Whether the modeler would read the arc through these three points as a line (`kProfileMm` in its kernel.cpp).
+    fn flat_arc(from: Pt, mid: Pt, to: Pt) -> bool {
+        let (a, b) = (sub(mid, from), sub(to, from));
+        cross(a, b).abs() <= 1.001e-6 * len(a).max(len(b)).max(1.0)
+    }
+
     /// Rounds (or chamfers) each corner `i` of `poly` with `radii[i]` (0 leaves it sharp).
     fn corner_path(poly: &Poly, radii: &[f64], max_share: f64, min_r: f64, chamfer: bool) -> (Path, Vec<Corner>) {
         let n = poly.pts.len();
@@ -3173,13 +3179,19 @@ pub mod geom2d {
             let u1 = norm(sub(poly.pts[(i + n - 1) % n], v));
             let u2 = norm(sub(poly.pts[(i + 1) % n], v));
             let d = if chamfer { rr[i] } else { rr[i] / tan_half[i] };
-            ins.push(add(v, mul(u1, d)));
-            outs.push(add(v, mul(u2, d)));
-            if chamfer {
+            let (from, to) = (add(v, mul(u1, d)), add(v, mul(u2, d)));
+            let mid = add(v, mul(bis[i], rr[i] / sin_half[i] - rr[i]));
+            // An arc this flat is a line to the modeler, which refuses it: the corner stays as it is.
+            if !chamfer && flat_arc(from, mid, to) {
+                ins.push(v);
+                outs.push(v);
                 mids.push(None);
-            } else {
-                mids.push(Some(add(v, mul(bis[i], rr[i] / sin_half[i] - rr[i]))));
+                corners.push(Corner::Sharp);
+                continue;
             }
+            ins.push(from);
+            outs.push(to);
+            mids.push(if chamfer { None } else { Some(mid) });
             corners.push(if rr[i] >= radii[i] * (1.0 - 1e-9) { Corner::Full } else { Corner::Reduced(rr[i]) });
         }
         let mut segs: Vec<Seg> = Vec::new();
@@ -8414,6 +8426,27 @@ D {:?}", sampled_area(&d, [0.0, 0.0], [12.0, 12.0], 240), d.area(), a, b, d);
         let nest = Region::from_loops(&[rect(10.0, 10.0), rect(6.0, 6.0), rect(2.0, 2.0)]);
         assert_eq!(nest.pieces().len(), 2);
         assert!(near(nest.area(), 100.0 - 36.0 + 4.0, 1e-12));
+    }
+
+    #[test]
+    fn a_corner_that_is_almost_straight_stays_as_it_is() {
+        // The middle of a 40 mm side moved out by so much, found on a car's body (2027-01-01).
+        for (out, rounded) in [(0.0, false), (1e-7, false), (1e-3, false), (0.05, false), (0.2, true), (0.5, true)] {
+            let p = Poly { pts: vec![[0.0, 0.0], [20.0, -out], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]] }.round_corners(3.0);
+            assert_eq!(p.corners[0][1] != Corner::Sharp, rounded, "{out} mm out");
+            assert!(p.corners[0].iter().enumerate().all(|(i, c)| i == 1 || *c != Corner::Sharp), "the others are rounded: {out}");
+            let mut from = p.paths[0].start;
+            for seg in &p.paths[0].segs {
+                if let Seg::Arc(mid, to) = seg {
+                    let (a, b) = ([mid[0] - from[0], mid[1] - from[1]], [to[0] - from[0], to[1] - from[1]]);
+                    let span = a[0].hypot(a[1]).max(b[0].hypot(b[1])).max(1.0);
+                    assert!((a[0] * b[1] - a[1] * b[0]).abs() > 1e-6 * span, "the modeler takes each arc: {out}");
+                }
+                from = match seg {
+                    Seg::Line(to) | Seg::Arc(_, to) => *to,
+                };
+            }
+        }
     }
 
     #[test]

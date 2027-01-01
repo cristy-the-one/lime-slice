@@ -88,10 +88,10 @@ function adoptMcpModel(this: Session, value: Record<string, unknown> | undefined
   const animations = value.animations;
   if (animations && typeof animations === "object" && !Array.isArray(animations)) {
     for (const [name, saved] of Object.entries(animations)) {
-      const row = saved as { source?: unknown; plugin?: unknown; api?: unknown; params?: unknown; assembly?: unknown } | null;
+      const row = saved as { source?: unknown; title?: unknown; plugin?: unknown; api?: unknown; params?: unknown; assembly?: unknown } | null;
       if (!row || typeof row.source !== "string" || typeof row.assembly !== "string") continue;
       const params = row.params && typeof row.params === "object" && !Array.isArray(row.params) ? row.params as Record<string, unknown> : {};
-      this.animations.set(name, { source: row.source, assembly: row.assembly, params, ...(typeof row.plugin === "string" ? { plugin: row.plugin } : {}), ...(typeof row.api === "string" ? { api: row.api } : {}) });
+      this.animations.set(name, { source: row.source, assembly: row.assembly, params, ...(typeof row.title === "string" ? { title: row.title } : {}), ...(typeof row.plugin === "string" ? { plugin: row.plugin } : {}), ...(typeof row.api === "string" ? { api: row.api } : {}) });
     }
   }
   const rust = value.rustRecipes;

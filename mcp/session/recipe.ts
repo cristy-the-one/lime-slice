@@ -491,6 +491,9 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const picked: Record<string, unknown> = {};
   /** Mesh once at the end: set by recipe_run {meshAtEnd} or the recipe's s.mesh_at_end() (mesh-end.ts). */
   let meshAtEnd = input.meshAtEnd === true;
+  /** Why a part left without a mesh has none to give. */
+  let unmeshable: string | null = null;
+  const meshOwed = async (): Promise<string | null> => (unmeshable = (await ensureMeshes(this)) ?? unmeshable);
   // --- API 1.16. The plugins this run ran from inside it, by id, with the code that ran: pinned with the run's parts,
   // and copied into the project. A rerun or a rebuild runs the pinned code again (`pickPluginCode`).
   const usedPlugins = new Map<string, PluginCode>();
@@ -500,7 +503,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   let deadline = nested?.deadline ?? 0;
   const call = async (site: RecipeCallSite): Promise<RecipeReply> => {
     if (site.tool === "mesh_at_end") {
-      meshAtEnd = true;
+      meshAtEnd = !replaying?.mesh;
       return { ok: true, result: { ok: true } };
     }
     // --- API 1.16. A kept plugin run inside this one: the parts it made become this run's, to place and keep or take back.
@@ -516,7 +519,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     // surface_at on a solid reads the B-rep. Meshing it first is the flush an agent pays for on every ray.
     const exactRay = site.tool === "surface_at";
     if (meshAtEnd && !deferring && !exactRay && this.meshPending.size > 0 && site.tool !== "native_geometry" && site.tool !== "log" && site.tool !== "data" && site.tool !== "footprint" && site.tool !== "text_outline") {
-      const why = await ensureMeshes(this);
+      const why = await meshOwed();
       if (why) return { ok: false, error: why };
     }
     if (site.tool === "native_geometry") {
@@ -668,7 +671,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (checkpoint && replay < checkpoint.events.length) {
       const entry = checkpoint.events[replay++]!;
       if (site.tool !== entry.site.tool || site.line !== entry.site.line || checkpointJson(site.args) !== checkpointJson(entry.site.args)) return { ok: false, error: `The recipe diverged before its checkpoint at line ${site.line}. The saved parts were kept; use the original run or discardCheckpoint:true.`, fatal: true };
-      if (entry.site.tool === "mesh_at_end") meshAtEnd = true;
+      if (entry.site.tool === "mesh_at_end") meshAtEnd = !replaying?.mesh;
       return structuredClone(entry.reply);
     }
     if (site.tool === "checkpoint" && nested) return { ok: false, error: "A plugin run from inside another recipe cannot checkpoint: the recipe that ran it keeps or takes back the whole." };
@@ -677,7 +680,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       const flushed = await queue.flushAll(site);
       if (flushed) return flushed;
       if (meshAtEnd) {
-        const why = await ensureMeshes(this);
+        const why = await meshOwed();
         if (why) return { ok: false, error: why };
       }
       if (mode === "dry") return { ok: true, result: { ok: true } };
@@ -858,17 +861,19 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     this.kernelTap = closing;
     const started = performance.now();
     let why: string | null = null;
-    if (out.ok) why = await ensureMeshes(this);
+    if (out.ok) why = await meshOwed();
     else this.meshPending.clear();
     this.kernelTap = null;
     if (closing) finish = { ms: performance.now() - started, sink: closing.all };
     if (why) { out.ok = false; out.reason = why; }
   }
   // A queued boolean refused after the recipe moved on: the run is taken back and built again one by one, so the
-  // recipe sees the refusal at its own line. A run is deterministic, so this is the run it would have been.
-  if (queue.replay && !replaying && !meta?.signal?.aborted) {
+  // recipe sees the refusal at its own line. A run is deterministic, so this is the run it would have been. So is a part
+  // that the mesh at the end failed on: with a mesh after each step, the step that spoils it is refused by name.
+  const again = queue.replay ?? (unmeshable ? { line: 0, reason: unmeshable, mesh: true as const } : null);
+  if (again && !replaying && !meta?.signal?.aborted) {
     await rollback();
-    return this.recipeRun({ ...input, [QUEUE_REPLAY]: queue.replay }, meta);
+    return this.recipeRun({ ...input, ...("mesh" in again ? { meshAtEnd: false } : {}), [QUEUE_REPLAY]: again }, meta);
   }
   const replayedAt = replaying ? locate(map, refusedAt(replaying.line, replaying.reason, out.refused)).line : undefined;
   if (replaying) notes.push(replayNote(replaying, replayedAt));

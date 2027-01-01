@@ -286,6 +286,17 @@ function sayReplaced(label: string, replaced: readonly BridgeReplaced[]): void {
   });
 }
 
+/** MCP's animations join the project's own, by name: Pose lists them, and a save keeps them. The ones kept here stay. */
+function takeAnimations(message: BridgeMessage): void {
+  const sent = message.animations;
+  if (!sent || typeof sent !== "object" || Array.isArray(sent)) return;
+  const prior = session.mcpModel?.animations, next = { ...(prior && typeof prior === "object" ? prior : {}), ...sent };
+  if (JSON.stringify(next) === JSON.stringify(prior ?? {})) return;
+  // In place: another record would read as another project, and Pose would forget the values typed for its animations.
+  session.mcpModel = Object.assign(session.mcpModel ?? {}, { animations: next });
+  fx.syncPose?.();
+}
+
 /** Forget a person's change once the desktop and the shared version agree on that part again. */
 function pruneTouched(current: readonly MirrorObject<PlateObject>[]): void {
   const here = new Map(current.map((row) => [row.id, row]));
@@ -316,6 +327,7 @@ function apply(raw: BridgeMessage): void {
   }
   let message = bridgeWithPlaces(raw, keepParked);
   if (settings) assignSettings(settings);
+  takeAnimations(raw);
   // A focused Place field's text is the person's, for the part selected now: it lands there before the snapshot, and is
   // not stored again by the rebuild after it, on the part the snapshot selects or over the pose it sets (bug A, 2026-11-09).
   if (bridgeHasPlateUpdate(message) && bridgeIsNew(seen, message)) settleTypedField();

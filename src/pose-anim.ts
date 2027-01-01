@@ -202,14 +202,19 @@ function atTime(points: Point[], time: number, activeTime: (time: number) => num
   return before.value;
 }
 
-/** Turn a ball toward a parent-frame quaternion through the same cone-limited operation as Pose. */
-function rotateBall(member: Member, target: Quaternion, centre: Vec3): Member | { reason: string } {
+/** The one turn, about an axis in the member's own frame, that takes a ball to a parent-frame quaternion. Null when it stands there. */
+function ballTurn(member: Member, target: Quaternion): { axis: Vec3; deg: number } | null {
   const q = rotationQuaternion(memberPose(member).m), inverse: Quaternion = [-q[0], -q[1], -q[2], q[3]];
   let delta = normalize(multiply(inverse, target));
   if (delta[3] < 0) delta = delta.map((v) => -v) as Quaternion;
   const sin = Math.hypot(delta[0], delta[1], delta[2]);
-  if (sin < 1e-10) return member;
-  return turnBall(member, [delta[0] / sin, delta[1] / sin, delta[2] / sin], 2 * Math.atan2(sin, delta[3]) * 180 / Math.PI, centre);
+  return sin < 1e-10 ? null : { axis: [delta[0] / sin, delta[1] / sin, delta[2] / sin], deg: 2 * Math.atan2(sin, delta[3]) * 180 / Math.PI };
+}
+
+/** Turn a ball toward a parent-frame quaternion through the same cone-limited operation as Pose. */
+function rotateBall(member: Member, target: Quaternion, centre: Vec3): Member | { reason: string } {
+  const turn = ballTurn(member, target);
+  return turn ? turnBall(member, turn.axis, turn.deg, centre) : member;
 }
 
 /** The most frames one animation may have. */
@@ -728,18 +733,27 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       const loopOptions = { poseOf, driven, names: rigName, centreOf: centre };
       let solved = solveLoops(assembly, loopOptions);
       // A step too long for one solve (a coarse frame rate, a key far from the last) is walked from the last closed pose
-      // in shares of the step. Only keyed hinges and slides can be walked; a reach or a ball turn is solved as it stands.
+      // in shares of the step: each keyed hinge and slide by its share, a ball by its share of the one turn that takes it
+      // there. The first frame is such a step when it stands far from the parked pose. A reach is solved as it stands.
       if (!solved.closed && reaches.length === 0) {
-        const drivers: { id: string; delta: number }[] = [];
+        const drivers: { id: string; delta: number }[] = [], turnAxes = new Map<string, Vec3>();
         let walkable = true;
-        for (const id of tracks.keys()) {
-          const was = settled.members.find((row) => row.object === id)?.joint, now = assembly.members.find((row) => row.object === id)?.joint;
-          if ((now?.kind !== "hinge" && now?.kind !== "slide") || was?.kind !== now.kind) { walkable = false; break; }
-          const delta = jointAt(now) - jointAt(was);
+        for (const id of locked) {
+          const was = settled.members.find((row) => row.object === id), now = assembly.members.find((row) => row.object === id);
+          const kind = now?.joint?.kind;
+          if (!was || !now || was.joint?.kind !== kind || (kind !== "hinge" && kind !== "slide" && kind !== "ball")) { walkable = false; break; }
+          const turn = kind === "ball" ? ballTurn(was, rotationQuaternion(memberPose(now).m)) : null;
+          if (turn) turnAxes.set(id, turn.axis);
+          const delta = kind === "ball" ? turn?.deg ?? 0 : jointAt(now.joint) - jointAt(was.joint);
           if (Math.abs(delta) > 1e-9) drivers.push({ id, delta });
         }
         if (walkable && drivers.length) {
           solved = walkLoops(settled, drivers, (from, id, delta) => {
+            const axis = turnAxes.get(id);
+            if (axis) {
+              const ball = from.members.find((row) => row.object === id)!, turned = turnBall(ball, axis, delta, centre(id) ?? ball.joint!.pivot);
+              return "reason" in turned ? turned : { ...from, members: from.members.map((row) => (row === ball ? turned : row)) };
+            }
             const moved = trainTurn(from, id, delta, { separate, followLoops: false, poseOf, names: rigName });
             return "reason" in moved ? moved : moved.assembly;
           }, loopOptions);
