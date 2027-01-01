@@ -34,11 +34,13 @@ fn merge_rib_tools(a: &Op, b: &Op) -> Option<Op> {
             op: BooleanOp::Fuse,
             tool: a,
             merge: ma,
+            ..
         },
         Op::Boolean {
             op: BooleanOp::Fuse,
             tool: b,
             merge: mb,
+            ..
         },
     ) = (a, b)
     else {
@@ -84,6 +86,7 @@ fn merge_rib_tools(a: &Op, b: &Op) -> Option<Op> {
         op: BooleanOp::Fuse,
         tool,
         merge: *ma,
+        separate: false,
     })
 }
 

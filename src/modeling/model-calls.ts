@@ -292,9 +292,13 @@ export function probeEcho(baked: { op: ModelOp; typed: Record<string, unknown> }
   return { ...body, ...picked, stored: cleanOp(baked.op as unknown as Record<string, unknown>), typed: cleanOp(baked.typed), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed) };
 }
 
+/** A step the kernel refused, in plain words. A shape that would stand apart also hears how it may. */
+export const stepRefusal = (error: string, kind?: string): string => orSeparate(plainModelError(error, kind));
+const orSeparate = (reason: string): string => (reason.startsWith("This would add a separate") ? `${reason} Or give separate: true, and it stays a piece of its own in the same part.` : reason);
+
 /** A Boolean whose tool misses the part, found from the boxes before the kernel is asked, with the gap in mm. */
 export function disjointRefusal(bounds: { min: [number, number, number]; max: [number, number, number] }, op: ModelOp, pose: Affine = IDENTITY_POSE): { reason: string; gapMm: number; note: string } | null {
-  if (op.kind !== "boolean") return null;
+  if (op.kind !== "boolean" || op.separate) return null;
   const missed = disjointBoolean(bounds, op, op.op);
   if (!missed) return null;
   // In the solid's frame both boxes; the gap is a lower bound on how far the tool must move.
@@ -306,7 +310,7 @@ export function disjointRefusal(bounds: { min: [number, number, number]; max: [n
     return `${at(placed.min)} to ${at(placed.max)}`;
   };
   const note = `The tool's box (${shown(toolBox(op))}) does not reach the part (${shown(bounds)}).`;
-  return { reason: op.op === "fuse" && gap > 0 ? `${missed} It is at least ${gap} mm clear of the part's bounding box.` : missed, gapMm: gap, note };
+  return { reason: orSeparate(op.op === "fuse" && gap > 0 ? `${missed} It is at least ${gap} mm clear of the part's bounding box.` : missed), gapMm: gap, note };
 }
 
 /** A box's eight corners through `pose`, and the box round them. */
@@ -339,18 +343,21 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
     const place = Array.isArray(nearest)
       ? ` The nearest offset that works is [${nearest.join(", ")}]; settle: true goes there.`
       : nearest != null ? ` The largest angle that works is ${nearest} degrees; settle: true stops there.` : op.kind === "moveFaces" && !op.settle && neighboursStay(typeof reply.error === "string" ? reply.error : null) ? " settle: true goes as far as they can follow." : "";
-    return { ok: false, body: { ok: false, reason: `${note?.text ?? "This does not fit."}${place}`, ...(typeof reply.maxMm === "number" ? { maxMm: reply.maxMm } : {}), ...(nearest != null ? { nearest } : {}), ...failedStep }, ...tooThick };
+    return { ok: false, body: { ok: false, reason: orSeparate(`${note?.text ?? "This does not fit."}${place}`), ...(typeof reply.maxMm === "number" ? { maxMm: reply.maxMm } : {}), ...(nearest != null ? { nearest } : {}), ...failedStep }, ...tooThick };
   }
   // A pattern in one boolean is judged as that boolean: what it adds must join the part, and what it cuts must not
   // sever a piece, as each copy of a pattern is judged.
-  const one = op.kind === "group" && op.combine && (op.source as { kind?: unknown } | undefined)?.kind === "pattern" ? { kind: "boolean", op: op.combine } : null;
-  if (one && view?.phase === "done" && (addsPiece(one, view.measure) || cutsOffPiece(one, view.measure))) {
-    const where = pieceReport(reply, (p) => applyPose(pose, p));
-    return { ok: false, body: { ok: false, reason: one.op === "fuse" ? separateReason(where) : splitReason(where), ...(where ? { where } : {}) } };
+  const one = op.kind === "group" && op.combine && (op.source as { kind?: unknown } | undefined)?.kind === "pattern" ? { kind: "boolean", op: op.combine, separate: op.steps.every((step) => step.separate) } : null;
+  const adds = (one ?? op) as { kind: string; op?: string; separate?: boolean };
+  if (view?.phase === "done" && addsPiece(adds, view.measure)) {
+    const found = pieceReport(reply, (p) => applyPose(pose, p));
+    // A piece that was asked for may stand apart. A hollow the step sealed is refused either way.
+    const where = adds.separate && found ? { ...found, pieces: [] } : found;
+    if (!adds.separate || where?.voids.length) return { ok: false, body: { ok: false, reason: orSeparate(separateReason(where)), ...(where ? { where } : {}) } };
   }
-  if (view?.phase === "done" && addsPiece(op as { kind: string; op?: string }, view.measure)) {
+  if (one && view?.phase === "done" && cutsOffPiece(one, view.measure)) {
     const where = pieceReport(reply, (p) => applyPose(pose, p));
-    return { ok: false, body: { ok: false, reason: separateReason(where), ...(where ? { where } : {}) } };
+    return { ok: false, body: { ok: false, reason: splitReason(where), ...(where ? { where } : {}) } };
   }
   if (composite && view?.phase === "done" && cutsOffPiece(op as { kind: string; op?: string }, view.measure)) {
     const where = pieceReport(reply, (p) => applyPose(pose, p));

@@ -3,6 +3,7 @@ import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
 import type { Program } from "../src/material-nodes.ts";
+import type { FrameCamera } from "../src/pose-anim.ts";
 import { colourAt, onScreen } from "../src/pattern-paint.ts";
 import { colourRgb, GLASS, glassRgb, paletteColour } from "../src/part-colour.ts";
 import { DIM_INK, drawDims, type DimRow, type DimSpec } from "./render-dims.ts";
@@ -103,6 +104,10 @@ export interface RenderOptions {
   pixels?: boolean;
   /** The colour of empty pixels; default BACKGROUND. `transparent` still leaves them empty. */
   background?: Vec;
+  /** A picture that is not square: its width to its height (`pictureSize`). */
+  aspect?: number;
+  /** Seen by a camera that moves: the place in the middle of the picture, and how far it reaches up and down, mm. Not with `fit`. */
+  lens?: { at: Vec; reach: number };
   /** Size the picture to what is drawn, the long side `longEdge`, in place of a square. Not with `fit`. */
   crop?: boolean;
   /**
@@ -153,6 +158,30 @@ export function renderRgb(positions: Float32Array, camera: Camera | CameraSpec, 
   return rasterize(positions, camera, longEdge, undefined, options, true).raw;
 }
 
+/** The most a plain picture's long side may be, pixels. */
+export const MOST_EDGE = 1920;
+/** A picture's width and height from its long side: a square, or `aspect` times as wide as high, both even for a video. */
+export function pictureSize(longEdge: number, aspect = 1, most = MOST_EDGE): { width: number; height: number } {
+  const edge = Math.max(32, Math.min(most, Math.round(longEdge))), short = aspect === 1 ? edge : Math.max(32, 2 * Math.round((aspect > 1 ? edge / aspect : edge * aspect) / 2));
+  return aspect >= 1 ? { width: edge, height: short } : { width: short, height: edge };
+}
+
+/** "16:9" as a number, or why it is none. */
+export function readAspect(raw: unknown): number | { reason: string } {
+  const [, w, h] = /^(\d{1,3}(?:\.\d+)?):(\d{1,3}(?:\.\d+)?)$/.exec(String(raw)) ?? [], aspect = Number(w) / Number(h);
+  return aspect >= 0.25 && aspect <= 4 ? aspect : { reason: "aspect is width to height, such as \"16:9\", \"4:3\" or \"9:16\", at most 4 to 1." };
+}
+
+/** What a film's camera shows on a frame, of a model that fills `fit`: from where, which way up, of what, and how far up and down. */
+export function filmView({ turn, height, zoom, at, middle }: FrameCamera, fit: { min: Vec; max: Vec }): { camera: CameraSpec; lens: { at: Vec; reach: number } } {
+  const t = (turn * Math.PI) / 180, h = (height * Math.PI) / 180;
+  return {
+    // Up is worked out, not guessed from Z, so the picture does not flip as the camera passes overhead.
+    camera: { direction: [Math.sin(t) * Math.cos(h), -Math.cos(t) * Math.cos(h), Math.sin(h)], up: [-Math.sin(t) * Math.sin(h), Math.cos(t) * Math.sin(h), Math.cos(h)] },
+    lens: { at: [0, 1, 2].map((k) => at[k]! + (middle * (fit.min[k]! + fit.max[k]!)) / 2) as Vec, reach: Math.max(1e-3, Math.hypot(...fit.max.map((v, k) => v - fit.min[k]!)) / 2 / zoom) },
+  };
+}
+
 function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdge: number, ghost: Float32Array | undefined, options: RenderOptions, rgbOnly: boolean) {
   const basis = cameraBasis(camera);
   if ("reason" in basis) throw new Error(basis.reason);
@@ -160,7 +189,7 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
   const r0 = right[0], r1 = right[1], r2 = right[2];
   const u0 = up[0], u1 = up[1], u2 = up[2];
   const e0 = eye[0], e1 = eye[1], e2 = eye[2];
-  const edge = Math.max(32, Math.min(1024, Math.round(longEdge)));
+  const size = pictureSize(longEdge, options.aspect), edge = Math.min(size.width, size.height);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -173,7 +202,10 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
     if (px > maxX) maxX = px;
     if (py > maxY) maxY = py;
   };
-  if (options.fit) {
+  if (options.lens) {
+    const { at, reach } = options.lens;
+    for (const side of [-reach, reach]) include(at[0] + side * (r0 + u0), at[1] + side * (r1 + u1), at[2] + side * (r2 + u2));
+  } else if (options.fit) {
     for (const x of [options.fit.min[0], options.fit.max[0]])
       for (const y of [options.fit.min[1], options.fit.max[1]])
         for (const z of [options.fit.min[2], options.fit.max[2]]) include(x, y, z);
@@ -188,9 +220,9 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
   // Cropped, the long side of what is drawn takes the long edge and the short side takes what it needs: a plate
   // seen from the front is a strip, not a square that is nine tenths paper. The scale is the square picture's.
   const scale = (edge - margin * 2) / Math.max(spanX, spanY);
-  const crop = options.crop === true && !options.fit;
-  const width = crop ? Math.max(32, Math.min(edge, Math.ceil(spanX * scale + margin * 2))) : edge;
-  const height = crop ? Math.max(32, Math.min(edge, Math.ceil(spanY * scale + margin * 2))) : edge;
+  const crop = options.crop === true && !options.fit && !options.lens && options.aspect === undefined;
+  const width = crop ? Math.max(32, Math.min(edge, Math.ceil(spanX * scale + margin * 2))) : size.width;
+  const height = crop ? Math.max(32, Math.min(edge, Math.ceil(spanY * scale + margin * 2))) : size.height;
   const pixels = width * height;
   const depth = new Float32Array(pixels);
   depth.fill(-Infinity);
@@ -487,9 +519,11 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
         const pattern = tinted === 0xffffffff || tinted <= tints.length ? undefined : partTints[tinted - tints.length - 1]!.pattern;
         let hue: Vec;
         if (pattern) {
-          // The place this pixel shows, back through the camera.
-          const px = (x + 0.5 - halfW) / fit + midX, py = (halfH - y - 0.5) / fit + midY, pz = depth[pixel]!;
-          hue = onScreen(colourAt(pattern.program, applyPose(pattern.toPart, [px * r0 + py * u0 + pz * e0, px * r1 + py * u1 + pz * e1, px * r2 + py * u2 + pz * e2]), pattern.own));
+          // The place this pixel shows, back through the camera: where paintTri measured the depth, not half a pixel off,
+          // which on a steep face is well in front of the surface or behind it.
+          const px = (x - halfW) / fit + midX, py = (halfH - y) / fit + midY, pz = depth[pixel]!;
+          const place = onTriangle(positions, owner[pixel]! * 9, [px * r0 + py * u0 + pz * e0, px * r1 + py * u1 + pz * e1, px * r2 + py * u2 + pz * e2]);
+          hue = onScreen(colourAt(pattern.program, applyPose(pattern.toPart, place), pattern.own));
         } else hue = tinted === 0xffffffff ? CUT : tintRgb(tinted);
         const lit = tinted === 0xffffffff ? 0.85 : Math.min(1.15, shade / 200);
         rVal = Math.round(Math.min(255, hue[0] * lit) * dark);
@@ -543,6 +577,19 @@ function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdg
     }
   }
   return { raw, width, height, transparent, rgbPixels, dimRows };
+}
+
+/** `p`, on the plane of the triangle at `i`, kept inside it: paintTri draws a triangle a hair past its edges, so no crack shows. */
+function onTriangle(positions: ArrayLike<number>, i: number, p: Vec): Vec {
+  const corner = (k: number): Vec => [positions[i + k]!, positions[i + k + 1]!, positions[i + k + 2]!];
+  const from = (a: Vec, b: Vec): Vec => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const a = corner(0), b = corner(3), c = corner(6), ab = from(a, b), ac = from(a, c), ap = from(a, p);
+  const bb = dot(ab, ab), bc = dot(ab, ac), cc = dot(ac, ac), pb = dot(ap, ab), pc = dot(ap, ac), all = bb * cc - bc * bc;
+  if (!(all > 0)) return p;
+  const v = (cc * pb - bc * pc) / all, w = (bb * pc - bc * pb) / all;
+  if (v >= 0 && w >= 0 && v + w <= 1) return p;
+  const u1 = Math.max(0, 1 - v - w), v1 = Math.max(0, v), w1 = Math.max(0, w), sum = u1 + v1 + w1;
+  return [0, 1, 2].map((k) => (u1 * a[k]! + v1 * b[k]! + w1 * c[k]!) / sum) as Vec;
 }
 
 /**

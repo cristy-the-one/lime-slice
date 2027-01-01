@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IDENTITY_POSE, movedPose } from "../src/model-space.ts";
 import type { AnimationResult } from "../src/pose-anim.ts";
-import { poseBetween, raytraceAppearance } from "../src/raytrace-part.ts";
+import { ownPose, poseBetween, raytraceAppearance } from "../src/raytrace-part.ts";
 import { readGif } from "../tools/gif-read.ts";
 import { fakeEngine } from "./engine.ts";
 import { imagesOf } from "./inline.ts";
@@ -75,6 +75,9 @@ const corner = [0, 0, 0, 30, 0, 0, 0, 20, 10], turned = Float32Array.from([0, 1,
 const walnut = raytraceAppearance({ look: "walnut" }, 1, { pose: poseBetween(corner, turned)! }).look;
 assert.ok(walnut.code!.length > 50);
 assert.deepEqual(walnut.frame!.map((v) => Math.round(v * 1e4) / 1e4 + 0), [0, 1, 0, -7, -1, 0, 0, 5, 0, 0, 1, 3]);
+// A mesh is held lowered onto Z = 0. Its pattern still starts at the part's own zero, 2.5 under the mesh's here.
+const raised = raytraceAppearance({ look: "walnut" }, 1, { pose: ownPose(corner, 2.5, turned) }).look;
+assert.deepEqual(raised.frame!.map((v) => Math.round(v * 1e4) / 1e4 + 0), [0, 1, 0, -7, -1, 0, 0, 5, 0, 0, 1, 5.5]);
 const fit = { min: [-8, -8, -8], max: [12, 12, 12] } as const;
 const views = await s.call("render_view", { ...view, raytrace: { ...raytrace, denoise: 25 }, fit, views: ["top", "front"], partColours: { Lamp: "#113355" } });
 assert.equal(imagesOf(views).length, 2);

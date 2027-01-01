@@ -395,6 +395,9 @@ pub(super) fn build_combined(from: &mut Shape, label: String, source: Value, ste
     if count == 0 {
         return Err(BuildFail::plain("A group needs at least one step."));
     }
+    if steps.iter().any(Op::separate) && !steps.iter().all(Op::separate) {
+        return Err(BuildFail::plain("Several shapes in one boolean are all separate or none: give separate on each of them, or build them one by one."));
+    }
     let mut tools = Vec::with_capacity(count);
     let mut failed = Vec::new();
     for (index, step) in steps.iter().enumerate() {

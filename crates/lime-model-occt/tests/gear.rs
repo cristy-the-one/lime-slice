@@ -81,14 +81,17 @@ fn a_gear_is_a_valid_closed_solid_of_its_outline_s_area() {
     if !kernel() {
         return;
     }
-    for (teeth, module) in [(6u32, 2.0), (12, 2.0), (24, 1.5), (60, 1.0), (150, 0.5)] {
+    for (teeth, module) in [(6u32, 2.0), (12, 2.0), (24, 1.5), (60, 1.0), (150, 0.5), (176, 0.8), (1000, 0.2)] {
         let key = format!("gear-root-{teeth}");
         let opened = ok(json!({ "call": "open", "key": key, "primitive": gear(teeth, module, 8.0, [0.0, 0.0, 0.0]) }));
         let expected = Gear::new(teeth, module).area().unwrap() * 8.0;
         let got = volume(&opened);
         assert!((got - expected).abs() / expected < 2e-4, "{teeth} teeth: {got} vs {expected}");
-        let piece = step_check(&key, 0);
-        assert!(piece.valid && piece.closed && piece.solids == 1, "{teeth} teeth: {piece:?}");
+        // The file's own check compares every pair of faces: minutes for a thousand teeth.
+        if teeth <= 176 {
+            let piece = step_check(&key, 0);
+            assert!(piece.valid && piece.closed && piece.solids == 1, "{teeth} teeth: {piece:?}");
+        }
         // Two caps, and per tooth: a root, a tip, an involute and a fillet each side, and on an undercut gear the
         // undercut each side too.
         let outline = Gear::new(teeth, module).outline(0.0).unwrap();
@@ -294,7 +297,7 @@ fn a_gear_refuses_in_one_sentence() {
     }
     let base = gear(20, 1.0, 5.0, [0.0, 0.0, 0.0]);
     let cases = [
-        (with(base.clone(), json!({ "teeth": 5 })), "A gear takes 6 to 150 teeth."),
+        (with(base.clone(), json!({ "teeth": 5 })), "A gear takes 6 to 1000 teeth."),
         (with(base.clone(), json!({ "teeth": 20.5 })), "A gear takes a whole number of teeth."),
         (with(base.clone(), json!({ "module": 0.0 })), "A gear's module is 0.05 to 50 mm."),
         (with(base.clone(), json!({ "pressureDeg": 45.0 })), "A gear's pressure angle is 10 to 30 degrees."),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { memberNamesOf } from "./anim-members.ts";
 import { memberFields, type Assembly, type FitKind } from "./assembly.ts";
-import { alikeOf, buildAnimation, buildParts, buildSteps, comesFrom, plainName, sharedName, thereAfter } from "./build-steps.ts";
+import { alikeOf, buildAnimation, buildParts, buildSteps, comesFrom, plainName, rowName, sharedName, thereAfter } from "./build-steps.ts";
 import { IDENTITY_POSE, relativePose, type Affine } from "./model-space.ts";
 import { sampleAnimation, type AnimationFrame } from "./pose-anim.ts";
 import { takeApart } from "./take-apart.ts";
@@ -75,6 +75,12 @@ assert.equal(sharedName(["Left cap", "Right"]), "Left cap");
 // One shape made twice, each its own way, is one kind; a mirror or a longer one under another name is not.
 const kinds = buildParts([{ id: "a", name: "Pin 1", positions: rod(3, 0, 10) }, { id: "b", name: "Pin 2", positions: quarter(rod(3, 5, 15)) }, { id: "c", name: "Pin 3", positions: rod(3, 0, 11) }, { id: "d", name: "Peg", positions: rod(3, 0, 10) }]);
 assert.deepEqual(kinds.map((part) => part.alike), ["a", "a", "c", "d"]);
+// The parts list counts one shape whatever it is called, turned or not, but not a left hand among right ones.
+const hand = joined(box([0, 0, 0], [20, 4, 4]), box([16, 0, 4], [20, 4, 12]), box([0, 4, 0], [4, 10, 4]));
+const mirror = Float32Array.from(hand, (_, i) => { const corner = Math.floor(i / 3) % 3, at = i + [0, 3, -3][corner]!; return i % 3 === 0 ? -hand[at]! : hand[at]!; });
+const hands = buildParts([{ id: "a", name: "Trunnion L1a", positions: hand }, { id: "b", name: "Trunnion U6d", positions: quarter(hand) }, { id: "c", name: "Trunnion L2a", positions: mirror }, { id: "d", name: "Hook", positions: hand }]);
+assert.deepEqual([hands.map((part) => part.shape), hands.map((part) => part.alike)], [["a", "a", "c", "a"], ["a", "b", "c", "d"]]);
+assert.deepEqual([rowName(["Trunnion L1a", "Trunnion U6d"]), rowName(["Pin 1", "Pin 2"]), rowName(["Peg", "Dowel 1", "Dowel 2"]), rowName(["A x", "B y", "C z", "D w"])], ["Trunnion", "Pin", "Peg, Dowel", "A x, B y, C z …"]);
 assert.deepEqual(buildParts([{ id: "a", name: "Lid.stl 2", positions: base }, { id: "b", name: "M3.5 nut.STL", positions: base }, { id: "c", name: 'Größe 3/8" 5:1', positions: base }]).map((part) => part.name), ["Lid 2", "M3.5 nut", 'Größe 3/8" 5:1']);
 
 // Played: every part is there at the end, where it stands; nothing touches on the way; a group is alone while it is built.

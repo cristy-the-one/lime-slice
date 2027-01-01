@@ -18,10 +18,12 @@
  * taken back and run again with silent queuing off (`replay`), which is exact because a run is deterministic. An
  * explicit queue's refusals come back from `s.flush` instead, each built one by one to say which.
  */
-import { recipeTimeoutReason } from "./host.ts";
+import { buildsNothing, onlySays, recipeTimeoutReason } from "./host.ts";
 import { hasAnchor, unionBox, type Box } from "../modeling/anchors.ts";
 import { cutToolVolume, primitiveBox } from "../model-feasibility.ts";
 import type { PrimitiveSpec } from "../model-primitive.ts";
+import type { Assembly } from "../assembly.ts";
+import { isIdentity, type Affine, type ObjectFrame } from "../model-space.ts";
 import type { Fingerprint, ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
 import { lostVolume, newTouchingEdges, touchingEdges, touchingReason } from "../modeling/step-guard.ts";
@@ -71,6 +73,14 @@ export interface QueuePort {
   applyOne(site: RecipeCallSite): Promise<RecipeReply>;
   /** What the part is called, for a refusal: a line alone can be a helper's that every part goes through. */
   nameOf?(object: string): string | undefined;
+  /** The frame numbers for the part are typed in: its own, whatever moves; or free, a part in no assembly that stands at its own origin. */
+  frameOf?(object: string): "own" | "free" | "model";
+}
+
+/** `frameOf` of a part, from what both hosts keep of it. */
+export function typedFrameOf(part: { id: string; frame?: ObjectFrame; modelPose: Affine } | undefined, assemblies: readonly Assembly[]): "own" | "free" | "model" {
+  if (part?.frame === "part") return "own";
+  return part && isIdentity(part.modelPose) && !assemblies.some((row) => row.members.some((member) => member.object === part.id)) ? "free" : "model";
 }
 
 /** Why a run is built again one by one: the refused tool's line, and the part it was for. */
@@ -92,7 +102,8 @@ const READS_PART = new Set(["face", "faceIndex", "faces", "upTo", "onFace", "nea
 
 /** Whether a typed op could be a queued tool: a boolean, extrude, revolve or loft that names no face, edge or anchor. */
 export function queueableOp(raw: Record<string, unknown>): boolean {
-  if (!TOOL_KINDS.has(String(raw.kind)) || hasAnchor(raw)) return false;
+  // One boolean of many tools could not say which of them may stand apart.
+  if (!TOOL_KINDS.has(String(raw.kind)) || hasAnchor(raw) || raw.separate === true) return false;
   const reads = (value: unknown, depth: number): boolean => {
     if (depth > 8 || !value || typeof value !== "object") return false;
     if (Array.isArray(value)) return value.some((v) => reads(v, depth + 1));
@@ -277,7 +288,8 @@ export class RecipeQueue {
   /** Whether `s.queue(true)` may turn silent queuing back on: not in a replay. */
   private readonly allowed: boolean;
 
-  constructor(port: QueuePort, unread: ReadonlySet<string> | null, opts: { silent: boolean; timeLimitS: number; selected?: () => string | null; signal?: AbortSignal }) {
+  constructor(port: QueuePort, unread: ReadonlySet<string> | null, opts: { silent: boolean; timeLimitS: number; selected?: () => string | null; signal?: AbortSignal; source?: string }) {
+    this.boxRead = opts.source?.includes("assembledMm") ?? true;
     this.signal = opts.signal;
     this.port = port;
     this.unread = unread;
@@ -288,6 +300,8 @@ export class RecipeQueue {
   }
 
   private readonly signal: AbortSignal | undefined;
+  /** The recipe names a placement's box somewhere, so a placement builds the part first. */
+  private readonly boxRead: boolean;
 
   /**
    * Why building must stop now, or null: the run was cancelled, or it passed its time limit (a queue built after the
@@ -339,11 +353,28 @@ export class RecipeQueue {
     const named = this.named(site.args, !own);
     const addressed = typeof site.args.object === "string" || Array.isArray(site.args.objects) || this.selected() !== null;
     const parts = named.length > 0 || addressed ? named : own ? [] : [...this.queues.keys()];
+    if (parts.length > 0 && this.asideOf(site, parts)) {
+      // The part's box in the reply would be that of the part without what is queued, so it is left out.
+      const reply = await inner(site);
+      if (reply.ok && reply.result && typeof reply.result === "object") delete (reply.result as Record<string, unknown>).assembledMm;
+      return reply;
+    }
     for (const object of parts) {
       const built = await this.flush(object, site);
       if (built) return built;
     }
     return inner(site);
+  }
+
+  /**
+   * Whether the call leaves what is queued on `parts` as it is: it says something of a part, or puts one somewhere, which
+   * reads no shape. The queued numbers were typed in a frame, so that must stay the part's own; and a queue the recipe
+   * asked for (`apply_later`) is built where it always was.
+   */
+  private asideOf(site: RecipeCallSite, parts: readonly string[]): boolean {
+    if (this.boxRead || !buildsNothing(site.tool, site.args) || parts.some((id) => this.queues.get(id)!.some((q) => q.explicit))) return false;
+    if (onlySays(site.tool, site.args)) return true;
+    return parts.every((id) => { const frame = this.port.frameOf?.(id); return frame === "own" || (frame === "free" && site.args.to !== undefined); });
   }
 
   /** Builds every part's queue: `done`, a checkpoint. A late refusal sets `replay` and answers it. */

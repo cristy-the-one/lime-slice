@@ -443,6 +443,8 @@ jobs:
           node --experimental-strip-types mcp/spring.test.ts
           # A train of real gears with no frame or hand-made hinge: Couple gears, the root turning on the plate, exact volume at each turn (docs/plan-gear-kinds.md).
           node --experimental-strip-types mcp/gear-train-occt.test.ts
+          # A shape that stands apart from the part (separate: true), by every step that adds, over MCP and in a run in the window.
+          node --experimental-strip-types mcp/separate-piece-occt.test.ts
           # Contact in poses with exact: the kernel's word at the answer and past it, on a flat pallet and a round pin.
           node --experimental-strip-types mcp/contact-occt.test.ts
           node --experimental-strip-types mcp/assembly-friction-occt.test.ts
@@ -1297,7 +1299,7 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-mech.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-horology.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-kicad-l1.test.ts
-          # Epson FA-128, blocks only: lust 0.4.2 checks and builds it in the sandbox, and rustc sends the same calls.
+          # Epson FA-128, blocks only: lust checks and builds it in the sandbox, and rustc sends the same calls.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-fa128.test.ts
           # Contact in poses (docs/plan-contact-poses.md): model_place {until}, sweep on a train, an escapement animation keyed from rig reads, lust and rustc alike.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/contact.test.ts

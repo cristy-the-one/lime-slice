@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
+import { ORIGIN_REFUSAL } from "../src/modeling/placement.ts";
+import { AppRecipeCalls } from "../src/recipe/app-calls.ts";
 import { check, done } from "../src/test-kit.ts";
 import { bridge, ci, type Reply, show } from "./test-kit.ts";
 
@@ -171,6 +173,31 @@ check("turned alone by half a tooth, the real gears cross", alone.ok === true &&
   check("a fused primitive as solid_new's feature is that primitive", block.ok === true && Math.abs(volume(block) - 1000) < 1e-6, show(block));
   const cut = await call("solid_new", { feature: { kind: "boolean", op: "cut", primitive: "box", dx: 10, dy: 10, dz: 10 } });
   check("a cut has nothing to cut yet, and says so", cut.ok === false && /starts with something added/.test(show(cut)), show(cut));
+
+  // It stands where the same step puts it on a part, however it is placed, over MCP and in a run in the window alike.
+  const engine = loadEngineWorker(root), ask = async (request: object) => JSON.parse(await engine.modelTree(JSON.stringify(request))) as Record<string, unknown>;
+  const window = new AppRecipeCalls(null, { tree: async (_key, _node, request) => ask(request), open: ask }, { chordMm: 0.05 });
+  const inWindow = async (args: Record<string, unknown>) => {
+    const reply = await window.call({ id: 1, tool: "solid_new", line: 1, col: 1, args });
+    return reply.ok ? (reply.result as Reply) : { ok: false, reason: reply.error };
+  };
+  // As the recipe helper ops::gear("fuse", &Gear::new(12, 2.0), 6.0, [10.0, 0.0, 5.0]) writes it: tips at 14 mm.
+  const helper = { kind: "gear", op: "fuse", teeth: 12, module: 2, thickness: 6, pressureDeg: 20, backlash: 0.1, profileShift: 0 };
+  for (const [name, feature, low, high] of [
+    ["ops::gear with its origin", { ...helper, origin: [10, 0, 5] }, [null, null, 5], [24, null, 11]],
+    ["a gear by its centre, the hub not counted", { ...helper, hubDiameter: 12, hubHeight: 4, centre: [0, 0, 3] }, [null, null, 0], [14, null, 10]],
+    ["a box by its corner", { kind: "boolean", op: "fuse", primitive: "box", dx: 10, dy: 20, dz: 5, corner: [1, 2, 3] }, [1, 2, 3], [11, 22, 8]],
+    ["a cylinder by its centre", { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 4, height: 10, centre: [0, 0, 0] }, [null, null, -5], [4, null, 5]],
+    ["an extrude", { kind: "extrude", op: "fuse", profile: [[0, 0], [9, 0], [9, 6], [0, 6]], depth: 7 }, [0, 0, 0], [9, 6, 7]],
+  ] as const) for (const [where, made] of [["over MCP", await call("solid_new", { feature })], ["in the window", await inWindow({ feature })]] as const) {
+    const box = made.bounds as { min: number[]; max: number[] } | undefined;
+    const near = (asked: readonly (number | null)[], got: number[] | undefined) => asked.every((v, k) => v === null || Math.abs(v - (got?.[k] ?? NaN)) < 0.06);
+    check(`${name} starts a part ${where}, where the step would put it`, made.ok === true && near(low, box?.min) && near(high, box?.max), show(made));
+  }
+  for (const [where, made] of [["over MCP", call], ["in the window", (_: string, args: Record<string, unknown>) => inWindow(args)]] as const) {
+    const vague = await made("solid_new", { feature: { kind: "boolean", op: "fuse", primitive: "box", dx: 5, dy: 5, dz: 5, origin: [0, 0, 0] } });
+    check(`a first box by origin is asked for its centre or corner ${where}`, vague.ok === false && vague.reason === ORIGIN_REFUSAL, show(vague));
+  }
 }
 done("gear-train-occt: a train of real gears turns without crossing, a planetary stage and a rack too");
 process.exit(0);

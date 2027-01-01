@@ -27,7 +27,7 @@ import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedI
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { DIODE_BODY, DIODE_SMD, DIODE_SPECS } from "../src/plugins/kicad-diode.ts";
 import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, qfpSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type QfpSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
-import { exe } from "./test-kit.ts";
+import { exe, PINNED_LUST } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -513,7 +513,7 @@ for (const [paramsOf, words, dropEp] of qfnRefusals) {
 const lustBin = findLust();
 const lustVersion = lustBin ? spawnSync(lustBin, ["--version"], { encoding: "utf8" }) : { status: 1, stdout: "", stderr: "no lust" };
 const rustcVersion = spawnSync("rustc", ["--version"], { encoding: "utf8" });
-check("lust is 0.4.2 and rustc is 1.88.0", lustVersion.status === 0 && /0\.4\.2/.test(`${lustVersion.stdout}${lustVersion.stderr}`) && rustcVersion.status === 0 && /1\.88\.0/.test(rustcVersion.stdout), { lust: `${lustVersion.stdout}${lustVersion.stderr}`, rustc: rustcVersion.stdout });
+check("lust is the pinned one and rustc is 1.88.0", lustVersion.status === 0 && lustVersion.stdout.startsWith(`lust ${PINNED_LUST} `) && rustcVersion.status === 0 && /1\.88\.0/.test(rustcVersion.stdout), { lust: `${lustVersion.stdout}${lustVersion.stderr}`, rustc: rustcVersion.stdout });
 
 qfnPads = qfnFootprint(qfnSpec("qfn-16"));
 const flushParams = { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0, A3: 0.2, D2: 1.68, E2: 1.68 };
@@ -530,7 +530,7 @@ const dotCut = flushCalls.some(([tool, args]) => tool === "model_apply_batch" &&
 const dotSeat = flushCalls.some(([tool, args]) => tool === "model_place" && typeof args.z === "number" && Math.abs(args.z - dotSeatZ) < 1e-6);
 const flushWantCalls = 6 + 2 * 16 + 2;
 check(
-  "A1 0 builds a flush body, and lust 0.4.2 and rustc 1.88.0 agree",
+  "A1 0 builds a flush body, and lust and rustc 1.88.0 agree",
   flushA.ok && flushB.ok && JSON.stringify(flushLust) === JSON.stringify(flushRust) && flushLust.length === flushWantCalls && flushMetrics?.A1 === 0 && flushMetrics?.A === 0.85 && !setOrigin && dotCut && dotSeat,
   { lust: flushA.reason ?? flushA.stderr, rustc: flushB.reason ?? flushB.stderr, calls: flushLust.length, want: flushWantCalls, setOrigin, dotCut, dotSeat, metrics: flushMetrics },
 );

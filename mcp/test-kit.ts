@@ -2,11 +2,16 @@
  * Helpers the server's tests share. Each was the same, word for word, in the tests that import it. The harness itself
  * (check, eq, done) is src/test-kit.ts.
  */
+import { readFileSync } from "node:fs";
+
 import { type BridgeMessage } from "../src/bridge.ts";
 import { type ModelTree } from "../src/model-tree.ts";
 import { type Piece, primitiveFrom } from "../src/modeling/compose.ts";
 import { type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { Session } from "./session.ts";
+
+/** The lust that tools/lust pins. */
+export const PINNED_LUST = readFileSync(new URL("../tools/lust/LUST_VERSION", import.meta.url), "utf8").trim();
 
 export type Box = { min: number[]; max: number[] };
 

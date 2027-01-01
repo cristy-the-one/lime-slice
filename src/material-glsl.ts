@@ -105,8 +105,9 @@ export function patternShader(program: Program): PatternShader {
       [STEP.math]: () => one([`${a}.x + ${b}.x`, `${a}.x - ${b}.x`, `${a}.x * ${b}.x`, `${a}.x / (abs(${b}.x) < 1e-6 ? 1e-6 : ${b}.x)`, `min(${a}.x, ${b}.x)`, `max(${a}.x, ${b}.x)`, `pow(max(${a}.x, 0.0), ${b}.x)`][k[0]!]!),
       [STEP.range]: () => one(`mix(${b}.x, ${c}.x, clamp(${a}.x, 0.0, 1.0))`),
     };
-    lines.push(op === STEP.out ? `  ${names[SURFACE_INPUTS.indexOf(SURFACE_INPUTS[k[0]!]!)]} = ${a}${k[0] === 0 ? "" : ".x"};` : `  vec3 s${to} = ${step[op]!()};`);
+    lines.push(op === STEP.out ? `  ${names[SURFACE_INPUTS.indexOf(SURFACE_INPUTS[k[0]!]!)]} = ${a}${k[0] === 0 ? "" : ".x"};` : `  s${to} = ${step[op]!()};`);
   }
+  if (program.slots) lines.unshift(`  vec3 ${Array.from({ length: program.slots }, (_, i) => `s${i}`).join(", ")};`);
   if (!numbers.length) held();
   return {
     source: `uniform vec4 limeK[${numbers.length / 4}];\n${FUNCTIONS}\nvoid limePattern(vec3 at, vec3 own, inout vec3 colour, inout float roughness, inout float metal, inout float coat, inout float clear, inout float bump) {\n${lines.join("\n")}\n}\n`,

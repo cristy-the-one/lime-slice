@@ -9,7 +9,7 @@ import { IDENTITY_POSE, inversePose, posedPositions } from "../src/model-space.t
 import { linearColour } from "../src/material-nodes.ts";
 import type { AnimationFrame, AnimationPart } from "../src/pose-anim.ts";
 import { gifFrameAfter } from "./animation-gif.ts";
-import { type Camera, type CameraSpec, partPaletteColour, renderMesh, renderRgb, type RenderOptions } from "./render.ts";
+import { type Camera, type CameraSpec, filmView, partPaletteColour, pictureSize, renderMesh, renderRgb, type RenderOptions } from "./render.ts";
 import { springMeshAt } from "./spring-meshes.ts";
 
 type Rgb = [number, number, number];
@@ -17,15 +17,18 @@ type Rgb = [number, number, number];
 /** What drawing reads of a part. */
 export type DrawPart = Pick<AnimationPart, "object" | "positions" | "spring" | "bearing" | "colour" | "glass" | "pattern">;
 /** What drawing reads of a sampled frame. */
-export type DrawFrame = Pick<AnimationFrame, "poses" | "colors" | "background" | "springs" | "bearings" | "hidden">;
+export type DrawFrame = Pick<AnimationFrame, "poses" | "colors" | "background" | "camera" | "springs" | "bearings" | "hidden">;
 
 /** What every frame of one export shares. */
 export interface FrameScene {
   parts: readonly DrawPart[];
   partColours?: ReadonlyMap<string, Rgb>;
   camera: Camera | CameraSpec;
-  /** The picture's side in pixels, as the call gave it. */
+  /** The picture's long side in pixels, as the call gave it, and its width to its height. */
   edge: number;
+  aspect?: number;
+  /** The call chose the camera, so the keys' own is not followed. */
+  still?: true;
   fit: Bounds;
   fps: number;
   /** The background of a frame with none of its own. */
@@ -45,6 +48,8 @@ export interface FrameBytes { png?: Uint8Array; gif?: Uint8Array; apng?: Uint8Ar
 
 export const hexRgb = (hex: string): Rgb => { const n = parseInt(hex.replace(/^#/, ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 export const frameBackground = (scene: Pick<FrameScene, "background">, frame: DrawFrame): Rgb => (frame.background ? hexRgb(frame.background) : scene.background);
+/** The camera of a frame, and what of the model it shows where a key moves it. */
+export const frameView = (scene: Pick<FrameScene, "camera" | "fit" | "still">, frame: DrawFrame): { camera: Camera | CameraSpec; lens?: RenderOptions["lens"] } => (frame.camera && !scene.still ? filmView(frame.camera, scene.fit) : { camera: scene.camera });
 /** Whether frame `index` goes in the GIF or the Animated PNG, so its pixels are needed, and the next frame needs them. */
 export const isAnimated = (scene: FrameScene, index: number): boolean => (scene.gif || scene.apng) && index < scene.loopCount;
 
@@ -94,9 +99,10 @@ export function framePieces(parts: readonly DrawPart[], frame: DrawFrame, partCo
 export function drawFrame(scene: FrameScene, index: number, frame: DrawFrame): { png?: Uint8Array; rgb?: Uint8Array } {
   const { meshes, tints, smoothSpans, glass } = framePieces(scene.parts, frame, scene.partColours);
   const positions = joinedPositions(meshes);
-  const options = { fit: scene.fit, partTints: tints, background: frameBackground(scene, frame), ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
-  if (!scene.png) return { rgb: renderRgb(positions, scene.camera, scene.edge, options) };
-  const drawn = renderMesh(positions, scene.camera, scene.edge, undefined, { ...options, pixels: isAnimated(scene, index) });
+  const { camera, lens } = frameView(scene, frame);
+  const options = { fit: scene.fit, ...(lens ? { lens } : {}), ...(scene.aspect === undefined ? {} : { aspect: scene.aspect }), partTints: tints, background: frameBackground(scene, frame), ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
+  if (!scene.png) return { rgb: renderRgb(positions, camera, scene.edge, options) };
+  const drawn = renderMesh(positions, camera, scene.edge, undefined, { ...options, pixels: isAnimated(scene, index) });
   return { png: drawn.png, ...(drawn.rgb ? { rgb: drawn.rgb } : {}) };
 }
 
@@ -107,8 +113,9 @@ export interface FramePixels { rgb: Uint8Array; background: Rgb }
 export async function encodeFrame(scene: FrameScene, index: number, now: FramePixels, before: FramePixels | undefined): Promise<FrameBytes> {
   // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
   const delayCs = Math.round((index + 1) * 100 / scene.fps) - Math.round(index * 100 / scene.fps);
+  const { width, height } = pictureSize(scene.edge, scene.aspect, Infinity);
   return {
-    ...(scene.gif ? { gif: gifFrameAfter(scene.edge, scene.edge, scene.headBackground, { ...now, delayCs }, before && { ...before, delayCs: 0 }) } : {}),
-    ...(scene.apng ? { apng: await apngFrame(scene.edge, scene.edge, scene.loopCount, scene.fps, index, now.rgb, before?.rgb) } : {}),
+    ...(scene.gif ? { gif: gifFrameAfter(width, height, scene.headBackground, { ...now, delayCs }, before && { ...before, delayCs: 0 }) } : {}),
+    ...(scene.apng ? { apng: await apngFrame(width, height, scene.loopCount, scene.fps, index, now.rgb, before?.rgb) } : {}),
   };
 }

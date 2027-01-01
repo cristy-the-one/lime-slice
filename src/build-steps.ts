@@ -4,8 +4,9 @@
  * it and the server answers it, all from here.
  */
 import { fitOf, type Assembly, type FitKind } from "./assembly.ts";
-import { posedBounds, type Affine } from "./model-space.ts";
+import { applyPose, posedBounds, type Affine } from "./model-space.ts";
 import type { PoseAnimation, PoseKey } from "./pose-anim.ts";
+import { poseBetween } from "./raytrace-part.ts";
 import type { ApartAnswer, Dir } from "./take-apart.ts";
 import { roundTo } from "./values.ts";
 
@@ -38,6 +39,8 @@ export interface BuildPart {
   name: string;
   /** The first part of its shape and name: the same for like parts. */
   alike: string;
+  /** The first part of its very shape, whatever it is called: the parts list counts by it. */
+  shape: string;
   /** Its solid, in mm³: a group goes by the name of its largest part. */
   volume: number;
 }
@@ -61,6 +64,12 @@ export function sharedName(names: readonly string[]): string {
   return shared || plainName(names[0]!);
 }
 
+/** Parts of one shape under several names: the words they share, else the names themselves, three at most. */
+export function rowName(names: readonly string[]): string {
+  const kinds = [...new Set(names.map(plainName))], shared = sharedName(names);
+  return kinds.length === 1 || !kinds.includes(shared) ? shared : kinds.slice(0, 3).join(", ") + (kinds.length > 3 ? " …" : "");
+}
+
 /** A mesh's area and volume, which no pose changes. */
 export function meshMeasure(p: Float32Array): { area: number; volume: number } {
   let area = 0, volume = 0;
@@ -76,19 +85,35 @@ export function meshMeasure(p: Float32Array): { area: number; volume: number } {
 /** Two of one shape, each turned its own way when it was made, have meshes this close in area and volume. */
 const ALIKE = 0.005;
 
+/** Two of one shape under two names have one mesh, moved: every corner of it, so a left hand is not a right one. */
+function sameShape(a: Float32Array, b: Float32Array): boolean {
+  const way = poseBetween(a, b);
+  if (!way || Math.abs(Math.cbrt(determinant(way.m)) - 1) > 1e-3) return false;
+  for (let i = 0; i < a.length; i += 3) {
+    const [x, y, z] = applyPose(way, [a[i]!, a[i + 1]!, a[i + 2]!]);
+    if (Math.abs(x - b[i]!) + Math.abs(y - b[i + 1]!) + Math.abs(z - b[i + 2]!) > 0.02) return false;
+  }
+  return true;
+}
+const determinant = (m: Affine["m"]): number => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+
 /**
  * What the steps and the parts list need of each part. Like parts have one name but for its number and one shape; they get
  * the same `alike`, the first one's id.
  */
 export function buildParts(parts: readonly { id: string; name: string; positions: Float32Array }[]): BuildPart[] {
-  const firsts = new Map<string, { id: string; area: number; volume: number }[]>();
+  const firsts = new Map<string, { id: string; area: number; volume: number; shape: string }[]>(), shapes: { id: string; area: number; volume: number; positions: Float32Array }[] = [];
   const near = (a: number, b: number) => Math.abs(a - b) <= ALIKE * Math.max(a, b);
   return parts.map(({ id, name, positions }) => {
     const { area, volume } = meshMeasure(positions), plain = plainName(name).toLowerCase();
     const known = firsts.get(plain) ?? [];
     let first = known.find((one) => near(one.area, area) && near(one.volume, volume));
-    if (!first) firsts.set(plain, [...known, (first = { id, area, volume })]);
-    return { id, name: spoken(name), alike: first.id, volume };
+    if (!first) {
+      const one = shapes.find((one) => near(one.area, area) && near(one.volume, volume) && sameShape(one.positions, positions));
+      if (!one) shapes.push({ id, area, volume, positions });
+      firsts.set(plain, [...known, (first = { id, area, volume, shape: one?.id ?? id })]);
+    }
+    return { id, name: spoken(name), alike: first.id, shape: first.shape, volume };
   });
 }
 

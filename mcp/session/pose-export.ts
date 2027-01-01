@@ -98,7 +98,7 @@ async function sampleNamedAnimation(
   meta?: CallMeta,
 ): Promise<{ sampled: AnimationResult; title: string } | Record<string, unknown>> {
   const slug = slugOf(animName);
-  const kept = session.animations.get(animName) ?? (slug ? session.animations.get(slug) : undefined);
+  const kept = [session.animations, session.animationRuns].flatMap((runs) => [runs.get(animName), slug ? runs.get(slug) : undefined]).find((run) => run);
   let source = "";
   let savedParams: Record<string, unknown> = {};
   let api: string | undefined;
@@ -115,9 +115,9 @@ async function sampleNamedAnimation(
   } else {
     const plugin = await session.pluginFile(animName);
     if ("reason" in plugin) {
-      const available = [...session.animations.keys()].slice(0, 20);
-      const hint = available.length ? ` Kept animations: ${available.join(", ")}.` : "";
-      return refuse("no-draft", `No kept animation or animation plugin named "${animName}".${hint}`);
+      const available = [...new Set([...session.animations.keys(), ...session.animationRuns.keys()])].slice(0, 20);
+      const hint = available.length ? ` This project has ${available.join(", ")}.` : "";
+      return refuse("no-draft", `No animation or animation plugin named "${animName}".${hint}`);
     }
     if (plugin.file.header.kind !== "animation") {
       return refuse("bad-argument", `"${animName}" is a recipe plugin, not an animation.`);

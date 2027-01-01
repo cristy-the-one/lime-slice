@@ -112,7 +112,7 @@ export async function runComposite(raw: Record<string, unknown>, port: Composite
     const attempt = async (spec: PrimitiveSpec) => {
       // --- Text with real fonts: the piece is a step of its own, typed in the part's frame, not a primitive boolean.
       const typed = piece.step ?? ({ kind: "boolean", op: piece.op, ...spec } as Record<string, unknown>);
-      const baked = { op: toSolidOp(piece.step ? (piece.step as unknown as ModelOp) : { kind: "boolean", op: piece.op, ...spec, ...(piece.merge ? { merge: true as const } : {}) }, port.pose()), typed };
+      const baked = { op: toSolidOp(piece.step ? (piece.step as unknown as ModelOp) : { kind: "boolean", op: piece.op, ...spec, ...(piece.merge ? { merge: true as const } : {}), ...(piece.separate ? { separate: true as const } : {}) }, port.pose()), typed };
       const { probed, done } = await port.applyPiece(baked);
       return { probed, done, typed, op: baked.op as ModelOp };
     };
@@ -268,7 +268,7 @@ export async function runCombined(raw: Record<string, unknown>, port: CombinedPo
     }
     const piece = one as Piece;
     if (piece.step) return { refused: { reason: COMBINE_KIND } };
-    steps.push(toSolidOp({ kind: "boolean", op: piece.op, ...piece.spec, ...(piece.merge ? { merge: true as const } : {}) }, port.pose()));
+    steps.push(toSolidOp({ kind: "boolean", op: piece.op, ...piece.spec, ...(piece.merge ? { merge: true as const } : {}), ...(piece.separate ? { separate: true as const } : {}) }, port.pose()));
   }
   const count = steps.length;
   const combine = combineOf(steps);

@@ -48,7 +48,7 @@ const pinionVolume = Number((made.fingerprint as Reply | undefined)?.volumeMm3);
 check("the pinion's volume is about its pitch circle's, less the bore", pinionVolume > 6 * 400 && pinionVolume < 6 * 470, show(made));
 
 const refused = await call("solid_new", { gear: { teeth: 5, module: 2, thickness: 6 } });
-check("five teeth are refused in one sentence", refused.ok === false && String(refused.reason ?? refused.message ?? show(refused)).includes("A gear takes 6 to 150 teeth."), show(refused));
+check("five teeth are refused in one sentence", refused.ok === false && String(refused.reason ?? refused.message ?? show(refused)).includes("A gear takes 6 to 1000 teeth."), show(refused));
 const both = await call("solid_new", { primitive: "box", gear: { teeth: 12, module: 2, thickness: 6 } });
 check("a primitive and a gear together are refused", both.ok === false, show(both));
 

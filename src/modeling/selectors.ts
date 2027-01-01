@@ -53,7 +53,9 @@ function inBox(point: Vec3, face: FaceRow): boolean {
   return point.every((value, axis) => value >= face.bbox.min[axis] - slack && value <= face.bbox.max[axis] + slack);
 }
 
-export function edgeOnFace(edge: EdgeRow, face: FaceRow): boolean {
+/** `mesh` is for a curved face, whose edges no plane holds. */
+export function edgeOnFace(edge: EdgeRow, face: FaceRow, mesh?: FaceMesh): boolean {
+  if (face.kind !== "plane" && mesh) return onRim(edge, rimOf(mesh, face.index));
   return onPlane(edge.start, face) && onPlane(edge.end, face) && inBox(edge.start, face) && inBox(edge.end, face);
 }
 
@@ -87,6 +89,35 @@ function trianglesByFace(mesh: FaceMesh): Map<number, number[]> {
   }
   trianglesOf.set(mesh.triangles as object, byFace);
   return byFace;
+}
+
+type Rim = readonly (readonly [Vec3, Vec3])[];
+const rims = new WeakMap<object, Map<number, Rim>>();
+
+/** The sides of a face's triangles that only one of them has: its rim. A seam has a triangle on both sides, so it is none. */
+function rimOf(mesh: FaceMesh, face: number): Rim {
+  const held = rims.get(mesh.positions as object) ?? new Map<number, Rim>();
+  rims.set(mesh.positions as object, held);
+  const kept = held.get(face);
+  if (kept) return kept;
+  const sides = new Map<string, readonly [Vec3, Vec3] | null>(), name = (p: Vec3) => p.map((v) => Math.round(v * 1e3)).join();
+  for (const tri of trianglesByFace(mesh).get(face) ?? []) {
+    const corner = (k: number): Vec3 => [0, 1, 2].map((axis) => mesh.positions[tri * 9 + k * 3 + axis]!) as Vec3;
+    for (const k of [0, 1, 2]) {
+      const side = [corner(k), corner((k + 1) % 3)] as const, [from, to] = side.map(name).sort();
+      // At a sphere's pole a side has no length.
+      if (from !== to) sides.set(`${from}|${to}`, sides.has(`${from}|${to}`) ? null : side);
+    }
+  }
+  const rim = [...sides.values()].filter((side) => side !== null);
+  held.set(face, rim);
+  return rim;
+}
+
+/** Whether the edge runs along a rim: its ends are corners of it, and its middle is on it but for the meshes' chords. */
+function onRim(edge: EdgeRow, rim: Rim): boolean {
+  const near = (p: Vec3, mm: number) => rim.some(([a, b]) => pointTriangleDistance(p, a, b, b) <= mm);
+  return near(edge.start, 0.02) && near(edge.end, 0.02) && near(edge.mid, 0.12);
 }
 
 /**
@@ -215,7 +246,7 @@ export function edgesMatching(
       if (!edgeDir || undirectedDeg(edgeDir, direction) > span) return false;
     }
     if (typeof input.lengthMinMm === "number" && edge.lengthMm < input.lengthMinMm) return false;
-    if (on && !edgeOnFace(edge, on)) return false;
+    if (on && !edgeOnFace(edge, on, mesh)) return false;
     if (typeof input.convex === "boolean" && convexEdge(edge, faces, mesh) !== input.convex) return false;
     return true;
   });

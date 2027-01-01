@@ -4,7 +4,7 @@ import { rootSpec } from "../../model-primitive";
 import { selectedEdges, selectedFaces } from "../../model-blend";
 import { isFeatureTool } from "../../model-features";
 import { isRepeatTool } from "../../model-repeat";
-import { type FilletContinuity, type ModelOp, type Vec3 } from "../../model-tree";
+import { addsShape, type FilletContinuity, type ModelOp, type Vec3 } from "../../model-tree";
 import { moveFacesOp, shellOp, stepEdges } from "../../model-request";
 import { draftPanelOp } from "../../model-edit";
 import {
@@ -47,7 +47,7 @@ export function panelOp(): ModelOp | null {
 /** An edited step's op as its panel says it: a join keeps its tool and placement, a new solid's root stands as `rootSpec` puts it. */
 export function editOp(run: Editing): ModelOp | null {
   // --- F1/E1. The sketch extrude's Apply is the op it built, not a panel. ---
-  if (run.featureOp) return run.featureOp;
+  if (run.featureOp) return run.op.separate && addsShape(run.featureOp) ? { ...run.featureOp, separate: true } : run.featureOp;
   // P2. The edge drag's edit is the fillet or chamfer it holds, not whatever panel is open.
   if (run.edgeOp) return run.edgeOp;
   // --- Print transitions: the card is the editor.
@@ -63,7 +63,8 @@ export function editOp(run: Editing): ModelOp | null {
   }
   if (run.op.kind === "join") {
     const keepTool = document.querySelector<HTMLInputElement>("#modelKeepTool")?.checked ?? false;
-    return tool === "boolean" ? { ...run.op, op: boolOp(), keepTool } : null;
+    const { separate: _was, ...join } = run.op;
+    return tool === "boolean" ? { ...join, op: boolOp(), keepTool, ...separately() } : null;
   }
   return toolOp(tool);
 }
@@ -162,7 +163,7 @@ function fieldOp(tool: string | null | undefined): ModelOp | null {
     case "shell":
       return shellOp(num("#modelShell"), shellClosed() ? [] : selectedFaces(S.picks));
     case "boolean":
-      return joinOpen() ? panelJoin() : { kind: "boolean", op: boolOp(), ...planePrimitive(fieldPrimitive(), toolFrame()), merge: true };
+      return joinOpen() ? panelJoin() : { kind: "boolean", op: boolOp(), ...planePrimitive(fieldPrimitive(), toolFrame()), merge: true, ...separately() };
     case "split": {
       const split = splitState();
       return "plan" in split ? { kind: "split", origin: split.plan.origin, normal: split.plan.normal } : null;
@@ -217,6 +218,9 @@ function fieldOp(tool: string | null | undefined): ModelOp | null {
       return null;
   }
 }
+
+/** Separate piece, when it is ticked and the card adds. */
+export const separately = (): { separate?: true } => (boolOp() === "fuse" && document.querySelector<HTMLInputElement>("#modelSeparate")?.checked ? { separate: true } : {});
 
 export function boolOp(): "fuse" | "cut" | "common" {
   if (document.querySelector("#modelCut")?.getAttribute("aria-pressed") === "true") return "cut";

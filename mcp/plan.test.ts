@@ -112,7 +112,7 @@ type StepRow = { step: number; tool: string; ok?: boolean; result?: Record<strin
   const longer = await session.call("plan_run", { steps: Array.from({ length: 26 }, () => ({ tool: "session_info" })) });
   check("a plan can run more than 25 steps", longer.ok === true && (longer.steps as unknown[]).length === 26, JSON.stringify(longer).slice(0, 300));
   const tooMany = await reply(session, "plan_run", { steps: Array.from({ length: 251 }, () => ({ tool: "session_info" })) });
-  check("more than 250 steps is refused", tooMany === "input.steps is too long.", String(tooMany));
+  check("more than 250 steps is refused", /^input\.steps is too long: at most 250, got \d+\.$/.test(String(tooMany)), String(tooMany));
   const missing = await session.call("plan_run", {
     steps: [
       { tool: "solid_new", args: { primitive: "box", dx: 10, dy: 10, dz: 10 } },

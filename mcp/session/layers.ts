@@ -11,15 +11,14 @@ import { unionBox } from "../../src/export-facts.ts";
 import { lookOf, ownColour, seeThrough } from "../../src/looks.ts";
 import { linearColour } from "../../src/material-nodes.ts";
 import { colourProgram } from "../../src/pattern-paint.ts";
-import { poseBetween } from "../../src/raytrace-part.ts";
 import { visibleInRender } from "../../src/raytrace-part.ts";
 import type { PathColumns } from "../../src/preview-wire.ts";
 import { readsStress, type ColorMode } from "../../src/colors.ts";
 import { ProtocolError } from "../engine.ts";
 import { layerPaths, pathsPng, type LayerStress, pathsSvg } from "../layer-out.ts";
 import { replyOffset } from "../../src/bed-offset.ts";
-import { pngFromRgb, renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
-import { lampsRefusal, RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
+import { pngFromRgb, renderMesh, readAspect, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
+import { lampsRefusal, pictured, RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
 import type { DimSpec } from "../render-dims.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
@@ -163,7 +162,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const patternOf = (id: string) => {
     const at = rows.findIndex((row) => row.id === id), row = rows[at]!, program = colourProgram(lookOf(row).look), placed = meshes[at];
     if (!program || !placed) return {};
-    const pose = poseBetween(row.solid?.positions.length === placed.length ? row.solid.positions : row.source, placed);
+    const pose = pictured(row, placed);
     return pose ? { pattern: { program, own: linearColour(ownColour(row) ?? "#b8c0cc"), toPart: inversePose(pose) } } : {};
   };
   if (mesh && (chosen.size > 0 || own.size > 0)) {
@@ -198,7 +197,9 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
     looks.options.dims = dimSpec;
   }
   const stem = typeof input.name === "string" ? input.name.replace(/\.png$/i, "") : obj.name;
-  const edge = typeof input.longEdge === "number" ? input.longEdge : 768;
+  const edge = typeof input.longEdge === "number" ? input.longEdge : 768, aspect = input.aspect === undefined ? undefined : readAspect(input.aspect);
+  if (typeof aspect === "object") return refuse("bad-argument", aspect.reason);
+  if (aspect !== undefined) looks.options.aspect = aspect;
   const views: { camera: string; path: string; width: number; height: number }[] = [];
   const pictures: InlineImage[] = [];
   let dimRows: Record<string, unknown>[] | undefined;
@@ -214,9 +215,10 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
     if (raytrace && tracedParts && traceFit) {
       this.noteStage(`Raytracing view ${index + 1}/${cameras.length}`, index / cameras.length);
       try {
-        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, meta?.signal);
+        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, ...(aspect === undefined ? {} : { aspect }), smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, meta?.signal);
         actual = result.raytrace;
-        drawn = { png: pngFromRgb(result.rgb, edge, edge), width: edge, height: edge };
+        const { rgb, width, height } = result;
+        drawn = { png: pngFromRgb(rgb, width, height), width, height };
       } catch (error) {
         if (meta?.signal?.aborted) return refuse("cancelled", "Raytracing was cancelled. No file was written.");
         if (error instanceof RaytraceError) return refuse("bad-view", error.message);
@@ -237,7 +239,8 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
     if (raytrace) pending.push({ path, png: drawn.png });
     else writeFileSync(path, drawn.png);
     views.push({ camera: label, path, width: drawn.width, height: drawn.height, ...(actual ? { raytrace: actual } : {}) });
-    if (input.inline !== false) pictures.push(pngImage(drawn.png));
+    // A large picture is for the file: in the conversation it would cost a lot and be shown smaller.
+    if (input.inline !== false && Math.max(drawn.width, drawn.height) <= 1024) pictures.push(pngImage(drawn.png));
   }
   for (const { path, png } of pending) writeFileSync(path, png);
   // --- 3.1 F5. Faces too small to see draw their edges as specks. They are the solid's own: a back cover's lattice
@@ -253,7 +256,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const dimsFrame = input.view === "assembly" || input.view === "print" ? input.view : fit ? "model" : solidMesh ? "part" : "print";
   const note = { ...(dimRows ? { dims: dimRows, dimsFrame } : {}), ...(ghost ? { ghost: { colour: "orange", touchesSolid: ghost.touches } } : {}), ...(looks.legend.length ? { colours: looks.legend } : {}), ...(patternRows.length ? { patterns: patternRows } : {}), ...slivers };
   const body = many ? { ok: true, views, ...note, ...(warnings.length ? { warnings } : {}) } : { ok: true, ...views[0]!, ...note, ...(warnings.length ? { warnings } : {}) };
-  return input.inline === false ? body : withImages(body, pictures);
+  return pictures.length ? withImages(body, pictures) : body;
 }
 
 /**

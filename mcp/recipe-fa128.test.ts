@@ -1,7 +1,7 @@
 /**
  * Epson FA-128 (2.0 × 1.6 mm, 4 pads) built from the blocks, with no family plugin.
  *
- * The recipe is mcp/fixtures/fa-128.rs. lust 0.4.2 checks it in the sandbox and builds it there, and rustc builds the
+ * The recipe is mcp/fixtures/fa-128.rs. lust checks it in the sandbox and builds it there, and rustc builds the
  * same source against the same crate. Both runs, given the datasheet's typed pads, send the same calls. The pads are
  * the footprint's own numbers from FA-128_E_Ver2.1 page 6; the host's reader would negate y, and the stub does too.
  * Skips without lust. LIME_RECIPE_REQUIRED=1 makes that a failure.
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { check, done } from "../src/test-kit.ts";
-import { exe, PADS } from "./test-kit.ts";
+import { exe, PADS, PINNED_LUST } from "./test-kit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -50,7 +50,7 @@ function footprintReply(): Record<string, unknown> {
 }
 
 const version = spawnSync(lust, ["--version"], { encoding: "utf8" });
-check("lust is 0.4.2", version.status === 0 && /0\.4\.2/.test(`${version.stdout}${version.stderr}`), `${version.stdout}${version.stderr}`);
+check("lust is the pinned one", version.status === 0 && version.stdout.startsWith(`lust ${PINNED_LUST} `), `${version.stdout}${version.stderr}`);
 
 const source = readFileSync(join(root, "mcp", "fixtures", "fa-128.rs"), "utf8");
 const lines = source.split("\n").length - (source.endsWith("\n") ? 1 : 0);

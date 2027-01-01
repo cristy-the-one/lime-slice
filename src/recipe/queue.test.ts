@@ -78,6 +78,27 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   const summary = queueSummary(q.report);
   eq("the reply counts what queued and how many booleans it took", summary.queued, { applies: 6, booleans: 4 });
   eq("a read that kept building the queue is a hint", summary.queueHints?.[0], "faces_find at line 21 built the queue 2 times (3 applies); read before the loop of applies so they build together.");
+  // Placing a part reads no shape: what is queued on it stays queued, and the reply leaves out the box it cannot know.
+  let frame: "own" | "free" | "model" = "free";
+  const place = (args: Record<string, unknown>) => site("model_place", 40, { object: "obj_1", ...args });
+  const boxed = async (s: RecipeCallSite): Promise<RecipeReply> => { seen.push({ kind: "inner", detail: `${s.tool}@${s.line}` }); return { ok: true, result: { ok: true, assembledMm: {} } }; };
+  const waits = async (source: string, call: RecipeCallSite, queued = cut(10, 0)) => {
+    const at = seen.length, mine = new RecipeQueue({ ...port, frameOf: () => frame }, marks(10), { silent: true, timeLimitS: 30, source });
+    await mine.call(queued, inner(seen));
+    const reply = await mine.call(call, boxed);
+    return seen.slice(at).map((row) => row.kind).join() === "inner" && reply.ok && !("assembledMm" in (reply.result as object));
+  };
+  eq("an attach with its joint leaves the queue alone", await waits("", place({ to: "obj_2", x: 1, joint: { kind: "hinge" }, colour: "#a0b0c0" })), true);
+  eq("so do a colour and a material", [await waits("", place({ colour: "#a0b0c0" })), await waits("", site("object_place", 40, { object: "obj_1", material: "brass" }))], [true, true]);
+  eq("a move of a part whose numbers are typed in model space builds it first", await waits("", place({ x: 5 })), false);
+  frame = "own";
+  eq("a move of an assembly's member does not", await waits("", place({ x: 5 })), true);
+  eq("a joint driven until it touches does", await waits("", place({ until: { contact: "any", dir: 1 } })), false);
+  eq("so does a recipe that reads the box of a placement", await waits('r.at("assembledMm.max")', place({ to: "obj_2" })), false);
+  eq("and a queue the recipe asked for", await waits("", place({ to: "obj_2" }), cut(10, 0, { queue: "later" })), false);
+  frame = "model";
+  eq("a part that stands elsewhere is built before it is attached", await waits("", place({ to: "obj_2" })), false);
+
   // docs/plan-kicad-parts.md section 9 (5.5): a run of 2 s or less gets no hints; the count stays.
   eq("a run of 2 s gets the count and no hint", queueSummary(q.report, (line) => line, 2000), { queued: { applies: 6, booleans: 4 } });
   eq("a run just over 2 s gets the hint", queueSummary(q.report, (line) => line, 2001).queueHints?.[0], summary.queueHints?.[0]);

@@ -380,8 +380,56 @@ fn build_bvh(tris: &mut [GpuTriangle]) -> Vec<GpuBvhNode> {
         count: n as u32,
     });
     update_node_bounds(&mut nodes, tris, 0);
-    subdivide(&mut nodes, tris, 0, 0);
+    let below = grow_tree(&mut nodes[0], tris, 0, 0);
+    hang(&mut nodes, 0, below);
     nodes
+}
+
+/// A node of more triangles than this has its two halves built at the same time.
+const SPLIT_WORK: usize = 4096;
+
+/// The nodes under `node`, whose triangles are `tris`, from `first` on in the whole list: its two children, all that is
+/// under the left one, then all under the right one, which is the order one walk pushes them in. Places among the nodes
+/// are counted from the start of this list. The tree is the same however many threads build it.
+fn grow_tree(node: &mut GpuBvhNode, tris: &mut [GpuTriangle], first: usize, depth: usize) -> Vec<GpuBvhNode> {
+    let mut whole = vec![*node];
+    whole[0].first = 0;
+    if tris.len() <= SPLIT_WORK {
+        subdivide(&mut whole, tris, 0, depth);
+        for n in &mut whole {
+            // An inner node counts from this list, without the node itself; a leaf from the whole list of triangles.
+            n.first = if n.count == 0 { n.first - 1 } else { n.first + first as u32 };
+        }
+        *node = whole[0];
+        whole.remove(0);
+        return whole;
+    }
+    let Some(left_len) = split_node(&whole[0], tris, depth) else { return Vec::new() };
+    (node.first, node.count) = (0, 0);
+    let (left, right) = tris.split_at_mut(left_len);
+    let child = |tris: &mut [GpuTriangle], first: usize| {
+        let mut one = [GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: 0, count: tris.len() as u32 }];
+        update_node_bounds(&mut one, tris, 0);
+        one[0].first = first as u32;
+        let below = grow_tree(&mut one[0], tris, first, depth + 1);
+        (one[0], below)
+    };
+    let ((l, under_left), (r, under_right)) = rayon::join(|| child(left, first), || child(right, first + left_len));
+    let mut out = Vec::with_capacity(2 + under_left.len() + under_right.len());
+    out.extend([l, r]);
+    hang(&mut out, 0, under_left);
+    hang(&mut out, 1, under_right);
+    out
+}
+
+/// Puts the nodes under `nodes[idx]` at the end of the list, and counts their places from its start.
+fn hang(nodes: &mut Vec<GpuBvhNode>, idx: usize, below: Vec<GpuBvhNode>) {
+    let at = nodes.len() as u32;
+    if nodes[idx].count == 0 { nodes[idx].first += at; }
+    nodes.extend(below.into_iter().map(|mut n| {
+        if n.count == 0 { n.first += at; }
+        n
+    }));
 }
 
 fn update_node_bounds(nodes: &mut [GpuBvhNode], tris: &[GpuTriangle], idx: usize) {
@@ -395,20 +443,20 @@ fn update_node_bounds(nodes: &mut [GpuBvhNode], tris: &[GpuTriangle], idx: usize
     nodes[idx].hi_x = b.hi.x; nodes[idx].hi_y = b.hi.y; nodes[idx].hi_z = b.hi.z;
 }
 
-fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, depth: usize) {
-    let first = nodes[idx].first as usize;
-    let count = nodes[idx].count as usize;
-    if count <= 4 || depth >= 48 { return; }
+/// Where a node's triangles are parted, and the parting done: how many are on the left. None for a leaf.
+fn split_node(node: &GpuBvhNode, tris: &mut [GpuTriangle], depth: usize) -> Option<usize> {
+    let count = tris.len();
+    if count <= 4 || depth >= 48 { return None; }
 
     let mut cb = Aabb::empty();
-    for t in &tris[first..first + count] {
+    for t in tris.iter() {
         cb = cb.grow_pt(tri_centroid(t));
     }
 
     const BINS: usize = 12;
     let parent_box = Aabb {
-        lo: Vec3::new(nodes[idx].lo_x, nodes[idx].lo_y, nodes[idx].lo_z),
-        hi: Vec3::new(nodes[idx].hi_x, nodes[idx].hi_y, nodes[idx].hi_z),
+        lo: Vec3::new(node.lo_x, node.lo_y, node.lo_z),
+        hi: Vec3::new(node.hi_x, node.hi_y, node.hi_z),
     };
     let parent_cost = parent_box.area() * count as f32;
     let mut best_cost = parent_cost;
@@ -424,7 +472,7 @@ fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, 
         let mut bin_counts = [0u32; BINS];
         let inv = BINS as f32 / span;
 
-        for t in &tris[first..first + count] {
+        for t in tris.iter() {
             let c = tri_centroid(t).axis(axis);
             let bi = (((c - lo) * inv) as usize).min(BINS - 1);
             bin_counts[bi] += 1;
@@ -461,12 +509,12 @@ fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, 
     if best_cost >= parent_cost {
         let ext = cb.extent();
         best_axis = if ext.x >= ext.y && ext.x >= ext.z { 0 } else if ext.y >= ext.z { 1 } else { 2 };
-        if cb.hi.axis(best_axis) - cb.lo.axis(best_axis) <= 1e-6 { return; }
+        if cb.hi.axis(best_axis) - cb.lo.axis(best_axis) <= 1e-6 { return None; }
         best_pos = cb.center().axis(best_axis);
     }
 
-    let mut i = first;
-    let mut j = first + count;
+    let mut i = 0;
+    let mut j = count;
     while i < j {
         if tri_centroid(&tris[i]).axis(best_axis) < best_pos {
             i += 1;
@@ -476,10 +524,14 @@ fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, 
         }
     }
 
-    let mut left_len = i - first;
-    if left_len == 0 || left_len == count {
-        left_len = count / 2;
-    }
+    Some(if i == 0 || i == count { count / 2 } else { i })
+}
+
+fn subdivide(nodes: &mut Vec<GpuBvhNode>, tris: &mut [GpuTriangle], idx: usize, depth: usize) {
+    let first = nodes[idx].first as usize;
+    let count = nodes[idx].count as usize;
+    let node = nodes[idx];
+    let Some(left_len) = split_node(&node, &mut tris[first..first + count], depth) else { return };
 
     let left_idx = nodes.len();
     nodes.push(GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: first as u32, count: left_len as u32 });

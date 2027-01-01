@@ -18,6 +18,7 @@ const words: Partial<Record<(typeof CONDITIONS)[number], readonly string[]>> = {
   shape: Object.keys(MODES.modelFeatShape.options),
   cell: Object.keys(MODES.modelArrCell.options),
   chamfer: Object.keys(MODES.modelChamferForm.options),
+  bool: Object.keys(MODES.modelBoolOp.options),
   when: Object.keys(MODES.modelEdgeModes.options),
   mode: Object.keys(MODES.modelPatMode.options),
 };

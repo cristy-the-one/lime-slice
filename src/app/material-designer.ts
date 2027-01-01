@@ -11,6 +11,7 @@ import { DENSITY_RANGE } from "../part-material.ts";
 import { paletteColour } from "../part-colour.ts";
 import { poseSurfaces } from "../pose-surface.ts";
 import { mountStudioLights } from "../viewport-chrome.ts";
+import { meshSeat } from "../plate.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import { make } from "../ui/dom.ts";
 import { pushToast } from "../ui/toasts.ts";
@@ -143,7 +144,7 @@ export function openMaterialDesigner(): void {
   const geometries: Record<string, () => THREE.BufferGeometry> = {
     ball: () => new THREE.SphereGeometry(14, 96, 64).rotateX(Math.PI / 2),
     block: () => new THREE.BoxGeometry(24, 24, 24),
-    part: () => { const made = new THREE.BufferGeometry(); made.setAttribute("position", new THREE.BufferAttribute(part.sourcePos, 3)); made.computeVertexNormals(); return made; },
+    part: () => { const made = new THREE.BufferGeometry(); made.setAttribute("position", new THREE.BufferAttribute(part.sourcePos.slice(), 3)); made.computeVertexNormals(); return made.translate(0, 0, meshSeat(part.bytes) ?? 0); },
   };
   const mesh = new THREE.Mesh(geometries.ball!());
   mesh.visible = false;

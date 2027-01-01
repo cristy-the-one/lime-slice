@@ -4,7 +4,7 @@
  */
 import type { Assembly } from "./assembly.ts";
 import { drawParts, drawStep, seenFrom, type Picture, type PicturePart } from "./build-pictures.ts";
-import { buildSteps, sharedName, type BuildPart, type BuildStep } from "./build-steps.ts";
+import { buildSteps, rowName, type BuildPart, type BuildStep } from "./build-steps.ts";
 import { madeOf, type PartLook } from "./looks.ts";
 import { densityOf, type PartMaterial } from "./part-material.ts";
 import { encodeRgbaPng } from "./png-rgba.ts";
@@ -46,14 +46,14 @@ export function partsList(job: PageJob, built: readonly BuildPart[], steps: read
     const part = of.get(id), known = by.get(id);
     if (!part || !known) continue;
     // Two of one shape, one printed and one of brass, are two rows.
-    const key = JSON.stringify([known.alike, part.material ?? null, part.bought === true]);
+    const key = JSON.stringify([known.shape, part.material ?? null, part.bought === true]);
     rows.set(key, [...(rows.get(key) ?? []), id]);
   }
   return [...rows.values()].map((ids) => {
     const part = of.get(ids[0]!)!, filament = `Printed${job.filament.name ? `, ${job.filament.name}` : ""}`;
     const material = madeOf(part);
     return {
-      name: sharedName(ids.map((id) => by.get(id)!.name)),
+      name: rowName(ids.map((id) => by.get(id)!.name)),
       ids,
       made: part.bought ? `Not printed${material ? `, ${material.toLowerCase()}` : ""}` : material ?? filament,
       grams: (by.get(ids[0]!)!.volume / 1000) * densityOf(part, job.filament.densityGCm3),

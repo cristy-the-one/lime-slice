@@ -237,3 +237,45 @@ test("Look from this lamp stands where the lamp is", async ({ page }) => {
   await expect(page.locator("#pose")).not.toHaveAttribute("data-camera", before!);
   await expect(page.locator("#pose")).toHaveAttribute("data-selected", ledge);
 });
+
+test("a pattern is measured from the part's own zero, in Pose and in Live RT", async ({ page }) => {
+  // Red up to Z = 23 and green above it, on a cube drawn from Z = 7 to 27. The plate holds its mesh lowered by those 7.
+  const graph = { nodes: [
+    { id: "high", kind: "distance", shape: "plane", axis: "z", in: { z: 23, size: 1 } },
+    { id: "tone", kind: "mix", in: { a: "#ff0000", b: "#00ff00", share: { node: "high" } } },
+  ], surface: { colour: { node: "tone" } } };
+  await page.addInitScript((made) => localStorage.setItem("lime-slice-materials", JSON.stringify([made])), { name: "two tones", graph });
+  await open(page);
+  const stl = fs.readFileSync("samples/calibration_cube_20mm.stl");
+  for (let at = 84; at < stl.length; at += 50) for (const z of [20, 32, 44]) stl.writeFloatLE(stl.readFloatLE(at + z) + 7, at + z);
+  await page.locator("#tabPrepare").click();
+  await page.locator("#plateAddFile").setInputFiles({ name: "raised.stl", mimeType: "model/stl", buffer: stl });
+  await expect(page.locator("#objectList .obj-row")).toHaveCount(3);
+  const raised = (await page.locator("#prepare").getAttribute("data-plate-selected"))!;
+  await openPose(page);
+  await setMaterial(page, "two tones");
+  await expect.poll(() => surfaces(page)).toContain(`${raised}:Yours:`);
+  const green = async () => page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" })), flat = document.createElement("canvas");
+    [flat.width, flat.height] = [bitmap.width, bitmap.height];
+    const context = flat.getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, flat.width, flat.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 1]! > 180 && data[i]! < 110 && data[i + 2]! < 110) count++;
+    return count;
+  }, [...await page.locator("#pose").screenshot({ path: path.join(shots, "own-zero.png") })]);
+  await expect.poll(green, "its top 4 mm are green").toBeGreaterThan(3000);
+
+  let sent: { parts: { stlB64: string; look: { frame?: number[] } }[] } | undefined;
+  await page.route("**/api/raytrace/scene", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ json: { ok: true, sceneId: "1" } }); });
+  await page.route("**/api/raytrace/frame", (route) => route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" } }));
+  await page.route("**/api/raytrace/release", (route) => route.fulfill({ json: { ok: true } }));
+  await page.locator("#liveRaytraceBtn").click();
+  await expect.poll(() => !!sent).toBe(true);
+  const part = sent!.parts.find((one) => one.look.frame)!, mesh = Buffer.from(part.stlB64, "base64"), heights: number[] = [];
+  const [a, b, c, d] = part.look.frame!.slice(8) as [number, number, number, number];
+  for (let at = 84; at < mesh.length; at += 50) for (const v of [12, 24, 36]) heights.push(a * mesh.readFloatLE(at + v) + b * mesh.readFloatLE(at + v + 4) + c * mesh.readFloatLE(at + v + 8) + d);
+  expect(Math.min(...heights)).toBeCloseTo(7, 3);
+  expect(Math.max(...heights)).toBeCloseTo(27, 3);
+});

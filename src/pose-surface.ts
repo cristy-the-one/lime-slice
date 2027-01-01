@@ -11,8 +11,8 @@ import type { PoseLook } from "./pose-look.ts";
 const EMIT: Record<PoseLook, number> = { part: 0, selected: 0.07, chain: 0.03 };
 
 export interface PoseSurfaces {
-  /** The material for a part of this look and colour. The same one again for the same two. */
-  of(look: Look, colour: string, drawn: PoseLook): THREE.MeshPhysicalMaterial;
+  /** The material for a part of this look and colour. The same one again for the same two. A pattern starts at the part's own zero, `seat` under its mesh's (`meshSeat`). */
+  of(look: Look, colour: string, drawn: PoseLook, seat?: number): THREE.MeshPhysicalMaterial;
   /** Let go of those no `of` since the last sweep asked for. */
   sweep(): void;
 }
@@ -49,7 +49,7 @@ export function poseSurfaces(renderer: THREE.WebGLRenderer): PoseSurfaces {
   const held = new Map<Look, Map<string, THREE.MeshPhysicalMaterial>>();
   let asked = new Set<THREE.MeshPhysicalMaterial>();
 
-  const make = (look: Look, colour: string, drawn: PoseLook): THREE.MeshPhysicalMaterial => {
+  const make = (look: Look, colour: string, drawn: PoseLook, seat: number): THREE.MeshPhysicalMaterial => {
     const seen = look.clear > 0.5;
     const material = new THREE.MeshPhysicalMaterial({
       color: colour, roughness: look.roughness, metalness: look.metal, // Nodes may give a coat where the look has none, and the shader only has one when this is above zero.
@@ -67,7 +67,8 @@ export function poseSurfaces(renderer: THREE.WebGLRenderer): PoseSurfaces {
       material.onBeforeCompile = (parts) => {
         parts.uniforms.limeK = { value: numbers };
         parts.uniforms.limeReach = { value: program.reach };
-        parts.vertexShader = parts.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLimeAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLimeAt = position;");
+        parts.uniforms.limeSeat = { value: seat };
+        parts.vertexShader = parts.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLimeAt;\nuniform float limeSeat;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLimeAt = position + vec3(0.0, 0.0, limeSeat);");
         parts.fragmentShader = parts.fragmentShader
           .replace("#include <common>", `#include <common>\nvarying vec3 vLimeAt;\nuniform mat3 normalMatrix;\nuniform float limeReach;\n${source}`)
           .replace("#include <color_fragment>", "#include <color_fragment>\nfloat limeRough = roughness, limeMetal = metalness, limeCoat = 0.0, limeClear = 0.0, limeBump = 0.0;\n#ifdef USE_CLEARCOAT\nlimeCoat = clearcoat;\n#endif\nlimePattern(vLimeAt, diffuse, diffuseColor.rgb, limeRough, limeMetal, limeCoat, limeClear, limeBump);")
@@ -93,11 +94,11 @@ export function poseSurfaces(renderer: THREE.WebGLRenderer): PoseSurfaces {
   };
 
   return {
-    of(look, colour, drawn) {
-      const key = `${colour}|${drawn}`, list = held.get(look) ?? new Map<string, THREE.MeshPhysicalMaterial>();
+    of(look, colour, drawn, seat = 0) {
+      const from = programOf(look) ? seat : 0, key = `${colour}|${drawn}|${from}`, list = held.get(look) ?? new Map<string, THREE.MeshPhysicalMaterial>();
       held.set(look, list);
       let material = list.get(key);
-      if (!material) list.set(key, (material = make(look, colour, drawn)));
+      if (!material) list.set(key, (material = make(look, colour, drawn, from)));
       asked.add(material);
       return material;
     },

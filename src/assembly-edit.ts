@@ -311,6 +311,13 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   if (input.spring !== undefined) return springMember(w, obj, input);
   if (input.bearing !== undefined) return bearingMember(w, obj, input);
   if (input.fit !== undefined) return fitMember(w, obj, input);
+  // An attach with its joint: placed, then jointed where it stands. Refused at either step, nothing has changed.
+  if (input.to !== undefined && input.joint !== undefined && input.angle === undefined && input.travel === undefined && input.reach === undefined) {
+    const { joint, reply: _reply, ...place } = input, placed = modelPlace(w, obj, place);
+    if (placed.ok !== true) return placed;
+    const jointed = poseMember(w, obj, { joint });
+    return jointed.ok === true ? { ...jointed, ...placed } : jointed;
+  }
   if (input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined) return poseMember(w, obj, input);
   if (input.frame !== undefined && input.frame !== "part" && input.frame !== "model") return refuse("bad-frame", 'frame is "part" or "model".');
   const assemblies = w.assemblies;

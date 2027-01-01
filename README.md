@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 10.5.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 10.6.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -65,9 +65,9 @@ In **Pose**, the selected part keeps a cyan outline when the pointer leaves it. 
 Choose **Couple gears**, then change the pinion's **Angle**. The centre wheel reverses direction and the idler turns the same way as the pinion. The tooth counts determine how far each wheel turns.
 
 
-Link two parts in **Pose** to make an assembly, then give them joints: fixed, hinge, slide, ball, or held. **Move** (M) puts handles on the part: arrows along X, Y and Z, squares for two of them at once, and arcs between them that turn it. Drag one, or hold it and type the millimetres or degrees. Hatched shadows show what is in the way along that axis and how far off it is, and what the part stands in is outlined. It snaps to the other parts. A part that a joint holds is pushed instead: push a crank and its shaft turns. **Pose** is the assembled view: Prepare shows only the print layout, and Edit in Pose or the Pose tab opens the assembly. Turn a part by its ring, with the angle shown at the grip and Shift snapping to 15°, or type an angle, and **Until contact** turns or slides it until it meets another part and stops there. **From contact**, beside Minimum and Maximum, sets those two limits from the first meeting each way and leaves the angle or travel where it is. Ctrl+Z in Pose undoes the last design-space step (a Move, a Link, a joint). In Prepare, Preview and G-code the same key undoes the last plate step.
+Link two parts in **Pose** to make an assembly, then give them joints: fixed, hinge, slide, ball, or held. **Move** (M) puts handles on the part: arrows along X, Y and Z, squares for two of them at once, and three rings round them that turn it. Drag one, or hold it and type the millimetres or degrees. Hatched shadows show what is in the way along that axis and how far off it is, and what the part stands in is outlined. It snaps to the other parts. A part that a joint holds is pushed instead: push a crank and its shaft turns. **Pose** is the assembled view: Prepare shows only the print layout, and Edit in Pose or the Pose tab opens the assembly. Turn a part by its ring, with the angle shown at the grip and Shift snapping to 15°, or type an angle, and **Until contact** turns or slides it until it meets another part and stops there. **From contact**, beside Minimum and Maximum, sets those two limits from the first meeting each way and leaves the angle or travel where it is. Ctrl+Z in Pose undoes the last design-space step (a Move, a Link, a joint). In Prepare, Preview and G-code the same key undoes the last plate step.
 
-![Move on a walnut block among nine other parts: arrows, squares and arcs on the block, hatched shadows on the gold ball and the marble one beside it, 7 mm away each, and on the bed below.](docs/screenshots/pose-move.png)
+![Move on a walnut block among nine other parts: arrows, squares and rings on the block, hatched shadows on the gold ball and the marble one beside it, 7 mm away each, and on the bed below.](docs/screenshots/pose-move.png)
 
 - **Couplings.** **Couple gears** finds every pair of gears that mesh, gives each a hinge about its own axis, and couples them, so turning one turns the whole train at the tooth ratios. Ring gears, planetary stages and rack and pinion couple the same way. The Couplings form couples any two parts by a ratio, a winch (a drum that winds a cord), a ratchet with its click, or a friction clutch.
 - **Springs and bearings.** The Joint tool seats a spring between two parts, where it follows the mechanism and stops it when the coils close. It also seats a bearing on a shaft, where the balls and cage turn at their true speed. **Spin** turns a shaft at the RPM you type, with the gears coupled to it. New springs and reference bearings start as Don't print, since they are usually bought.
@@ -105,7 +105,7 @@ Some parts are meant to overlap a little: a pressed pin, a glued inlay, a thread
 
 ### Plugins and recipes
 
-A recipe is a short Rust program that builds a part or a whole assembly. The desktop app compiles it with lust 0.4.2. Checks and rebuilds are faster. A recipe kept as a plugin goes into your plugin library, and **Features → Plugins…** (Ctrl+Alt+L) runs it on the open part or as a new one, with a form for its values, a face or an outline you pick, and saved presets. A plugin's step stays live in History: change a value and it is built again. The same panel lists ingredients (shared code), presets, and lessons, the notes an agent left about each kind of step, and `guide {kind}` shows the built-in lessons for that kind after a person's own (25 technique lessons ship). From 7.4.0, a queued step the kernel refuses, and that the recipe never reads, fails the run and nothing is kept, both over MCP and in the Plugins panel. `//! strict: false` was removed after 7.5.1: a recipe that carries it runs strict and gets one note. `guide {topic:"recipes", section:"api"}` lists every public type and function of `lime_recipe`, generated from the crate. Plugins export as one file you can share, and an imported plugin shows its code before its first run. Recipes run in the desktop app and over MCP, not in a plain browser.
+A recipe is a short Rust program that builds a part or a whole assembly. The desktop app compiles it with lust 0.4.3. Checks and rebuilds are faster. A recipe kept as a plugin goes into your plugin library, and **Features → Plugins…** (Ctrl+Alt+L) runs it on the open part or as a new one, with a form for its values, a face or an outline you pick, and saved presets. A plugin's step stays live in History: change a value and it is built again. The same panel lists ingredients (shared code), presets, and lessons, the notes an agent left about each kind of step, and `guide {kind}` shows the built-in lessons for that kind after a person's own (25 technique lessons ship). From 7.4.0, a queued step the kernel refuses, and that the recipe never reads, fails the run and nothing is kept, both over MCP and in the Plugins panel. `//! strict: false` was removed after 7.5.1: a recipe that carries it runs strict and gets one note. `guide {topic:"recipes", section:"api"}` lists every public type and function of `lime_recipe`, generated from the crate. Plugins export as one file you can share, and an imported plugin shows its code before its first run. Recipes run in the desktop app and over MCP, not in a plain browser.
 
 ### Slice
 
@@ -265,7 +265,7 @@ Clipper2 (`clipper2c-sys`) compiles its C++ sources with the Rust `cc` crate. Th
 
 ## Releases
 
-`.github/workflows/release.yml` builds unsigned installers when a tag named `v*` is pushed, and when someone runs the workflow by hand. The artifacts are attached to a **draft** GitHub Release. Linux is a `.deb` plus an `.AppImage` (Ubuntu 24.04). macOS is two `.dmg` files, Apple silicon and Intel, rather than one universal binary. Both carry lust 0.4.2, which recipes need: the Apple silicon dmg has the arm64 package and the Intel dmg has the x86_64 package. Windows is an NSIS installer. The existing CI jobs are unchanged.
+`.github/workflows/release.yml` builds unsigned installers when a tag named `v*` is pushed, and when someone runs the workflow by hand. The artifacts are attached to a **draft** GitHub Release. Linux is a `.deb` plus an `.AppImage` (Ubuntu 24.04). macOS is two `.dmg` files, Apple silicon and Intel, rather than one universal binary. Both carry lust 0.4.3, which recipes need: the Apple silicon dmg has the arm64 package and the Intel dmg has the x86_64 package. Windows is an NSIS installer. The existing CI jobs are unchanged.
 
 These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, and the AppImage is not signed either. Code signing, notarization, and the Tauri updater plugin are not part of this workflow. A later signing setup would fill these secrets; none of them are read today:
 
@@ -280,7 +280,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (10.5.0). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (10.6.0). Publishing that draft is a separate step.
 
 ## Samples
 

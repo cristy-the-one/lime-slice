@@ -92,7 +92,7 @@ export function scheduleProbe(wait: number) {
     setModelPreview(null);
     return;
   }
-  if (op.kind === "boolean") {
+  if (op.kind === "boolean" && !op.separate) {
     const solid = viewed();
     const missed = solid ? disjointBoolean(boundsOf(solid.positions), op, op.op) : null;
     if (missed) {

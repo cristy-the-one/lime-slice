@@ -6,7 +6,7 @@ import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
 import { state } from "../state";
 import { S } from "./shared";
-import { boolOp } from "./ops";
+import { boolOp, separately } from "./ops";
 import { readout } from "./pick";
 import { surfacesOnly, toolOpens } from "./shared";
 import { rootSource, startTree, stepOfCopy, treeFor } from "./tree";
@@ -65,7 +65,7 @@ export function panelJoin(): ModelOp | null {
   const node = tree ? nodeWithMesh(tree, token) : null;
   if (!tree || node == null) return null;
   const keepTool = document.querySelector<HTMLInputElement>("#modelKeepTool")?.checked ?? false;
-  return joinOp(boolOp(), { object: obj.id, key: tree.key, node, name: obj.name }, objectPose(), modelPoseOf(obj), keepTool);
+  return { ...joinOp(boolOp(), { object: obj.id, key: tree.key, node, name: obj.name }, objectPose(), modelPoseOf(obj), keepTool), ...separately() };
 }
 
 /** The readout says what the join will do, each time that changes: "Cut telo split from telo.stp; telo split leaves the plate." */

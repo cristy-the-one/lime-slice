@@ -6,6 +6,9 @@ import { organicFirstProblem, organicProblem } from "./organic-checks.ts";
 import { nurbsSurfaceProblem } from "./nurbs-surface-checks.ts";
 import { ALIGN_RELATIONS } from "../src/place-snap.ts";
 import { LOOK_NAMES } from "../src/looks.ts";
+import { MOST_EDGE } from "./render.ts";
+import { GEAR_TEETH } from "../src/model-gear.ts";
+import { LOOP_SEGMENTS_MAX } from "../src/sketch/geom.ts";
 import { MAX_NODES, NODE_KINDS, SURFACE_INPUTS } from "../src/material-nodes.ts";
 import { DENSITY_RANGE, FILAMENT } from "../src/part-material.ts";
 import { MAX_GLOW } from "../src/part-colour.ts";
@@ -50,9 +53,10 @@ const page = {
 
 const empty = { type: "object", additionalProperties: false, properties: {} };
 
+const aspect = { type: "string", maxLength: 11, description: "Width to height, such as \"16:9\". Default square; render_view without raytrace crops." };
 const raytrace = {
   type: "object",
-  description: "Square perspective still or film, longEdge 64–1024. Omit for the usual raster view. Use partColours for whole parts. For pose_animate include out. Long calls return a job for slice_wait or slice_cancel.",
+  description: "Perspective still or film, longEdge 64–3840; aspect makes it wide. Omit for the usual raster view. Use partColours for whole parts. For pose_animate include out. Long calls return a job for slice_wait or slice_cancel.",
   additionalProperties: false,
   properties: {
     engine: { enum: ["cycles", "eevee"], description: "Cycles path tracing (default) or faster EEVEE." },
@@ -130,6 +134,8 @@ const objectName = { type: "string", minLength: 1, maxLength: 120, description: 
 /** A study region, spelled as the paint regions are. A sphere or a box does not renumber after a Model edit. */
 const simRegion = { type: "object", description: "{faces}, {sphere}, or {box}." };
 const primitiveKind = { enum: ["box", "cylinder", "sphere", "ellipsoid", "cone", "torus", "wedge", "polygon", "tube", "part"], description: "Primitive. Ellipsoid: dx, dy, dz are full widths (diameters), placed by centre." };
+/** On a step that adds a shape: `addsShape` in src/model-tree.ts. */
+const separateField = { type: "boolean", description: "With fuse: the shape may stand apart, a body of its own in the same part." };
 const booleanKind = { enum: ["fuse", "cut", "common"], description: "cut, fuse, common." };
 const BOOLEAN_ALIAS: Record<string, string> = { union: "fuse", subtract: "cut", difference: "cut", intersect: "common", intersection: "common" };
 
@@ -207,7 +213,7 @@ const booleanOp = {
   type: "object",
   additionalProperties: false,
   required: ["kind", "op", "primitive"],
-  properties: { kind: { const: "boolean" }, op: booleanKind, ...primitiveFields, label },
+  properties: { kind: { const: "boolean" }, op: booleanKind, separate: separateField, ...primitiveFields, label },
 };
 
 const uv = {
@@ -460,7 +466,7 @@ const op = {
       required: ["kind", "toolObject"],
       properties: {
         kind: { const: "join" },
-        op: booleanKind,
+        op: booleanKind, separate: separateField,
         toolObject: handle,
         keepTool: { type: "boolean" },
         label,
@@ -555,7 +561,7 @@ const loopsField = {
       segments: {
         type: "array",
         minItems: 1,
-        maxItems: 1000,
+        maxItems: LOOP_SEGMENTS_MAX,
         description: "Back to the start.",
         items: {
           type: "object",
@@ -731,7 +737,7 @@ const sketchOps = [
     required: ["kind", "depth"],
     properties: {
       kind: { const: "extrude" },
-      op: booleanKind,
+      op: booleanKind, separate: separateField,
       profile,
       loops: loopsField,
       depth: { type: "number", minimum: -1000, maximum: 1000, description: "Along W; negative goes into the face. May be 0 when upTo is set." },
@@ -754,7 +760,7 @@ const sketchOps = [
     required: ["kind"],
     properties: {
       kind: { const: "revolve" },
-      op: booleanKind,
+      op: booleanKind, separate: separateField,
       profile,
       loops: loopsField,
       axisOrigin: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" }, description: "[u, v]. Default [0, 0]." },
@@ -771,7 +777,7 @@ const sketchOps = [
     required: ["kind", "sections"],
     properties: {
       kind: { const: "loft" },
-      op: booleanKind,
+      op: booleanKind, separate: separateField,
       sections: {
         type: "array",
         minItems: 2,
@@ -809,7 +815,7 @@ const sketchOps = [
     required: ["kind"],
     properties: {
       kind: { const: "sweep" },
-      op: booleanKind,
+      op: booleanKind, separate: separateField,
       path: { type: "array", minItems: 2, maxItems: 100, items: vec3, description: "[x, y, z] points; a smooth curve runs through them." },
       sections: { type: "array", minItems: 1, maxItems: 200, items: sweepSectionItem, description: "Exact pipe-shell cross-sections (with spine): 1 to 64, or 2 to 200 with mode through." },
       spine: curve3dField,
@@ -1389,7 +1395,7 @@ const transitionOp = {
  * name on the list; guide {kind:"gear"} has its fields. solid_new {gear:{...}} makes one a new solid.
  */
 export const gearFields = {
-  teeth: { type: "integer", minimum: 6, maximum: 150, description: "Teeth." },
+  teeth: { type: "integer", minimum: GEAR_TEETH.min, maximum: GEAR_TEETH.max, description: "Teeth." },
   module: { type: "number", minimum: 0.05, maximum: 50, description: "mm of pitch diameter per tooth." },
   thickness: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Along the gear's axis, mm." },
   pressureDeg: { type: "number", minimum: 10, maximum: 30, description: "Default 20." },
@@ -1401,7 +1407,7 @@ export const gearFields = {
   boreFlat: { type: "number", exclusiveMinimum: 0, description: "A D bore, flat to far side, mm. Default 0.9 bore." },
   hubDiameter: { type: "number", exclusiveMinimum: 0, description: "A hub on top; with hubHeight." },
   hubHeight: { type: "number", exclusiveMinimum: 0, description: "mm above the gear." },
-  internal: { type: "boolean", description: "A ring gear: teeth pointing in, a pinion turns inside it the same way round. 20 to 150 teeth; no profileShift, bore or hub." },
+  internal: { type: "boolean", description: "A ring gear: teeth pointing in, a pinion turns inside it the same way round. 20 to 1000 teeth; no profileShift, bore or hub." },
   rim: { type: "number", exclusiveMinimum: 0, description: "A ring's outside diameter, mm. Default two modules outside its roots." },
   rack: { type: "boolean", description: "A straight rack: its teeth along its own +X, pointing +Y, the pitch line through origin with tooth 0 on it. 1 to 400 teeth; no profileShift, phaseDeg, bore, hub or rim. A pinion's angle moves it PI m z / 360 mm a degree." },
   back: { type: "number", exclusiveMinimum: 0, description: "A rack's bar under its roots, mm. Default 1.5 modules." },
@@ -1412,7 +1418,7 @@ const gearOp = {
   required: ["kind", "teeth", "module", "thickness"],
   properties: {
     kind: { const: "gear" },
-    op: booleanKind,
+    op: booleanKind, separate: separateField,
     ...gearFields,
     centre: { ...vec3, description: "Halfway up its thickness on its axis (a hub not counted): the turn point." },
     corner: { ...vec3, description: "The min corner of its own box (round its tips and hub) before the turn." },
@@ -2130,7 +2136,7 @@ export const TOOLS: ToolSpec[] = [
           required: ["animation", "t"],
           description: "For scope assembly: sample this kept animation at time t, in seconds, without moving the plate.",
           properties: {
-            animation: { type: "string", minLength: 1, maxLength: 80, description: "Kept animation name or animation plugin id." },
+            animation: { type: "string", minLength: 1, maxLength: 80, description: "The name of a pose_animate run, or an animation plugin's id." },
             t: { type: "number", minimum: 0, description: "Time in seconds along the animation." },
           },
         },
@@ -2138,7 +2144,7 @@ export const TOOLS: ToolSpec[] = [
         step: { enum: ["tree", "flat"], description: "For format step on an assembly or the assembled plate: tree (default, AP242) or flat (one named solid per part)." },
         stl: { enum: ["one", "each"], description: "For format stl: one file, or a ZIP with one STL per part." },
         chordMm: { type: "number", minimum: 0.01, maximum: 1, description: "Mesh chord in mm for glb, 3mf, stl and obj of a solid. Default 0.05. An STL keeps its own triangles." },
-        animation: { type: "string", minLength: 1, maxLength: 80, description: "For format glb of an assembly: embed this kept animation or animation plugin." },
+        animation: { type: "string", minLength: 1, maxLength: 80, description: "For format glb of an assembly: embed this pose_animate run, by its name, or an animation plugin." },
       },
     },
   },
@@ -2795,7 +2801,8 @@ export const TOOLS: ToolSpec[] = [
       } },
       fps: { type: "integer", minimum: 1, maximum: 60, description: "Frames per second." },
       camera: { description: "Camera name or direction and optional up." },
-      longEdge: { type: "integer", minimum: 32, maximum: 1024, description: "Image size." },
+      longEdge: { type: "integer", minimum: 32, maximum: 3840, description: "Long side, pixels. To 1920 without raytrace." },
+      aspect,
       raytrace,
       background: { type: "string", description: "#rrggbb. Overrides the script." },
       colours: { type: "object", description: "Step label to #rrggbb. A label on one part tints that part; any other is skipped, with a warning. Without out, nothing is drawn and the reply warns." },
@@ -2837,7 +2844,7 @@ export const TOOLS: ToolSpec[] = [
           required: ["animation", "t"],
           description: "Sample a kept animation or animation plugin at time t (seconds) without mutating the assembly.",
           properties: {
-            animation: { type: "string", minLength: 1, maxLength: 80, description: "Kept animation name or animation plugin id." },
+            animation: { type: "string", minLength: 1, maxLength: 80, description: "The name of a pose_animate run, or an animation plugin's id." },
             t: { type: "number", minimum: 0, description: "Time in seconds along the animation." },
           },
         },
@@ -2937,7 +2944,8 @@ export const TOOLS: ToolSpec[] = [
         background: { type: "string", description: "#rrggbb." },
         inline: { type: "boolean", description: "Default true." },
         name: { type: "string", minLength: 1, description: "File name in the workspace. Without it the PNG goes to renders/ and never replaces an earlier one." },
-        longEdge: { type: "integer", minimum: 32, maximum: 1024 },
+        longEdge: { type: "integer", minimum: 32, maximum: 3840, description: "Long side, pixels. To 1920 without raytrace; over 1024 the picture is only written." },
+        aspect,
       },
     },
   },
@@ -3755,13 +3763,16 @@ export function validate(schema: Record<string, unknown>, value: unknown, path =
       return expect === undefined || expect === kind;
     });
     const tryThese = matched.length > 0 ? matched : branches;
-    let first: string | null = null;
+    // Of the forms a value may take, the one it was given in says what is wrong with it.
+    const form = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
+    let first: string | null = null, meant: string | null = null;
     for (const branch of tryThese) {
       const problem = validate(branch, value, path);
       if (!problem) return null;
       first ??= problem;
+      if ((branch.type === "integer" ? "number" : branch.type) === form) meant ??= problem;
     }
-    return first ?? `${path} does not match.`;
+    return meant ?? first ?? `${path} does not match.`;
   }
   if (schema.const !== undefined && value !== schema.const) return `${fieldName(path)} must be ${JSON.stringify(schema.const)}.`;
   if (Array.isArray(schema.enum) && !schema.enum.some((item) => item === value)) {
@@ -3807,7 +3818,7 @@ export function validate(schema: Record<string, unknown>, value: unknown, path =
     if (schema.maxItems === 3 && value && typeof value === "object" && !Array.isArray(value) && typeof (value as { anchor?: unknown }).anchor === "string") return null;
     if (!Array.isArray(value)) return `${path} must be a list.`;
     if (typeof schema.minItems === "number" && value.length < schema.minItems) return `${path} is too short.`;
-    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} is too long.`;
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} is too long: at most ${schema.maxItems}, got ${value.length}.`;
     if (schema.items && typeof schema.items === "object") {
       for (let i = 0; i < value.length; i += 1) {
         const problem = validate(schema.items as Record<string, unknown>, value[i], `${path}[${i}]`);
@@ -3940,6 +3951,7 @@ function checkTool(name: string, input: unknown): string | null {
   if (problem) return problem;
   if (name === "render_view" || name === "pose_animate") {
     const args = input as { raytrace?: { backdrop?: string }; longEdge?: number };
+    if (!args?.raytrace && (args?.longEdge ?? 0) > MOST_EDGE) return `longEdge is at most ${MOST_EDGE} without raytrace.`;
     if (args?.raytrace) {
       if (args.longEdge !== undefined && args.longEdge < 64) return "longEdge must be at least 64 for raytracing.";
       if (args.raytrace.backdrop !== undefined && !/^#[0-9a-f]{6}$/i.test(args.raytrace.backdrop)) return "raytrace.backdrop must be a colour like #101020.";

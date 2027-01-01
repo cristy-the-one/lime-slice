@@ -4,7 +4,9 @@
 use super::*;
 
 pub(crate) const STEP: usize = 9;
+/// The results it holds at a time: a place is used again once nothing reads what was in it.
 const MAX_SLOTS: usize = 96;
+const MAX_STEPS: usize = 512;
 /// What a program may give, by the number its last steps carry.
 const COLOUR: usize = 0;
 const ROUGHNESS: usize = 1;
@@ -17,7 +19,7 @@ const BUMP: usize = 5;
 pub(crate) fn refusal(code: &[f32]) -> Option<&'static str> {
     let whole = |v: f32, most: usize| v >= 0.0 && v < most as f32 && v.fract() == 0.0;
     let fine = code.len() % STEP == 0
-        && code.len() <= MAX_SLOTS * STEP
+        && code.len() <= MAX_STEPS * STEP
         && code.chunks_exact(STEP).all(|s| s.iter().all(|v| v.is_finite()) && whole(s[0], 21) && s[1..5].iter().all(|v| whole(*v, MAX_SLOTS)) && (s[0] != 15.0 || whole(s[5], 6)) && (!(s[0] == 6.0 || s[0] == 7.0 || s[0] == 18.0) || whole(s[5], 3)) && (s[0] != 17.0 || whole(s[8], 7)) && (s[0] != 19.0 || whole(s[5], 4)));
     (!fine).then_some("A material's steps are damaged.")
 }

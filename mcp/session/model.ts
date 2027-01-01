@@ -8,7 +8,7 @@ import { plainModelError } from "../../src/modeling/model-error.ts";
 import { ID_MATRIX } from "../../src/mesh-place.ts";
 import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
-import { askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
+import { askedCentre, askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
 import { bearingAxialLine, bearingInput, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { bearingRowText } from "../../src/model-part.ts";
@@ -24,11 +24,11 @@ import { listedContinuity, organicFirstProblem, organicProblem } from "../organi
 import { setOriginPositions } from "../../src/model-set-origin.ts";
 import { boundsOf, planeAxes, planeAxesEcho, probeVerdict, solidSections, describeReply, edgesReply, facesReply, nodeHandle, stepGuard } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
-import { bakeOp, onFaceIndex } from "../../src/modeling/bake.ts";
+import { onFaceIndex } from "../../src/modeling/bake.ts";
 import { checkReply } from "../../src/modeling/part-reads.ts";
 import { exprLeaves } from "../../src/modeling/links.ts";
 import { type Affine, applyPose, copyPose, IDENTITY_POSE, inversePose, isIdentity, posedBounds, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
-import { featureObjectName, isFeatureOp, newTree, pathTo, type ModelOp, type ModelTree, type NodeId } from "../../src/model-tree.ts";
+import { featureObjectName, newTree, pathTo, type ModelOp, type ModelTree, type NodeId } from "../../src/model-tree.ts";
 import { OP_SCHEMA, validate } from "../schema.ts";
 import { nurbsSurfaceProblem } from "../nurbs-surface-checks.ts";
 import { sketchOutline, type PickReads } from "../../src/recipe/picks.ts";
@@ -40,6 +40,7 @@ import { EngineStopped, occtHint, ProtocolError } from "../engine.ts";
 import { recipeDataFile, recipeDataMissing, writeRecipeData } from "../recipe.ts";
 import { probeMetrics, solidMetrics, surfaceAt as surfaceAtSolid, toolMesh, type SolidMetrics } from "../inspect.ts";
 import { primitiveFrom } from "../../src/modeling/compose.ts";
+import { firstFeatureRefusal, firstOp, firstPrimitive } from "../../src/modeling/first-feature.ts";
 import { gearRefusal } from "../../src/model-gear.ts";
 import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.ts";
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
@@ -978,7 +979,7 @@ async function ghostMesh(this: Session, obj: PlateObject, raw: unknown): Promise
   const spec = baked.op as unknown as PrimitiveSpec;
   const mesh = toolMesh(spec);
   if (mesh.length < 9) return { reason: "That tool shape has no size." };
-  return { mesh, touches: disjointBoolean(obj.solid.bounds, spec, baked.op.op) === null };
+  return { mesh, touches: baked.op.separate === true || disjointBoolean(obj.solid.bounds, spec, baked.op.op) === null };
 }
 
 /**
@@ -1204,7 +1205,7 @@ async function probeMeasured(this: Session, obj: PlateObject, input: Record<stri
   const guarded = op && lastPreview && op.kind !== "group" ? stepGuard(op, obj.solid, lastPreview, typedPoseOf(obj)) : null;
   if (guarded) return { ...out, ok: false, code: "step-guard", ...guarded };
   const measured = probeMetrics(before, after);
-  return { ...out, ...(measured.warning ? { reason: `${String(out.reason)} ${measured.warning}`, warning: measured.warning } : {}), metrics: measured.metrics };
+  return { ...out, ...(measured.warning && !op?.separate ? { reason: `${String(out.reason)} ${measured.warning}`, warning: measured.warning } : {}), metrics: measured.metrics };
 }
 
 function model(this: Session, name: string, input: Record<string, unknown>): Record<string, unknown> | Promise<Record<string, unknown>> {
@@ -1454,12 +1455,6 @@ async function rebuildStale(this: Session, obj: PlateObject, depth: number): Pro
   return tree;
 }
 
-/** solid_new's centre, once the schema has accepted it: the bounding-box centre the root is shifted to. */
-function askedCentre(value: unknown): [number, number, number] | undefined {
-  if (!Array.isArray(value) || value.length !== 3 || value.some((n) => typeof n !== "number" || !Number.isFinite(n))) return undefined;
-  return [value[0] as number, value[1] as number, value[2] as number];
-}
-
 /** `solid_new` says `kind` for a fastener. Stored JSON and a boolean say `partKind`, because `kind` is the op tag. */
 function fastenerArgs(input: Record<string, unknown>): { ok: true; args: Record<string, unknown> } | Refusal {
   if (input.primitive !== "part") return { ok: true, args: input };
@@ -1478,30 +1473,17 @@ function fastenerArgs(input: Record<string, unknown>): { ok: true; args: Record<
  * of either kind needs a part that is not a closed solid, and a sheet op on a solid keeps the solid's faces, so this is
  * the way to start from a surface. The feature is baked as model_apply bakes it, in the part's own frame.
  */
-const FEATURE_ROOTS = new Set(["extrude", "revolve", "loft", "sweep", "nurbsSurface", "sheet"]);
-
 async function featureSolidNew(this: Session, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (input.primitive !== undefined || input.gear !== undefined || input.coupon !== undefined || input.kind !== undefined) {
-    return refuse("conflicting-arguments", "Give a feature or a primitive, gear, part or coupon, not both.");
-  }
-  if (input.centre !== undefined) return refuse("bad-argument", "solid_new's centre places a primitive; a feature starts in its own frame.");
+  const refused = firstFeatureRefusal(input);
+  if (refused) return refuse(refused.code, refused.reason);
   const feature = input.feature as Record<string, unknown>;
-  // A gear or a primitive said as model_apply says it, with nothing there yet to join: the same as solid_new {gear} or {primitive}.
-  if (feature.kind === "gear" || feature.kind === "boolean") {
-    const { kind, op, label: _label, centre, turn, ...own } = feature;
-    if (op !== undefined && op !== "fuse") return refuse("bad-op", "A part starts with something added. Leave op out, or give fuse.");
-    if (own.origin !== undefined) return refuse("bad-op", "Place a first gear or primitive with centre, not origin.");
-    return this.solidNew({ ...(input.name !== undefined ? { name: input.name } : {}), ...(centre !== undefined ? { centre } : {}), ...(turn !== undefined ? { turn } : {}), ...(kind === "gear" ? { gear: own } : own) });
-  }
-  if (typeof feature.kind !== "string" || !FEATURE_ROOTS.has(feature.kind)) {
-    return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse of a primitive, a nurbsSurface or a sheet.");
-  }
+  const first = firstPrimitive(feature);
+  if (first && "reason" in first) return refuse("bad-op", String(first.reason));
+  if (first) return this.solidNew({ ...(input.name !== undefined ? { name: input.name } : {}), ...first });
   const problem = organicFirstProblem(feature, "feature") ?? validate(OP_SCHEMA, feature, "feature") ?? organicProblem(feature, "feature") ?? nurbsSurfaceProblem(feature, "feature");
   if (problem) return refuse("bad-op", problem);
-  const ctx = { pose: IDENTITY_POSE, solid: null, plane: GLOBAL_WORKPLANE, expand: () => ({ faces: [], faceBy: () => ({ reason: "A part that starts from a surface has no faces to pick yet." }) }) as never, nodeOf: () => null, hasNode: () => false };
-  const baked = bakeOp(feature, ctx);
+  const baked = firstOp(feature);
   if ("reason" in baked) return refusePartReason(baked.reason, "bad-op");
-  if (!isFeatureOp(baked.op)) return refuse("bad-op", "solid_new's feature is an extrude, a revolve, a loft, a sweep, a gear, a boolean fuse of a primitive, a nurbsSurface or a sheet.");
   this.seq += 1;
   const id = `obj_${this.seq}`;
   const key = `mcp-${id}`;

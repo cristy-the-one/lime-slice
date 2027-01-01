@@ -60,6 +60,7 @@ impl Shape {
         let built = match op {
             Op::Extrude {
                 op: which,
+                separate: _,
                 origin,
                 turn,
                 profile,
@@ -101,6 +102,7 @@ impl Shape {
             }
             Op::Revolve {
                 op: which,
+                separate: _,
                 origin,
                 turn,
                 profile,
@@ -131,6 +133,7 @@ impl Shape {
             }
             Op::Loft {
                 op: which,
+                separate: _,
                 sections,
                 ruled,
                 guides,
@@ -197,6 +200,7 @@ impl Shape {
             }
             Op::Sweep {
                 op: which,
+                separate: _,
                 sections,
                 spine,
                 mode,

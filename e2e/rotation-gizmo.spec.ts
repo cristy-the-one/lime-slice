@@ -449,12 +449,12 @@ test.describe("Pose Move, right-drag", () => {
     await page.mouse.move(at.x + 6, at.y, { steps: 2 });
   }
 
-  test("the rings show only during the gesture: Z hot first, X, Y and Z in the axis colours, in model space", async ({ page }) => {
+  test("the rings stand round the part while Move is on, and a right-drag lights Z first: X, Y and Z in the axis colours, in model space", async ({ page }) => {
     const { ledge, at } = await moving(page);
     const rest = await poseOf(page, ledge);
-    await expect(gizmo(page)).toBeHidden();
-    await grab(page, at);
     await expect(gizmo(page)).toBeVisible();
+    await expect(canvas(page)).not.toHaveAttribute("data-turn-hover", /./);
+    await grab(page, at);
     await expect(page.locator("#poseBody .ring-badge")).toHaveText(["X", "Y", "Z"]);
     await expect(gizmo(page)).toHaveAttribute("data-frame", "model");
     await expect(canvas(page)).toHaveAttribute("data-turn-hover", "2");
@@ -463,6 +463,8 @@ test.describe("Pose Move, right-drag", () => {
       await page.keyboard.press("Escape");
       await page.keyboard.up("Shift");
       await page.mouse.up({ button: "right" });
+      // Another tool has none of them.
+      await page.locator("[data-pose-tool='select']").click();
     });
     expect(await poseOf(page, ledge)).toEqual(rest);
   });
@@ -485,7 +487,7 @@ test.describe("Pose Move, right-drag", () => {
     await page.mouse.move(at.x + 100, at.y, { steps: 8 });
     await expect(readout(page)).toHaveText("X +30°");
     await page.mouse.up({ button: "right" });
-    await expect(gizmo(page)).toBeHidden();
+    await expect(readout(page)).toBeHidden();
     const turned = (await poseOf(page, ledge))!;
     // Z's 20° stayed when X took over: the part's X axis is turned in the ground plane, then the X turn tips it.
     expect(Math.abs(turned.m[3]!)).toBeGreaterThan(0.25);

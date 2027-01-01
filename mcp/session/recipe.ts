@@ -30,7 +30,7 @@ import { declaredApi, keepsOrigin, newOriginRefusal, ORIGIN_REFUSAL_RECIPE, ORIG
 import { fixedReply } from "../line-diff.ts";
 import { lineMap, lineText, locate, resolveIngredients, type KeptIngredient } from "../ingredients.ts";
 import { presetProblem, readPreset } from "../nuggets.ts";
-import { queueSummary, RecipeQueue, replayNote, type QueuedOp, type QueueReplay } from "../../src/recipe/queue.ts";
+import { queueSummary, RecipeQueue, replayNote, typedFrameOf, type QueuedOp, type QueueReplay } from "../../src/recipe/queue.ts";
 import { anyProvenance, estimatedSentence, paramRows } from "../../src/recipe/provenance.ts";
 import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from "../../src/recipe/strict.ts";
 import type { Resolved } from "../../src/recipe/ingredients.ts";
@@ -760,7 +760,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     },
     applyOne: (site) => call(site),
     nameOf: (object) => { const obj = this.find(object); return obj ? shownName(obj.name) : undefined; },
-  }, unreadKeys(built.unread), { silent: !replaying && maxSteps === undefined && process.env.LIME_RECIPE_QUEUE !== "0", timeLimitS: limits.timeoutS, selected: () => this.selected, signal: meta?.signal });
+    frameOf: (object) => typedFrameOf(this.find(object) ?? undefined, this.assemblies),
+  }, unreadKeys(built.unread), { source: built.source, silent: !replaying && maxSteps === undefined && process.env.LIME_RECIPE_QUEUE !== "0", timeLimitS: limits.timeoutS, selected: () => this.selected, signal: meta?.signal });
   // --- docs/plan-kicad-parts.md D8. A boolean placed by origin keeps that meaning in a recipe of an API before
   // 1.24 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.24 or
   // later, or a new one that declares no API, gives centre or corner (ops::boolean_centre, ops::boolean_corner).

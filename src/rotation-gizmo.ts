@@ -77,7 +77,7 @@ export interface GizmoSpec {
 }
 
 /**
- * A handle the view draws at the rings' pivot, which the hub's glyph chip keeps clear of: an arrow from `a` (its foot)
+ * A handle the view draws at the rings' pivot, which the hub's glyph chip and the letters keep clear of: an arrow from `a` (its foot)
  * to `b` (its tip), or a knob at `a` = `b`, with its half-width `r`, all in canvas pixels.
  */
 export interface ChipClear {
@@ -620,7 +620,10 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
         }
         const near = circle[j]!.clone().applyQuaternion(rings[i]!.quaternion).transformDirection(camera.matrixWorldInverse).z;
         const clear = hasPart ? Math.min(64, Math.hypot(p.x - centrePx.x, p.y - centrePx.y)) : 0;
-        const score = Math.sqrt(gap) + 32 * near + clear * 0.6 - 0.01 * p.y;
+        // Off the arrows inside the rings, which a ring seen edge-on runs along.
+        let over = 0;
+        for (const { a, b, r } of clearOf ?? []) over = Math.max(over, BADGE_R + r - segmentDistance(p.x, p.y, a, b));
+        const score = Math.sqrt(gap) + 32 * near + clear * 0.6 - 0.01 * p.y - 6 * over;
         if (score > best) { best = score; anchors[i] = j; }
       }
       const j = anchors[i]!, badge = badges[i]!;
@@ -685,7 +688,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
    * The view's arrows and knobs at the pivot, in canvas pixels, set each frame before `project`: the chip stays off
    * them and off the rings' letter grips. An empty list still keeps it off the grips.
    */
-  function keepClear(shapes: readonly ChipClear[]) {
+  function keepClear(shapes: readonly ChipClear[] | null) {
     clearOf = shapes;
   }
 

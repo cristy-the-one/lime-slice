@@ -2,7 +2,7 @@
  * The shared recipe host (src/recipe/host.ts) over a scripted transport: no lust and no process. The script plays the
  * recipe's side of protocol v1, so the same run loop the MCP server and the app use is checked call for call.
  */
-import { ANIMATION_LIMITS, applyAllEdits, applyAutoEdits, buildRecipe, memorySentence, onlySays, parseDiagnostics, RECIPE_MEMORY_BYTES, rewriteOf, runRecipe, utf8Bytes, type CompileResult, type RecipeCallSite, type RecipeLimits, type RecipeProcessEvents, type RecipeReply, type RecipeSpawn } from "./host.ts";
+import { ANIMATION_LIMITS, applyAllEdits, applyAutoEdits, buildRecipe, buildsNothing, memorySentence, onlySays, parseDiagnostics, RECIPE_MEMORY_BYTES, rewriteOf, runRecipe, utf8Bytes, type CompileResult, type RecipeCallSite, type RecipeLimits, type RecipeProcessEvents, type RecipeReply, type RecipeSpawn } from "./host.ts";
 import { check, done } from "../test-kit.ts";
 
 /**
@@ -199,7 +199,9 @@ const ok = async (site: RecipeCallSite): Promise<RecipeReply> => (site.tool === 
   check("a run near the limit says so", said.notes?.length === 1 && said.notes[0]!.startsWith("This run made 4 of the 4 calls a run may make."), said.notes);
   check("one with room does not", (await run(4, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000 })).notes === undefined);
   check("nor does a plugin inside a run", (await run(3, { timeoutS: 5, maxCalls: 6, maxLineBytes: 1000, spent: { calls: 2 } })).notes === undefined);
-  check("a place that also moves or a bare one is counted", !onlySays("model_place", { object: "p", colour: "#a0b0c0", x: 1 }) && !onlySays("model_place", { object: "p" }) && !onlySays("object_place", { object: "p", rotX: 90 }));
+  check("putting a part somewhere, on a part or on a joint is not counted either: it builds nothing", buildsNothing("model_place", { object: "p", to: "q", x: 1, turnZ: 90, joint: { kind: "hinge" }, colour: "#a0b0c0", compact: true }) && buildsNothing("model_place", { object: "p", x: 1 }) && buildsNothing("log", {}));
+  check("driving a joint, coupling gears and laying a part on the bed are", !buildsNothing("model_place", { object: "p", angle: 3 }) && !buildsNothing("model_place", { object: "p", until: {} }) && !buildsNothing("model_place", { object: "p", gears: "couple" }) && !buildsNothing("model_place", { object: "p" }) && !buildsNothing("object_place", { object: "p", rotX: 90 }));
+  check("a place that also moves or a bare one says more than a word", !onlySays("model_place", { object: "p", colour: "#a0b0c0", x: 1 }) && !onlySays("model_place", { object: "p" }) && !onlySays("object_place", { object: "p", rotX: 90 }));
 
   const long = scripted((line, io) => {
     if (JSON.parse(line).v === 1) io.say(`{"note":"${"x".repeat(2000)}"}`);

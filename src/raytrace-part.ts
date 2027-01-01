@@ -1,6 +1,6 @@
 /** Material and emission shared by Raytrace Studio and MCP stills and films. */
 import { lookOf, ownColour, programOf, seeThrough, type PartLook } from "./looks.ts";
-import { applyPose, inversePose, type Affine } from "./model-space.ts";
+import { applyPose, inversePose, seatLift, thenPose, type Affine } from "./model-space.ts";
 import { partColourOf } from "./part-colour.ts";
 import { forShow, type PartMaterial } from "./part-material.ts";
 import type { Vec3 } from "./pivot.ts";
@@ -47,6 +47,12 @@ export function raytraceAppearance(obj: Part, index: number, sources: { pose?: A
 function inverseRows(pose: Affine): number[] {
   const { m, t } = inversePose(pose);
   return [m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2]];
+}
+
+/** Where a part's own millimetres lie in the scene. Its mesh is held lowered by `seat` from its own zero (`meshSeat`), and a pattern is placed from that zero. */
+export function ownPose(held: ArrayLike<number>, seat: number, posed: ArrayLike<number>): Affine | undefined {
+  const pose = poseBetween(held, posed);
+  return pose ? thenPose(seatLift(-seat), pose) : undefined;
 }
 
 /** The turn, move and scale that took `source` to `posed`, read from its widest corner. Null when the two are not one mesh. */

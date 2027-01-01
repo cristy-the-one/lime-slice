@@ -16,7 +16,7 @@ refused(graph([{ id: "a", kind: "noise" }], { colour: { node: "a" } }), /surface
 refused(graph([], { roughness: { node: "gone" } }), /takes node "gone", which is not there/);
 refused(graph([{ id: "a", kind: "ramp", stops: [[0.5, "#ffffff"], [0.2, "#000000"]] }]), /places from 0 to 1 in order/);
 refused(graph([{ id: "a", kind: "math", in: { a: { node: "b" } } }, { id: "b", kind: "math", in: { a: { node: "a" } } }], { roughness: { node: "a" } }), /takes its own result/);
-refused(graph(Array.from({ length: MAX_NODES + 1 }, (_, i) => ({ id: `n${i}`, kind: "place" }))), /at most 40 nodes/);
+refused(graph(Array.from({ length: MAX_NODES + 1 }, (_, i) => ({ id: `n${i}`, kind: "place" }))), /at most 200 nodes/);
 assert.match((compileMaterial(graph([{ id: "n", kind: "noise" }, { id: "s", kind: "stretch", in: { x: { node: "n" } } }, { id: "c", kind: "cells", in: { place: { node: "s" } } }], { roughness: { node: "c" } })) as { reason: string }).reason, /Stretch takes typed numbers/);
 
 // What no one uses costs nothing, and what two use is worked out once.
@@ -66,6 +66,16 @@ const later: Graph = graph([
   { id: "hard", kind: "ramp", hard: true, in: { value: { node: "roundX" } }, stops: [[0, "#102030"], [0.31, "#c08040"], [0.62, "#f0f0e0"]] }, { id: "both", kind: "math", op: "multiply", in: { a: { node: "saw" }, b: { node: "sine" } } },
 ], { colour: { node: "hard" }, roughness: { node: "both" }, metal: { node: "tri" }, coat: { node: "step" }, clear: { node: "edge" }, bump: { node: "floor" } });
 record("the later steps", compileMaterial(later) as Program);
+// Forty seeds in a ring and a mottled ground: more steps than there are places for results, so the places are used again.
+const seeds = Array.from({ length: 40 }, (_, i): MaterialNode => ({ id: `seed${i}`, kind: "distance", in: { x: 12 * Math.cos(i * 0.157), y: 12 * Math.sin(i * 0.157), size: 2 + (i % 5) } }));
+const nearest = seeds.slice(1).map((seed, i): MaterialNode => ({ id: `near${i + 1}`, kind: "math", op: "smaller", in: { a: { node: i ? `near${i}` : "seed0" }, b: { node: seed.id } } }));
+const long = graph([...seeds, ...nearest, { id: "ground", kind: "noise", in: { size: 4, detail: 3 } }, { id: "skin", kind: "ramp", in: { value: { node: "ground" } }, stops: [[0, "#205018"], [1, "#a8c850"]] },
+  { id: "dark", kind: "range", in: { value: { node: "near39" }, from: 1, to: 0 } }, { id: "seeded", kind: "mix", in: { a: { node: "skin" }, b: "#120c08", share: { node: "dark" } } }], { colour: { node: "seeded" }, roughness: { node: "near39" }, bump: { node: "ground" } });
+const longest = compileMaterial(long) as Program;
+assert.ok(longest.code.length / STEP_SIZE > 96 && longest.slots < 12, `${longest.code.length / STEP_SIZE} steps in ${longest.slots} places`);
+record("a long material", longest);
+const most = graph(Array.from({ length: MAX_NODES }, (_, i): MaterialNode => ({ id: `n${i}`, kind: "math", op: "add", in: { a: i ? { node: `n${i - 1}` } : 0, b: 0.001 } })), { roughness: { node: `n${MAX_NODES - 1}` } });
+assert.ok(Math.abs(runProgram(compileMaterial(most) as Program, [0, 0, 0], own).roughness! - 0.2) < 1e-9, "as many nodes as a material takes");
 // By hand: 3-4-5 from the origin, a quarter turn, and the way to a plane with its sign.
 const one = (node: MaterialNode, at: [number, number, number]) => runProgram(compileMaterial(graph([node], { roughness: { node: node.id } })) as Program, at, own).roughness!;
 const near = (is: number, wanted: number) => assert.ok(Math.abs(is - wanted) < 1e-9, `${is}, not ${wanted}`);

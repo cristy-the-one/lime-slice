@@ -463,4 +463,45 @@ function zrOf(theta: number): number {
   }
 }
 
+// A platform on six legs, each a pair of crossed hinges and a slide: the loops go through space. The platform sits on the
+// first leg by a ball, and five loops hold it to the others.
+{
+  const on = (r: number, deg: number, z: number): [number, number, number] => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180), z];
+  const legs = [0, 1, 2, 3, 4, 5], feet = legs.map((i) => on(100, 60 * i + (i % 2 ? -15 : 15), 0)), tops = legs.map((i) => on(60, 60 * i + (i % 2 ? 15 : -15), 120));
+  const minus = (a: readonly number[], b: readonly number[]) => a.map((v, k) => v - b[k]!) as [number, number, number], still = [0, 0, 0] as [number, number, number];
+  const members: Member[] = [{ object: "base", parent: null, offset: still, turn: still }];
+  for (const i of legs) {
+    const leg = minus(tops[i]!, feet[i]!), axis = leg.map((v) => v / Math.hypot(...leg)) as [number, number, number];
+    members.push({ object: `fork${i}`, parent: "base", offset: feet[i]!, turn: still, joint: { kind: "hinge", pivot: still, axis: [1, 0, 0], angle: 0 } }, { object: `lower${i}`, parent: `fork${i}`, offset: still, turn: still, joint: { kind: "hinge", pivot: still, axis: [0, 1, 0], angle: 0 } }, { object: `rod${i}`, parent: `lower${i}`, offset: still, turn: still, joint: { kind: "slide", pivot: still, axis, travel: 0, min: -40, max: 60 } });
+  }
+  members.push({ object: "plate", parent: "rod0", offset: minus(tops[0]!, feet[0]!), turn: still, joint: { kind: "ball", pivot: still, rest: [0, 0, 0, 1] } });
+  let six: Assembly = { id: "six", name: "Platform", members };
+  const poseOf = (id: string) => (id === "base" ? IDENTITY_POSE : undefined);
+  for (const i of legs.slice(1)) {
+    const closed = closeLoop(six, { member: `rod${i}`, at: minus(tops[i]!, feet[i]!), to: "plate", toAt: minus(tops[i]!, tops[0]!) }, undefined, poseOf);
+    if ("reason" in closed) throw new Error(closed.reason);
+    six = closed.assembly;
+  }
+  const parts: AnimationPart[] = six.members.map((row) => ({ object: row.object, name: row.object }));
+  const all = (travel: number) => Object.fromEntries(legs.map((i) => [`rod${i}`, travel]));
+  const film = sampleAnimation({ fps: 12, keys: [{ t: 0, rest: true }, { t: 1, set: all(10) }, { t: 2, set: { ...all(10), rod0: 18, rod3: 2 } }] }, six, poseOf, parts, { interference: false });
+  if ("issues" in film) throw new Error(JSON.stringify(film.issues));
+  const plate = film.frames.map((frame) => frame.poses.get("plate")!), gap = Math.max(...film.frames.map((frame) => closureGapMm(frame.assembly, poseOf)));
+  check("a film drives all six legs of a platform, and every loop stays closed", film.frames.length === 25 && gap < 0.01, gap);
+  check("six legs as much longer lift it level", plate[12]!.t[2] > 128 && Math.abs(plate[12]!.m[8] - 1) < 1e-6, plate[12]);
+  check("two of them changed tilt it", plate[24]!.m[8] < 0.9999, plate[24]);
+  // A limit that holds a joint takes no freedom from the count: the ball's cone, a rod that stands at its stop.
+  const limited = (change: (row: Member) => Member): string => {
+    const rig = { ...six, members: six.members.map(change) }, ask = { fps: 12, keys: [{ t: 0, rest: true as const }, { t: 1, set: all(-4) }] };
+    const played = sampleAnimation(ask, rig, poseOf, parts.map((part) => ({ ...part, centre: [0, 0, 6] as [number, number, number] })), { interference: false });
+    return "issues" in played ? played.issues.map((issue) => issue.reason).join(" ") : `${played.frames.length} frames`;
+  };
+  const cone = (row: Member): Member => (row.object === "plate" ? { ...row, joint: { kind: "ball", pivot: still, rest: [0, 0, 0, 1], cone: 60 } } : row);
+  const stops = (ids: string[]) => (row: Member): Member => (row.joint?.kind === "slide" && ids.includes(row.object) ? { ...row, joint: { ...row.joint, min: -30, max: row.joint.travel ?? 0 } } : row);
+  const forks = (row: Member): Member => (row.joint?.kind === "hinge" ? { ...row, joint: { ...row.joint, min: -40, max: row.joint.angle ?? 0 } } : row);
+  for (const [name, change] of [["a ball with a cone", cone], ["every rod at its stop", stops(legs.map((i) => `rod${i}`))], ["three rods at their stops", stops(["rod0", "rod2", "rod4"])]] as const) check(`a film drives the six legs with ${name}`, limited(change) === "13 frames", limited(change));
+  // Hinges that may not turn that way at all: the count lets it through, and the solve says which one stops it.
+  check("a hinge at its limit is named as such", /is at its limit/.test(limited(forks)) && !/follows the loop/.test(limited(forks)), limited(forks));
+}
+
 done("pose loops: four-bar, crank-slider, toggle, line, limits, timing, save and animation ok");

@@ -260,6 +260,8 @@ export class Session {
   rustRecipes = new Map<string, RustRecipe>();
   /** Animation source and parameters kept with the assembly after export. */
   animations = new Map<string, { source: string; plugin?: string; api?: string; params: Record<string, unknown>; assembly: string }>();
+  /** Every pose_animate run of this session by its name, the ones that wrote no file too: not saved. */
+  animationRuns: Session["animations"] = new Map();
   /**
    * --- Plugin steps (D7). The project's own copy of each plugin its stamped steps name, by the body's SHA-256: the
    * whole file as the project carried it. Read on open, written on save with the copies the library still has.

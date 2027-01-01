@@ -304,7 +304,7 @@ export const SPLINE_THROUGH_MAX = 200;
  * reader with smaller ones of its own (32 and 200, until 8.11.0) dropped the whole history of a part that had built.
  */
 export const LOOPS_MAX = 1000;
-export const LOOP_SEGMENTS_MAX = 1000;
+export const LOOP_SEGMENTS_MAX = 10_000;
 
 /**
  * Few points that a smooth curve through them follows within `tolMm` of the dense `samples`: the ends, and the samples

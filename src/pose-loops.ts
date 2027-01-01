@@ -232,6 +232,15 @@ function jacobian(assembly: Assembly, dofs: Dof[], poseOf: PoseOf, centreOf: (id
   });
 }
 
+/** The assembly with the limits of its joints lifted, or of those `which` picks. */
+function unlimited(assembly: Assembly, which: (id: string) => boolean = () => true): Assembly {
+  return { ...assembly, members: assembly.members.map((row) => {
+    if (!row.joint || !which(row.object)) return row;
+    const { min: _min, max: _max, cone: _cone, ...rest } = row.joint as { min?: number; max?: number; cone?: number };
+    return { ...row, joint: rest as typeof row.joint };
+  }) };
+}
+
 export interface LoopSolve { assembly: Assembly; closed: boolean; gap: number; cause: Cause }
 
 /**
@@ -253,12 +262,7 @@ export function solveLoops(assembly: Assembly, options: LoopDriver = {}): LoopSo
     if ((joint?.kind === "hinge" || joint?.kind === "slide") && (joint.min !== undefined || joint.max !== undefined)) limits.set(id, { min: joint.min, max: joint.max });
   }
   if (!limits.size) return first;
-  const lifted: Assembly = { ...assembly, members: assembly.members.map((row) => {
-    const joint = row.joint;
-    if (!limits.has(row.object) || (joint?.kind !== "hinge" && joint?.kind !== "slide")) return row;
-    const { min: _min, max: _max, ...rest } = joint;
-    return { ...row, joint: rest as typeof joint };
-  }) };
+  const lifted = unlimited(assembly, (id) => limits.has(id));
   const second = solveClamped(lifted, options);
   if (!second.closed) return first;
   let inside = true;
@@ -569,12 +573,15 @@ function closureGroups(assembly: Assembly): Closure[][] {
 
 interface GroupSpan { joints: string[]; dofs: Dof[]; columns: number[][] }
 
-/** J over this group's closures. The same forward-difference columns the damped solve builds, on these rows only. */
+/**
+ * J over this group's closures. The same forward-difference columns the damped solve builds, on these rows only. How
+ * freely the joints move is counted with their limits lifted: one that a limit holds would not budge, and count as fixed.
+ */
 function groupSpan(assembly: Assembly, group: Closure[], poseOf: PoseOf): GroupSpan {
   const joints: string[] = [];
   for (const closure of group) for (const id of loopJointIds(assembly, closure)) if (!joints.includes(id)) joints.push(id);
   const dofs = joints.flatMap((id) => dofsOf(assembly, id));
-  const columns = jacobian({ ...assembly, closures: group }, dofs, poseOf, () => undefined);
+  const columns = jacobian({ ...unlimited(assembly), closures: group }, dofs, poseOf, () => undefined);
   // A loop is closed to `CLOSE_MM`, not to nothing: a joint that carries one of these loops whole swings that remainder
   // round, and the rank test would read it as a motion no other joint can make. Such a joint leaves the loop alone.
   const own = group.map((closure) => new Set(loopJointIds(assembly, closure)));
@@ -685,12 +692,13 @@ export function loopKeyRefusals(assembly: Assembly, keyed: ReadonlySet<string>, 
 }
 
 /** Joints a rest key should leave alone: the loop sets them from the joints it keeps. */
-export function loopFollowerIds(assembly: Assembly, poseOf: PoseOf = () => undefined): Set<string> {
+export function loopFollowerIds(assembly: Assembly, poseOf: PoseOf = () => undefined, keyed: ReadonlySet<string> = new Set()): Set<string> {
   const out = new Set<string>();
   for (const group of closureGroups(assembly)) {
     const span = groupSpan(assembly, group, poseOf);
     const held: string[] = [];
-    for (const id of [...span.joints].sort((a, b) => depth(assembly, a) - depth(assembly, b))) {
+    // What a key sets comes first: the rest follows it, however near the frame it is.
+    for (const id of [...span.joints].sort((a, b) => Number(keyed.has(b)) - Number(keyed.has(a)) || depth(assembly, a) - depth(assembly, b))) {
       if (driverInSpan(span, held, id)) held.push(id);
       else out.add(id);
     }

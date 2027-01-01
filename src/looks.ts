@@ -5,7 +5,7 @@
  *
  * Written like that, a file with copper in it opens in an older app with copper's weight.
  */
-import { compileMaterial, graphRefusal, type Graph, type Program } from "./material-nodes.ts";
+import { compileMaterial, graphRefusal, type Graph, type Program, type SurfaceInput } from "./material-nodes.ts";
 import { partColourOf } from "./part-colour.ts";
 import { DENSITY_RANGE, FILAMENT, MATERIALS, readPartMaterial, type PartMaterial } from "./part-material.ts";
 import { WOODS_AND_STONES } from "./material-patterns.ts";
@@ -178,10 +178,12 @@ export function askedMade(value: unknown): MadeMaterial | { reason: string } {
   const compiled = compileMaterial(row.graph as Graph);
   if ("reason" in compiled) return compiled;
   if (row.density !== undefined && readPartMaterial(row.density) === null) return { reason: `density is in g/cm³, from ${DENSITY_RANGE.min} to ${DENSITY_RANGE.max}. Leave it out for a printed part.` };
-  const colour = typeof row.colour === "string" && /^#[0-9a-f]{6}$/i.test(row.colour) ? row.colour.toLowerCase() : "#b8b8b8";
+  // What the surface is given as a plain colour or number is the material's own, for whatever draws no nodes.
+  const graph = structuredClone(row.graph as Graph), plain = (key: SurfaceInput): unknown => { const input = graph.surface[key]; return typeof input === "object" || input === undefined ? row[key] : input; };
+  const said = plain("colour"), colour = typeof said === "string" && /^#[0-9a-f]{6}$/i.test(said) ? said.toLowerCase() : "#b8b8b8";
   return {
-    name, group: "Yours", ...(row.density === undefined ? {} : { density: row.density as number }), colour, roughness: share(row.roughness, 0.02, 1, 0.5), metal: share(row.metal, 0, 1, 0), coat: share(row.coat, 0, 1, 0),
-    coatRoughness: share(row.coatRoughness, 0.02, 1, 0.1), clear: share(row.clear, 0, 1, 0), ior: share(row.ior, 1, 3, 1.5), graph: structuredClone(row.graph as Graph),
+    name, group: "Yours", ...(row.density === undefined ? {} : { density: row.density as number }), colour, roughness: share(plain("roughness"), 0.02, 1, 0.5), metal: share(plain("metal"), 0, 1, 0), coat: share(plain("coat"), 0, 1, 0),
+    coatRoughness: share(row.coatRoughness, 0.02, 1, 0.1), clear: share(plain("clear"), 0, 1, 0), ior: share(row.ior, 1, 3, 1.5), graph,
   };
 }
 export function readMade(value: unknown): MadeMaterial | null {

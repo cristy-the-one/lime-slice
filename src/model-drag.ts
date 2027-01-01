@@ -9,6 +9,7 @@ import type { PrimitiveKind } from "./model-primitive.ts";
 import { springMinClearLength, type SpringEnds } from "./model-spring.ts";
 import { turnDir } from "./model-space.ts";
 import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type Workplane } from "./workplane.ts";
+import { GEAR_TEETH } from "./model-gear.ts";
 import { add, cross, dot, negate, scale, sub } from "./vec.ts";
 
 export type Vec3 = [number, number, number];
@@ -373,7 +374,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
       const teeth = Math.max(6, ctx.read("modelGearTeeth") || 20);
       const diag = (a: Vec3, b: Vec3) => normalize(add(a, b));
       const module = knob("gear-module", "modelGearModule", axes[0], "accent", "Module", { rate: 1 / (teeth / 2 + 1), min: 0.05 });
-      const count = knob("gear-teeth", "modelGearTeeth", axes[1], "accent", "Teeth", { rate: 0.5, min: 6, max: 150, whole: true, unit: "count" });
+      const count = knob("gear-teeth", "modelGearTeeth", axes[1], "accent", "Teeth", { rate: 0.5, min: GEAR_TEETH.min, max: GEAR_TEETH.max, whole: true, unit: "count" });
       // A ring's outside is its rim, a diameter: two millimetres a millimetre.
       if (ctx.ring) return [module, count, height, knob("gear-rim", "modelGearRim", diag(axes[0], axes[1]), "accent", "Rim ⌀", { rate: 2, min: 0 })];
       // A rack's bar grows down, away from its teeth.
