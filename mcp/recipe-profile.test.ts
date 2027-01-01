@@ -151,6 +151,22 @@ function tapped(engine: Engine): { session: Session; bodies: Row[]; call: (name:
   check("and nothing is left waiting for a mesh", (session as unknown as { meshPending: Map<string, number> }).meshPending.size === 0);
   const after = await call("recipe_run", { source: recipe(), name: "boss8", meshAtEnd: true });
   check("the session carries on", after.ok === true, after);
+
+  // A step that leaves a solid with no mesh (found 2027-01-01): the run is built again with a mesh after each step, and
+  // the step that spoils the part is refused at its own line, as it is without meshAtEnd.
+  const engine = session as unknown as { treeCall(body: Row, kind?: string): Promise<Row> }, real = engine.treeCall.bind(session);
+  let spoiled = Infinity, steps = 0;
+  const words = "Multiple exceptions: Standard_NullObject: BRepAdaptor_Curve::No geometry";
+  engine.treeCall = async (body, kind) => {
+    if (body.call === "open" || body.call === "close") steps = 0;
+    if (body.call === "apply") { steps += 1; if (steps >= spoiled && body.mesh !== false) return { error: words }; }
+    return body.call === "goto" && steps >= spoiled ? { error: words } : real(body, kind);
+  };
+  spoiled = 5;
+  const named = await call("recipe_run", { source: recipe(), name: "boss9", meshAtEnd: true }), without = await call("recipe_run", { source: recipe(), name: "boss10" });
+  check("a mesh that fails at the end names the step, as without it", named.ok === false && named.line === without.line && typeof named.line === "number" && named.reason === without.reason, { named, without });
+  check("and the notes say why it was built twice", JSON.stringify(named.notes).includes("with a mesh after each step") && JSON.stringify(named.notes).includes("No geometry"), named.notes);
+  engine.treeCall = real;
 }
 
 // --- 2. Real Open CASCADE.

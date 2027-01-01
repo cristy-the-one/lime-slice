@@ -499,6 +499,24 @@ test("a part made or edited in Model over MCP shows before any commit; one MCP c
 // Found 2026-12-02 (F): the window asked "Discard unsaved changes?" when MCP's app_open opened the project MCP had just
 // saved, right after the person had started a new project. What made it dirty was MCP's own parts arriving (every
 // applied snapshot that changes the plate ran the window's place, which marks the project dirty), not the person.
+// Found 2027-01-01: the list was filled only on entering Pose, and an animation made over MCP never came.
+test("Pose lists an animation MCP makes while it is in front, by the name it was given, and keeps it with the project", async ({ page }) => {
+  await openWithBridge(page);
+  const plate = [row("obj_1", "Base", 0), row("obj_2", "Arm", 40)], me = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+  const assemblies = [{ id: "asm_1", name: "Machine", members: [{ object: "obj_1", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "obj_2", parent: "obj_1", offset: [40, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle: 0 } }] }];
+  await emit(page, { tool: "plate_sync", session: "s1", seq: 1, ok: true, plate: plate.map((one) => ({ ...one, modelPose: me })), meshes, assemblies });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  await page.locator("#tabPose").click();
+  await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
+  const choice = page.locator("[data-pose-animation='choice']");
+  await expect(choice).toHaveCount(0);
+  const source = "//! api: 1.34\nfn main() {}\n";
+  await emit(page, { tool: "pose_animate", session: "s1", seq: 2, ok: true, plate, animations: { "serval-stands-up": { source, title: "Serval stands up", api: "1.34", params: {}, assembly: "asm_1" } } });
+  await expect(choice.locator("option")).toHaveText(["Serval stands up"]);
+  await emit(page, { tool: "pose_animate", session: "s1", seq: 3, ok: true, plate, animations: { "serval-stands-up": { source, title: "Serval stands up", api: "1.34", params: {}, assembly: "asm_1" }, walk: { source, params: {}, assembly: "asm_1" } } });
+  await expect(choice.locator("option")).toHaveText(["Serval stands up", "walk"]);
+});
+
 test("a file MCP opens through the bridge does not ask to discard MCP's own mirrored parts; the person's edits still ask", async ({ page }) => {
   await openWithBridge(page);
   await page.waitForFunction(() => typeof (window as unknown as { __emitOpen?: unknown }).__emitOpen === "function");

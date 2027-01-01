@@ -81,7 +81,9 @@ export function callsNear(made: number, limits: RecipeLimits): string | null {
   return made >= limits.maxCalls * CALLS_NEAR && made <= limits.maxCalls ? `${made} of the ${limits.maxCalls} calls a run may make` : null;
 }
 
-export const DEFAULT_LIMITS: RecipeLimits = { timeoutS: 30, maxCalls: 2000, maxLineBytes: 1 << 20 };
+export const DEFAULT_LIMITS: RecipeLimits = { timeoutS: 30, maxCalls: 2000, maxLineBytes: 32 << 20 };
+/** A film's keys go in one call, so a long one meets this first. The runner crate says the same (`line_bytes_sentence`). */
+const lineTooLong = (maxLineBytes: number): string => `The recipe sent more than ${maxLineBytes / 1048576} MB in one call. Split it: an animation into shots, other data into several calls.`;
 
 /** Why a run was stopped for time, including how to give it longer. The runner crate says the same words. */
 export function recipeTimeoutReason(timeoutS: number): string {
@@ -423,7 +425,7 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
     const reply = (text: string) => child?.write(text);
     const handle = async (line: string): Promise<void> => {
       if (failure || halted || done || line.trim() === "") return;
-      if (utf8Bytes(line) > limits.maxLineBytes) return stop(`A recipe line passed ${limits.maxLineBytes} bytes.`);
+      if (utf8Bytes(line) > limits.maxLineBytes) return stop(lineTooLong(limits.maxLineBytes));
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(line) as Record<string, unknown>;
@@ -525,14 +527,16 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
     };
     child = spawn({
       stdout: (chunk) => {
-        buffer += chunk;
-        if (buffer.length > limits.maxLineBytes && !buffer.includes("\n")) stop(`A recipe line passed ${limits.maxLineBytes} bytes.`);
-        let nl: number;
-        while ((nl = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
+        // Only the new piece is searched: a film's keys are one line of many megabytes.
+        let from = 0, nl: number;
+        while ((nl = chunk.indexOf("\n", from)) >= 0) {
+          const line = buffer + chunk.slice(from, nl);
+          buffer = "";
+          from = nl + 1;
           queue = queue.then(() => handle(line));
         }
+        buffer += chunk.slice(from);
+        if (buffer.length > limits.maxLineBytes) stop(lineTooLong(limits.maxLineBytes));
       },
       stderr: (chunk) => {
         if (stderr.length < 64_000) stderr += chunk;

@@ -169,7 +169,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 `Pose::new().colour(name,"#hex").background("#hex").fade()` runs both there from the last key's (a sunset is two keys).
 With `//! api: 1.34` the camera moves: `Pose::new().camera(Camera::round(turn, height).zoom(2.0).at([x,y,z]))`, and
 `pose_animate {aspect:"16:9", longEdge:1920}` makes it wide (3840 raytraced).
-- `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames).
+- `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames). Give it a `name` and it is kept with the project and listed in Pose; without one nothing is kept.
   Iterate params until warnings are empty, then export `out:{gif, frames}`, `fit:{min,max}`, `longEdge`.
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.
 - From 7.7.0 a slide can be keyed (mm), dragged and reached. From 7.9.1 a slide that drives a coupling (a tappet coupled to its valve) is keyed too and carries its train; only a slide a coupling drives (a rack, a winch's load, a ratio's driven end) is refused, with the part to key instead.

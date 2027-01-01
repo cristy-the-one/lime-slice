@@ -89,6 +89,11 @@ export function oneLine(text: unknown, max: number): string {
   return String(text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+/** The `//! title:` a script's text gives itself, or "". */
+export function scriptTitle(source: string): string {
+  return oneLine(/^\/\/!\s*title:\s*(.+)$/m.exec(source)?.[1], TITLE_MAX);
+}
+
 /** The text of a file whose front matter has `fields`, written as inner doc comments, so the file is a valid main.rs as it stands. */
 export function withFrontMatter(fields: readonly (readonly [string, unknown])[], body: string): string {
   const lines = fields.filter(([, value]) => value !== undefined && value !== "").map(([key, value]) => `//! ${key}: ${value}`);

@@ -463,6 +463,9 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("another server's is not mixed in", foldBridge(first, { ...second, session: "t" }) === null);
   check("two runs are two undo steps, so never one snapshot", foldBridge(first, { ...second, run: "q" }) === null && foldBridge(first, { ...second, run: undefined }) === null);
   check("a read between them changes nothing", foldBridge(first, { tool: "plate_list", session: "s", seq: 2, ok: true, plate: [] }) === first && foldBridge({ ...second, seq: 2, ok: false }, third) === third);
+  const film = (name: string) => ({ animations: { [name]: { source: "fn main() {}", assembly: "a", params: {} } } });
+  const named = (message: BridgeMessage | null) => Object.keys(message?.animations ?? {}).join();
+  check("an animation waits with the snapshot, whichever of the two carries it", named(foldBridge(first, { tool: "pose_animate", session: "s", seq: 2, ok: true, plate: [], ...film("wave") })) === "wave" && named(foldBridge({ ...first, ...film("wave") }, second)) === "wave" && named(foldBridge({ ...first, ...film("old") }, { ...second, ...film("new") })) === "new");
   check("after a snapshot the window rests longer than it took, so clicks get the larger share", bridgeRest(5) === 0 && bridgeRest(400) === 600 && bridgeRest(20) === 100 && bridgeRest(60_000) === 5000);
   check("a run's undo step has the run's name", bridgeSwapLabel(third, ["Tree 4 star"]) === "Assistant: recipe run");
 }

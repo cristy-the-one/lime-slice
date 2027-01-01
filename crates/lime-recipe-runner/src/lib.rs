@@ -102,7 +102,10 @@ pub fn calls_sentence(max_calls: u32) -> String {
 }
 
 pub fn line_bytes_sentence(max_line_bytes: usize) -> String {
-    format!("A recipe line passed {max_line_bytes} bytes.")
+    format!(
+        "The recipe sent more than {} MB in one call. Split it: an animation into shots, other data into several calls.",
+        max_line_bytes as f64 / 1048576.0
+    )
 }
 
 pub fn lines_sentence(max_lines: u32) -> String {
@@ -739,11 +742,16 @@ mod tests {
         assert_eq!(timeout_sentence(Duration::from_secs(30)), "The recipe ran past its 30 s limit and was stopped. Raise it with timeoutS (at most 600) or a //! budget: line in the recipe.");
         assert_eq!(timeout_sentence(Duration::from_millis(500)), "The recipe ran past its 0.5 s limit and was stopped. Raise it with timeoutS (at most 600) or a //! budget: line in the recipe.");
         assert_eq!(calls_sentence(2000), "The recipe made more than 2000 calls and was stopped.");
-        assert_eq!(line_bytes_sentence(1 << 20), "A recipe line passed 1048576 bytes.");
+        assert_eq!(
+            line_bytes_sentence(32 << 20),
+            "The recipe sent more than 32 MB in one call. Split it: an animation into shots, other data into several calls."
+        );
         let host = include_str!("../../../src/recipe/host.ts");
         assert!(host.contains("The recipe ran past its ${timeoutS} s limit and was stopped. Raise it with timeoutS (at most 600) or a //! budget: line in the recipe."));
         assert!(host.contains("The recipe made more than ${limits.maxCalls} calls and was stopped."));
-        assert!(host.contains("A recipe line passed ${limits.maxLineBytes} bytes."));
+        assert!(host.contains(
+            "The recipe sent more than ${maxLineBytes / 1048576} MB in one call. Split it: an animation into shots, other data into several calls."
+        ));
         assert_eq!(memory_sentence(MEMORY_BYTES), "The recipe used more than 1024 MB of memory and was stopped.");
         // The host says the same of a recipe lust's own limit stopped, and builds with the same number of bytes.
         assert!(host.contains("`The recipe used more than ${Math.floor(bytes / (1 << 20))} MB of memory and was stopped.`"));

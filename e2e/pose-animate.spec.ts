@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { unzipSync } from "fflate";
+import { acceptSheets } from "./ask-sheet";
 import { autoSliceOff, idleEngine } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 
@@ -60,6 +61,14 @@ test("Pose plays, scrubs and keeps an animation without changing the pose until 
   await page.locator(`[data-plate-select='${child}']`).click();
   await page.locator("#tabPose").click();
   await expect(page.locator("[data-pose-animation='choice'] option[value='saved-animation']")).toHaveCount(1);
+  // Opened again while Pose is in front, with another animation in it: the list has it without leaving the tab.
+  await acceptSheets(page);
+  const named = structuredClone(doc); named.mcpModel.animations["stands-up"] = { source: body, title: "It stands up", params: {}, assembly: doc.assemblies[0].id };
+  await page.locator("#projectFile").setInputFiles({ name: "named.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(named)) });
+  await expect(page.locator("#tabPose")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-pose-animation='choice'] option[value='stands-up']")).toHaveText("It stands up");
+  await page.locator("#projectFile").setInputFiles({ name: "animation.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(page.locator("[data-pose-animation='choice'] option[value='stands-up']")).toHaveCount(0);
   await page.locator("[data-pose-animation='choice']").selectOption("pose-test");
   const pose = page.locator("#pose"), before = await pose.getAttribute("data-posed");
   const parameter = page.locator("[data-pose-animation-param='fps']");

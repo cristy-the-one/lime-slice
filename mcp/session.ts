@@ -204,6 +204,8 @@ export class Session {
   tandemUntold: BridgeLeftOut[] = [];
   /** The assemblies the window was last sent, as JSON: they ride again only when they change. */
   bridgeAssembliesSent: string | null = null;
+  /** The project's animations the same way. */
+  bridgeAnimationsSent: string | null = null;
   /** The mesh data one snapshot may carry (`BRIDGE_MESH_BUDGET`); a test lowers it to leave a part out. */
   bridgeMeshBudget = BRIDGE_MESH_BUDGET;
   /** The mesh a part with uncommitted edits shows in the window, by the kernel solid it is made from. */
@@ -258,9 +260,9 @@ export class Session {
   recipeHost: RecipeHost | null = null;
   /** recipe_run sources by name, with the parameters and objects of their last apply. Saved with the project. */
   rustRecipes = new Map<string, RustRecipe>();
-  /** Animation source and parameters kept with the assembly after export. */
-  animations = new Map<string, { source: string; plugin?: string; api?: string; params: Record<string, unknown>; assembly: string }>();
-  /** Every pose_animate run of this session by its name, the ones that wrote no file too: not saved. */
+  /** Animation source and parameters kept with the assembly: of a run that was given a name or wrote a file. */
+  animations = new Map<string, { source: string; title?: string; plugin?: string; api?: string; params: Record<string, unknown>; assembly: string }>();
+  /** Every pose_animate run of this session by its name, those that got none and wrote no file too: not saved. */
   animationRuns: Session["animations"] = new Map();
   /**
    * --- Plugin steps (D7). The project's own copy of each plugin its stamped steps name, by the body's SHA-256: the
@@ -928,7 +930,7 @@ export class Session {
     const meshOnly: BridgeLeftOut[] = [];
     const meshOnlyNow: BridgeLeftOut[] = [];
     const plate: Record<string, unknown>[] = [];
-    const next: BridgeBook = { known: new Set(), objectIds: new Set(), rowHash: new Map(), assemblies: ctx.assemblies, live: ctx.live, linked: ctx.linked, left: new Map() };
+    const next: BridgeBook = { known: new Set(), objectIds: new Set(), rowHash: new Map(), assemblies: ctx.assemblies, animations: ctx.animations, live: ctx.live, linked: ctx.linked, left: new Map() };
     // Each part left out is named once per version of it (its mesh, or "no-shape"): the snapshot that left it out says
     // so, later ones do not, until that part changes again or arrives (review of #981: every receipt was partial).
     const leave = (row: PlateObject, why: BridgeLeftOut["why"], version: string) => {
@@ -1028,6 +1030,7 @@ export class Session {
     const hadSome = ctx.assemblies !== null && ctx.assemblies !== "[]";
     const sendAssemblies = assemblies !== null && (assemblies !== ctx.assemblies || name === "plate_sync") && (assemblies !== "[]" || hadSome);
     if (assemblies !== null) next.assemblies = assemblies;
+    const animations = this.animations.size ? JSON.stringify(Object.fromEntries(this.animations)) : null;
     const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
       ? { object: obj.id, meshHash: this.placedHashOf(obj) }
       : null;
@@ -1050,6 +1053,7 @@ export class Session {
       ...(sentTools.length ? { modelTools: sentTools } : {}),
       ...(change ? { change } : {}),
       ...(sendAssemblies ? { assemblies: JSON.parse(assemblies!) as unknown[] } : {}),
+      ...(animations !== null && (animations !== ctx.animations || name === "plate_sync") ? { animations: JSON.parse(animations) as Record<string, unknown> } : {}),
       ...(said.length ? { leftOut: said.slice(0, 20) } : {}),
     };
     return { payload, plateSnapshot, leftOut: [...said, ...meshOnlyNow], standing: [...leftOut, ...meshOnly], next: plateSnapshot ? next : null };
@@ -1067,7 +1071,7 @@ export class Session {
 
   /** The bookkeeping `buildBridge` starts from: what the window was sent so far. */
   bridgeBook(): BridgeBook {
-    return { known: this.bridgeLink.known, objectIds: this.bridgeObjectIds, rowHash: this.bridgeRowHash, assemblies: this.bridgeAssembliesSent, live: this.windowTakesLive(), linked: bridgeFeatures()?.has(BRIDGE_TOOLS_FEATURE) === true, left: this.bridgeLeft };
+    return { known: this.bridgeLink.known, objectIds: this.bridgeObjectIds, rowHash: this.bridgeRowHash, assemblies: this.bridgeAssembliesSent, animations: this.bridgeAnimationsSent, live: this.windowTakesLive(), linked: bridgeFeatures()?.has(BRIDGE_TOOLS_FEATURE) === true, left: this.bridgeLeft };
   }
 
   /** Keep what a snapshot sent, and the parts it left out for its receipt: `told` when a reply gives that receipt. */
@@ -1105,6 +1109,7 @@ export class Session {
     this.bridgeSeq += 1;
     const built = this.buildBridge(name, input, value, this.bridgeSeq, this.bridgeBook());
     this.keepBridge(this.bridgeSeq, built, told);
+    if (built.payload.animations) this.bridgeAnimationsSent = JSON.stringify(built.payload.animations);
     if (built.plateSnapshot) this.bridgePace.paid();
     if (built.plateSnapshot) {
       const rows = (built.payload.plate ?? []) as BridgePlateRow[];
@@ -1147,7 +1152,7 @@ export class Session {
   recordLazyBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>): void {
     this.bridgeSeq += 1;
     const seq = this.bridgeSeq;
-    const before: BridgeBook = { known: new Set(this.bridgeLink.known), objectIds: new Set(this.bridgeObjectIds), rowHash: new Map(this.bridgeRowHash), assemblies: this.bridgeAssembliesSent, live: true, linked: true, left: new Map(this.bridgeLeft) };
+    const before: BridgeBook = { known: new Set(this.bridgeLink.known), objectIds: new Set(this.bridgeObjectIds), rowHash: new Map(this.bridgeRowHash), assemblies: this.bridgeAssembliesSent, animations: this.bridgeAnimationsSent, live: true, linked: true, left: new Map(this.bridgeLeft) };
     const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
     if (bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] })) {
       this.bridgePlateSeq = seq;
@@ -1312,6 +1317,8 @@ export interface BridgeBook {
   objectIds: Set<string>;
   rowHash: Map<string, string>;
   assemblies: string | null;
+  /** The project's animations, as JSON: they ride again only when they change. */
+  animations: string | null;
   live: boolean;
   linked: boolean;
   /** Parts left out, by the version of each already named to the window. */

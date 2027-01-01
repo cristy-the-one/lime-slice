@@ -66,6 +66,21 @@ const rendered = await b.call("pose_animate", { object: finger, plugin: "wave", 
 assert.equal(rendered.ok, true, JSON.stringify(rendered));
 const direct = await b.call("pose_animate", { object: finger, source: `\n${body}`, name: "direct-wave", longEdge: 32, out: { gif: "direct.gif" } });
 assert.equal(direct.ok, true, JSON.stringify(direct));
+// A name given is kept with the project, a file written or not, as it was typed, with the script's own API level; the
+// window gets it with that call (found 2027-01-01: "Serval stands up" was listed as serval-stands-up, at API 1.8).
+const before = b.bridgeSnapshot()!.seq;
+const stands = await b.call("pose_animate", { object: finger, source: `//! title: A wave\n//! api: 1.34\n${body}`, name: "Serval stands up" });
+assert.equal(stands.ok, true, JSON.stringify(stands));
+const row = b.animations.get("serval-stands-up");
+assert.deepEqual([row?.title, row?.api], ["Serval stands up", "1.34"]);
+const told = b.bridgeSnapshot()!;
+assert.ok(Number(told.seq) > Number(before) && (told.animations as Record<string, { title?: string }>)["serval-stands-up"]?.title === "Serval stands up", JSON.stringify(Object.keys(told)));
+// Called by its slug it keeps that title; a run given no name is this session's alone, under the script's title.
+assert.equal((await b.call("pose_animate", { object: finger, plugin: "serval-stands-up", name: "serval-stands-up" })).ok, true);
+assert.equal(b.animations.get("serval-stands-up")?.title, "Serval stands up");
+assert.equal((await b.call("pose_animate", { object: finger, source: `//! title: A wave\n${body}` })).ok, true);
+assert.equal(b.animations.has("animation"), false);
+assert.equal(b.animationRuns.get("animation")?.title, "A wave");
 const project = await b.call("project_save", { name: "with-animation.lime" });
 assert.equal(project.ok, true, JSON.stringify(project));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-animation-empty-"));
@@ -73,6 +88,7 @@ const reopened = new Session(fakeEngine());
 const opened = await reopened.call("project_open", { path: String(project.path) });
 assert.equal(opened.ok, true, JSON.stringify(opened));
 assert.equal(reopened.animations.get("wave")?.assembly, b.assemblies[0]!.id);
+assert.equal(reopened.animations.get("serval-stands-up")?.title, "Serval stands up");
 const held = reopened.animations.get("wave")!;
 reopened.animations.set("wave", { ...held, api: "9.0" });
 const future = await reopened.call("pose_animate", { object: finger, plugin: "wave" });
