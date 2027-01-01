@@ -17,7 +17,7 @@ import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, membersMatching } from "./anim-members.ts";
 import { mixColours, partColourOf } from "./part-colour.ts";
-import { isPoint, isRecord } from "./values.ts";
+import { isPoint, isRecord, roundTo } from "./values.ts";
 
 export type Quaternion = [number, number, number, number];
 export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3; from?: string } };
@@ -51,7 +51,8 @@ export const isBackground = (value: unknown): value is string => typeof value ==
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
 export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** The steps of its material's pattern: the server's frames draw them (`src/pattern-paint.ts`). */ pattern?: Program; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true; /** A part for show (`forShow`): drawn, and in nobody's way. */ show?: true }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
-export interface AnimationIssue { line?: number; reason: string }
+/** A fault of the animation. One that several keys share is said once, with how many (`keys`, `gatherIssues`). */
+export interface AnimationIssue { line?: number; reason: string; keys?: number }
 /**
  * A warning. One about two parts that cross names them (`pair`), says on how many frames (`frames`), the first of them
  * (1-based) and its time, or that they already overlap at rest and the animation keeps them so (`atRest`).
@@ -288,6 +289,28 @@ export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" 
   return (first.hidden?.size ?? 0) === (last.hidden?.size ?? 0) && [...(first.hidden ?? [])].every((id) => last.hidden?.has(id));
 }
 
+/**
+ * The faults of an animation, each said once: a film sets its parts at every picture, so one missing name is a fault of
+ * hundreds of keys. Rows of one sentence are one, whatever numbers it holds after the part's name ("Arm: 95° is past
+ * ..."); the first row speaks for them, with how many keys there are and when the first is.
+ */
+export function gatherIssues(rows: readonly (AnimationIssue & { t?: number })[]): AnimationIssue[] {
+  const found = new Map<string, { row: AnimationIssue; keys: number; first: number }>();
+  for (const { t = Infinity, ...row } of rows) {
+    const named = row.reason.indexOf(": ") + 2;
+    const kind = named < 2 ? row.reason : row.reason.slice(0, named) + row.reason.slice(named).replace(/-?\d+(\.\d+)?/g, "#");
+    const known = found.get(kind);
+    if (known) { known.keys += 1; known.first = Math.min(known.first, t); }
+    else found.set(kind, { row, keys: 1, first: t });
+  }
+  return [...found.values()].map(({ row, keys, first }) => keys === 1 ? row : { ...row, reason: `${row.reason} On ${keys} keys${first < Infinity ? `, the first at ${roundTo(first, 3)} s` : ""}.`, keys });
+}
+
+/** The faults as one text, each with its line. */
+export function issuesText(issues: readonly AnimationIssue[]): string {
+  return issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ");
+}
+
 /** How far sampling has come: `frame` frames of `count` are ready. With `wait`, go on once it is settled (`SampleOptions.crossings`). */
 export interface SampleStep { frame: number; count: number; wait?: Promise<void> }
 export type SampleOutcome = AnimationResult | { issues: AnimationIssue[] };
@@ -360,7 +383,7 @@ export function sampleAnimation(animation: PoseAnimation, original: Assembly, po
  */
 export function* sampleAnimationSteps(animation: PoseAnimation, original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], options: SampleOptions = {}): Generator<SampleStep, SampleOutcome, void> {
   if (!isRecord(animation)) return { issues: [{ reason: "An animation must be an object." }] };
-  const issues: AnimationIssue[] = [], warnings: AnimationWarning[] = [];
+  const issues: (AnimationIssue & { t?: number })[] = [], warnings: AnimationWarning[] = [];
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
   const members = new Map(original.members.map((member) => [member.object, member]));
   const keyed = new Map<string, Map<number, Point>>();
@@ -382,7 +405,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const line = key?.line;
     for (const [pattern, color] of Object.entries(raw)) {
       const match = rigGroup(rig, pattern);
-      if (!match.length) { issues.push({ ...(line !== undefined ? { line } : {}), reason: `No member matches ${pattern}.` }); continue; }
+      if (!match.length) { issues.push({ ...(line !== undefined ? { line } : {}), reason: `No member matches ${pattern}.`, ...(time >= 0 ? { t: time } : {}) }); continue; }
       if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) { issues.push({ ...(line !== undefined ? { line } : {}), reason: `${pattern}: a colour needs six hex digits, such as #e07040.` }); continue; }
       for (const row of match) {
         const track = colourKeys.get(row.object) ?? new Map<number, Point>();
@@ -436,7 +459,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const keys = animation.keys.map((key) => ({ t: isRecord(key) && typeof key.t === "number" ? key.t : 0, ...(isRecord(key) && typeof key.line === "number" ? { line: key.line } : {}) } as AnimationResult["keys"][number]));
   animation.keys.forEach((key, index) => {
     if (!isRecord(key)) { issues.push({ reason: "Each key must be an object." }); return; }
-    const issue = (reason: string) => issues.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason });
+    const issue = (reason: string) => issues.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason, ...(Number.isFinite(key.t) ? { t: key.t } : {}) });
     if (!Number.isFinite(key.t) || key.t < 0 || !Number.isFinite(key.hold ?? 0) || (key.hold ?? 0) < 0 || (key.ease !== undefined && key.ease !== "linear" && key.ease !== "inOut")) { issue("A key needs a finite nonnegative time and hold, and a supported easing."); return; }
     end = Math.max(end, key.t + (key.hold ?? 0));
     if (key.hold) holds.push({ start: key.t, end: key.t + key.hold, ...(key.line !== undefined ? { line: key.line } : {}) });
@@ -590,7 +613,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   };
   const plants = options.plants ?? [];
   if (plants.some((plant) => !members.has(plant.member) || ![...plant.at, ...plant.world].every((value) => typeof value === "number" && Number.isFinite(value)))) issues.push({ reason: "A plant is in the same assembly as the drag." });
-  if (issues.length) return { issues };
+  if (issues.length) return { issues: gatherIssues(issues) };
   // Rest is each joint as the assembly was built: the pose the animation starts from. A frame solve biases toward it.
   const rest = new Map<string, number | readonly [number, number, number, number]>();
   for (const member of original.members) {

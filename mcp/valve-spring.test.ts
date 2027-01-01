@@ -224,9 +224,9 @@ fn main() {
   const plateCount = async () => ((await call("plate_list", { limit: 100 })).objects as unknown[]).length;
   const plateBefore = await plateCount();
   const named = await call("recipe_run", { source: seatOn(`Part { object: "${block}".to_string() }`), name: "seat-theirs" });
-  check("O8: a seat on parts the run did not make is refused", named.ok === false && named.reason === "model_place in a recipe places only the objects this run made (solid_new), relative to each other or the bed.", named);
+  check("O8: a seat on parts the run did not make is refused", named.ok === false && named.reason === `model_place in a recipe places only the objects this run made (solid_new), relative to each other or the bed. ${block} is none of them.`, named);
   const given = await call("recipe_run", { source: seatOn("s.object().unwrap()"), name: "seat-given", object: block });
-  check("O8: a seat on the part the run was given is refused too", given.ok === false && given.reason === "model_place in a recipe places only the objects this run made (solid_new), relative to each other or the bed.", given);
+  check("O8: a seat on the part the run was given is refused too", given.ok === false && given.reason === `model_place in a recipe places only the objects this run made (solid_new), relative to each other or the bed. ${block} is none of them.`, given);
   const theirs = session.assemblies.find((row) => row.name === "Theirs");
   const plateAfter = await plateCount();
   check("and the run is taken back: no spring is left, their assembly has no seats", plateAfter === plateBefore && !(theirs?.springs?.length), { plateAfter, plateBefore, springs: theirs?.springs });

@@ -221,7 +221,7 @@ function reread(assembly: Assembly): Assembly {
     check("the click lifts and drops while winding (rises, then falls back to its seat)", lifts.some((v) => v > 0.6 * lift) && lifts.some((v, i) => i > 0 && v < lifts[i - 1]! - 0.5 * lift), JSON.stringify(lifts.map((v) => Math.round(v * 100) / 100)));
   }
   const keyed = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { pawl: 0 } }, { t: 1, set: { pawl: 5 } }] }, going, poseOf, parts, { interference: false });
-  check("keying a click is refused", "issues" in keyed && keyed.issues.length > 0 && keyed.issues.every((row) => row.reason === "pawl: a click moves with its ratchet: key the ratchet."), JSON.stringify(keyed));
+  check("keying a click is refused", "issues" in keyed && keyed.issues.length === 1 && keyed.issues[0]!.reason === "pawl: a click moves with its ratchet: key the ratchet. On 2 keys, the first at 0 s.", JSON.stringify(keyed));
   const both = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { drum: 0, third: 0 } }, { t: 1, set: { drum: 10 } }] }, going, poseOf, parts, { interference: false });
   eq("keys on both sides of a ratchet are one train", "issues" in both && both.issues.map((row) => row.reason), ["drum and third are one gear train; key only one of them."]);
 

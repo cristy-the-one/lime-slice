@@ -20,9 +20,11 @@
 import { gotoRequest } from "../../src/model-request.ts";
 import { opBox, unionBox } from "../../src/modeling/anchors.ts";
 import { type SolidView } from "../../src/modeling/model-calls.ts";
-import { solidView } from "./sheet.ts";
-import type { ModelOp } from "../../src/model-tree.ts";
-import { CHORD, shownName } from "./shared.ts";
+import { pieceIsSheet, solidView } from "./sheet.ts";
+import { type ModelNode, type ModelOp, pathTo } from "../../src/model-tree.ts";
+import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
+import type { SheetShape } from "../../src/model-sheet.ts";
+import { CHORD, type PlateObject, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { roundTo } from "../../src/values.ts";
 
@@ -220,4 +222,36 @@ export async function ensureMeshes(session: Session): Promise<string | null> {
     obj.solid = solid;
   }
   return null;
+}
+
+/**
+ * The step a part's mesh has been open since, when it does not close at the end: the history is halved until the last
+ * step whose mesh closes stands next to the first whose mesh does not. An open sheet on the way counts as whole: its
+ * borders are what it is. Null when the modeler cannot say. The part stands on its own step again afterwards.
+ */
+export async function openedBy(session: Session, obj: PlateObject): Promise<ModelNode | null> {
+  const tree = obj.tree;
+  if (!tree) return null;
+  const path = pathTo(tree, tree.current);
+  const closes = async (node: number): Promise<boolean> => {
+    const reply = await session.treeCall(gotoRequest(tree.key, node, CHORD), "edit");
+    const solid = solidView(reply);
+    if (!solid) throw new Error("no solid");
+    if (pieceIsSheet(solid as SheetShape)) return true;
+    const edges = edgeReport(closeCracks(solid.positions), 0);
+    return edges.open + edges.nonManifold === 0;
+  };
+  let [whole, open] = [-1, path.length - 1];
+  try {
+    while (open - whole > 1) {
+      const half = (whole + open) >> 1;
+      if (await closes(path[half]!)) whole = half;
+      else open = half;
+    }
+  } catch {
+    return null;
+  } finally {
+    if (path.length > 1) await session.treeCall(gotoRequest(tree.key, tree.current, CHORD), "edit").catch(() => null);
+  }
+  return tree.nodes.get(path[open]!) ?? null;
 }

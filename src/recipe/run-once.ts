@@ -15,6 +15,7 @@ import { carriedEnv, splitPluginData } from "./plugin-data.ts";
 import type { QueueReplay } from "./queue.ts";
 import type { RecipeRunner } from "./rebuild.ts";
 import { strictQueueFailure } from "./strict.ts";
+import { partNamed } from "./place-scope.ts";
 
 /** What every run reads, a fresh one or a rebuild. */
 export interface RunInput {
@@ -146,7 +147,7 @@ export async function runOnce(input: RunInput, of: RunOf, silent: boolean): Prom
   const queued = queue.replay ? null : strictQueueFailure(input.body, queue.unreported(), notes);
   if (queued) return refuse(queued);
   if (!out.ok || !out.done) return refuse(out.reason ?? "The plugin failed.", out.line !== undefined ? { line: out.line } : {});
-  return { ok: true, calls, done: out.done, given, startReply, notes, used, left, back, refuse };
+  return { ok: true, calls, done: { ...out.done, object: partNamed(out.done.object, calls.own) }, given, startReply, notes, used, left, back, refuse };
 }
 
 /** Take an attempt out of the engine: the steps it added to `tree`, and the trees it opened. */

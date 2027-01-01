@@ -115,6 +115,7 @@ API facts that bite:
 - `s.section(&part, origin, normal)` → `Section{area, region, loops, frame}`; `sec.extrude("fuse", depth, loops)` builds in that plane.
 - A fused body that only *touches* (coincident skins) is refused — inset it so it overlaps.
 - `s.run_plugin(id, params)?.part` runs a kept plugin nested; `s.attach(&child,&parent,[x,y,z],[rx,ry,rz])` (parent frame), `s.joint(&p, {kind:"hinge", pivot, axis, min, max})`. Don't `hold` the root.
+  A part's name works wherever its object does: `s.call("model_place", {object:"Lid", to:"Base"})`, `Part { object: "Lid".to_string() }`.
   `s.attach_with(&child, &parent, at, turn, Json::obj().set("joint", …).set("material", "walnut"))` (API 1.34) is all of it
   in one call; placing and jointing no longer count against the 2000 calls.
 

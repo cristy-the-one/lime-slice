@@ -5,7 +5,8 @@
 import { lfOnly } from "../../src/values.ts";
 import { isSlug, type PluginParam, type PluginTarget } from "../../src/plugin-file.ts";
 import { randomUUID } from "node:crypto";
-import { placementOthers } from "../../src/recipe/place-scope.ts";
+import { notClosedOf } from "../../src/modeling/step-guard.ts";
+import { partNamed, placementOthers, placementRefusal, type RunParts, withPartsNamed } from "../../src/recipe/place-scope.ts";
 import { plainModelError } from "../../src/modeling/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, type Fit, memberFields, memberPose, samePose } from "../../src/assembly.ts";
@@ -38,7 +39,7 @@ import { builtText, onlySays, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { callsNear, DEFAULT_LIMITS, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT, looksOf, sameLook, type Looks } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, type RustRecipe, shownName, type ToolHandler, UNKNOWN_OBJECT, looksOf, sameLook, type Looks } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -53,7 +54,7 @@ import { environmentOf, proofData, proofText, startContext, type RunProof } from
 import { recipeFootprint, type RunFootprint } from "./kicad.ts";
 import { optionalFootprint } from "../../src/plugins/kicad-parts.ts";
 import { FOOTPRINT_NONE, footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
-import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink } from "./mesh-end.ts";
+import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink, openedBy } from "./mesh-end.ts";
 import { roundTo } from "../../src/values.ts";
 
 /** Runs of recipes since this process began, whichever session started them: they share one kernel, which keeps the steps of the last ones. */
@@ -190,12 +191,12 @@ const PIECE_LEFT_OUT = /would add a (separate (body|piece)|body that only touche
  * tell a recipe that ignored the refusal from one that fell back on another step (lust marks `let _ =`, `.is_err()`
  * and a `match` alike as unread), so the lead names them as a possibility, never as the cause.
  */
-export function skippedOn(refused: readonly { id: number; tool: string; line: number; reason: string }[], on: ReadonlyMap<number, string | null>, id: string): string {
+export function skippedOn(refused: readonly { id: number; tool: string; line: number; reason: string }[], on: ReadonlyMap<number, string | null>, id: string, who = id): string {
   const rows = refused.filter((row) => (row.tool === "model_apply" || row.tool === "model_apply_batch") && on.get(row.id) === id && PIECE_LEFT_OUT.test(row.reason));
   if (!rows.length) return "";
   const listed = rows.slice(0, 3).map((row) => `line ${row.line} ${row.tool} (${row.reason.replace(/\.$/, "")})`).join("; ");
   const more = rows.length > 3 ? `, and ${rows.length - 3} more in refused` : "";
-  return `${rows.length === 1 ? "This step was" : "These steps were"} refused earlier on ${id}, so ${rows.length === 1 ? "its piece is" : "their pieces are"} not in it: ${listed}${more}. Unless the recipe built ${rows.length === 1 ? "that piece" : "those pieces"} another way, a piece left out can leave the faces it was to cover open. `;
+  return `${rows.length === 1 ? "This step was" : "These steps were"} refused earlier on ${who}, so ${rows.length === 1 ? "its piece is" : "their pieces are"} not in it: ${listed}${more}. Unless the recipe built ${rows.length === 1 ? "that piece" : "those pieces"} another way, a piece left out can leave the faces it was to cover open. `;
 }
 
 /**
@@ -484,6 +485,25 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (obj) touched.set(id, obj.tree?.current ?? null);
     if (obj?.tree) firstNew.set(id, obj.tree.nextId);
   };
+  /** The line each step of this run came from, by part and step (`1:obj_4`). A queue's steps stand last, in its order. */
+  const stepLines = new Map<string, number>();
+  const noteSteps = (id: string, first: number, sites: readonly RecipeCallSite[]) => {
+    const next = this.find(id)?.tree?.nextId ?? 0;
+    for (let node = first; node < next; node += 1) stepLines.set(`${node}:${id}`, sites[Math.max(0, sites.length - (next - node))]!.line);
+  };
+  /**
+   * Why a part of the run stays off the plate, by its name: a mesh that does not close is told with the step it has
+   * been open since, and that step's line.
+   */
+  const notKept = async (id: string, why: string): Promise<{ who: string; why: string; line?: number }> => {
+    const obj = this.find(id);
+    const who = obj ? `${shownName(obj.name)} (${id})` : id;
+    const open = obj && notClosedOf(why);
+    const step = open ? await openedBy(this, obj) : null;
+    if (!open || !step) return { who, why };
+    const line = stepLines.get(`${step.id}:${id}`);
+    return { who, why: `${open} It has been open since ${step.parent === null ? "its first step" : step.name ?? step.label}${line !== undefined ? `, ${lineText(map, line)}` : ""}.`, ...(line !== undefined ? { line: locate(map, line).line } : {}) };
+  };
   if (objectArg) touch(objectArg);
   if (checkpoint?.selected && this.find(checkpoint.selected)) this.selected = checkpoint.selected;
   const ctx: CallMeta = { progressToken: meta?.progressToken, signal: meta?.signal };
@@ -509,7 +529,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     // --- API 1.16. A kept plugin run inside this one: the parts it made become this run's, to place and keep or take back.
     if (site.tool === "plugin_run") {
       const ran = await this.pluginRunNested(site.args, { stack: [...(nested?.stack ?? []), selfId], pins, deadline, limits, meta });
-      for (const id of ran.made) if (!created.includes(id)) created.push(id);
+      for (const id of ran.made) if (!created.includes(id)) { created.push(id); noteSteps(id, 0, [site]); }
       for (const [id, code] of ran.used) if (!usedPlugins.has(id)) usedPlugins.set(id, code);
       for (const note of ran.notes) if (notes.length < 200) notes.push(note);
       return ran.reply;
@@ -575,12 +595,9 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     }
     // Placing changes no history step, so a run could not take it back on a part it did not make.
     if (site.tool === "model_place" || site.tool === "object_place") {
-      const target = typeof site.args.object === "string" ? site.args.object : this.selected;
-      const others = placementOthers(site.args);
-      const targets = site.tool === "model_place" && Array.isArray(site.args.objects) ? site.args.objects : [target];
-      if (targets.some((id) => typeof id !== "string" || !created.includes(id)) || others.some((id) => !created.includes(id))) {
-        return { ok: false, error: `${site.tool} in a recipe places only the objects this run made (solid_new), relative to each other or the bed.` };
-      }
+      const targets = site.tool === "model_place" && Array.isArray(site.args.objects) ? site.args.objects : [typeof site.args.object === "string" ? site.args.object : this.selected];
+      const why = placementRefusal(site.tool, [...targets, ...placementOthers(site.args)], (id) => created.includes(id));
+      if (why) return { ok: false, error: why };
     }
     // --- O8 (D11.1). A recipe touches only the part it was given and the parts it made, so a plugin from someone
     // else cannot reach the user's other parts.
@@ -591,9 +608,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       }
       // A read of a second part (measure {to}) reaches no further than a change does.
       if (site.tool === "measure" && typeof site.args.to === "string") {
-        const named = resolvePartRef(this.objects, site.args.to);
-        const other = "id" in named ? named.id : site.args.to;
-        if (other !== objectArg && !created.includes(other)) {
+        if (site.args.to !== objectArg && !created.includes(site.args.to)) {
           return { ok: false, error: `A recipe can read only the part it was given and the parts it made; ${site.args.to} is neither. Pass it as object to run on it.` };
         }
       }
@@ -611,6 +626,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     const near = callsNear(limits.spent?.calls ?? 0, limits);
     this.noteStage(`recipe ${name}: call ${site.id}${about !== undefined ? ` of about ${Math.max(about, site.id)}` : ""}, ${lineText(map, site.line)} (${site.tool})${near ? `; ${near}` : ""}`);
     let value: Record<string, unknown>;
+    const first = this.find(typeof site.args.object === "string" ? site.args.object : this.selected ?? "")?.tree?.nextId ?? 0;
     this.meshDeferNow = deferring;
     try {
       value = await this.runCall(site.tool, site.args, ctx, true);
@@ -619,7 +635,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     } finally {
       this.meshDeferNow = false;
     }
-    if (site.tool === "solid_new" && typeof value.object === "string" && value.ok !== false) created.push(value.object);
+    if (site.tool === "solid_new" && typeof value.object === "string" && value.ok !== false) {
+      created.push(value.object);
+      noteSteps(value.object, 0, [site]);
+    }
     if (value.ok === false) {
       const { ok: _ok, reason, ...extra } = value;
       if (refusedArgs.size < 50) refusedArgs.set(site.id, site.args);
@@ -629,6 +648,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       return { ok: false, error: typeof reason === "string" ? reason : typeof failedStep === "string" ? failedStep : `${site.tool} was refused.`, extra };
     }
     const target = typeof site.args.object === "string" ? site.args.object : this.selected;
+    if (target && site.tool !== "solid_new") noteSteps(target, first, [site]);
     // A rerun that sets a material, colour or glow leaves the part where the person placed it.
     if (site.tool === "object_place" && !onlySays(site.tool, site.args)) placed.add(target);
     if (site.tool === "model_place" && !onlySays(site.tool, site.args)) {
@@ -692,7 +712,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       for (const id of created) {
         const part = this.find(id)!;
         const reason = await this.commitObject(part);
-        if (reason) return { ok: false, error: `The checkpoint could not commit ${id}: ${reason}` };
+        if (reason) {
+          const kept = await notKept(id, reason);
+          return { ok: false, error: `The checkpoint could not commit ${kept.who}: ${kept.why}` };
+        }
       }
       const reply: RecipeReply = { ok: true, result: { ok: true } };
       const nextEvents = [...journal, { site: structuredClone(site), reply }];
@@ -757,8 +780,12 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       const lastSite = ops[ops.length - 1]!.site;
       this.noteStage(`recipe ${name}: call ${lastSite.id}, building ${ops.length} queued applies as ${groups.length} boolean${groups.length === 1 ? "" : "s"}, ${lineText(map, lastSite.line)}`);
       const rows = ops.map((q) => ({ op: bakedOps.get(q.op)!.op, ...(typeof q.op.label === "string" ? { label: q.op.label } : {}), ...(q.tool ? { box: q.tool.box } : {}) }));
+      const first = obj.tree?.nextId ?? 0;
       const done = await this.applyQueued(obj, rows, groups, () => queue.stopped());
-      if (done.ok) applied += ops.length;
+      if (done.ok) {
+        applied += ops.length;
+        noteSteps(object, first, ops.map((q) => q.site));
+      }
       return done;
     },
     applyOne: (site) => call(site),
@@ -769,9 +796,16 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   // 1.24 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.24 or
   // later, or a new one that declares no API, gives centre or corner (ops::boolean_centre, ops::boolean_corner).
   const keepOrigin = keepsOrigin(plugin?.api ?? rebuild?.stamp.api ?? declaredApi(source) ?? (rerun ? `${ORIGIN_RETIRED_AT[0]}.${ORIGIN_RETIRED_AT[1] - 1}` : null));
+  /** The parts a call of this run may name, by id or by name: the one it was given and those it made. */
+  const own: RunParts = {
+    has: (id) => id === objectArg || created.includes(id),
+    all: () => [objectArg, ...created].flatMap((id) => (id === undefined ? [] : this.find(id) ?? [])),
+  };
   const queued = (site: RecipeCallSite): Promise<RecipeReply> => {
-    const why = keepOrigin ? null : newOriginRefusal(site.tool, site.args, ORIGIN_REFUSAL_RECIPE);
-    return why ? Promise.resolve({ ok: false, error: why }) : queue.call(site, call);
+    const named = withPartsNamed(site.args, own);
+    if ("reason" in named) return Promise.resolve({ ok: false, error: named.reason });
+    const why = keepOrigin ? null : newOriginRefusal(site.tool, named.args, ORIGIN_REFUSAL_RECIPE);
+    return why ? Promise.resolve({ ok: false, error: why }) : queue.call(named.args === site.args ? site : { ...site, args: named.args }, call);
   };
   const timings = new Map<string, { line: number; tool: string; calls: number; ms: number; sink: KernelSink }>();
   /** The kernel's timing for this run's tree calls (mesh-end.ts); the calls that follow the recipe's end are kept apart. */
@@ -829,6 +863,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   let out;
   try {
     out = await host.run(built.exe, start, input.profile === true ? profiledCall : journalCall, limits, meta?.signal, (fraction, message) => this.noteStage(message || `recipe ${name}`, fraction));
+    if (out.done) out.done.object = partNamed(out.done.object, own);
     // --- docs/plan-native-recipes.md 7.1: `done` builds what is still queued, before the parts are kept.
     if (out.ok && out.done && queue.holding) {
       // The recipe's program has ended, so its clock (`out.ms`) has stopped: this build is timed here and added to
@@ -1052,10 +1087,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (rebuilt?.broken && obj === only) continue;
     const committed = await commitOne(id);
     if (committed.ok === false) {
+      const kept = await notKept(id, String(committed.reason ?? "The commit was refused."));
       const undone = await rollback();
       for (const back of committedTouched) await commitOne(back);
-      const why = String(committed.reason ?? "The commit was refused.");
-      return { ok: false, code: "recipe-commit", reason: `${skippedOn(refused, refusedOn, id)}The recipe ran, but ${id} could not be committed to the plate: ${why} The run was taken back.`, object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
+      return { ok: false, code: "recipe-commit", reason: `${skippedOn(refused, refusedOn, id, kept.who)}The recipe ran, but ${kept.who} could not be committed to the plate: ${kept.why} The run was taken back.`, ...(kept.line !== undefined ? { line: kept.line } : {}), object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
     }
     if (before !== undefined) committedTouched.push(id);
   }

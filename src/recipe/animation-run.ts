@@ -1,6 +1,6 @@
 /** App-side animation script execution. Sampling uses the same rig and interpolation as MCP. */
 import type { Assembly, PoseOf } from "../assembly.ts";
-import { animationRig, type AnimationPart, type AnimationResult, type PoseAnimation } from "../pose-anim.ts";
+import { animationRig, type AnimationPart, type AnimationResult, type PoseAnimation, issuesText } from "../pose-anim.ts";
 import { CANCELLED, sampleAnimationInBackground } from "../pose-anim-sample.ts";
 import { RIG_READ_TOOLS, rigRead } from "../rig-reads.ts";
 import type { AppRecipes } from "./tauri.ts";
@@ -69,7 +69,7 @@ export async function runAppAnimation(recipes: AppRecipes, name: string, source:
         ...(signal ? { signal } : {}), ...(options.transfer ? { transfer: true } : {}), ...(options.worker === false ? { worker: false } : {}), ...(options.ignore ? { ignore: options.ignore } : {}),
       });
       onStage?.({ stage: "finish" });
-      if ("issues" in result) { issues = result.issues; return { ok: false, error: issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") }; }
+      if ("issues" in result) { issues = result.issues; return { ok: false, error: issuesText(issues) }; }
       result.warnings.unshift(...skippedColours.map((reason) => ({ reason })));
       sampled = result;
       return { ok: true, result: { frames: result.frames.length, durationS: result.durationS, fps: result.fps, keys: result.keys } };
@@ -77,7 +77,8 @@ export async function runAppAnimation(recipes: AppRecipes, name: string, source:
     return { ok: false, error: "That animation call is not available." };
   }, ANIMATION_LIMITS, signal);
   if (signal?.aborted) return { ok: false, reason: CANCELLED };
-  if (!run.ok || issues) return { ok: false, reason: run.reason ?? issues?.[0]?.reason ?? "The animation failed.", ...(issues ? { issues } : {}) };
+  // What is wrong with the animation is the reason, not how the script ended on it: a panic, or no word at all.
+  if (!run.ok || issues) return { ok: false, reason: issues ? issuesText(issues) : run.reason ?? "The animation failed.", ...(issues ? { issues } : {}) };
   if (!sampled || !spec) return { ok: false, reason: "The script ended without an animation." };
   return { ok: true, result: sampled, spec, ...(camera ? { camera } : {}), notes: [...notes, ...(run.notes ?? [])], used: names.used(), colourOnly: names.colourOnly() };
 }

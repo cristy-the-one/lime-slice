@@ -185,11 +185,19 @@ export function meshGuard(
   return { reason: damagedReason(fresh.count, at), damaged: true };
 }
 
+const NOT_CLOSED = "The solid's mesh does not close";
+const NOT_CLOSED_NEXT = " model_check lists where they are; undo or move the step that made them.";
+
+/** `why` for a part that is gone with its run, when it is `notClosedReason`'s sentence: without the next step to take. Null for another. */
+export function notClosedOf(why: string): string | null {
+  return why.startsWith(NOT_CLOSED) ? why.replace(NOT_CLOSED_NEXT, "") : null;
+}
+
 /** Why a mesh that does not close stays off the plate, with where the first open and touching edges are: in the solid's frame, as model_check lists them. */
 export function notClosedReason(report: EdgeReport): string {
   const at = (p: Vec3) => `(${p.join(", ")})`;
   const parts: string[] = [];
   if (report.open > 0) parts.push(`${report.open} open edge${report.open === 1 ? "" : "s"}${report.openAt[0] ? `, the first at ${at(report.openAt[0].at)}` : ""}`);
   if (report.nonManifold > 0) parts.push(`${report.nonManifold} edge${report.nonManifold === 1 ? "" : "s"} where pieces meet only along a line${report.nonManifoldAt[0] ? `, the first at ${at(report.nonManifoldAt[0].at)}` : ""}`);
-  return `The solid's mesh does not close: ${parts.join(", and ")}. It was not put on the plate, because the slicer would have to guess at the gaps. model_check lists where they are; undo or move the step that made them.`;
+  return `${NOT_CLOSED}: ${parts.join(", and ")}. It was not put on the plate, because the slicer would have to guess at the gaps.${NOT_CLOSED_NEXT}`;
 }

@@ -3,6 +3,7 @@
 
 use std::f64::consts::PI;
 
+use base64::Engine;
 use serde_json::{json, Value};
 
 fn require() -> bool {
@@ -152,4 +153,70 @@ fn an_ellipsoid_is_a_stretched_sphere() {
     near(volume(&apply("e", 0, 2, &turned)) - 16_000.0, whole / 2.0, whole * 0.005);
     let flat = apply("e", 0, 3, &json!({ "kind": "boolean", "op": "fuse", "primitive": "ellipsoid", "origin": [20.0, 20.0, 10.0], "size": [12.0, 0.0, 6.0], "turn": [0.0, 0.0, 0.0] }));
     assert_eq!(flat["error"].as_str(), Some("An ellipsoid needs a positive width along each axis"), "{flat}");
+}
+
+/// Edges of the mesh that do not join exactly two triangles, corners matched bit for bit.
+fn loose_edges(reply: &Value) -> usize {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(reply["positions"].as_str().expect("positions")).expect("base64");
+    let corner = |at: &[u8]| {
+        let word = |k: usize| f32::from_le_bytes(at[k..k + 4].try_into().expect("four bytes")) + 0.0;
+        [word(0).to_bits(), word(4).to_bits(), word(8).to_bits()]
+    };
+    let mut uses = std::collections::HashMap::new();
+    for triangle in bytes.chunks_exact(36) {
+        let p = [corner(&triangle[0..12]), corner(&triangle[12..24]), corner(&triangle[24..36])];
+        for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+            if a != b {
+                *uses.entry((a.min(b), a.max(b))).or_insert(0usize) += 1;
+            }
+        }
+    }
+    uses.values().filter(|&&count| count != 2).count()
+}
+
+/// The rings of a tube of radius `tube` along a coil, each starting where the one before it does, carried along square to
+/// the way, as `src/modeling/sweep.ts` lays them: `turn` is X, then Y, then Z.
+fn coil_rings(turns: f64, rise: f64, per_turn: usize, tube: f64) -> Vec<Value> {
+    const COIL: f64 = 10.6;
+    let count = (turns * per_turn as f64).round() as usize;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f64; 3]| {
+        let n = dot(a, a).sqrt();
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let mut u = [0.0, 0.0, 0.0];
+    (0..=count)
+        .map(|i| {
+            let along = i as f64 / count as f64;
+            let angle = along * turns * 2.0 * PI;
+            let w = unit([-COIL * angle.sin() * turns * 2.0 * PI, COIL * angle.cos() * turns * 2.0 * PI, rise]);
+            if i == 0 {
+                u = cross([0.0, 0.0, 1.0], w);
+            }
+            let on = dot(u, w);
+            u = unit([u[0] - w[0] * on, u[1] - w[1] * on, u[2] - w[2] * on]);
+            let v = cross(w, u);
+            let turn = [v[2].atan2(w[2]).to_degrees(), (-u[2]).asin().to_degrees(), u[1].atan2(u[0]).to_degrees()];
+            json!({ "origin": [COIL * angle.cos(), COIL * angle.sin(), rise * along], "turn": turn, "radius": tube })
+        })
+        .collect()
+}
+
+/// A tube wound into a coil, up and down, loose and close: it was refused, or its skin turned through itself, where
+/// Open CASCADE chose again where each ring starts.
+#[test]
+fn a_coil_keeps_its_rings_lined_up() {
+    if block("coil").is_none() {
+        return;
+    }
+    for (i, (turns, rise)) in [(8.0, 88.0), (8.0, 40.0), (8.0, -40.0), (8.0, -60.0), (8.0, -88.0), (8.0, -95.0)].into_iter().enumerate() {
+        let key = format!("coil-{i}");
+        let op = json!({ "kind": "loft", "op": "fuse", "sections": coil_rings(turns, rise, 20, 1.75) });
+        let built = call(json!({ "call": "open", "key": key, "feature": op, "chordMm": 0.05 }));
+        let length = f64::hypot(2.0 * PI * 10.6 * turns, rise);
+        near(volume(&built), PI * 1.75 * 1.75 * length, 25.0);
+        assert_eq!(built["fingerprint"]["faces"], json!(3), "one wall and two ends, rise {rise}");
+        assert_eq!(loose_edges(&built), 0, "the mesh closes, rise {rise}");
+    }
 }
