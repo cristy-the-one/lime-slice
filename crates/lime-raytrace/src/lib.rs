@@ -316,6 +316,16 @@ fn quantize_key(x: f32, y: f32, z: f32) -> (i64, i64, i64) {
     ((x * 1000.0).round() as i64, (y * 1000.0).round() as i64, (z * 1000.0).round() as i64)
 }
 
+/// The angle of a triangle at one of its corners.
+fn corner_angle(t: &GpuTriangle, key: (i64, i64, i64)) -> f32 {
+    let p = [Vec3::new(t.v0x, t.v0y, t.v0z), Vec3::new(t.v1x, t.v1y, t.v1z), Vec3::new(t.v2x, t.v2y, t.v2z)];
+    let Some(i) = p.iter().position(|q| quantize_key(q.x, q.y, q.z) == key) else { return 0.0 };
+    let (a, b) = (p[(i + 1) % 3].sub(p[i]).norm(), p[(i + 2) % 3].sub(p[i]).norm());
+    a.dot(b).clamp(-1.0, 1.0).acos()
+}
+
+/// A corner's normal is the mean of the faces round it, each by its angle there: how many slivers a face was cut into
+/// must not turn it, or glass looks wavy.
 fn compute_smooth_normals(tris: &mut [GpuTriangle], crease_deg: f32) {
     if tris.is_empty() || crease_deg <= 0.0 { return; }
     let cos_thresh = (crease_deg * PI / 180.0).cos();
@@ -330,13 +340,14 @@ fn compute_smooth_normals(tris: &mut [GpuTriangle], crease_deg: f32) {
     tris.par_iter_mut().for_each(|t| {
         let gn = Vec3::new(t.gnx, t.gny, t.gnz);
         let smooth = |px: f32, py: f32, pz: f32| -> Vec3 {
-            let Some(list) = buckets.get(&quantize_key(px, py, pz)) else { return gn };
+            let key = quantize_key(px, py, pz);
+            let Some(list) = buckets.get(&key) else { return gn };
             let mut acc = Vec3::default();
             for &idx in list {
                 let o = &orig[idx as usize];
                 let ogn = Vec3::new(o.gnx, o.gny, o.gnz);
                 if ogn.dot(gn) >= cos_thresh {
-                    acc = acc.add(ogn);
+                    acc = acc.add(ogn.scale(corner_angle(o, key)));
                 }
             }
             if acc.len_sq() > 1e-10 { acc.norm() } else { gn }
@@ -687,6 +698,35 @@ fn bvh_occluded(nodes: &[GpuBvhNode], tris: &[GpuTriangle], mats: &[GpuMaterial]
     false
 }
 
+/// From here on a part counts as clear glass: a ray looks through it, and a lamp shines through it.
+const CLEAR: f32 = 0.85;
+
+/// How much of a lamp's light comes straight through: none past anything solid, tinted by every clear surface on the way.
+fn let_through(scene: &SceneData, r: &Ray, t_min: f32, t_max: f32) -> Vec3 {
+    let (nodes, mut light) = (&scene.nodes, Vec3::splat(1.0));
+    if nodes.is_empty() || !hit_aabb(&nodes[0], r, t_min, t_max) { return light; }
+    let mut stack = [0u32; 64];
+    let mut sp = 1usize;
+    while sp > 0 {
+        sp -= 1;
+        let node = &nodes[stack[sp] as usize];
+        if node.count > 0 {
+            for tri in &scene.tris[node.first as usize..(node.first + node.count) as usize] {
+                let Some(hit) = hit_tri(tri, &scene.mats, r, t_min, t_max) else { continue };
+                let mat = &scene.mats[hit.mat_id as usize];
+                if mat.transmission < CLEAR { return Vec3::default(); }
+                let share = mat.transmission * (1.0 - fresnel_dielectric(hit.normal.dot(r.dir).abs(), mat.ior));
+                light = light.mul(Vec3::new(mat.base_r, mat.base_g, mat.base_b).scale(share));
+            }
+        } else {
+            for child in [node.first, node.first + 1] {
+                if sp < 64 && hit_aabb(&nodes[child as usize], r, t_min, t_max) { stack[sp] = child; sp += 1; }
+            }
+        }
+    }
+    light
+}
+
 fn sample_env(dir: Vec3, p: &GpuRenderParams, primary: bool) -> Vec3 {
     if primary && p.backdrop[0] >= 0.0 {
         return Vec3::new(p.backdrop[0], p.backdrop[1], p.backdrop[2]);
@@ -830,14 +870,13 @@ fn mesh_light(scene: &SceneData, hit: &Hit, orig: Vec3, rng: &mut u64) -> Option
     if d2 <= 1e-6 { return None; }
     let ray = Ray::new(orig, delta);
     let facing = Vec3::new(t.gnx, t.gny, t.gnz).dot(ray.dir).abs();
-    if hit.normal.dot(ray.dir) <= 0.0 || facing <= 0.0
-        || bvh_occluded(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, d2.sqrt() - 2e-3) {
-        return None;
-    }
+    if hit.normal.dot(ray.dir) <= 0.0 || facing <= 0.0 { return None; }
+    let through = let_through(scene, &ray, 1e-3, d2.sqrt() - 2e-3);
+    if through.max_comp() <= 0.0 { return None; }
     let glows = &scene.mats[t.mat_id as usize];
     Some(Lamp {
         dir: ray.dir,
-        light: if glows.steps > 0 { pattern::light(glows, &scene.steps, point) } else { Vec3::new(lt.cr, lt.cg, lt.cb) },
+        light: if glows.steps > 0 { pattern::light(glows, &scene.steps, point) } else { Vec3::new(lt.cr, lt.cg, lt.cb) }.mul(through),
         pdf: lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing),
     })
 }
@@ -910,7 +949,9 @@ fn direct_lighting(scene: &SceneData, p: &GpuRenderParams, at: &Surface, gloss: 
     let &Surface { hit, mat, albedo, v } = at;
     let mut total = Vec3::default();
     let orig = hit.point.add(hit.geo_normal.scale(1e-3));
-    for lt in scene.lights.iter().take(STUDIO_LIGHTS) {
+    // In clear glass the sky shows the studio's lights already.
+    let studio = if mat.transmission < CLEAR { STUDIO_LIGHTS } else { 0 };
+    for lt in scene.lights.iter().take(studio) {
         let lp = Vec3::new(lt.px, lt.py, lt.pz);
         let lb = Onb::from_normal(lp.sub(orig).norm());
         let (dx, dy) = sample_disk(rng);
@@ -948,6 +989,8 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
     let mut glossy: Option<f32> = None;
     let mut sampled_diffuse = false;
     let mut scattered = false;
+    // The ray as it left the last surface that was not passed straight through: the shadow rays to the lamps began there.
+    let mut from = ray;
     for bounce in 0..=p.max_bounces {
         let Some(mut hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
             radiance = radiance.add(throughput.mul(sample_env(ray.dir, p, bounce == 0)));
@@ -958,15 +1001,16 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
         let v = ray.dir.neg();
         let emit = Vec3::new(mat.emit_r, mat.emit_g, mat.emit_b);
         if !sampled_diffuse && emit.max_comp() > 0.0 {
-            let share = glossy.map_or(1.0, |pdf| pdf / (pdf + lamp_pdf(scene, ray.orig, ray.dir, &hit)));
+            let share = glossy.map_or(1.0, |pdf| pdf / (pdf + lamp_pdf(scene, from.orig, from.dir, &hit)));
             let seen = throughput.mul(emit).scale(share);
             radiance = radiance.add(if scattered { seen.clamp_max(BRIGHTEST) } else { seen });
         }
-        glossy = None;
-        sampled_diffuse = false;
+        let asked = (glossy.take(), std::mem::take(&mut sampled_diffuse));
         let ndv = hit.normal.dot(v).clamp(1e-5, 1.0);
         let gloss = Gloss::of(mat, albedo, ndv);
-        let direct = mat.transmission < 0.85;
+        // Glass is hardly ever wholly clear. What is left of it asks the lamps too: by chance alone it finds them rarely,
+        // and each time leaves a white speck.
+        let direct = mat.transmission < 0.9995;
         if direct {
             let light = direct_lighting(scene, p, &Surface { hit: &hit, mat, albedo, v }, Some(&gloss), rng);
             radiance = radiance.add(throughput.mul(if scattered { light.clamp_max(BRIGHTEST) } else { light }));
@@ -1016,6 +1060,8 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
         }
         let off = if is_trans { hit.geo_normal.neg() } else { hit.geo_normal };
         ray = Ray::new(hit.point.add(off.scale(1e-3)), next_dir);
+        // A lamp behind clear glass has shone through it already.
+        if is_trans && mat.transmission >= CLEAR { (glossy, sampled_diffuse) = asked; } else { from = ray; }
     }
     if radiance.is_finite() { radiance } else { Vec3::default() }
 }
@@ -1093,6 +1139,17 @@ fn pixel_seed(x: usize, y: usize) -> u64 {
     (y as u64 * 1973 + x as u64 * 9277 + 26_699).wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1)
 }
 
+/// Where in and about a pixel a sample goes: a Blackman-Harris window 1.5 pixels wide, as in Cycles. A plain square leaves
+/// hard steps on every edge.
+fn soft_offset(rng: &mut u64) -> f32 {
+    for _ in 0..16 {
+        let u = rng_next(rng);
+        let c = |times: f32| (times * 2.0 * PI * u).cos();
+        if rng_next(rng) < 0.35875 - 0.48829 * c(1.0) + 0.14128 * c(2.0) - 0.01168 * c(3.0) { return 0.5 + 1.5 * (u - 0.5); }
+    }
+    0.5
+}
+
 fn render_cpu(scene: &SceneData, p: &GpuRenderParams) -> Vec<Pixel> {
     let w = p.width as usize;
     let n = p.samples.max(1) as f32;
@@ -1101,7 +1158,7 @@ fn render_cpu(scene: &SceneData, p: &GpuRenderParams) -> Vec<Pixel> {
         let mut rng = rng_seed(pixel_seed(x, y));
         let (mut acc, mut squares) = (Vec3::default(), 0.0);
         for _ in 0..p.samples.max(1) {
-            let (jx, jy) = if n > 1.0 { (rng_next(&mut rng), rng_next(&mut rng)) } else { (0.5, 0.5) };
+            let (jx, jy) = if n > 1.0 { (soft_offset(&mut rng), soft_offset(&mut rng)) } else { (0.5, 0.5) };
             let ray = camera_ray(p, x as f32 + jx, y as f32 + jy);
             let col = if p.engine == 0 { trace_cpu_cycles(scene, p, ray, &mut rng) } else { trace_cpu_eevee(scene, p, ray, &mut rng) };
             acc = acc.add(col);

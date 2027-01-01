@@ -626,3 +626,155 @@ fn the_tree_is_the_same_on_one_thread_and_on_many() {
     assert!(grown.iter().zip(&nodes).all(|(a, b)| words(a) == words(b)), "the nodes differ");
     assert!(one.iter().zip(&many).all(|(a, b)| [a.v0x, a.v1y, a.v2z, a.n0x].map(f32::to_bits) == [b.v0x, b.v1y, b.v2z, b.n0x].map(f32::to_bits)), "the triangles are in another order");
 }
+
+/// A flat piece: its middle, half its sides along X and Y, and its height.
+fn sheet(x: f32, y: f32, w: f32, h: f32, z: f32) -> String {
+    let (a, b, c, d) = (format!("vertex {} {} {z}", x - w, y - h), format!("vertex {} {} {z}", x + w, y - h), format!("vertex {} {} {z}", x + w, y + h), format!("vertex {} {} {z}", x - w, y + h));
+    [&a, &b, &c, &a, &c, &d].map(String::as_str).join("\n")
+}
+
+/// Seen from above, 96 x 96 pixels over 60 mm of a matt floor of one colour, lit only by what glows in `more`.
+fn from_above(device: &str, floor: &str, samples: u32, denoise: u8, more: Vec<Value>) -> Vec<u8> {
+    let mut parts = vec![json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 300.0, 300.0, 0.0)), "color": floor, "look": { "roughness": 1.0, "coat": 0.0 } })];
+    parts.extend(more);
+    raw_frame(&json!({
+        "parts": parts, "engine": "cycles", "floor": "none", "device": device, "lighting": "lamps", "exposure": 1.0, "width": 96, "height": 96,
+        "samples": samples, "bounces": 6, "returnRgb": true, "denoise": denoise, "eye": [0, 0, 150], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 22.6
+    }))
+}
+
+fn greens(image: &[u8]) -> Vec<i32> { image.chunks(3).map(|p| i32::from(p[1])).collect() }
+
+fn middle(mut v: Vec<i32>) -> i32 { v.sort_unstable(); v[v.len() / 2] }
+
+/// The pixels that are `by` brighter, or with a minus darker, than the middle of the 25 round them.
+fn lone(image: &[u8], by: i32) -> Vec<usize> {
+    let seen = greens(image);
+    (2..94).flat_map(|y| (2..94).map(move |x| y * 96 + x)).filter(|&i| {
+        let near = middle((0..25).map(|k| seen[i + k % 5 + k / 5 * 96 - 194]).collect());
+        (seen[i] - near) * by.signum() > by.abs()
+    }).collect()
+}
+
+fn specks(image: &[u8], by: i32) -> usize { lone(image, by).len() }
+
+fn check_lamp_through_glass(device: &str) {
+    let lamp = || json!({ "stlB64": STANDARD.encode(sheet(70.0, 0.0, 10.0, 10.0, 60.0)), "color": "#ffffff", "glow": 30 });
+    let pane = |color: &str, clear: f32| json!({ "stlB64": STANDARD.encode(sheet(70.0, 0.0, 30.0, 30.0, 50.0)), "color": color, "look": { "roughness": 0.02, "coat": 0.0, "clear": clear } });
+    let mean = |v: Vec<i32>| v.iter().sum::<i32>() / v.len() as i32;
+    let lit = |more: Vec<Value>| mean(greens(&from_above(device, "#c0c0c0", 256, 0, more)));
+    let (open, glass, solid) = (lit(vec![lamp()]), lit(vec![lamp(), pane("#ffffff", 1.0)]), lit(vec![lamp(), pane("#ffffff", 0.0)]));
+    assert!(open > 60 && solid < open / 4, "{device}: the lamp lights the floor ({open}), a board stops it ({solid})");
+    // Once by its shadow ray, and not again when a path finds the lamp behind the glass.
+    assert!((glass - open).abs() < open / 20, "{device}: clear glass lets it through once: {glass} of {open}");
+    // Twice through the same colour: red glass leaves red light.
+    let red = from_above(device, "#c0c0c0", 64, 0, vec![lamp(), pane("#ff2020", 1.0)]);
+    let (r, g): (Vec<i32>, Vec<i32>) = red.chunks(3).map(|p| (i32::from(p[0]), i32::from(p[1]))).unzip();
+    assert!(middle(r) > 3 * middle(g), "{device}: and tints it");
+}
+
+#[test]
+fn a_lamp_shines_through_clear_glass() { check_lamp_through_glass("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_lamp_shines_through_clear_glass() { check_lamp_through_glass("gpu"); }
+
+fn check_glass_without_specks(device: &str) {
+    // A small bright lamp beside the picture lights the little in the glass that is not clear. Below it all is black.
+    let lamp = json!({ "stlB64": STANDARD.encode(sheet(60.0, 0.0, 4.0, 4.0, 40.0)), "color": "#ffffff", "glow": 300 });
+    let pane = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 40.0, 40.0, 10.0)), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.94 } });
+    let count = specks(&from_above(device, "#000000", 32, 0, vec![lamp, pane]), 40);
+    assert!(count < 5, "{device}: {count} white specks of 8464 pixels");
+}
+
+#[test]
+fn glass_that_is_not_wholly_clear_has_no_specks() { check_glass_without_specks("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_glass_that_is_not_wholly_clear_has_no_specks() { check_glass_without_specks("gpu"); }
+
+#[test]
+fn denoise_leaves_no_black_dots() {
+    // Most shadow rays go to a large lamp behind a board and come back empty. Many pixels never find the small lamp that
+    // does light the floor: all their samples agree on black.
+    let hidden = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 60.0, 60.0, 190.0)), "color": "#ffffff", "glow": 40 });
+    let board = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 150.0, 150.0, 170.0)), "color": "#000000" });
+    let lamp = json!({ "stlB64": STANDARD.encode(sheet(60.0, 0.0, 6.0, 6.0, 60.0)), "color": "#ffffff", "glow": 60 });
+    let of = |denoise| specks(&from_above("cpu", "#c0c0c0", 24, denoise, vec![hidden.clone(), board.clone(), lamp.clone()]), -20);
+    let (before, after) = (of(0), of(50));
+    assert!(before > 1000, "the raw picture has them: {before}");
+    assert!(after < 10, "{after} black dots are left of {before}");
+}
+
+#[test]
+fn denoise_keeps_what_a_metal_mirrors() {
+    // Bright stripes overhead, 3 mm wide, in a polished plate. Neighbours differ all over it, and none of that is grain.
+    let plate = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 60.0, 60.0, 1.0)), "color": "#d0d0d0", "look": { "roughness": 0.05, "metal": 1.0, "coat": 0.0 } });
+    let stripes = (-20..=20).map(|i| json!({ "stlB64": STANDARD.encode(sheet(i as f32 * 6.0, 0.0, 1.5, 120.0, 20.0)), "color": "#ffffff", "glow": 1 }));
+    let seen = |samples, denoise| {
+        // From the side, under the stripes, so that they do not stand in the way.
+        let mut parts = vec![plate.clone()];
+        parts.extend(stripes.clone());
+        raw_frame(&json!({
+            "parts": parts, "engine": "cycles", "floor": "none", "device": "cpu", "lighting": "lamps", "exposure": 1.0, "width": 96, "height": 96,
+            "samples": samples, "bounces": 3, "returnRgb": true, "denoise": denoise, "eye": [0, -40, 17], "target": [0, 0, 1], "up": [0, 0, 1], "fov": 24
+        }))
+    };
+    let steps = |image: &[u8]| { let g = greens(image); (48..90).flat_map(|y| (1..96).map(move |x| y * 96 + x)).map(|i| (g[i] - g[i - 1]).abs()).sum::<i32>() };
+    let (clean, after) = (steps(&seen(1024, 0)), steps(&seen(16, 50)));
+    assert!(clean > 20_000, "the stripes show: {clean}");
+    assert!(after * 100 > clean * 85, "they keep their edges: {after} of {clean}");
+}
+
+#[test]
+fn the_rim_of_a_glass_has_no_specks() {
+    // Thin glass tubes side by side. At their rims every pixel shows another place through the glass, and is like none beside it.
+    let (mut tube, count) = (Vec::new(), 48);
+    for (radius, out, x0) in (-7..=7).flat_map(|i| [(2.6f32, true, i as f32 * 5.5), (2.1, false, i as f32 * 5.5)]) {
+        for i in 0..count {
+            let at = |k: usize| { let (x, z) = (k as f32 / count as f32 * std::f32::consts::TAU).sin_cos(); (x0 + x * radius, z * radius + 20.0) };
+            let (a, b) = if out { (at(i), at(i + 1)) } else { (at(i + 1), at(i)) };
+            tube.push(format!("vertex {} -50 {}\nvertex {} 50 {}\nvertex {} 50 {}\nvertex {} -50 {}\nvertex {} 50 {}\nvertex {} -50 {}", a.0, a.1, a.0, a.1, b.0, b.1, a.0, a.1, b.0, b.1, b.0, b.1));
+        }
+    }
+    let glass = json!({ "stlB64": STANDARD.encode(tube.join("\n")), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.96 } });
+    let lamps = [(70.0, 30.0, 90.0), (-60.0, -50.0, 60.0), (30.0, 80.0, 45.0)].map(|(x, y, z)| json!({ "stlB64": STANDARD.encode(sheet(x, y, 4.0, 4.0, z)), "color": "#ffffff", "glow": 400 }));
+    let seen = |samples, denoise| { let mut parts = vec![glass.clone()]; parts.extend(lamps.clone()); from_above("cpu", "#808080", samples, denoise, parts) };
+    // The glass draws fine lines of its own. Specks are the pixels that stand alone here and not in the clean picture.
+    let clean = seen(1024, 0);
+    let wrong = |image: Vec<u8>| [40, -40].iter().map(|&by| { let real = lone(&clean, by / 2); lone(&image, by).iter().filter(|i| !real.contains(i)).count() }).sum::<usize>();
+    let (before, after) = (wrong(seen(16, 0)), wrong(seen(16, 50)));
+    assert!(before > 100, "the raw picture has them: {before}");
+    assert!(after * 2 < before, "{after} specks are left of {before}");
+}
+
+#[test]
+fn slivers_do_not_bend_a_smooth_corner() {
+    // A fold of 30 degrees. One side is whole, the other cut into more and more slivers that meet in the corner.
+    let (sin, cos) = 30f32.to_radians().sin_cos();
+    let corner = |cuts: usize| {
+        let o = Vec3::new(0.0, 0.0, 0.0);
+        let flat = |a: f32| Vec3::new(a.cos(), a.sin(), 0.0);
+        let mut tris = vec![make_tri(o, Vec3::new(-cos, 0.0, -sin), Vec3::new(0.0, -1.0, 0.0), 0).unwrap(), make_tri(o, Vec3::new(0.0, 1.0, 0.0), Vec3::new(-cos, 0.0, -sin), 0).unwrap()];
+        for i in 0..cuts {
+            let at = |k: usize| PI * (k as f32 / cuts as f32 - 0.5);
+            tris.push(make_tri(o, flat(at(i)), flat(at(i + 1)), 0).unwrap());
+        }
+        compute_smooth_normals(&mut tris, 60.0);
+        Vec3::new(tris[2].n0x, tris[2].n0y, tris[2].n0z)
+    };
+    let (few, many) = (corner(2), corner(40));
+    assert!(few.dot(many) > 0.9999, "the normal turned by {:.1} degrees", few.dot(many).clamp(-1.0, 1.0).acos().to_degrees());
+}
+
+#[test]
+fn a_pixel_takes_in_a_little_of_its_neighbours() {
+    let mut rng = rng_seed(7);
+    let all: Vec<f32> = (0..20_000).map(|_| soft_offset(&mut rng)).collect();
+    let mean = all.iter().sum::<f32>() / all.len() as f32;
+    let outside = all.iter().filter(|v| **v < 0.0 || **v > 1.0).count();
+    assert!((mean - 0.5).abs() < 0.01 && all.iter().all(|v| (-0.25..=1.25).contains(v)), "about the middle: {mean}");
+    assert!(outside > 50 && outside < 2_000, "{outside} of 20,000 lie outside the pixel");
+}
