@@ -371,7 +371,7 @@ const BODY = (span: number) => `${USE}fn main() {
   const at = lineOf(source, "[0.0, 0.0, 65.0]");
   const reason = String(reply.reason ?? "");
   const named = reply.ok === false && reply.code === "recipe-commit"
-    && reason.startsWith(`This step was refused earlier on ${String(reply.object)}, so its piece is not in it: line ${at} model_apply (This would add a separate body`)
+    && reason.startsWith(`This step was refused earlier on box (${String(reply.object)}), so its piece is not in it: line ${at} model_apply (This would add a separate body`)
     && !reason.includes("Fix that step first")
     && /\d+(\.\d+)? mm/.test(reason.slice(0, reason.indexOf(") ")))
     && reason.includes("could not be committed to the plate: The solid's mesh does not close")
@@ -397,7 +397,38 @@ const BODY = (span: number) => `${USE}fn main() {
   const reply = await callOf(session)("recipe_run", { source, name: "handled-cut", timeoutS: 120 }).finally(() => { delete process.env.LIME_MCP_FAKE_OPEN; });
   const reason = String(reply.reason ?? "");
   const refusedRows = (reply.refused ?? []) as unknown[];
-  check("item 9: a handled refusal is not blamed when the commit fails", reply.ok === false && reply.code === "recipe-commit" && refusedRows.length === 1 && reason.startsWith(`The recipe ran, but ${String(reply.object)} could not be committed`), { ok: reply.ok, code: reply.code, reason: reply.reason, refused: reply.refused });
+  check("item 9: a handled refusal is not blamed when the commit fails", reply.ok === false && reply.code === "recipe-commit" && refusedRows.length === 1 && reason.startsWith(`The recipe ran, but box (${String(reply.object)}) could not be committed`), { ok: reply.ok, code: reply.code, reason: reply.reason, refused: reply.refused });
+}
+
+// --- The bloodwork findings, 2. A mesh that does not close is told by the part's name, the step it has been open since,
+// and that step's line: of steps built one by one, and of a queue (the stand-in engine shows each of its steps as its end).
+{
+  const run = async (body: string, openAt: number, queue: "0" | "1") => {
+    process.env.LIME_RECIPE_QUEUE = queue;
+    const source = `${USE}fn main() {
+    let mut s = Session::start();
+    let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0).set("name", "Flask")).unwrap();
+${body}    s.done(&p);
+}
+`;
+    const engine = fakeEngine();
+    const session = new Session(engine);
+    const real = engine.modelTree.bind(engine);
+    // The step whose tool stands at x = openAt leaves a loose triangle, which the steps after it keep.
+    engine.modelTree = (body: string) => {
+      const request = JSON.parse(body) as { call?: string; op?: { origin?: number[]; steps?: { origin?: number[] }[] } };
+      if (request.call === "apply" && [request.op, ...(request.op?.steps ?? [])].some((op) => op?.origin?.[0] === openAt)) process.env.LIME_MCP_FAKE_OPEN = "1";
+      try { return real(body); } finally { delete process.env.LIME_MCP_FAKE_OPEN; }
+    };
+    const reply = await callOf(session)("recipe_run", { source, name: "flask", timeoutS: 120 }).finally(() => { delete process.env.LIME_RECIPE_QUEUE; });
+    return { reply, line: (text: string) => lineOf(source, text) };
+  };
+  const cuts = ["-6.0", "-3.0", "2.0", "5.0"].map((x) => `    s.apply(&p, ops::boolean_corner("cut", ops::cuboid(1.0, 1.0, 20.0), [${x}, 0.0, -5.0])).unwrap();\n`).join("");
+  const placed = await run(cuts, 2, "0");
+  const at = placed.line("[2.0,");
+  check("a mesh that stays open is told by the part's name and the step's line", placed.reply.ok === false && placed.reply.code === "recipe-commit" && placed.reply.line === at && String(placed.reply.reason).includes(`but Flask (${String(placed.reply.object)}) could not be committed`) && String(placed.reply.reason).includes(`, line ${at}. The run was taken back.`) && !String(placed.reply.reason).includes("model_check lists"), placed.reply);
+  const queued = await run(cuts, 2, "1");
+  check("and so is a queue's", queued.reply.ok === false && queued.reply.line === queued.line("[-6.0,") && (queued.reply.queued as { booleans?: number } | undefined)?.booleans === 1, { line: queued.reply.line, reason: queued.reply.reason, queued: queued.reply.queued });
 }
 
 if (failed) {

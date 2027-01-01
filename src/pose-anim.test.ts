@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type Assembly, memberPose, rotationQuaternion } from "./assembly.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
-import { animationRig, rigGroup, sampleAnimation, slerp, type AnimationPart, type PoseAnimation } from "./pose-anim.ts";
+import { animationRig, rigGroup, sampleAnimation, slerp, type AnimationPart, type PoseAnimation, gatherIssues, issuesText } from "./pose-anim.ts";
 import { solvePose } from "./pose.ts";
 
 const rig: Assembly = { id: "arm", name: "Arm", members: [
@@ -575,6 +575,16 @@ console.log("pose animation: interpolation, holds, names, validation, slerp and 
     assert.ok("issues" in r && r.issues[0]!.reason === says, JSON.stringify(r));
   }
   console.log("apart, hide and show: ok");
+  // A film sets its parts at every picture: one missing name is said once, with how many keys have it (the bloodwork findings, 1).
+  const film = sampleAnimation({ fps: 8, keys: Array.from({ length: 200 }, (_, i) => ({ t: 1 + i / 8, line: 7, hide: i % 2 ? ["Nobody", "Leg 1"] : ["Nobody"], apart: { Lid: [0, i] } })) as never }, pair, poseOf, pairParts);
+  assert.deepEqual("issues" in film && film.issues, [
+    { line: 7, reason: "Lid: apart takes three finite numbers, in mm. On 200 keys, the first at 1 s.", keys: 200 },
+    { line: 7, reason: "No member matches Nobody. On 200 keys, the first at 1 s.", keys: 200 },
+    { line: 7, reason: "No member matches Leg 1. On 100 keys, the first at 1.125 s.", keys: 100 },
+  ]);
+  const rows = gatherIssues([{ reason: "Arm 1: 95.5 is past 90.", t: 2 }, { reason: "Arm 1: 97 is past 90.", t: 1 }, { reason: "Arm 2: 95.5 is past 90.", t: 1 }, { reason: "No member matches Leg 1." }, { reason: "No member matches Leg 2." }]);
+  assert.deepEqual(rows, [{ reason: "Arm 1: 95.5 is past 90. On 2 keys, the first at 1 s.", keys: 2 }, { reason: "Arm 2: 95.5 is past 90." }, { reason: "No member matches Leg 1." }, { reason: "No member matches Leg 2." }], "numbers differ, parts do not");
+  assert.equal(issuesText([{ line: 3, reason: "A." }, { reason: "B." }]), "line 3: A.; B.");
 }
 // A key's colours and background are a cut, or with `fade` run there from the last key's as an angle does (recipe API 1.32).
 {

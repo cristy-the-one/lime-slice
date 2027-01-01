@@ -761,7 +761,7 @@ async function prepareAnimation(ticket: number, signal: AbortSignal, live: Assem
     const { animationStale, endsWhereItStarts } = await import("../pose-anim.ts");
     const stale = staleSince(animationStale, assemblySnapshot, poses, objects);
     if (stale) { message = `${stale} while the animation was building. Play it again.`; return; }
-    if (!result.ok) { message = result.issues?.length ? result.issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") : result.reason; return; }
+    if (!result.ok) { message = result.reason; return; }
     preparing = null;
     animation = { result: result.result, spec: result.spec, camera: result.camera, original: assemblySnapshot, poses, parts, clock: new PosePlayback(result.result.frames.length, result.result.fps, endsWhereItStarts(result.result.frames)), assembly: live.id, plugin: { sha, text: file.text, name: file.plugin, source: file.body, api: file.api, params }, used: result.used, colourOnly: result.colourOnly, ...(result.spec.background && !result.result.frames.some((one) => one.background) ? { background: result.spec.background.toLowerCase() } : {}) };
     message = result.result.warnings[0]?.reason ?? "";

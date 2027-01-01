@@ -7289,10 +7289,43 @@ TopoDS_Shape closed_loft(TopoDS_Shape tool, const char* flat, std::string& error
     return tool;
 }
 
+/// Whether each ring starts where the one before it does, carried along square to the way: one circle or ellipse each,
+/// all the same way round, as a sweep along a path lays them. These are lofted from the starts they have.
+/// `CheckCompatibility` would choose the starts again, by the direction each lies in as seen from the ring before, and on
+/// a coil that goes wrong: 20 rings a turn wound downwards, or closely upwards, took a start on the other side, and the
+/// skin between two rings then turned through itself (a mesh that does not close, or "could not loft").
+bool rings_line_up(const std::vector<TopoDS_Wire>& wires) {
+    constexpr double kAlignedRad = 1e-4;
+    gp_Vec way;
+    gp_Vec start;
+    for (size_t i = 0; i < wires.size(); ++i) {
+        TopExp_Explorer edges(wires[i], TopAbs_EDGE);
+        if (!edges.More()) return false;
+        const TopoDS_Edge edge = TopoDS::Edge(edges.Current());
+        edges.Next();
+        if (edges.More()) return false;
+        const BRepAdaptor_Curve curve(edge);
+        gp_Ax1 axis;
+        if (curve.GetType() == GeomAbs_Circle) axis = curve.Circle().Axis();
+        else if (curve.GetType() == GeomAbs_Ellipse) axis = curve.Ellipse().Axis();
+        else return false;
+        gp_Vec next(axis.Direction());
+        if (edge.Orientation() == TopAbs_REVERSED) next.Reverse();
+        const gp_Vec from(axis.Location(), curve.Value(curve.FirstParameter()));
+        if (i > 0) {
+            const gp_Vec carried = start - next * start.Dot(next);
+            if (way.Dot(next) <= 0.0 || carried.Magnitude() <= kTinyMm || carried.Angle(from) > kAlignedRad) return false;
+        }
+        way = next;
+        start = from;
+    }
+    return true;
+}
+
 /// The solid through `wires` in order, before it is combined with the part. Shared by an outline and each hole.
 TopoDS_Shape loft_wires(const std::vector<TopoDS_Wire>& wires, bool ruled, std::string& error) {
     BRepOffsetAPI_ThruSections loft(true, ruled ? true : false, 1e-6);
-    loft.CheckCompatibility(true);
+    loft.CheckCompatibility(!rings_line_up(wires));
     for (const TopoDS_Wire& wire : wires) {
         loft.AddWire(wire);
     }
@@ -13393,7 +13426,7 @@ TopoDS_Shape pipe_solid_from_wires(
         if (through) {
             // The wall `build_loft` makes of the same sections, left open where a cap goes.
             BRepOffsetAPI_ThruSections loft(!apply_caps, false, 1e-6);
-            loft.CheckCompatibility(true);
+            loft.CheckCompatibility(!rings_line_up(section_wires));
             for (const TopoDS_Wire& wire : section_wires) {
                 loft.AddWire(wire);
             }
@@ -14432,7 +14465,15 @@ TopoDS_Shape build_loft_v2(
     auto run_loft_chain = [&](bool is_hole, size_t hole_idx) -> TopoDS_Shape {
         const bool want_solid = !spec.closed;
         BRepOffsetAPI_ThruSections loft(want_solid ? true : false, spec.ruled ? true : false, 1e-6);
-        loft.CheckCompatibility(true);
+        // A loft into a point or along guides keeps Open CASCADE's own choice of where its rings start.
+        std::vector<TopoDS_Wire> rings;
+        bool plain = is_hole || guide_wires.empty();
+        for (const BuiltSec& bs : built_secs) {
+            if (bs.is_apex) plain = false;
+            else rings.push_back(is_hole ? bs.holes[hole_idx] : bs.outer);
+        }
+        if (spec.closed && !rings.empty()) rings.push_back(rings.front());
+        loft.CheckCompatibility(!(plain && rings_line_up(rings)));
         const bool need_smooth = spec.smoothing || !guide_wires.empty()
             || spec.start_cond.kind != 0 || spec.end_cond.kind != 0;
         if (need_smooth && !spec.ruled) {

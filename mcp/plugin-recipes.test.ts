@@ -496,6 +496,28 @@ check("and a rerun there rebuilds it at module 2, still coupled", again.ok === t
   const reachNotes = reached.ok ? reached.notes : [];
   check("in the app, attaching to a part the run did not make is refused with MCP's sentence", reachNotes.filter((note) => note.includes("model_place in a recipe places only the objects this run made (solid_new)")).length === 2, reached.ok ? reachNotes : reached);
   check("and until (contact) is refused with a sentence", reachNotes.some((note) => note.includes("until asks the kernel where parts touch")), reachNotes);
+
+  // --- The bloodwork findings, 4. In a recipe a part may be named as well as handed over, in the app and over MCP.
+  const naming = [
+    "use lime_recipe::{ops, Json, Part, Session};",
+    "",
+    "fn main() {",
+    "    let mut s = Session::start();",
+    '    s.solid_new(ops::cuboid(5.0, 5.0, 5.0).set("name", "Base")).unwrap();',
+    '    s.solid_new(ops::cuboid(5.0, 5.0, 5.0).set("name", "Lid")).unwrap();',
+    '    s.call("model_place", Json::obj().set("object", "Lid").set("to", "Base").set("z", 5.0)).unwrap();',
+    '    let lid = Part { object: "Lid".to_string() };',
+    '    s.apply(&lid, ops::boolean_centre("cut", ops::cylinder(1.0, 9.0), [0.0, 0.0, 0.0])).unwrap();',
+    '    let none = match s.call("model_place", Json::obj().set("object", "Lad").set("z", 5.0)) { Ok(_) => "placed".to_string(), Err(e) => e.reason };',
+    "    s.log(&none);",
+    "    s.done(&lid);",
+    "}",
+    "",
+  ].join("\n");
+  const inApp = await runPluginFresh({ part: null, plugin: { id: "naming", version: 1, sha256: bodyHash(naming), api: "1.16" }, body: naming, params: {}, context, recipes: host, engine: appEngine, env, runId: "c0ffee03", plugins: library });
+  check("in the app, a recipe names its parts", inApp.ok === true && inApp.assemblies.length === 1 && inApp.notes.some((note) => note.endsWith("relative to each other or the bed. Lad is none of them.")), inApp);
+  const overMcp = await new Session(fakeEngine()).call("recipe_run", { source: naming, name: "naming", timeoutS: 120 }) as Record<string, unknown>;
+  check("over MCP, a recipe names its parts, and ends on one", overMcp.ok === true && typeof overMcp.object === "string" && (overMcp.notes as string[]).some((note) => note.endsWith("relative to each other or the bed. Lad is none of them.")), overMcp);
 }
 done("plugin-recipes: all passed");
 process.exit(0);

@@ -19,6 +19,7 @@ import { splitPluginData } from "./plugin-data.ts";
 import type { RecipeRunner } from "./rebuild.ts";
 import { namePackageAssembly } from "./package-assembly.ts";
 import { strictQueueFailure } from "./strict.ts";
+import { partNamed } from "./place-scope.ts";
 
 /** Where the window finds a plugin's code, and whether a person must see it first. */
 export interface AppPluginSources {
@@ -105,6 +106,7 @@ export async function runNestedInApp(args: Record<string, unknown>, parent: AppR
   }
   for (const note of out.notes ?? []) child.notes.push(note);
   const taken = [...(env.assemblyNames ?? []), ...parent.assemblies.map(row => row.name)];
+  out.done.object = partNamed(out.done.object, child.own);
   child.assemblies = namePackageAssembly(child.assemblies, out.done, child.source, child.footprintName, taken);
   parent.adopt(child, ask.id);
   if (picked.note) parent.notes.push(picked.note);

@@ -4,6 +4,8 @@ import { EXAMPLES } from "./examples.ts";
 import { FIRST_TOOLS, groupOf, TOOL_GROUPS } from "./groups.ts";
 import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
 import { onePartFields } from "./part-ref.ts";
+import { RECIPE_TOOLS } from "../src/recipe/host.ts";
+import { PART_FIELDS } from "../src/recipe/place-scope.ts";
 import { advertisedTools, annotationsFor, guideShapes, listedTools, OP_KINDS, OP_SUMMARY, TOOLS, UNLISTED_TOOLS, validateTool, type ToolSpec } from "./schema.ts";
 import { check, done } from "../src/test-kit.ts";
 
@@ -179,6 +181,8 @@ const partFields = onePartFields();
 const brokenLines = partFields.filter((field) => field.description.length === 0 || field.description.includes("\n"));
 check(`every one-part field is one line (${partFields.length} fields)`, brokenLines.length === 0, brokenLines.map((field) => field.path).join(", "));
 check("model_describe and model_check take one part", ["model_describe.object", "model_check.object", "model_place.object", "pose_animate.object", "model_place.reach.plant[].object"].every((path) => partFields.some((field) => field.path === path)));
+const inRecipes = partFields.map((field) => field.path).filter((path) => RECIPE_TOOLS.has(path.split(".")[0]!)).map((path) => path.slice(path.indexOf(".") + 1).replace("op.join.", "op."));
+check("a recipe may name a part in every field that takes one", inRecipes.length > 20 && inRecipes.every((path) => PART_FIELDS.includes(path)), inRecipes.filter((path) => !PART_FIELDS.includes(path)));
 const badExamples = Object.entries(EXAMPLES).flatMap(([name, list]) => list.map((args) => [name, validateTool(name, args)] as const).filter(([, problem]) => problem !== null).map(([n, problem]) => `${n}: ${problem}`));
 check(`every example is a valid call${badExamples.length ? `: ${badExamples.join("; ")}` : ""}`, badExamples.length === 0);
 check("every example is of a tool", Object.keys(EXAMPLES).every((name) => names.has(name)));

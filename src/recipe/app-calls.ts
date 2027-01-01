@@ -20,7 +20,7 @@ import { usuallyBought } from "../bought-part.ts";
 import { COLOUR_REFUSAL, GLOW_REFUSAL, isGlow, readPartColour } from "../part-colour.ts";
 import { askedChoice, materialWord, withChoice, type PartLook } from "../looks.ts";
 import { FILAMENT, type PartMaterial } from "../part-material.ts";
-import { placementOthers } from "./place-scope.ts";
+import { placementOthers, placementRefusal, type RunParts, withPartsNamed } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells } from "../modeling/composite-apply.ts";
 import { firstFeatureRefusal, firstOp, firstPrimitive } from "../modeling/first-feature.ts";
@@ -267,6 +267,9 @@ export class AppRecipeCalls {
 
   /** The handler the shared host calls (`runRecipe`): through the run's queue once `useQueue` set one. */
   readonly call: RecipeCall = async (site) => {
+    const named = withPartsNamed(site.args, this.own);
+    if ("reason" in named) return { ok: false, error: named.reason };
+    if (named.args !== site.args) site = { ...site, args: named.args };
     const why = this.env.keepOrigin === false ? newOriginRefusal(site.tool, site.args, ORIGIN_REFUSAL_RECIPE) : null;
     if (why) return { ok: false, error: why };
     // docs/plan-kicad-parts.md section 9 (5.7): a profile point [u, v, r] rounds its corner, sent as loops.
@@ -357,6 +360,12 @@ export class AppRecipeCalls {
     return part;
   }
 
+  /** The parts a call may name, by id or by name. */
+  readonly own: RunParts = {
+    has: (id) => this.addressable(id) !== null,
+    all: () => this.all.filter((part) => this.addressable(part.id)),
+  };
+
   /** A part a call may name: the one given, or one the run made (D11.1). Halves and pieces are the MCP's too. */
   private addressable(id: string): RunPart | null {
     const part = this.parts.get(id);
@@ -410,11 +419,8 @@ export class AppRecipeCalls {
       // assembles, joints and couples only those (docs/plan-plugin-recipes.md, section 6), as over MCP.
       const many = site.tool === "model_place" && Array.isArray(args.objects);
       if (site.tool === "model_place" || site.tool === "object_place") {
-        const others = placementOthers(args);
-        const targets: unknown[] = many ? (args.objects as unknown[]) : [target];
-        if (targets.some((id) => typeof id !== "string" || this.parts.get(id)?.origin !== "made") || others.some((id) => this.parts.get(id)?.origin !== "made")) {
-          return { ok: false, error: `${site.tool} in a recipe places only the objects this run made (solid_new), relative to each other or the bed.` };
-        }
+        const why = placementRefusal(site.tool, [...(many ? (args.objects as unknown[]) : [target]), ...placementOthers(args)], (id) => this.parts.get(id)?.origin === "made");
+        if (why) return { ok: false, error: why };
       }
       if (many) value = this.written(placeManyEdit(this.assemblyWorld(), args));
       else {

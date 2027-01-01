@@ -186,11 +186,11 @@ fn main() {
   const plateCount = async () => ((await call("plate_list", { limit: 100 })).objects as unknown[]).length;
   const plateBefore = await plateCount();
   const onTheirs = await call("recipe_run", { source: seatOn("mine", `Part { object: "${theirShaft}".to_string() }`), name: "seat-on-theirs" });
-  check("O8: a seat on a shaft the run did not make is refused", onTheirs.ok === false && onTheirs.reason === SENTENCE, onTheirs);
+  check("O8: a seat on a shaft the run did not make is refused", onTheirs.ok === false && String(onTheirs.reason).startsWith(SENTENCE), onTheirs);
   const theirs = await call("recipe_run", { source: seatOn(`Part { object: "${theirBearing}".to_string() }`, "shaft"), name: "seat-theirs" });
-  check("O8: seating a bearing the run did not make is refused", theirs.ok === false && theirs.reason === SENTENCE, theirs);
+  check("O8: seating a bearing the run did not make is refused", theirs.ok === false && String(theirs.reason).startsWith(SENTENCE), theirs);
   const given = await call("recipe_run", { source: seatOn("mine", "s.object().unwrap()"), name: "seat-given", object: theirShaft });
-  check("O8: a seat on the part the run was given is refused too", given.ok === false && given.reason === SENTENCE, given);
+  check("O8: a seat on the part the run was given is refused too", given.ok === false && String(given.reason).startsWith(SENTENCE), given);
   const plateAfter = await plateCount();
   const theirsRow = session.assemblies.find((row) => row.name === "Theirs");
   check("and the run is taken back: nothing it made is left, their assembly has no seats", plateAfter === plateBefore && !(theirsRow?.bearings?.length), { plateAfter, plateBefore, bearings: theirsRow?.bearings });

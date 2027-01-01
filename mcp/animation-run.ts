@@ -1,5 +1,5 @@
 /** Run an animation script against a fixed rig and sample it without changing the plate. */
-import { animationRig, sampleAnimationSteps, type AnimationPart, type AnimationResult, type PoseAnimation } from "../src/pose-anim.ts";
+import { animationRig, sampleAnimationSteps, type AnimationPart, type AnimationResult, type PoseAnimation, issuesText } from "../src/pose-anim.ts";
 import { RIG_READ_TOOLS, rigRead } from "../src/rig-reads.ts";
 import type { Assembly, PoseOf } from "../src/assembly.ts";
 import { resolveIngredients } from "./ingredients.ts";
@@ -71,13 +71,14 @@ export async function runAnimation(host: RecipeHost, source: string, params: Rec
         await pool.close();
       }
       const result = step.value;
-      if ("issues" in result) { issues = result.issues; return { ok: false, error: issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") }; }
+      if ("issues" in result) { issues = result.issues; return { ok: false, error: issuesText(issues) }; }
       sampled = result;
       return { ok: true, result: { frames: result.frames.length, durationS: result.durationS, fps: result.fps, keys: result.keys } };
     }
     return { ok: false, error: "That animation call is not available." };
   }, ANIMATION_LIMITS, options.signal, options.progress);
-  if (!run.ok || issues) return { ok: false, reason: run.reason ?? issues?.[0]?.reason ?? "The animation failed.", ...(issues ? { issues } : {}) };
+  // What is wrong with the animation is the reason, not how the script ended on it: a panic, or no word at all.
+  if (!run.ok || issues) return { ok: false, reason: issues ? issuesText(issues) : run.reason ?? "The animation failed.", ...(issues ? { issues } : {}) };
   if (!sampled) return { ok: false, reason: "The script ended without an animation." };
   return { ok: true, result: sampled, ...(camera ? { camera } : {}), ...(background ? { background } : {}), notes: [...notes, ...(run.notes ?? [])], used: names.used(), colourOnly: names.colourOnly(), skipped };
 }

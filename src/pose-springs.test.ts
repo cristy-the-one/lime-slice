@@ -190,7 +190,7 @@ const animSample = sampleAnimation(
   poseOf,
   ["block", "valve", "retainer", "tappet", "spring"].map((object) => ({ object, name: names(object) })),
 );
-assert.ok("issues" in animSample && animSample.issues.some((i) => i.reason === "Valve spring follows its seats: key Tappet."), JSON.stringify(animSample));
+assert.ok("issues" in animSample && animSample.issues.some((i) => i.reason === "Valve spring follows its seats: key Tappet. On 2 keys, the first at 0 s."), JSON.stringify(animSample));
 // One helper, one sentence per context: a key or a turn keys the driver (the plan's words), a placement or a drag moves
 // it, a link removes the seats first.
 assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "key"), "Valve spring follows its seats: key Tappet.");

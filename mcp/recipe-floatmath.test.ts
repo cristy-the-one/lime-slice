@@ -119,6 +119,16 @@ const NAMES: [&str; 18] = [
     "hypot", "exp2", "exp_m1", "ln_1p",
 ];
 
+/// The row of a table at \`x\`, between its two nearest.
+fn table<const N: usize>(rows: &[[f64; N]], x: f64) -> [f64; N] {
+    let mut i = 0;
+    while i + 2 < rows.len() && rows[i + 1][0] < x { i += 1; }
+    let k = (x - rows[i][0]) / (rows[i + 1][0] - rows[i][0]);
+    let mut out = [0.0; N];
+    for j in 0..N { out[j] = rows[i][j] + (rows[i + 1][j] - rows[i][j]) * k; }
+    out
+}
+
 fn main() {
     let mut s = Session::start();
     let part = s.solid_new(ops::cuboid(10.0, 10.0, 10.0)).unwrap();
@@ -144,6 +154,9 @@ fn main() {
     // Refused before lust 0.4.3: sin_cos, and an &if of two Strings where a &str is asked.
     let (sine, cosine) = t.sin_cos();
     s.log(&if px > py { format!("sin_cos {:?} {:?} {:?}", sine, cosine, 0.3f32.sin_cos()) } else { String::from("sin_cos") });
+    // Refused before lust 0.4.4: a list a generic function returns, taken apart by its elements.
+    let [_, near, far] = table(&[[0.0, 1.0, 2.0], [1.0, 3.0, 4.0], [2.0, 5.0, 9.0]], 1.0 + t);
+    s.log(&format!("table {:?} {:?}", near, far));
     s.done(&part);
 }
 `;
@@ -181,7 +194,7 @@ if (lib.status === 0) {
     const lines = (log: RecipeCallSite[]) => log.filter((c) => c.tool === "log").map((c) => JSON.stringify(c.args));
     const la = lines(viaLust);
     const lb = lines(viaRustc);
-    check("20 log lines under each", la.length === 20 && lb.length === 20, { lust: la.length, rustc: lb.length });
+    check("21 log lines under each", la.length === 21 && lb.length === 21, { lust: la.length, rustc: lb.length });
     for (let i = 0; i < Math.max(la.length, lb.length); i++) {
       const name = String(la[i] ?? lb[i]).match(/"(\w+) /)?.[1] ?? `line ${i + 1}`;
       check(`${name}: the same bits under lust and rustc`, la[i] === lb[i], { lust: la[i], rustc: lb[i] });
