@@ -223,7 +223,7 @@ test("deleting a branch drops it here and in the engine; the shown branch stays 
   await expect(remove).toHaveAttribute("aria-disabled", "false");
   await remove.click();
   await expect(rows(page)).toHaveText([/^plate\.step/, /^Cut box 8/, /^Cut box 4/]);
-  expect(tree.of("drop").map((request) => request.node), "the engine drops the branch").toEqual([2]);
+  await expect.poll(() => tree.of("drop").map((request) => request.node), "the engine drops the branch").toEqual([2]);
   await expect(page.locator("#modelHistoryTree .mh-rail").first(), "one rail again").toHaveAttribute("width", "12");
   await expect(readout(page)).toContainText(volume(4));
 
