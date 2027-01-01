@@ -733,6 +733,8 @@ __device__ bool refract_vec(f3 uv, f3 n, float eta, f3& out) {
 
 // Keep the sampling distribution in sync with mesh_light in lib.rs.
 constexpr uint32_t STUDIO_LIGHTS = 3;
+// From here on a part counts as clear glass. Keep in sync with CLEAR in lib.rs.
+constexpr float CLEAR = 0.85f;
 
 __device__ __forceinline__ float lamp_weight(const GpuLight& lt, f3 orig) {
     f3 d = sub3(mk3(lt.px, lt.py, lt.pz), orig);
@@ -743,6 +745,37 @@ __device__ float lamp_total(LightSet set, f3 orig) {
     float total = 0.0f;
     for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) total += lamp_weight(set.lights[i], orig);
     return total;
+}
+
+// How much of a lamp's light comes straight through: none past anything solid, tinted by every clear surface on the way.
+__device__ f3 let_through(
+    const GpuBvhNode* nodes, uint32_t node_count,
+    const GpuTriangle* tris, const GpuMaterial* mats, const Ray& r, float t_min, float t_max
+) {
+    f3 light = splat3(1.0f);
+    if (node_count == 0 || !hit_aabb(nodes[0], r, t_min, t_max)) return light;
+    uint32_t stack[64];
+    int sp = 1;
+    stack[0] = 0;
+    while (sp > 0) {
+        const GpuBvhNode& node = nodes[stack[--sp]];
+        if (node.count > 0) {
+            uint32_t end = node.first + node.count;
+            for (uint32_t i = node.first; i < end; ++i) {
+                Hit hit;
+                if (!hit_tri(tris[i], mats, r, t_min, t_max, hit)) continue;
+                const GpuMaterial& mat = mats[hit.mat_id];
+                if (mat.transmission < CLEAR) return splat3(0.0f);
+                float share = mat.transmission * (1.0f - fresnel_dielectric(fabsf(dot3(hit.normal, r.dir)), mat.ior));
+                light = mul3(light, scale3(mk3(mat.base_r, mat.base_g, mat.base_b), share));
+            }
+        } else {
+            for (uint32_t child = node.first; child < node.first + 2; ++child) {
+                if (sp < 64 && hit_aabb(nodes[child], r, t_min, t_max)) stack[sp++] = child;
+            }
+        }
+    }
+    return light;
 }
 
 // A point of a lamp that a surface point sees: the way to it, its light, and how likely mesh_light was to pick it.
@@ -783,13 +816,12 @@ __device__ bool mesh_light(
     if (d2 <= 1e-6f) return false;
     Ray ray = make_ray(orig, delta);
     float facing = fabsf(dot3(mk3(t.gnx, t.gny, t.gnz), ray.dir));
-    if (dot3(hit.normal, ray.dir) <= 0.0f || facing <= 0.0f
-        || bvh_occluded(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f)) {
-        return false;
-    }
+    if (dot3(hit.normal, ray.dir) <= 0.0f || facing <= 0.0f) return false;
+    f3 through = let_through(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f);
+    if (max_comp3(through) <= 0.0f) return false;
     out.dir = ray.dir;
     const GpuMaterial& glows = mats[t.mat_id];
-    out.light = glows.steps > 0 ? pattern_light(glows, set.steps, point) : mk3(lt.cr, lt.cg, lt.cb);
+    out.light = mul3(glows.steps > 0 ? pattern_light(glows, set.steps, point) : mk3(lt.cr, lt.cg, lt.cb), through);
     out.pdf = lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing);
     return true;
 }
@@ -857,7 +889,9 @@ __device__ f3 direct_lighting(
     f3 total = splat3(0.0f);
     f3 orig = add3(hit.point, scale3(hit.geo_normal, 1e-3f));
 
-    for (uint32_t i = 0; i < STUDIO_LIGHTS && i < set.count; ++i) {
+    // In clear glass the sky shows the studio's lights already.
+    uint32_t studio = mat.transmission < CLEAR ? STUDIO_LIGHTS : 0;
+    for (uint32_t i = 0; i < studio && i < set.count; ++i) {
         const GpuLight& lt = set.lights[i];
         f3 lp = mk3(lt.px, lt.py, lt.pz);
         Onb lb = make_onb(norm3(sub3(lp, orig)));
@@ -902,6 +936,8 @@ __device__ f3 trace_cycles(
     float glossy = -1.0f;
     bool sampled_diffuse = false;
     bool scattered = false;
+    // The ray as it left the last surface that was not passed straight through: the shadow rays to the lamps began there.
+    Ray from = ray;
 
     for (uint32_t bounce = 0; bounce <= p.max_bounces; ++bounce) {
         Hit hit;
@@ -914,15 +950,18 @@ __device__ f3 trace_cycles(
         f3 v = neg3(ray.dir);
         f3 emit = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
         if (!sampled_diffuse && max_comp3(emit) > 0.0f) {
-            float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(tris, set, ray.orig, ray.dir, hit));
+            float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(tris, set, from.orig, from.dir, hit));
             f3 seen = scale3(mul3(throughput, emit), share);
             radiance = add3(radiance, scattered ? clamp_max3(seen, BRIGHTEST) : seen);
         }
+        float asked_glossy = glossy;
+        bool asked_diffuse = sampled_diffuse;
         glossy = -1.0f;
         sampled_diffuse = false;
         float ndv = clampf(dot3(hit.normal, v), 1e-5f, 1.0f);
         Gloss gloss = gloss_of(mat, albedo, ndv);
-        bool direct = mat.transmission < 0.85f;
+        // What is not clear in glass asks the lamps too, or each one it finds by chance leaves a white speck.
+        bool direct = mat.transmission < 0.9995f;
         if (direct) {
             f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, &gloss, rng);
             radiance = add3(radiance, mul3(throughput, scattered ? clamp_max3(dir_l, BRIGHTEST) : dir_l));
@@ -979,6 +1018,13 @@ __device__ f3 trace_cycles(
         }
         f3 off_n = is_trans ? neg3(hit.geo_normal) : hit.geo_normal;
         ray = make_ray(add3(hit.point, scale3(off_n, 1e-3f)), next_dir);
+        // A lamp behind clear glass has shone through it already.
+        if (is_trans && mat.transmission >= CLEAR) {
+            glossy = asked_glossy;
+            sampled_diffuse = asked_diffuse;
+        } else {
+            from = ray;
+        }
     }
     return (isfinite(radiance.x) && isfinite(radiance.y) && isfinite(radiance.z)) ? radiance : splat3(0.0f);
 }
@@ -1068,6 +1114,17 @@ __device__ __forceinline__ uint8_t to_srgb_u8(float x, float threshold) {
 
 __device__ __forceinline__ float brightness(f3 c) { return dot3(c, mk3(0.2126f, 0.7152f, 0.0722f)); }
 
+// Where in and about a pixel a sample goes. Keep in sync with soft_offset in lib.rs.
+__device__ float soft_offset(uint64_t& rng) {
+    for (int i = 0; i < 16; ++i) {
+        float u = rng_next(rng);
+        float a = TAU_F * u;
+        float window = 0.35875f - 0.48829f * cosf(a) + 0.14128f * cosf(2.0f * a) - 0.01168f * cosf(3.0f * a);
+        if (rng_next(rng) < window) return 0.5f + 1.5f * (u - 0.5f);
+    }
+    return 0.5f;
+}
+
 __global__ void render_kernel(
     GpuRenderParams p,
     const GpuBvhNode* nodes, uint32_t node_count,
@@ -1095,8 +1152,8 @@ __global__ void render_kernel(
     f3 acc = splat3(0.0f);
     float squares = 0.0f;
     for (uint32_t s = 0; s < samples; ++s) {
-        float jx = samples > 1 ? rng_next(rng) : 0.5f;
-        float jy = samples > 1 ? rng_next(rng) : 0.5f;
+        float jx = samples > 1 ? soft_offset(rng) : 0.5f;
+        float jy = samples > 1 ? soft_offset(rng) : 0.5f;
         float u = ((float)x + jx) * inv_w;
         float v = ((float)y + jy) * inv_h;
         float sx = (2.0f * u - 1.0f) * p.half_w;

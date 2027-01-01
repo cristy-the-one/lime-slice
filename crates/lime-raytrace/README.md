@@ -30,9 +30,20 @@ For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.
 }
 ```
 
+### Glass and edges
+
+- A lamp shines through clear glass (more than 85 % clear): its shadow ray passes, tinted by every surface. A path that then finds the same lamp straight through the glass does not count it again.
+- The part of a glass that is not clear asks the lamps like any other surface. Left to chance, each lamp it found was a white speck.
+- A smooth normal weighs the faces round a corner by their angle there, so that slivers do not bend it. Glass looked wavy from that.
+- A sample falls in a Blackman-Harris window 1.5 pixels wide, as in Cycles. Edges are soft, not stepped.
+
+`trace_cpu_cycles` in `src/lib.rs` and `trace_cycles` in `cuda/raytrace_cuda.cu` say the same things. Change both.
+
 ### How Denoise works
 
 Both renderers measure how much the samples of a pixel differ: that is its grain. The filter (`src/denoise.rs`, one for both devices) averages neighbours in linear light, but only on the same part, in the same direction and on the same plane, and no further than the grain explains. It looks through clear glass and keeps the bed's grid. A material's pattern is set aside first and put back after, so wood keeps its grain. A pixel on an outline is put together again from the surfaces it covers. At 50, whatever differs by more than the grain can explain is brought back. With fewer than four samples the grain is guessed from the neighbours.
+
+A pixel whose samples all missed the lamps measures no grain at all, and would stay as a black dot. So one that is much darker than those round it on the same surface borrows their grain. Only a dark one: on a screw head or an engraving neighbours differ too, and that is detail. On the rim of a glass every pixel shows another place, so there is nothing like it to average with. It moves towards the middle of the eight round it, no further than the grain still in it explains.
 
 It takes about 0.2 s per million pixels on a 24-thread CPU, and works in bands to keep a 4K picture's memory small.
 
