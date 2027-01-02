@@ -32,7 +32,10 @@ fn read_error(err: io::Error) -> HttpError {
     }
 }
 
-fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> {
+/// The route, its JSON, and the shapes that came with it.
+type Request = (Route, String, Vec<u8>);
+
+fn read_request(mut reader: impl BufRead) -> Result<Request, HttpError> {
     let mut headers = (&mut reader).take(MAX_HEADERS);
     let mut line = String::new();
     headers.read_line(&mut line).map_err(read_error)?;
@@ -55,7 +58,8 @@ fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> 
     };
 
     let mut length = None;
-    let mut json = false;
+    // A scene or a render whose shapes come with it is bytes (`lime_raytrace::with_shapes`), the rest is JSON.
+    let (mut json, mut shapes) = (false, false);
     let mut host = String::new();
     let mut origin = None;
     loop {
@@ -88,6 +92,7 @@ fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> 
         } else if key.eq_ignore_ascii_case("content-type") {
             let mime = value.split(';').next().unwrap_or("").trim();
             json = mime.eq_ignore_ascii_case("application/json");
+            shapes = mime.eq_ignore_ascii_case("application/octet-stream") && matches!(route, Route::Scene | Route::Render);
         } else if key.eq_ignore_ascii_case("host") {
             host = value.to_owned();
         } else if key.eq_ignore_ascii_case("origin") {
@@ -105,9 +110,9 @@ fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> 
         }
     }
     if route == Route::Info {
-        return Ok((route, String::new()));
+        return Ok((route, String::new(), Vec::new()));
     }
-    if !json {
+    if !json && !shapes {
         return Err((
             "415 Unsupported Media Type",
             "Send application/json to the raytracer.",
@@ -124,15 +129,19 @@ fn read_request(mut reader: impl BufRead) -> Result<(Route, String), HttpError> 
             "Raytrace request exceeds the size limit.",
         ));
     }
-    let mut body = String::new();
+    let mut body = Vec::new();
     let read = reader
         .take(length)
-        .read_to_string(&mut body)
+        .read_to_end(&mut body)
         .map_err(read_error)?;
     if read as u64 != length {
         return Err(("400 Bad Request", "Incomplete raytrace request body."));
     }
-    Ok((route, body))
+    if shapes {
+        let (json, meshes) = lime_raytrace::with_shapes(&body).map_err(|_| BAD_REQUEST)?;
+        return Ok((route, json.to_owned(), meshes.to_vec()));
+    }
+    Ok((route, String::from_utf8(body).map_err(|_| BAD_REQUEST)?, Vec::new()))
 }
 
 fn send_response(
@@ -163,15 +172,15 @@ fn handle_client(mut stream: TcpStream) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(TIMEOUT));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
-    let (route, body) = match read_request(BufReader::new(&stream)) {
+    let (route, body, meshes) = match read_request(BufReader::new(&stream)) {
         Ok(request) => request,
         Err((status, message)) => return send_error(&mut stream, status, message),
     };
     let reply = match route {
         Route::Info => Ok(lime_raytrace::info_json().to_string()),
-        Route::Scene => lime_raytrace::upload_scene_json(&body),
+        Route::Scene => lime_raytrace::upload_scene_json(&body, &meshes),
         Route::Release => lime_raytrace::release_scene_json(&body),
-        Route::Render => lime_raytrace::render_oneshot_json(&body, &[]),
+        Route::Render => lime_raytrace::render_oneshot_json(&body, &meshes),
         Route::Finish => lime_raytrace::refinish_json(&body),
         Route::Frame => match lime_raytrace::render_session_rgba(&body) {
             Ok(frame) => {
@@ -229,10 +238,10 @@ fn main() {
 mod tests {
     use super::*;
 
-    fn post(path: &str, headers: &str, body: &str) -> Result<(Route, String), HttpError> {
-        let req =
-            format!("POST {path} HTTP/1.1\r\nHost: localhost:43117\r\n{headers}\r\n\r\n{body}");
-        read_request(req.as_bytes())
+    fn post(path: &str, headers: &str, body: impl AsRef<[u8]>) -> Result<Request, HttpError> {
+        let mut req = format!("POST {path} HTTP/1.1\r\nHost: localhost:43117\r\n{headers}\r\n\r\n").into_bytes();
+        req.extend(body.as_ref());
+        read_request(&req[..])
     }
 
     #[test]
@@ -242,7 +251,7 @@ mod tests {
         for path in ["/release", "/api/raytrace/release"] {
             assert_eq!(
                 post(path, &headers, body),
-                Ok((Route::Release, body.into()))
+                Ok((Route::Release, body.into(), vec![]))
             );
         }
     }
@@ -251,8 +260,18 @@ mod tests {
     fn finish_accepts_both_local_and_proxied_paths() {
         let headers = "Content-Type: application/json\r\nContent-Length: 2";
         for path in ["/finish", "/api/raytrace/finish"] {
-            assert_eq!(post(path, headers, "{}"), Ok((Route::Finish, "{}".into())));
+            assert_eq!(post(path, headers, "{}"), Ok((Route::Finish, "{}".into(), vec![])));
         }
+    }
+
+    #[test]
+    fn shapes_come_with_a_scene_or_a_render_only() {
+        let with = |path: &str, body: &[u8]| post(path, &format!("Content-Type: application/octet-stream\r\nContent-Length: {}", body.len()), body);
+        for (path, route) in [("/scene", Route::Scene), ("/render", Route::Render)] {
+            assert_eq!(with(path, b"\x02\0\0\0{}\x01\xff"), Ok((route, "{}".into(), vec![1, 255])));
+        }
+        assert_eq!(with("/frame", b"\x02\0\0\0{}").unwrap_err().0, "415 Unsupported Media Type");
+        for short in [&b"\x02\0"[..], b"\x03\0\0\0{}"] { assert_eq!(with("/scene", short).unwrap_err().0, "400 Bad Request"); }
     }
 
     #[test]

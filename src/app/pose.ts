@@ -242,7 +242,7 @@ export function onPoseCameraChange(cb: ((cam: PoseCameraState) => void) | null):
   view?.onCameraChange(cb);
 }
 
-/** Live RT's picture stands over Pose's own (`on`), or no longer does. */
+/** Live RT's picture stands in for Pose's own (`on`), under its handles, or no longer does. */
 export const coverPose = (on: boolean): void => view?.setCovered(on);
 
 function showScene(next: PoseScene) {
@@ -257,7 +257,7 @@ function showScene(next: PoseScene) {
   shownScene = next;
   view!.setScene(next);
   // A change of selection or tool redraws Pose but doesn't change the render.
-  if (!fx.invalidateLiveRaytraceScene || !previous) return;
+  if (!fx.refreshLiveRaytraceScene || !previous) return;
   if (!finishesChanged && previous.parts.length === next.parts.length && next.parts.every((part, i) => {
     const old = previous.parts[i]!;
     return old.id === part.id && old.positions === part.positions && samePose(old.matrix, part.matrix)
@@ -265,7 +265,7 @@ function showScene(next: PoseScene) {
       && previous.partColors?.get(part.id) === next.partColors?.get(part.id)
       && previous.glass?.has(part.id) === next.glass?.has(part.id);
   })) return;
-  fx.invalidateLiveRaytraceScene();
+  fx.refreshLiveRaytraceScene();
 }
 
 function bearingOf(id: string): BearingParams | null {

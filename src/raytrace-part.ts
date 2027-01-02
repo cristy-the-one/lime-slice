@@ -1,6 +1,6 @@
 /** Material and emission shared by Raytrace Studio and MCP stills and films. */
 import { lookOf, ownColour, programOf, seeThrough, type PartLook } from "./looks.ts";
-import { applyPose, inversePose, seatLift, thenPose, type Affine } from "./model-space.ts";
+import { applyPose, seatLift, type Affine } from "./model-space.ts";
 import { partColourOf } from "./part-colour.ts";
 import { forShow, type PartMaterial } from "./part-material.ts";
 import type { Vec3 } from "./pivot.ts";
@@ -28,10 +28,10 @@ export interface Appearance {
 }
 
 /**
- * A part's surface as the renderer reads it. `pose` is where its own millimetres lie in the scene: a pattern sits in the
- * part and turns with it. `clay` leaves the materials out, for a look at the shapes alone.
+ * A part's surface as the renderer reads it. Its mesh is held lowered by `seat` from the part's own zero (`meshSeat`), and a
+ * pattern is placed from that zero. `clay` leaves the materials out, for a look at the shapes alone.
  */
-export function raytraceAppearance(obj: Part, index: number, sources: { pose?: Affine; animation?: string; call?: string; clay?: boolean } = {}): Appearance {
+export function raytraceAppearance(obj: Part, index: number, sources: { seat?: number; animation?: string; call?: string; clay?: boolean } = {}): Appearance {
   // Clay keeps glass and lamps: they are what the light does. A lamp made of nothing is never glass.
   const { look } = lookOf(forShow(obj) ? { material: "nothing" } : sources.clay && !seeThrough(obj) ? {} : obj);
   const own = partColourOf({ call: sources.call, animation: sources.animation, part: obj.color, index }), painted = own.from !== "palette";
@@ -39,19 +39,40 @@ export function raytraceAppearance(obj: Part, index: number, sources: { pose?: A
   const { roughness, metal, coat, coatRoughness, clear, ior } = look, program = programOf(look);
   return {
     color, glow: obj.glow,
-    look: { roughness, metal, coat, coatRoughness, clear, ior, ...(program ? { code: program.code, reach: program.reach, own: color, ...(sources.pose ? { frame: poseRows(inversePose(sources.pose)) } : {}) } : {}) },
+    look: { roughness, metal, coat, coatRoughness, clear, ior, ...(program ? { code: program.code, reach: program.reach, own: color, ...(sources.seat ? { frame: poseRows(seatLift(sources.seat)) } : {}) } : {}) },
   };
 }
 
 /** A pose as the renderer reads it, three rows of four. */
-export function poseRows({ m, t }: Affine): number[] {
+function poseRows({ m, t }: Affine): number[] {
   return [m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2]];
 }
 
-/** Where a part's own millimetres lie in the scene. Its mesh is held lowered by `seat` from its own zero (`meshSeat`), and a pattern is placed from that zero. */
-export function ownPose(held: ArrayLike<number>, seat: number, posed: ArrayLike<number>): Affine | undefined {
-  const pose = poseBetween(held, posed);
-  return pose ? thenPose(seatLift(-seat), pose) : undefined;
+/** What a picture shows of a part: its mesh, where that stands, and how far it was lowered from the part's own zero. */
+export interface Shown { mesh: Float32Array; pose: Affine; seat?: number }
+
+export interface TracedPart extends Appearance { mesh: Float32Array; pose: number[] }
+
+export function tracedPart(obj: Part, index: number, { mesh, pose, seat }: Shown, sources: { animation?: string; call?: string; clay?: boolean }): TracedPart {
+  return { mesh, pose: poseRows(pose), ...raytraceAppearance(obj, index, { ...sources, seat }) };
+}
+
+/**
+ * Asks the renderer for a picture or a scene of `parts`. It keeps the shapes of the last ones (crates/lime-raytrace/src/
+ * shapes.rs): a part goes over as its mesh's name and its pose, and the mesh itself only when the renderer asks for it.
+ */
+export async function askWithShapes<T>(request: object, parts: readonly TracedPart[], nameOf: (mesh: Float32Array) => string, send: (json: string, meshes: Uint8Array[]) => Promise<string>): Promise<T> {
+  const held = new Map(parts.map(({ mesh }) => [nameOf(mesh), mesh])), named = parts.map(({ mesh, ...part }) => ({ shape: nameOf(mesh), ...part }));
+  const sent = new Set<string>();
+  for (;;) {
+    const shapes = [...sent].map((name) => ({ name, mesh: held.get(name)! }));
+    const body = { ...request, parts: named, shapes: shapes.map(({ name, mesh }) => ({ name, floats: mesh.length })) };
+    const reply = JSON.parse(await send(JSON.stringify(body), shapes.map(({ mesh }) => new Uint8Array(mesh.buffer, mesh.byteOffset, mesh.byteLength))));
+    const missing = (reply.missing ?? []) as string[];
+    if (!missing.length) return reply;
+    if (missing.some((name) => sent.has(name) || !held.has(name))) throw new Error("The renderer lost a shape.");
+    for (const name of missing) sent.add(name);
+  }
 }
 
 /** The turn, move and scale that took `source` to `posed`, read from its widest corner. Null when the two are not one mesh. */

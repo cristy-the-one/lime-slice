@@ -155,6 +155,7 @@ type FnSceneCreate = unsafe extern "C" fn(*const SceneLists) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
 type FnSceneLinear = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut Pixel) -> i32;
 type FnSceneLive = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut LiveFrame, *mut u8, u64) -> i32;
+type FnSceneGoOn = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type FnSceneDestroy = unsafe extern "C" fn(*mut c_void);
 
 struct CudaApi {
@@ -165,6 +166,7 @@ struct CudaApi {
     scene_render: FnSceneRender,
     scene_linear: FnSceneLinear,
     scene_live: FnSceneLive,
+    scene_go_on: FnSceneGoOn,
     optix: FnAvailable,
     scene_destroy: FnSceneDestroy,
 }
@@ -219,6 +221,7 @@ fn api() -> Option<&'static CudaApi> {
             let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear_v2")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
             let scene_live: FnSceneLive = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_live")?);
+            let scene_go_on: FnSceneGoOn = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_go_on")?);
             let optix: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_optix")?);
             Some(CudaApi {
                 available,
@@ -228,6 +231,7 @@ fn api() -> Option<&'static CudaApi> {
                 scene_render,
                 scene_linear,
                 scene_live,
+                scene_go_on,
                 optix,
                 scene_destroy,
             })
@@ -341,6 +345,12 @@ impl ResidentGpuScene {
         let handle = self.handle.lock().ok()?;
         let rc = unsafe { (api()?.scene_linear)(handle.0, params, pixels.as_mut_ptr()) };
         (rc == 0).then_some(pixels)
+    }
+
+    /// Takes over Live's picture from the scene before this one.
+    pub(crate) fn go_on(&self, before: &Self) {
+        let (Some(a), Ok(next), Ok(before)) = (api(), self.handle.lock(), before.handle.lock()) else { return };
+        unsafe { (a.scene_go_on)(next.0, before.0) };
     }
 
     /// One frame of Live, cleaned by OptiX: its pixels, RGBA, with its size in `frame`.

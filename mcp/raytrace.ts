@@ -1,13 +1,8 @@
-/**
- * The native raytracer uses the same meshes, poses, camera directions and colour precedence as MCP's raster views. It keeps
- * the shapes of the last pictures (crates/lime-raytrace/src/shapes.rs): a part goes over as its mesh's name and its pose, and
- * the mesh itself only when the renderer asks for it.
- */
+/** The native raytracer uses the same meshes, poses, camera directions and colour precedence as MCP's raster views. */
 import { createHash } from "node:crypto";
 import type { Bounds } from "../src/mesh-place.ts";
-import { seatLift, type Affine } from "../src/model-space.ts";
 import { rgbColour } from "../src/part-colour.ts";
-import { anyLamp, poseRows, raytraceAppearance, visibleInRender } from "../src/raytrace-part.ts";
+import { anyLamp, askWithShapes, type Shown, type TracedPart, tracedPart, visibleInRender } from "../src/raytrace-part.ts";
 import { eventLoopTurn } from "./animation-run.ts";
 import { type Engine, NO_RAYTRACER } from "./engine.ts";
 import { encodeFrame, frameBackground, frameView, isAnimated, partOn, type FrameBytes, type FramePixels } from "./frame-draw.ts";
@@ -36,25 +31,20 @@ export function lampsRefusal(rows: readonly PlateObject[], options?: RaytraceOpt
   return options?.lighting === "lamps" && !anyLamp(rows) ? "lighting \"lamps\" shows only what the glowing parts light, and none glows. Give one a glow: model_place {object, glow}." : null;
 }
 
-/** What a picture shows of a part: its mesh, where that stands, and how far it was lowered from the part's own zero. */
-export interface Shown { mesh: Float32Array; pose: Affine; seat?: number }
-
 const names = new WeakMap<Float32Array, string>();
 /** The name of a mesh, by what it holds: copies of a part share one. */
 function nameOf(mesh: Float32Array): string {
   let name = names.get(mesh);
-  if (!name) names.set(mesh, name = createHash("sha1").update(bytesOf(mesh)).digest("base64url"));
+  if (!name) names.set(mesh, name = createHash("sha1").update(new Uint8Array(mesh.buffer, mesh.byteOffset, mesh.byteLength)).digest("base64url"));
   return name;
 }
-const bytesOf = (mesh: Float32Array) => new Uint8Array(mesh.buffer, mesh.byteOffset, mesh.byteLength);
 
-export function raytraceParts(rows: readonly PlateObject[], shown: readonly (Shown | null)[], overrides?: ReadonlyMap<string, [number, number, number]>, colors?: ReadonlyMap<string, string>) {
+export function raytraceParts(rows: readonly PlateObject[], shown: readonly (Shown | null)[], overrides?: ReadonlyMap<string, [number, number, number]>, colors?: ReadonlyMap<string, string>): TracedPart[] {
   return rows.flatMap((row, i) => {
     const one = shown[i];
     if (!one || one.mesh.length < 9 || !visibleInRender(row)) return [];
     const override = overrides?.get(row.id);
-    const appearance = raytraceAppearance(row, i, { ...(one.seat ? { pose: seatLift(-one.seat) } : {}), animation: colors?.get(row.id), ...(override ? { call: rgbColour(override) } : {}) });
-    return [{ mesh: one.mesh, pose: poseRows(one.pose), ...appearance }];
+    return [tracedPart(row, i, one, { animation: colors?.get(row.id), ...(override ? { call: rgbColour(override) } : {}) })];
   });
 }
 
@@ -69,26 +59,11 @@ interface Scene {
   smooth?: boolean;
 }
 
-/** Draws `request`, and sends the meshes the renderer says it does not hold. */
-async function traced(engine: Engine, request: Record<string, unknown>, parts: ReturnType<typeof raytraceParts>, signal?: AbortSignal) {
-  const meshes = new Map(parts.map(({ mesh }) => [nameOf(mesh), mesh])), sent = new Set<string>();
-  for (;;) {
-    const shapes = [...sent].map((name) => ({ name, mesh: meshes.get(name)! }));
-    const body = { ...request, parts: parts.map(({ mesh, ...part }) => ({ shape: nameOf(mesh), ...part })), shapes: shapes.map(({ name, mesh }) => ({ name, floats: mesh.length })) };
-    const reply = JSON.parse(await engine.raytrace!(JSON.stringify(body), Buffer.concat(shapes.map(({ mesh }) => bytesOf(mesh))), signal));
-    signal?.throwIfAborted();
-    const missing = (reply.missing ?? []) as string[];
-    if (!missing.length) return reply;
-    if (missing.some((name) => sent.has(name) || !meshes.has(name))) throw new Error("The renderer lost a shape.");
-    for (const name of missing) sent.add(name);
-  }
-}
-
 /**
  * Match Studio's perspective fit while retaining MCP's exact named directions and custom up vectors. `more`: another picture
  * of these parts follows, so the graphics card keeps them.
  */
-export async function raytraceRgb(engine: Engine, parts: ReturnType<typeof raytraceParts>, scene: Scene, options: RaytraceOptions, more: boolean, signal?: AbortSignal) {
+export async function raytraceRgb(engine: Engine, parts: readonly TracedPart[], scene: Scene, options: RaytraceOptions, more: boolean, signal?: AbortSignal) {
   if (!engine.raytrace) throw new RaytraceError(NO_RAYTRACER);
   const { camera, fit, lens } = scene, { width, height } = pictureSize(scene.edge, scene.aspect, MOST_TRACED);
   const basis = cameraBasis(camera);
@@ -103,9 +78,13 @@ export async function raytraceRgb(engine: Engine, parts: ReturnType<typeof raytr
   const request = { floor: "none", ...options, more, fit, fov, eye, target, up: basis.up, width, height, crease: scene.smooth === false ? 0 : 38, returnRgb: true };
   signal?.throwIfAborted();
   try {
-    const result = await traced(engine, request, parts, signal);
-    if (!result.ok) throw new Error(result.reason ?? result.error ?? "Raytracing failed.");
-    const rgb = Buffer.from(result.rgbB64, "base64");
+    const result = await askWithShapes<Record<string, string | number>>(request, parts, nameOf, async (json, meshes) => {
+      const reply = await engine.raytrace!(json, Buffer.concat(meshes), signal);
+      signal?.throwIfAborted();
+      return reply;
+    });
+    if (!result.ok) throw new Error(String(result.reason ?? result.error ?? "Raytracing failed."));
+    const rgb = Buffer.from(String(result.rgbB64), "base64");
     if (result.width !== width || result.height !== height || rgb.length !== width * height * 3) throw new Error("Raytracing returned an incomplete image.");
     return { rgb, width, height, raytrace: { engine: String(result.engine), device: String(result.device) } };
   } catch (error) {

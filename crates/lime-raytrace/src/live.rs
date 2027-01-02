@@ -51,6 +51,9 @@ fn join(a: &Pixel, n: f32, b: &Pixel, m: f32) -> Pixel {
 }
 
 impl Live {
+    /// The scene changed: the samples so far show another.
+    pub(crate) fn start_over(&mut self) { self.samples = 0; }
+
     pub(crate) fn frame(&mut self, scene: &SceneData, mut params: GpuRenderParams, device: &str, denoise: u8, pass: &Pass, started: Instant) -> Result<RenderedFrame, String> {
         let size = (params.width, params.height);
         let start = pass.moving || pass.start || self.samples == 0 || self.size != size;

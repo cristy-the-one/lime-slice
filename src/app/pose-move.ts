@@ -21,7 +21,8 @@ import {
   type Turn,
 } from "../model-space.ts";
 import { meshSeat, meshToModel, modelPoseOf, withFrame, withModelPose, type PlateObject } from "../plate.ts";
-import { alignDelta, footprintOf, snapMove, ALIGN_LABELS, ALIGN_RELATIONS, type AlignRelation, type Screen } from "../place-snap.ts";
+import { alignDelta, snapMove, ALIGN_LABELS, ALIGN_RELATIONS, type AlignRelation, type Screen } from "../place-snap.ts";
+import { solidFootprint } from "../place-snap-scene.ts";
 import type { GrabAxis } from "../viewport-grab.ts";
 import { followAssemblyMove, liveAssemblies } from "./assemblies.ts";
 import { fx } from "./fx.ts";
@@ -232,11 +233,11 @@ function applyMove(obj: PlateObject, raw: Vec3, shift: boolean, alt: boolean, sc
   let label = "";
   let target = "";
   if (!shift && !alt) {
-    const moving = footprintOf(obj.sourcePos, atPose(obj, candidate));
+    const moving = solidFootprint(obj.sourcePos, atPose(obj, candidate));
     const targets = state.plate.objects.filter((item) => item.id !== obj.id && item.sourcePos.length >= 9).map((item) => ({
       id: item.id,
       name: item.name,
-      foot: footprintOf(item.sourcePos, meshToModel(item)),
+      foot: solidFootprint(item.sourcePos, meshToModel(item)),
     }));
     const hit = snapMove({ moving, targets, bed: null, axes, screen });
     if (hit) {
@@ -319,7 +320,7 @@ export function alignMove(targetId: string, how: AlignRelation): void {
   const target = objectOf(targetId);
   if (!id || !obj || !target || target.id === id) return;
   const pose = modelPoseOf(obj);
-  const delta = alignDelta(footprintOf(obj.sourcePos, atPose(obj, pose)).box, footprintOf(target.sourcePos, meshToModel(target)).box, how, false);
+  const delta = alignDelta(solidFootprint(obj.sourcePos, atPose(obj, pose)).box, solidFootprint(target.sourcePos, meshToModel(target)).box, how, false);
   if (!delta) return;
   const next: Affine = { m: [...pose.m] as Affine["m"], t: [pose.t[0] + delta[0], pose.t[1] + delta[1], pose.t[2] + delta[2]] };
   if (samePose(next, pose)) return;

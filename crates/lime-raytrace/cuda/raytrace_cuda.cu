@@ -1214,6 +1214,7 @@ struct SceneLists {
 
 struct ResidentCudaScene {
     Scene scene;
+    uint32_t part_count;
     void* d_out;
     size_t out_cap;
     // Live: at rest, and while the camera moves.
@@ -1255,6 +1256,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v5(const SceneLists* given) {
     ResidentCudaScene* s = new ResidentCudaScene();
     s->scene.top_count = (uint32_t)given->top.len;
     s->scene.light_count = (uint32_t)given->lights.len;
+    s->part_count = (uint32_t)given->parts.len;
     if (put(s->scene.top, given->top) && put(s->scene.parts, given->parts) && put(s->scene.mats, given->mats)
         && put(s->scene.lights, given->lights) && put(s->scene.faces, given->faces) && put(s->scene.steps, given->steps)) return s;
     lime_cuda_scene_destroy(s);

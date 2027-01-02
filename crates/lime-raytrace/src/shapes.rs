@@ -68,11 +68,6 @@ impl Shapes {
     }
 }
 
-/// The shapes of parts that all bring their own STL.
-pub(crate) fn drawn(parts: &[PartInput], crease: f32) -> Result<Vec<Arc<Shape>>, String> {
-    parts.par_iter().enumerate().map(|(i, part)| read_stl(part, i, crease)).collect()
-}
-
 fn read_stl(part: &PartInput, i: usize, crease: f32) -> Result<Arc<Shape>, String> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(part.stl_b64.as_bytes()).map_err(|e| format!("Invalid STL base64 on part {i}: {e}"))?;
     Ok(Arc::new(smooth_shape(parse_stl_bytes(&bytes), crease)))

@@ -1,4 +1,4 @@
-import { openPose, setMaterial } from "./kit";
+import { fakeRaytracer, openPose, rgbAt, setMaterial } from "./kit";
 import { expect, test } from "@playwright/test";
 import { idleEngine } from "./auto-slice";
 
@@ -14,34 +14,33 @@ test.beforeEach(async ({ page }) => {
 
 test("Raytrace uses the Pose camera only for the assembled scene", async ({ page }) => {
   await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true, cudaDll: false } }));
-  await page.route("**/api/raytrace/render", (route) => route.fulfill({ json: {
-    ok: true, engine: "cycles", device: "rust-cpu", width: 1, height: 1,
-    pngB64,
-  } }));
+  const { asked, corners } = await fakeRaytracer(page, "render", { engine: "cycles", device: "rust-cpu", width: 1, height: 1, pngB64 });
   await page.locator("#tabPose").click();
   await expect(page.locator("#pose")).toHaveAttribute("data-posed", /part:/);
   await page.keyboard.press("Control+Shift+r");
   await expect(page.locator("#rtFov")).toBeDisabled();
   const render = async () => {
-    const request = page.waitForRequest("**/api/raytrace/render");
+    const before = asked.length;
     await page.locator("#rtRun").click();
-    const body = (await request).postDataJSON();
+    await expect.poll(() => asked.length).toBe(before + 1);
     await expect(page.locator("#rtRun")).toBeEnabled();
-    return body;
+    return asked.at(-1)!;
   };
   const pose = await render();
   expect(pose.fov).toBe(40);
   expect(pose.up).toHaveLength(3);
-  // A 20 mm cube is centred at the camera target. Check the actual serialized vertices.
-  const mesh = Buffer.from(pose.parts[0].stlB64, "base64");
-  for (const axis of [0, 1, 2]) {
-    expect(Math.abs(mesh.readFloatLE(96 + axis * 4) - pose.target[axis])).toBeCloseTo(10);
-  }
+  // A 20 mm cube is centred at the camera target. Check where its corners stand.
+  const stands = corners(pose.parts[0]!);
+  expect(stands).toHaveLength(36);
+  for (const corner of stands) for (const axis of [0, 1, 2]) expect(Math.abs(corner[axis]! - pose.target[axis]!)).toBeCloseTo(10);
   await page.locator("#rtScene").selectOption("bed");
   const bed = await render();
   expect(bed.eye).toBeUndefined();
   expect(bed.target).toBeUndefined();
   expect(bed.parts).toHaveLength(1);
+  expect([pose.sent.length, bed.sent.length], "the cube goes over once").toEqual([1, 0]);
+  const low = corners(bed.parts[0]!).map((corner) => corner[2]);
+  expect([Math.min(...low), Math.max(...low)]).toEqual([expect.closeTo(0), expect.closeTo(20)]);
 });
 
 test("reopening Studio previews the composition without repeating an expensive GPU render", async ({ page }) => {
@@ -89,29 +88,54 @@ test("a show-only part stays out of Pose and bed renders, and Clay greys the oth
   }
 });
 
-test("Live RT uploads geometry changes and releases each scene when done", async ({ page }) => {
-  const materials: string[] = [], released: string[] = [];
-  await page.route("**/api/raytrace/scene", (route) => {
-    materials.push(route.request().postDataJSON().parts[0].look.clear > 0.5 ? "glass" : "filament");
-    return route.fulfill({ json: { ok: true, sceneId: String(materials.length) } });
-  });
+test("Live RT follows a part that is dragged, under its handles, and sends its shape once", async ({ page }) => {
+  const { asked, corners } = await fakeRaytracer(page, "scene", { sceneId: "one" }), released: string[] = [];
+  const violet = [140, 40, 200] as const;
   await page.route("**/api/raytrace/frame", (route) => route.fulfill({
-    body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" },
+    body: Buffer.from([...violet, 255]), headers: { "X-Render-Width": "1", "X-Render-Height": "1" },
   }));
   await page.route("**/api/raytrace/release", (route) => {
     released.push(route.request().postDataJSON().sceneId);
     return route.fulfill({ json: { ok: true } });
   });
-  await page.locator("#tabPose").click();
+  await openPose(page);
+  await page.locator("#posePanel [data-pose-action='select'][data-object='part']").click();
+  await page.keyboard.press("m");
   await page.locator("#liveRaytraceBtn").click();
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
+  expect([asked.length, asked[0]!.sceneId, asked[0]!.sent.length]).toEqual([1, undefined, 1]);
+
+  // The picture stands in for the parts, and the handles are drawn over it.
+  const box = (await page.locator("#pose").boundingBox())!;
+  const near = (rgb: readonly number[]) => Math.max(...rgb.map((v, i) => Math.abs(v - violet[i]!))) < 12;
+  const arrow = (await page.locator("#pose").getAttribute("data-move-handles"))!.split(" ").find((row) => row.startsWith("arrow-x:"))!.split(":")[1]!.split(",").map(Number) as [number, number];
+  await expect.poll(async () => near(await rgbAt(page, [box.x + box.width * 0.3, box.y + box.height * 0.2]))).toBe(true);
+  expect(near(await rgbAt(page, arrow)), "the arrow shows").toBe(false);
+
+  await expect(page.locator("#liveRaytraceBtn"), "the button shows that it is on, also without the mouse").not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  const left = () => Math.min(...corners(asked.at(-1)!.parts[0]!).map((corner) => corner[0]));
+  const from = left();
+  await page.mouse.move(...arrow);
+  await page.mouse.down();
+  await page.mouse.move(arrow[0] + 60, arrow[1] + 18, { steps: 6 });
+  await expect.poll(left).toBeGreaterThan(from + 2);
+  await expect(page.locator(".rt-live-canvas"), "the picture follows while the button is down").toBeVisible();
+  expect(near(await rgbAt(page, [box.x + box.width * 0.3, box.y + box.height * 0.2]))).toBe(true);
+  await page.mouse.up();
+  const there = left();
+  await page.keyboard.press("Control+z");
+  await expect.poll(left).toBeCloseTo(from);
+  expect(there).toBeGreaterThan(from + 2);
+
   await setMaterial(page, "glass");
-  await expect.poll(() => materials).toEqual(["filament", "glass"]);
+  await expect.poll(() => asked.at(-1)!.parts[0]!.look.clear).toBeGreaterThan(0.5);
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
+  expect(asked.slice(1).every((ask) => ask.sceneId === "one" && !ask.sent.length), "the same scene goes on, and no shape again").toBe(true);
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#liveRaytraceBtn")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".rt-live-canvas")).toHaveCount(0);
-  await expect.poll(() => released).toEqual(["1", "2"]);
+  await expect.poll(() => released).toEqual(["one"]);
 });
 
 test("A missing renderer leaves Pose usable", async ({ page }) => {
