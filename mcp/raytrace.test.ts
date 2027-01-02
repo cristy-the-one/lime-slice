@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { IDENTITY_POSE, movedPose } from "../src/model-space.ts";
+import { ID_MATRIX, placeMesh, rotAbout } from "../src/mesh-place.ts";
+import { bedPose, IDENTITY_POSE, movedPose, posedPositions } from "../src/model-space.ts";
+import { resolveSpring, type SpringParams } from "../src/model-spring.ts";
 import type { AnimationResult } from "../src/pose-anim.ts";
 import { ownPose, poseBetween, raytraceAppearance } from "../src/raytrace-part.ts";
 import { readGif } from "../tools/gif-read.ts";
@@ -42,12 +44,21 @@ assert.match(String((await s.call("render_view", { ...view, raytrace })).reason)
 assert.equal((await s.call("render_view", { ...view, dims: true, raytrace })).code, "bad-view");
 
 interface Request {
-  parts: { stlB64: string; material: string; glow?: number; color: string }[];
+  parts: { shape: string; pose: number[]; look: { frame?: number[] }; material: string; glow?: number; color: string }[];
+  shapes: { name: string; floats: number }[]; more: boolean;
   fit: unknown; eye: number[]; target: number[]; up: number[]; backdrop?: string; denoise?: boolean | number;
 }
 const requests: Request[] = [];
-const draw = (body: string) => {
-  const parsed = JSON.parse(body);
+// The renderer's side: it holds the shapes it was sent, and asks for the others.
+const held = new Map<string, Uint8Array>();
+let asked: string[] = [];
+const draw = (body: string, meshes: Uint8Array = new Uint8Array()) => {
+  const parsed = JSON.parse(body) as Request & { returnRgb: boolean };
+  let at = 0;
+  for (const { name, floats } of parsed.shapes) { held.set(name, Uint8Array.from(meshes.subarray(at, at + floats * 4))); at += floats * 4; }
+  assert.equal(at, meshes.length);
+  const missing = [...new Set(parsed.parts.map((part) => part.shape))].filter((name) => !held.has(name));
+  if (missing.length) { asked.push(...missing); return JSON.stringify({ ok: false, missing }); }
   requests.push(parsed);
   assert.ok(parsed.returnRgb);
   const rgbB64 = Buffer.alloc(64 * 64 * 3, requests.length).toString("base64");
@@ -61,6 +72,8 @@ assert.deepEqual(still.raytrace, { engine: "cycles", device: "rust-cpu" });
 assert.equal(imagesOf(still)[0]?.data, readFileSync(String(still.path)).toString("base64"));
 const first = requests[0]!;
 assert.equal(first.parts.length, 1, "a glass helper made of nothing stays hidden");
+assert.deepEqual(first.parts[0]!.pose, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+assert.deepEqual([...new Float32Array(held.get(first.parts[0]!.shape)!.buffer)], [...s.find(root)!.solid!.positions]);
 assert.deepEqual(first.up, [1, 0, 0]);
 assert.equal(first.eye[0], first.target[0]);
 assert.ok(first.eye[1]! < first.target[1]!);
@@ -82,6 +95,8 @@ const fit = { min: [-8, -8, -8], max: [12, 12, 12] } as const;
 const views = await s.call("render_view", { ...view, raytrace: { ...raytrace, denoise: 25 }, fit, views: ["top", "front"], partColours: { Lamp: "#113355" } });
 assert.equal(imagesOf(views).length, 2);
 assert.deepEqual(requests.map((request) => request.denoise), [true, 25, 25]);
+assert.equal(asked.length, 1, "two boxes of one size are one shape, and a later picture sends nothing");
+assert.deepEqual(requests.map((request) => request.more), [false, true, false], "the card keeps them until the last view");
 const last = requests.at(-1)!;
 assert.deepEqual(last.fit, fit);
 assert.deepEqual(last.target, [2, 2, 2]);
@@ -110,11 +125,36 @@ assert.deepEqual(opening.eye, closing.eye);
 assert.deepEqual(hidden.parts, []);
 assert.deepEqual(hidden.fit, opening.fit);
 assert.equal(hidden.backdrop, raytrace.backdrop);
-assert.notEqual(opening.parts[1]!.stlB64, closing.parts[1]!.stlB64);
+assert.equal(opening.parts[1]!.shape, closing.parts[1]!.shape);
+assert.deepEqual([opening, closing].map((frame) => frame.parts[1]!.pose[3]), [0, 2], "a part that moves sends where it stands");
+assert.deepEqual(requests.map((request) => request.more), [true, true, false]);
+assert.equal(asked.length, 1);
 assert.deepEqual([opening, closing].map((frame) => frame.parts[1]!.color), ["#0000ff", "#00ff00"]);
 assert.equal(readGif(readFileSync(join(dir, out.gif))).frames.length, 3);
 assert.ok(readFileSync(join(dir, out.apng)).includes("acTL"));
 assert.equal(readdirSync(join(dir, out.frames)).length, 3);
+
+// A seated spring is another shape at every length: only that one is sent. A renderer that starts anew asks again.
+const spring = (resolveSpring({ wire: 1, diameter: 8, coils: 3, ends: "closed-ground", freeLength: 12 }) as { params: SpringParams }).params;
+const springs = { ...sampled, frames: sampled.frames.map(({ hidden: _, ...frame }, i) => ({ ...frame, springs: new Map([[lamp, { length: 12 - i }]]) })) } as unknown as AnimationResult;
+requests.length = asked.length = 0;
+engine.raytrace = (body, meshes) => { if (requests.length === 2) held.clear(); return draw(body, meshes); };
+assert.ok((await s.writeAnimationFrames(springs, parts.map((part) => (part.object === lamp ? { ...part, spring } : part)), options)).files);
+const [box, lengths] = [requests[0]!.parts[0]!.shape, requests.map((request) => request.parts[1]!.shape)];
+assert.equal(new Set(lengths).size, 3);
+assert.deepEqual(asked, [lengths[0], lengths[1], box, lengths[2]]);
+engine.raytrace = (body) => JSON.stringify({ ok: false, missing: [JSON.parse(body).parts[0].shape] });
+assert.match(String((await s.call("render_view", { ...view, raytrace })).reason), /lost a shape/);
+
+// On the bed a mesh stands turned and scaled, and its pattern starts at the part's own zero, which it was lowered from.
+const source = s.find(root)!.solid!.positions, laid = placeMesh(source, rotAbout([1, 2, 3], 0.7), 1.4, 220, 200, false, { x: 3, y: -5, z: 1 });
+posedPositions(source, bedPose(laid.pose, 1.4)).forEach((v, i) => assert.ok(Math.abs(v - laid.positions[i]!) < 1e-4));
+const plain = s.find(root)!;
+engine.raytrace = draw;
+Object.assign(plain, { look: "walnut", seatMm: 2.5, orient: ID_MATRIX });
+requests.length = 0;
+assert.equal((await s.call("render_view", { ...view, view: "print", raytrace })).ok, true);
+assert.deepEqual(requests[0]!.parts.find((part) => part.look.frame)!.look.frame!.map((v) => v + 0), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 2.5]);
 
 engine.raytrace = () => { throw new Error("CUDA is unavailable."); };
 const gpu = await s.call("render_view", { ...view, raytrace: { device: "gpu" } });
@@ -129,16 +169,16 @@ assert.equal(readGif(readFileSync(join(dir, out.gif))).frames.length, 3, "the pr
 
 // A detached render keeps inline images through slice_wait. Cancelling a set leaves none of its views behind.
 process.env.LIME_MCP_REPLY_S = "0.01";
-engine.raytrace = async (body) => {
+engine.raytrace = async (body, meshes) => {
   await new Promise((resolve) => setTimeout(resolve, 50));
-  return draw(body);
+  return draw(body, meshes);
 };
 const slow = await s.call("render_view", { ...view, raytrace });
 assert.equal(slow.status, "running");
 const waited = await s.call("slice_wait", { job: slow.job });
 assert.equal(imagesOf(waited).length, 1);
 let calls = 0;
-engine.raytrace = (body, signal) => ++calls === 1 ? draw(body) : new Promise((_, reject) => {
+engine.raytrace = (body, meshes, signal) => ++calls === 1 ? draw(body, meshes) : new Promise((_, reject) => {
   const timer = setTimeout(() => reject(new Error("Cancellation missed")), 1000);
   signal!.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("Worker stopped")); });
 });

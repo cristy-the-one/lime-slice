@@ -1,4 +1,5 @@
 use super::*;
+use crate::shapes::KEPT_FOR;
 use crate::tree::{build_tree, subdivide, update_node_bounds};
 use base64::engine::general_purpose::STANDARD;
 
@@ -7,9 +8,11 @@ fn triangle() -> Value {
     json!({ "stlB64": STANDARD.encode(stl) })
 }
 
+fn scene_of(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> { build_scene_data(parts, shapes::drawn(parts, crease)?, floor, fit) }
+
 fn scene() -> SceneData {
     let part = serde_json::from_value(triangle()).unwrap();
-    build_scene_data(&[part], "none", 0.0, None).unwrap()
+    scene_of(&[part], "none", 0.0, None).unwrap()
 }
 
 #[test]
@@ -88,7 +91,7 @@ fn one_shot_respects_camera_roll_in_the_encoded_png() {
             "width": 64, "height": 64, "samples": 1, "bounces": 1,
             "eye": [0, 0, 4], "target": [0, 0, 0], "up": up, "envStrength": 0.0
         });
-        let reply = render_oneshot_json(&payload.to_string()).unwrap();
+        let reply = render_oneshot_json(&payload.to_string(), &[]).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["device"], "rust-cpu");
         let png = STANDARD.decode(reply["pngB64"].as_str().unwrap()).unwrap();
@@ -117,7 +120,7 @@ fn look(name: &str) -> Value {
 
 fn raw_frame(payload: &Value) -> Vec<u8> {
     let reply: Value =
-        serde_json::from_str(&render_oneshot_json(&payload.to_string()).unwrap()).unwrap();
+        serde_json::from_str(&render_oneshot_json(&payload.to_string(), &[]).unwrap()).unwrap();
     assert!(reply.get("pngB64").is_none());
     assert_eq!(reply["device"], if payload["device"] == "gpu" { "cuda-gpu" } else { "rust-cpu" });
     STANDARD.decode(reply["rgbB64"].as_str().unwrap()).unwrap()
@@ -264,7 +267,7 @@ fn check_hidden_frame(device: &str) {
         "width": 64, "height": 64, "samples": 1, "floor": "none", "lighting": "night",
         "eye": [0, -6, 3], "target": [0, 0, 0], "up": [0, 0, 1]
     });
-    assert!(render_oneshot_json(&payload.to_string()).is_err(), "empty stills need explicit bounds");
+    assert!(render_oneshot_json(&payload.to_string(), &[]).is_err(), "empty stills need explicit bounds");
     payload["fit"] = json!({ "min": [-1, -1, 0], "max": [1, 1, 1] });
     let sky = raw_frame(&payload);
     assert_ne!(&sky[..3], &sky[sky.len() - 3..], "retain the night gradient");
@@ -359,7 +362,7 @@ fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
     for value in [json!(-1), json!(101), json!(2.5), json!(null), json!("50")] {
         assert!(frame(value.clone()).is_err());
         let request = json!({ "parts": [], "denoise": value, "denoiseId": "d0" });
-        assert!(render_oneshot_json(&request.to_string()).unwrap_err().contains("denoise"));
+        assert!(render_oneshot_json(&request.to_string(), &[]).unwrap_err().contains("denoise"));
         assert!(refinish_json(&request.to_string()).unwrap_err().contains("denoise"));
     }
 }
@@ -455,7 +458,7 @@ fn a_single_sample_still_loses_most_of_its_grain() {
 #[test]
 fn denoise_in_bands_is_the_same_as_in_one_piece() {
     let ball = |x: f32| json!({ "stlB64": STANDARD.encode(format!("vertex {x} -9 0\nvertex 9 {x} 4\nvertex -9 9 {x}")), "color": "#c08040" });
-    let scene = build_scene_data(&[ball(-9.0), ball(2.0)].map(|part| serde_json::from_value(part).unwrap()), "bed", 0.0, None).unwrap();
+    let scene = scene_of(&[ball(-9.0), ball(2.0)].map(|part| serde_json::from_value(part).unwrap()), "bed", 0.0, None).unwrap();
     let params = build_camera_params(&scene, 64, 400, 4, 3, "cycles", "iso", None, None, None, 40.0, 0.0, 1.0, 1.0);
     let pixels = render_cpu(&scene, &params);
     let whole = denoise::in_bands(&scene, &params, &pixels, 400);
@@ -470,7 +473,7 @@ fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
             "floor": "studio", "device": "cpu", "engine": "cycles",
             "denoise": strength, "retainForDenoise": retain, "returnRgb": raw
         });
-        serde_json::from_str::<Value>(&render_oneshot_json(&request.to_string()).unwrap()).unwrap()
+        serde_json::from_str::<Value>(&render_oneshot_json(&request.to_string(), &[]).unwrap()).unwrap()
     };
     let adjust = |id: &Value, strength: Value| {
         refinish_json(&json!({ "denoiseId": id, "denoise": strength }).to_string())
@@ -586,7 +589,7 @@ fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
     for lean in [0.0, 0.4, 1.1] {
         let (stl, up) = needle_disc(lean);
         let parts: Vec<PartInput> = serde_json::from_value(json!([{ "stlB64": STANDARD.encode(stl), "color": "#808080", "look": { "roughness": 0.6 } }])).unwrap();
-        let scene = build_scene_data(&parts, "none", 38.0, None).unwrap();
+        let scene = scene_of(&parts, "none", 38.0, None).unwrap();
         let eye = up.scale(1900.0).add(Vec3::new(900.0, -700.0, 300.0));
         let mut rng = 7u64;
         let (mut deepest, mut lost) = (0.0f32, 0);
@@ -894,8 +897,61 @@ fn a_pose_that_flattens_a_part_is_refused() {
     let with = |pose: [f64; 12]| {
         let mut part = triangle();
         part["pose"] = json!(pose);
-        build_scene_data(&[serde_json::from_value(part).unwrap()], "none", 0.0, None).err()
+        scene_of(&[serde_json::from_value(part).unwrap()], "none", 0.0, None).err()
     };
     assert_eq!(with(posed([1.0; 3])), None);
     assert!(with(posed([1.0, 0.0, 1.0])).unwrap().contains("pose"));
 }
+
+/// Draws parts of one shape, which comes along as plain numbers or came before.
+fn named(device: &str, name: &str, poses: &[[f64; 12]], mesh: Option<&[[f64; 3]]>, change: Value) -> Result<Value, String> {
+    let meshes: Vec<u8> = mesh.unwrap_or_default().iter().flatten().flat_map(|v| (*v as f32).to_le_bytes()).collect();
+    let parts: Vec<Value> = poses.iter().map(|pose| json!({ "shape": name, "pose": pose, "color": "#9ec8b0" })).collect();
+    let mut ask = json!({
+        "parts": parts, "shapes": if mesh.is_some() { json!([{ "name": name, "floats": meshes.len() / 4 }]) } else { json!([]) },
+        "engine": "cycles", "floor": "none", "device": device, "width": 64, "height": 64, "samples": 16, "returnRgb": true, "more": true,
+        "eye": [70, -80, 60], "target": [4, -4, 4], "up": [0, 0, 1], "fov": 30
+    });
+    for (key, value) in change.as_object().unwrap() { ask[key] = value.clone(); }
+    render_oneshot_json(&ask.to_string(), &meshes).map(|reply| serde_json::from_str(&reply).unwrap())
+}
+
+fn check_kept_shapes(device: &str) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock();
+    let (name, solid) = (format!("block on {device}"), block([-8.0, -6.0, -8.0], [6.0, 6.0, 4.0]));
+    let (here, there) = (posed([1.0; 3]), posed([-1.0, 1.2, 1.0]));
+    let ask = |poses: &[[f64; 12]], mesh: Option<&[[f64; 3]]>, change: Value| named(device, &name, poses, mesh, change);
+    let picture = |reply: Value| {
+        assert_eq!(reply["device"], if device == "gpu" { "cuda-gpu" } else { "rust-cpu" });
+        reply["rgbB64"].as_str().unwrap().to_owned()
+    };
+    let on_card = || SHAPES.lock().unwrap().all.iter().any(|(key, kept)| key.0 == name && kept.shape.on_card.lock().unwrap().strong_count() > 0);
+
+    assert_eq!(ask(&[here, there], None, json!({})).unwrap(), json!({ "ok": false, "missing": [name] }), "asked for once, though two parts show it");
+    let first = picture(ask(&[here], Some(&solid), json!({})).unwrap());
+    assert_eq!(on_card(), device == "gpu", "more pictures follow, so it stays on the card");
+    // The next picture names it, turned, mirrored and twice: as if it all came anew.
+    let moved = picture(ask(&[here, there], None, json!({})).unwrap());
+    assert!(moved != first && moved == picture(ask(&[here, there], Some(&solid), json!({})).unwrap()));
+    // And as if it had come as an STL.
+    let drawn = json!({ "parts": [{ "stlB64": stl(solid.iter().copied()), "pose": here, "color": "#9ec8b0" }] });
+    assert!(first == picture(ask(&[], None, drawn).unwrap()));
+    assert_eq!(ask(&[here], None, json!({ "crease": 0 })).unwrap()["missing"], json!([name]), "its edges are not those of another angle");
+    // Hidden for a while it is still there; then it is forgotten.
+    let other = format!("{name}, another");
+    for frame in 0..KEPT_FOR - 1 { named(device, &other, &[here], (frame == 0).then_some(&solid[..]), json!({})).unwrap(); }
+    assert!(first == picture(ask(&[here], None, json!({})).unwrap()));
+    for _ in 0..KEPT_FOR { named(device, &other, &[here], None, json!({})).unwrap(); }
+    assert_eq!(ask(&[here], None, json!({})).unwrap()["missing"], json!([name]));
+    picture(ask(&[here], Some(&solid), json!({ "more": false })).unwrap());
+    assert!(!on_card(), "nothing stays on the card after the last picture");
+    assert!(ask(&[here], Some(&solid), json!({ "shapes": [{ "name": name, "floats": 9000 }] })).unwrap_err().contains("cut short"));
+}
+
+#[test]
+fn a_shape_comes_once_and_stays_for_the_next_pictures() { check_kept_shapes("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_shape_comes_once_and_stays_for_the_next_pictures() { check_kept_shapes("gpu"); }

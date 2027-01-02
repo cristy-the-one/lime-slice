@@ -39,13 +39,12 @@ export function raytraceAppearance(obj: Part, index: number, sources: { pose?: A
   const { roughness, metal, coat, coatRoughness, clear, ior } = look, program = programOf(look);
   return {
     color, glow: obj.glow,
-    look: { roughness, metal, coat, coatRoughness, clear, ior, ...(program ? { code: program.code, reach: program.reach, own: color, ...(sources.pose ? { frame: inverseRows(sources.pose) } : {}) } : {}) },
+    look: { roughness, metal, coat, coatRoughness, clear, ior, ...(program ? { code: program.code, reach: program.reach, own: color, ...(sources.pose ? { frame: poseRows(inversePose(sources.pose)) } : {}) } : {}) },
   };
 }
 
-/** The way from the scene into the part's own millimetres, three rows of four. */
-function inverseRows(pose: Affine): number[] {
-  const { m, t } = inversePose(pose);
+/** A pose as the renderer reads it, three rows of four. */
+export function poseRows({ m, t }: Affine): number[] {
   return [m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2]];
 }
 

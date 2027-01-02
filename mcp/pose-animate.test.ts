@@ -79,7 +79,7 @@ assert.notDeepEqual(readFileSync(join(workspace, "arm-frames", "frame-001.png"))
 assert.equal(readGif(readFileSync(join(workspace, "arm.gif"))).frames.length, 5, "the arm ends turned and blue: every frame is in the GIF");
 assert.equal((saved.files as { gifFrames?: number }).gifFrames, undefined);
 // The public tool threads script colours and poses into one native request per frame.
-const frames: { color: string; stlB64: string }[] = [];
+const frames: { color: string; shape: string; pose: number[] }[] = [];
 session.engine.raytrace = (body) => {
   const request = JSON.parse(body);
   assert.equal(request.backdrop, "#123456");
@@ -92,7 +92,8 @@ assert.equal(traced.ok, true, JSON.stringify(traced));
 assert.equal(frames.length, 5);
 assert.equal(frames[0]!.color, "#ff0000");
 assert.equal(frames[4]!.color, "#0000ff");
-assert.notEqual(frames[0]!.stlB64, frames[4]!.stlB64);
+assert.equal(frames[0]!.shape, frames[4]!.shape);
+assert.notDeepEqual(frames[0]!.pose, frames[4]!.pose);
 delete session.engine.raytrace;
 assert.deepEqual(session.assemblies, before);
 assert.deepEqual(session.objects.map((row) => row.modelPose), poses);

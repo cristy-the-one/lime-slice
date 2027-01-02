@@ -171,7 +171,7 @@ fn handle_client(mut stream: TcpStream) {
         Route::Info => Ok(lime_raytrace::info_json().to_string()),
         Route::Scene => lime_raytrace::upload_scene_json(&body),
         Route::Release => lime_raytrace::release_scene_json(&body),
-        Route::Render => lime_raytrace::render_oneshot_json(&body),
+        Route::Render => lime_raytrace::render_oneshot_json(&body, &[]),
         Route::Finish => lime_raytrace::refinish_json(&body),
         Route::Frame => match lime_raytrace::render_session_rgba(&body) {
             Ok(frame) => {

@@ -5,7 +5,7 @@
 import { apngFrame } from "../src/animation-png.ts";
 import type { Bounds } from "../src/mesh-place.ts";
 import { bearingGhostMesh } from "../src/model-bearing.ts";
-import { IDENTITY_POSE, inversePose, posedPositions } from "../src/model-space.ts";
+import { type Affine, IDENTITY_POSE, inversePose, posedPositions } from "../src/model-space.ts";
 import { linearColour } from "../src/material-nodes.ts";
 import type { AnimationFrame, AnimationPart } from "../src/pose-anim.ts";
 import { gifFrameAfter } from "./animation-gif.ts";
@@ -65,6 +65,16 @@ export function joinedPositions(parts: ArrayLike<number>[]): Float32Array {
   return out;
 }
 
+/** A part on a frame: its mesh, and where that stands. None while it is hidden. */
+export function partOn(part: DrawPart, frame: DrawFrame): { mesh: Float32Array; pose: Affine; spring: boolean; own: boolean } | null {
+  if (frame.hidden?.has(part.object)) return null;
+  // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
+  const length = frame.springs?.get(part.object)?.length, turned = frame.bearings?.get(part.object);
+  const spring = part.spring && length !== undefined ? springMeshAt(part.spring, length) : null;
+  const bearing = part.bearing && turned ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + turned.cageAngleDeg }) : null;
+  return { mesh: spring ?? bearing ?? part.positions!, pose: frame.poses.get(part.object) ?? IDENTITY_POSE, spring: !!spring, own: !spring && !bearing };
+}
+
 /**
  * One frame's meshes in part order, each part's triangle span with its colour (the caller's partColours, else the
  * script's colour for this frame, else the part's palette colour), and the spans of the seated springs drawn at their
@@ -77,19 +87,14 @@ export function framePieces(parts: readonly DrawPart[], frame: DrawFrame, partCo
   const smoothSpans: { start: number; end: number }[] = [];
   const glass: { start: number; end: number }[] = [];
   const meshes = parts.map((part, at) => {
-    // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
-    const length = frame.springs?.get(part.object)?.length;
-    const spring = part.spring && length !== undefined ? springMeshAt(part.spring, length) : null;
-    const frameBearing = frame.bearings?.get(part.object);
-    const bearingMesh = part.bearing && frameBearing ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + frameBearing.cageAngleDeg }) : null;
-    const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
-    const mesh = frame.hidden?.has(part.object) ? new Float32Array(0) : pose ? posedPositions(positions, pose) : positions;
+    const shown = partOn(part, frame);
+    const mesh = !shown ? new Float32Array(0) : shown.pose === IDENTITY_POSE ? shown.mesh : posedPositions(shown.mesh, shown.pose);
     const end = start + mesh.length / 9;
     // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
     const color = frame.colors.get(part.object) ?? part.colour;
-    const asked = partColours?.get(part.object), pattern = part.pattern && !asked && !spring && !bearingMesh ? { program: part.pattern, own: linearColour(color ?? "#b8c0cc"), toPart: inversePose(pose ?? IDENTITY_POSE) } : undefined;
+    const asked = partColours?.get(part.object), pattern = part.pattern && !asked && shown?.own ? { program: part.pattern, own: linearColour(color ?? "#b8c0cc"), toPart: inversePose(shown.pose) } : undefined;
     tints.push({ start, end, rgb: asked ?? (color ? hexRgb(color) : partPaletteColour(at)), ...(pattern ? { pattern } : {}) });
-    if (spring) smoothSpans.push({ start, end });
+    if (shown?.spring) smoothSpans.push({ start, end });
     if (part.glass && end > start) glass.push({ start, end });
     start = end;
     return mesh;

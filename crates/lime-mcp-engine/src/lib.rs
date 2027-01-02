@@ -434,6 +434,7 @@ mod napi_host {
         ) -> c_int;
         type GetString = unsafe extern "C" fn(NapiEnv, NapiValue, *mut u8, usize, *mut usize) -> c_int;
         type ThrowError = unsafe extern "C" fn(NapiEnv, *const c_char, *const c_char) -> c_int;
+        type GetArray = unsafe extern "C" fn(NapiEnv, NapiValue, *mut c_int, *mut usize, *mut *mut c_void, *mut NapiValue, *mut usize) -> c_int;
 
         struct NapiApi {
             create_function: CreateFunction,
@@ -442,6 +443,7 @@ mod napi_host {
             get_cb_info: GetCbInfo,
             get_value_string_utf8: GetString,
             throw_error: ThrowError,
+            get_typedarray_info: GetArray,
         }
 
         #[link(name = "kernel32")]
@@ -477,6 +479,7 @@ mod napi_host {
                 get_cb_info: bind(module, b"napi_get_cb_info\0")?,
                 get_value_string_utf8: bind(module, b"napi_get_value_string_utf8\0")?,
                 throw_error: bind(module, b"napi_throw_error\0")?,
+                get_typedarray_info: bind(module, b"napi_get_typedarray_info\0")?,
             })
         }
 
@@ -551,12 +554,27 @@ mod napi_host {
             };
             (api.throw_error)(env, code, msg)
         }
+
+        pub(super) unsafe fn napi_get_typedarray_info(
+            env: NapiEnv,
+            array: NapiValue,
+            kind: *mut c_int,
+            length: *mut usize,
+            data: *mut *mut c_void,
+            buffer: *mut NapiValue,
+            offset: *mut usize,
+        ) -> c_int {
+            let Some(api) = api() else {
+                return 1;
+            };
+            (api.get_typedarray_info)(env, array, kind, length, data, buffer, offset)
+        }
     }
 
     #[cfg(windows)]
     use win_napi::{
-        napi_create_function, napi_create_string_utf8, napi_get_cb_info, napi_get_value_string_utf8, napi_set_named_property,
-        napi_throw_error,
+        napi_create_function, napi_create_string_utf8, napi_get_cb_info, napi_get_typedarray_info, napi_get_value_string_utf8,
+        napi_set_named_property, napi_throw_error,
     };
 
     #[cfg(not(windows))]
@@ -587,6 +605,15 @@ mod napi_host {
             result: *mut usize,
         ) -> c_int;
         fn napi_throw_error(env: NapiEnv, code: *const c_char, msg: *const c_char) -> c_int;
+        fn napi_get_typedarray_info(
+            env: NapiEnv,
+            array: NapiValue,
+            kind: *mut c_int,
+            length: *mut usize,
+            data: *mut *mut c_void,
+            buffer: *mut NapiValue,
+            offset: *mut usize,
+        ) -> c_int;
     }
 
     unsafe fn arg_string(env: NapiEnv, info: NapiCallbackInfo) -> Result<String, ()> {
@@ -610,6 +637,17 @@ mod napi_host {
     String::from_utf8(buf).map_err(|_| {
         throw(env, "This engine call was not UTF-8.");
     })
+}
+
+/// The bytes of a call's second argument, where it has one. They are JavaScript's and stay where they are during the call.
+unsafe fn arg_bytes<'a>(env: NapiEnv, info: NapiCallbackInfo) -> &'a [u8] {
+    const UINT8: c_int = 1;
+    let (mut argc, mut argv) = (2, [ptr::null_mut(); 2]);
+    let (mut kind, mut length, mut data) = (-1, 0, ptr::null_mut());
+    let read = napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) == NAPI_OK
+        && argc > 1
+        && napi_get_typedarray_info(env, argv[1], &mut kind, &mut length, &mut data, ptr::null_mut(), ptr::null_mut()) == NAPI_OK;
+    if read && kind == UINT8 && !data.is_null() { std::slice::from_raw_parts(data.cast(), length) } else { &[] }
 }
 
 unsafe fn return_string(env: NapiEnv, text: &str) -> NapiValue {
@@ -694,7 +732,7 @@ unsafe extern "C" fn raytrace_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiVa
     let Ok(body) = arg_string(env, info) else {
         return ptr::null_mut();
     };
-    match lime_raytrace::render_oneshot_json(&body) {
+    match lime_raytrace::render_oneshot_json(&body, arg_bytes(env, info)) {
         Ok(image) => return_string(env, &image),
         Err(error) => {
             throw(env, &error);

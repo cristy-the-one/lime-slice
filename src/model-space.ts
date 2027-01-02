@@ -8,7 +8,7 @@
  * Tools take model-space numbers. `toSolidOp` (src/model-solid-op.ts) turns them into the open solid's own frame before the engine
  * sees them, so stored ops, replay, and saved trees never depend on where an object sits in model space.
  */
-import { eulerOrient, matMul, orientEuler, wrapDeg, type Bounds, type Mat3 } from "./mesh-place.ts";
+import { eulerOrient, matMul, orientEuler, wrapDeg, type Bounds, type Mat3, type RigidPose } from "./mesh-place.ts";
 import type { Vec3 } from "./model-tree.ts";
 import { dot } from "./vec.ts";
 
@@ -135,6 +135,12 @@ export function movedPose(pose: Affine, d: Vec3): Affine {
 /** A plate mesh into its CAD frame: up by its seat. */
 export function seatLift(seat: number): Affine {
   return { m: [...IDENTITY_POSE.m] as Mat3, t: [0, 0, seat] };
+}
+
+/** Where a mesh stands on the bed (`placeMesh`), its print scale folded in. */
+export function bedPose({ rotation, pivot, translation }: RigidPose, scale: number): Affine {
+  const m = rotation.map((value) => value * scale) as Mat3, turned = applyPose({ m, t: [0, 0, 0] }, pivot);
+  return { m, t: [translation[0] - turned[0], translation[1] - turned[1], translation[2] - turned[2]] };
 }
 
 /** The box a source box takes once `pose` is applied. Exact for turns in quarter steps, a bound otherwise. */
