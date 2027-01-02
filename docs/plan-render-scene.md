@@ -1,6 +1,7 @@
 # Plan for 10.8: keep the scene, use the true surface
 
-Status: approved by the owner on 2027-01-02, with D1 to D3 as recommended. Nothing here is built yet. It builds on 10.7.0.
+Status: approved by the owner on 2027-01-02, with D1 to D3 as recommended. Built in 10.8.0: step 1 in #1171, step 2 in #1172,
+step 3 in #1173, step 4 in #1174, and step 5 in the pull request that brings this line. It builds on 10.7.0.
 
 **What you get:** faster raytraced films, glass and curves without the 38° guess, and parts that move live in Live RT.
 
