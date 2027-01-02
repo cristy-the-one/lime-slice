@@ -2,6 +2,7 @@
 
 pub mod cuda;
 mod denoise;
+mod exact;
 mod live;
 mod pattern;
 mod shapes;

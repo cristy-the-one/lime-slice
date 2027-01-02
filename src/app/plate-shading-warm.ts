@@ -9,10 +9,10 @@
  * selection: an edit makes a new array, which this answer does not name.
  *
  * It is a drawing nicety, so it costs the person nothing they would notice:
- * - It meshes the solid again, and the kernel serves one call at a time, with no priority: a Model call made while it
- *   runs waits for it. So a solid past the budget below is never asked (it is creased from its own triangles), and the call
- *   starts only when the app is idle, in Prepare or Pose, a while after the last input. Model draws its own mesh, and
- *   nothing is asked while it is open.
+ * - It meshes the solid again. A saved solid is meshed beside the kernel's other calls, but a STEP file is read one call
+ *   at a time, with no priority: a Model call made meanwhile waits for it. So a solid past the budget below is never asked
+ *   (it is creased from its own triangles), and the call starts only when the app is idle, in Prepare or Pose, a while
+ *   after the last input. Model draws its own mesh, and nothing is asked while it is open.
  * - Each mesh is asked once a session: by its mesh token, which every copy of it shares (a duplicate, an undo's copy),
  *   whether the answer came, failed or was skipped.
  *
@@ -25,9 +25,8 @@
  */
 import { bytesToBase64Async } from "../base64";
 import { decodeSolid } from "../model-reply";
-import { meshTokenOf, type PlateObject } from "../plate";
+import { meshTokenOf, solidOf, type PlateObject, type Solid } from "../plate";
 import { giveShading, hasShadeSource, plateNormalsOf, reachFor } from "../plate-shading-carry";
-import { isStepName } from "./settings";
 import { session, state } from "./state";
 import { treeCall } from "./step-solids";
 
@@ -38,7 +37,7 @@ export const SHADE_MAX_BYTES = 1_000_000;
 /** How long the person must have left the app alone before a call starts. */
 const QUIET_MS = 1500;
 
-type Job = { token: string; positions: Float32Array; solid: ArrayBuffer; chordMm: number };
+type Job = { token: string; positions: Float32Array; solid: Solid };
 
 /** Mesh tokens asked, skipped or answered: a token is never asked twice in a session. */
 const asked = new Set<string>();
@@ -59,19 +58,17 @@ if (typeof window !== "undefined") {
 /** Ask once, when the app is idle, for the normals of each object here that has a solid within the budget. */
 export function warmShading(objects: readonly PlateObject[]): void {
   for (const obj of objects) {
-    const positions = obj.sourcePos;
-    // The solid Model saved for it, or, for a STEP file added as it is, that file.
-    const solid = obj.brep && obj.brep.byteLength > 0 ? obj.brep : isStepName(obj.fileName) ? obj.bytes : undefined;
-    if (!solid || solid.byteLength === 0 || positions.length < 9) continue;
+    const positions = obj.sourcePos, solid = solidOf(obj);
+    if (!solid || positions.length < 9) continue;
     const token = meshTokenOf(obj.bytes);
     if (asked.has(token) || hasShadeSource(positions)) continue;
     asked.add(token);
-    if (positions.length / 9 > SHADE_MAX_TRIANGLES || solid.byteLength > SHADE_MAX_BYTES) {
+    if (positions.length / 9 > SHADE_MAX_TRIANGLES || solid.bytes.length > SHADE_MAX_BYTES) {
       skipped += 1;
       publish();
       continue;
     }
-    queue.push({ token, positions, solid, chordMm: obj.stepTolerance });
+    queue.push({ token, positions, solid });
   }
   schedule();
 }
@@ -121,9 +118,7 @@ function publish() {
 }
 
 async function shadeOne(job: Job) {
-  // The kernel meshes STEP from 0.01 to 2 mm.
-  const chordMm = Math.min(2, Math.max(0.01, Number.isFinite(job.chordMm) ? job.chordMm : 0.1));
-  const dataB64 = await bytesToBase64Async(new Uint8Array(job.solid));
+  const chordMm = job.solid.chord, dataB64 = await bytesToBase64Async(job.solid.bytes);
   // Asked as the view asks (DISPLAY_MESH_FIELD in src/model-mesh-quality.ts), so the reply carries the normals.
   const reply = await treeCall({ call: "meshStep", dataB64, chordMm, meshQuality: "display" });
   if (typeof reply.error === "string") return;

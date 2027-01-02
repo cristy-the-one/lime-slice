@@ -2848,6 +2848,7 @@ name = "lime-raytrace"
 version = "10.7.0"
 dependencies = [
  "base64 0.22.1",
+ "lime-model-load",
  "png 0.18.1",
  "rayon",
  "serde",

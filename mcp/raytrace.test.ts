@@ -6,7 +6,8 @@ import { ID_MATRIX, placeMesh, rotAbout } from "../src/mesh-place.ts";
 import { bedPose, IDENTITY_POSE, movedPose, posedPositions } from "../src/model-space.ts";
 import { resolveSpring, type SpringParams } from "../src/model-spring.ts";
 import type { AnimationResult } from "../src/pose-anim.ts";
-import { raytraceAppearance } from "../src/raytrace-part.ts";
+import { solidOf } from "../src/plate.ts";
+import { askWithShapes, raytraceAppearance, type TracedPart } from "../src/raytrace-part.ts";
 import { readGif } from "../tools/gif-read.ts";
 import { fakeEngine } from "./engine.ts";
 import { imagesOf } from "./inline.ts";
@@ -45,7 +46,7 @@ assert.equal((await s.call("render_view", { ...view, dims: true, raytrace })).co
 
 interface Request {
   parts: { shape: string; pose: number[]; look: { frame?: number[] }; material: string; glow?: number; color: string }[];
-  shapes: { name: string; floats: number }[]; more: boolean;
+  shapes: { name: string; floats: number; solid?: number }[]; more: boolean;
   fit: unknown; eye: number[]; target: number[]; up: number[]; backdrop?: string; denoise?: boolean | number;
 }
 const requests: Request[] = [];
@@ -55,7 +56,7 @@ let asked: string[] = [];
 const draw = (body: string, meshes: Uint8Array = new Uint8Array()) => {
   const parsed = JSON.parse(body) as Request & { returnRgb: boolean };
   let at = 0;
-  for (const { name, floats } of parsed.shapes) { held.set(name, Uint8Array.from(meshes.subarray(at, at + floats * 4))); at += floats * 4; }
+  for (const { name, floats, solid = 0 } of parsed.shapes) { held.set(name, Uint8Array.from(meshes.subarray(at, at + floats * 4))); at += floats * 4 + solid; }
   assert.equal(at, meshes.length);
   const missing = [...new Set(parsed.parts.map((part) => part.shape))].filter((name) => !held.has(name));
   if (missing.length) { asked.push(...missing); return JSON.stringify({ ok: false, missing }); }
@@ -141,6 +142,31 @@ assert.equal(new Set(lengths).size, 3);
 assert.deepEqual(asked, [lengths[0], lengths[1], box, lengths[2]]);
 engine.raytrace = (body) => JSON.stringify({ ok: false, missing: [JSON.parse(body).parts[0].shape] });
 assert.match(String((await s.call("render_view", { ...view, raytrace })).reason), /lost a shape/);
+
+// The solids of new parts go over in groups, the largest first, and the renderer says in between what it still wants. A part
+// without one goes with the first group. A flat picture needs no solids, and its shapes are others.
+const block = (size: number, solid: boolean): TracedPart => ({ mesh: new Float32Array(size * 9), ...(solid ? { solid: { bytes: new Uint8Array(size), chord: 0.05 } } : {}), pose: [], color: "#ffffff", look: lit.look });
+const blocks = [...Array.from({ length: 30 }, (_, i) => block(i + 1, true)), block(99, false)], sizes = new Map(blocks.map(({ mesh }) => [mesh, String(mesh.length / 9)]));
+for (const crease of [38, 0]) {
+  const known = new Set<string>(), groups: string[][] = [], told: string[] = [];
+  const answer = await askWithShapes<{ ok: boolean }>({ crease }, blocks, (shape) => sizes.get(shape)!, async (json, bytes) => {
+    const { parts, shapes } = JSON.parse(json) as { parts: { shape: string; mesh?: unknown; solid?: unknown }[]; shapes: { name: string; floats: number; solid?: number; chord?: number }[] };
+    assert.ok(parts.every((part) => !part.mesh && !part.solid));
+    assert.deepEqual(bytes.map((one) => one.length), shapes.flatMap(({ floats, solid }) => [floats * 4, ...(solid ? [solid] : [])]));
+    if (shapes.length) groups.push(shapes.map(({ name }) => name));
+    for (const { name } of shapes) known.add(name);
+    const missing = parts.map((part) => part.shape).filter((name) => !known.has(name));
+    return JSON.stringify(missing.length ? { ok: false, missing } : { ok: true });
+  }, (done, of) => told.push(`${done}/${of}`));
+  assert.ok(answer.ok);
+  const largest = Array.from({ length: 30 }, (_, i) => `${30 - i}+`);
+  assert.deepEqual(groups, crease ? [["99", ...largest.slice(0, 24)], largest.slice(24)] : [[...sizes.values()]]);
+  assert.deepEqual(told, crease ? ["0/30", "24/30"] : []);
+}
+// What a part's mesh was made from: the solid Model saved, or the STEP file it came as.
+const file = { bytes: new Uint8Array(3), fileName: "a.stl", stepTolerance: 0 };
+assert.equal(solidOf(file), undefined);
+assert.deepEqual([solidOf({ ...file, fileName: "A.STEP" })?.chord, solidOf({ ...file, brep: new ArrayBuffer(5), stepTolerance: 9 })], [0.1, { bytes: new Uint8Array(5), chord: 2 }]);
 
 // On the bed a mesh stands turned and scaled, and its pattern starts at the part's own zero, which it was lowered from.
 const source = s.find(root)!.solid!.positions, laid = placeMesh(source, rotAbout([1, 2, 3], 0.7), 1.4, 220, 200, false, { x: 3, y: -5, z: 1 });

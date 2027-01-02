@@ -84,7 +84,7 @@ function uploadScene(view: LiveView, sceneId: string | undefined): Promise<strin
     if (live !== view) return undefined;
     const { clay, floor, device } = loadRaytracePrefs(), parts = collectPlateParts(clay, "pose");
     if (parts.length === 0) throw new Error("No parts on the plate to raytrace.");
-    const reply = await askOfParts<{ ok: boolean; sceneId?: string; error?: string }>("scene", { sceneId, floor, device, crease: 38 }, parts);
+    const reply = await askOfParts<{ ok: boolean; sceneId?: string; error?: string }>("scene", { sceneId, floor, device, crease: 38 }, parts, (text) => { view.status.textContent = text; });
     if (!reply.ok || !reply.sceneId) throw new Error(reply.error || "Could not upload the Pose scene.");
     if (live === view) return reply.sceneId;
     await releaseRaytrace(reply.sceneId);

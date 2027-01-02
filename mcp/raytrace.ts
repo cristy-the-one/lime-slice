@@ -8,6 +8,7 @@ import { type Engine, NO_RAYTRACER } from "./engine.ts";
 import { encodeFrame, frameBackground, frameView, isAnimated, partOn, type FrameBytes, type FramePixels } from "./frame-draw.ts";
 import type { FrameJob } from "./frame-pool.ts";
 import { cameraBasis, pictureSize, pngFromRgb, type Camera, type CameraSpec } from "./render.ts";
+import type { Solid } from "../src/plate.ts";
 import type { PlateObject } from "./session/shared.ts";
 
 export interface RaytraceOptions {
@@ -39,12 +40,13 @@ function nameOf(mesh: Float32Array): string {
   return name;
 }
 
-export function raytraceParts(rows: readonly PlateObject[], shown: readonly (Shown | null)[], overrides?: ReadonlyMap<string, [number, number, number]>, colors?: ReadonlyMap<string, string>): TracedPart[] {
+/** `solids`: of each row (`Session.shownSolids`), for the one shown by its own mesh, that of the plate or of its open history. A spring at its length is not. */
+export function raytraceParts(rows: readonly PlateObject[], shown: readonly (Shown | null)[], solids: readonly (Solid | undefined)[], overrides?: ReadonlyMap<string, [number, number, number]>, colors?: ReadonlyMap<string, string>): TracedPart[] {
   return rows.flatMap((row, i) => {
     const one = shown[i];
     if (!one || one.mesh.length < 9 || !visibleInRender(row)) return [];
     const override = overrides?.get(row.id);
-    return [tracedPart(row, i, one, { animation: colors?.get(row.id), ...(override ? { call: rgbColour(override) } : {}) })];
+    return [tracedPart(row, i, one, { ...(one.mesh === row.source || one.mesh === row.solid?.positions ? { solid: solids[i] } : {}), animation: colors?.get(row.id), ...(override ? { call: rgbColour(override) } : {}) })];
   });
 }
 
@@ -61,9 +63,9 @@ interface Scene {
 
 /**
  * Match Studio's perspective fit while retaining MCP's exact named directions and custom up vectors. `more`: another picture
- * of these parts follows, so the graphics card keeps them.
+ * of these parts follows, so the graphics card keeps them. `say` is told what there is to wait for.
  */
-export async function raytraceRgb(engine: Engine, parts: readonly TracedPart[], scene: Scene, options: RaytraceOptions, more: boolean, signal?: AbortSignal) {
+export async function raytraceRgb(engine: Engine, parts: readonly TracedPart[], scene: Scene, options: RaytraceOptions, more: boolean, say: (text: string) => void, signal?: AbortSignal) {
   if (!engine.raytrace) throw new RaytraceError(NO_RAYTRACER);
   const { camera, fit, lens } = scene, { width, height } = pictureSize(scene.edge, scene.aspect, MOST_TRACED);
   const basis = cameraBasis(camera);
@@ -78,11 +80,11 @@ export async function raytraceRgb(engine: Engine, parts: readonly TracedPart[], 
   const request = { floor: "none", ...options, more, fit, fov, eye, target, up: basis.up, width, height, crease: scene.smooth === false ? 0 : 38, returnRgb: true };
   signal?.throwIfAborted();
   try {
-    const result = await askWithShapes<Record<string, string | number>>(request, parts, nameOf, async (json, meshes) => {
-      const reply = await engine.raytrace!(json, Buffer.concat(meshes), signal);
+    const result = await askWithShapes<Record<string, string | number>>(request, parts, nameOf, async (json, shapes) => {
+      const reply = await engine.raytrace!(json, Buffer.concat(shapes), signal);
       signal?.throwIfAborted();
       return reply;
-    });
+    }, (done, of) => say(`Reading surfaces ${done}/${of}`));
     if (!result.ok) throw new Error(String(result.reason ?? result.error ?? "Raytracing failed."));
     const rgb = Buffer.from(String(result.rgbB64), "base64");
     if (result.width !== width || result.height !== height || rgb.length !== width * height * 3) throw new Error("Raytracing returned an incomplete image.");
@@ -93,13 +95,13 @@ export async function raytraceRgb(engine: Engine, parts: readonly TracedPart[], 
 }
 
 /** The frames in order. The next one is traced while this one is encoded and written. */
-export async function* raytraceFrames(engine: Engine, job: FrameJob, rows: PlateObject[], options: RaytraceOptions, signal?: AbortSignal): AsyncGenerator<FrameBytes> {
+export async function* raytraceFrames(engine: Engine, job: FrameJob, rows: PlateObject[], solids: readonly (Solid | undefined)[], options: RaytraceOptions, say: (text: string) => void, signal?: AbortSignal): AsyncGenerator<FrameBytes> {
   const { scene, frames } = job;
   const trace = (i: number) => {
     const frame = frames[i]!;
-    const parts = raytraceParts(rows, scene.parts.map((part) => partOn(part, frame)), scene.partColours, frame.colors);
+    const parts = raytraceParts(rows, scene.parts.map((part) => partOn(part, frame)), solids, scene.partColours, frame.colors);
     // Keep the same sky and floor through frames where every part is hidden.
-    const coming = raytraceRgb(engine, parts, { ...scene, ...frameView(scene, frame) }, { ...options, backdrop: frame.background ?? options.backdrop }, i + 1 < job.count, signal);
+    const coming = raytraceRgb(engine, parts, { ...scene, ...frameView(scene, frame) }, { ...options, backdrop: frame.background ?? options.backdrop }, i + 1 < job.count, say, signal);
     // A failure is told when its frame's turn comes.
     coming.catch(() => {});
     return coming;

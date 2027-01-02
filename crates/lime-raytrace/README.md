@@ -46,11 +46,18 @@ A part of a request may carry `pose`, three rows of four from its mesh to the sc
 
 Studio, Live RT and MCP send each shape once (`askWithShapes` in `src/raytrace-part.ts`, `src/shapes.rs`). A part goes over as the name of its shape and its pose. MCP names a shape by a hash of its mesh, the window by the array that holds it. Where the renderer does not hold a shape, it draws nothing and replies with `missing`; the same request then comes again with those meshes, as 32-bit floats beside the JSON (`with_shapes`). So nobody has to keep count of what the other side holds, also after the renderer was stopped. A shape is forgotten after 16 pictures without it, and in the window with the last picture that shows it. While `more` says that another picture follows, the shapes also stay on the card.
 
+### Exact normals
+
+A shape made in Model, or read from a STEP file, comes with its solid. The kernel meshes it once more to the same tolerance (`meshStep`), and says which way the surface faces at every corner (`src/exact.rs`). So a curve is round however it was cut into triangles, and an edge is an edge at any angle: cut glass keeps its ridges without `smooth: false`. A corner that the kernel's mesh does not have keeps the normal below, and so do an STL, a 3MF and a spring at its length.
+
+The normals stay with the shape, so only the first picture waits for them. New solids come in groups of 24, the largest first, and are meshed side by side. What is still missing after a group is the progress that is shown ("Reading surfaces 48/146"). With `smooth: false` no solid is sent, and every triangle is flat.
+
+Without a solid, faces that meet at less than 38° are smoothed into each other. The faces round a corner are weighed by their angle there, so that slivers do not bend the normal. Glass looked wavy from that.
+
 ### Glass and edges
 
 - A lamp shines through clear glass (more than 85 % clear): its shadow ray passes, tinted by every surface. A path that then finds the same lamp straight through the glass does not count it again.
 - The part of a glass that is not clear asks the lamps like any other surface. Left to chance, each lamp it found was a white speck.
-- A smooth normal weighs the faces round a corner by their angle there, so that slivers do not bend it. Glass looked wavy from that.
 - A sample falls in a Blackman-Harris window 1.5 pixels wide, as in Cycles. Edges are soft, not stepped.
 
 `trace_cpu_cycles` in `src/lib.rs` and `trace_cycles` in `cuda/raytrace_cuda.cu` say the same things, and so do `World::walk` in `src/tree.rs` and `walk` there. Change both.

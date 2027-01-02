@@ -184,14 +184,22 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
         Some("display") => true,
         Some(_) => return Err(Failure::Message("meshQuality is 'display' or absent".into())),
     };
+    // Meshing a saved solid touches nothing that is kept here, so the raytracer has many of them meshed at once. A STEP file
+    // waits its turn: Open CASCADE reads those one at a time.
+    let request = match request {
+        Request::MeshStep { data_b64, chord_mm } => {
+            let _turn = is_step_data(&data_b64).then(lock);
+            return mesh_step(data_b64, chord_mm, display);
+        }
+        request => request,
+    };
     let mut store = lock();
     store.display = display;
     store.reuse = any.reuse;
     store.kept.begin(any.run.filter(|_| any.reuse));
     let transient = matches!(
         &request,
-        Request::MeshStep { .. }
-            | Request::SewMesh { .. }
+        Request::SewMesh { .. }
             | Request::ToolBox { .. }
             | Request::Capabilities
             | Request::StepSolids { .. }
@@ -285,6 +293,47 @@ struct Doc {
     /// The root was read from a STEP file. A STEP import that is not a closed solid takes no edit, as on main: the
     /// sheet ops are for sheets the ops build.
     step_root: bool,
+}
+
+/// A stored solid's own mesh. Asked as the view asks (`meshQuality: "display"`) it carries the exact normals at its corners,
+/// for what shades a stored solid's plate mesh: Prepare, Pose and the raytracer. The mesh is the same either way.
+fn mesh_step(data_b64: String, chord_mm: f64, normals: bool) -> Result<Answer, Failure> {
+    if !chord_mm.is_finite() || !(0.01..=2.0).contains(&chord_mm) {
+        return Err(Failure::Message("STEP chord tolerance must be from 0.01 to 2 mm".into()));
+    }
+    let mut shape = root_shape(Some(data_b64), None, None, None, None)?;
+    // meshStep keeps no document, so the kernel record notes the box before the shape is dropped.
+    #[cfg(lime_occt_test_hooks)]
+    let mesh_bounds = if std::env::var_os("LIME_OCCT_AB").is_some() { shape.bounds() } else { None };
+    let made = shape.reply_with(ROOT, chord_mm, false, normals)?;
+    #[cfg(lime_occt_test_hooks)]
+    ab::note_bounds(mesh_bounds);
+    Ok(Answer::Object(made))
+}
+
+#[cfg(all(test, lime_occt))]
+#[test]
+fn a_saved_solid_is_meshed_while_another_call_holds_the_store() {
+    let say = |request: serde_json::Value| serde_json::from_str::<serde_json::Value>(&call(&request.to_string())).unwrap();
+    let key = "meshed-beside-the-store";
+    let opened = say(json!({ "call": "open", "key": key, "chordMm": 0.05, "primitive": { "primitive": "cylinder", "origin": [0, 0, 0], "radius": 10, "height": 20 } }));
+    assert!(opened.get("error").is_none(), "{opened}");
+    let saved = say(json!({ "call": "export", "key": key, "node": 0, "format": "brep" }));
+    let ask = json!({ "call": "meshStep", "dataB64": saved["bytesBase64"], "chordMm": 0.05, "meshQuality": "display" }).to_string();
+    let alone = call(&ask);
+    assert!(alone.contains("plateNormals"), "{}", &alone[..200]);
+    let held = lock();
+    let (done, answers) = std::sync::mpsc::channel();
+    for _ in 0..8 {
+        let (done, ask) = (done.clone(), ask.clone());
+        std::thread::spawn(move || done.send(call(&ask)));
+    }
+    for _ in 0..8 {
+        let answer = answers.recv_timeout(std::time::Duration::from_secs(30)).expect("meshed without the store");
+        assert!(answer == alone, "side by side as alone");
+    }
+    drop(held);
+    say(json!({ "call": "close", "key": key }));
 }
 
 /// True when `data` (base64) is a STEP file, not the engine's own binary format.

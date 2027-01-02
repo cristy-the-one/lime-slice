@@ -22,12 +22,12 @@ export async function served(action: Action | "info", body?: string | Uint8Array
 }
 
 /** A request with its shapes, as `lime_raytrace::with_shapes` reads it. */
-function withShapes(json: string, meshes: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const head = new TextEncoder().encode(json), body = new Uint8Array(meshes.reduce((sum, mesh) => sum + mesh.length, 4 + head.length));
+function withShapes(json: string, shapes: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const head = new TextEncoder().encode(json), body = new Uint8Array(shapes.reduce((sum, part) => sum + part.length, 4 + head.length));
   new DataView(body.buffer).setUint32(0, head.length, true);
   body.set(head, 4);
   let at = 4 + head.length;
-  for (const mesh of meshes) { body.set(mesh, at); at += mesh.length; }
+  for (const part of shapes) { body.set(part, at); at += part.length; }
   return body;
 }
 
@@ -41,9 +41,10 @@ function nameOf(mesh: Float32Array): string {
   return name;
 }
 
-/** A render, or the scene of Live RT. */
-export const askOfParts = <T>(action: "scene" | "render", request: object, parts: readonly TracedPart[]): Promise<T> =>
-  askWithShapes<T>(request, parts, nameOf, async (json, meshes) => isTauri() ? await native<string>(action, withShapes(json, meshes)) : (await served(action, meshes.length ? withShapes(json, meshes) : json)).text());
+/** A render, or the scene of Live RT. `say` is told what there is to wait for. */
+export const askOfParts = <T>(action: "scene" | "render", request: object, parts: readonly TracedPart[], say: (text: string) => void): Promise<T> =>
+  askWithShapes<T>(request, parts, nameOf, async (json, shapes) => isTauri() ? await native<string>(action, withShapes(json, shapes)) : (await served(action, shapes.length ? withShapes(json, shapes) : json)).text(),
+    (done, of) => say(`Reading surfaces ${done}/${of}…`));
 
 export async function ask<T>(action: "finish" | "release", request: object): Promise<T> {
   const body = JSON.stringify(request);
