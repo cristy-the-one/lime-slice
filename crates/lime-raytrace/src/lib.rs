@@ -229,7 +229,7 @@ fn print_bed_mat() -> GpuMaterial {
     }
 }
 
-// ---------------- STL parsing & Smooth Normals ----------------
+// ---------------- Triangles & Smooth Normals ----------------
 
 fn make_tri(v0: Vec3, v1: Vec3, v2: Vec3) -> Option<GpuTriangle> {
     // In doubles: a needle's normal is a small difference of large products, and hits are taken from its plane.
@@ -248,48 +248,6 @@ fn make_tri(v0: Vec3, v1: Vec3, v2: Vec3) -> Option<GpuTriangle> {
         n2x: n.x, n2y: n.y, n2z: n.z,
         gnx: n.x, gny: n.y, gnz: n.z,
     })
-}
-
-fn parse_stl_bytes(data: &[u8]) -> Vec<GpuTriangle> {
-    if data.len() >= 84 {
-        let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
-        if 84 + count * 50 == data.len() {
-            let mut tris = Vec::with_capacity(count);
-            for i in 0..count {
-                let b = 84 + i * 50;
-                let rf = |o: usize| f32::from_le_bytes([data[b + o], data[b + o + 1], data[b + o + 2], data[b + o + 3]]);
-                let v0 = Vec3::new(rf(12), rf(16), rf(20));
-                let v1 = Vec3::new(rf(24), rf(28), rf(32));
-                let v2 = Vec3::new(rf(36), rf(40), rf(44));
-                if let Some(t) = make_tri(v0, v1, v2) {
-                    tris.push(t);
-                }
-            }
-            return tris;
-        }
-    }
-    // ASCII STL fallback
-    let Ok(text) = std::str::from_utf8(data) else { return Vec::new() };
-    let mut tris = Vec::new();
-    let mut verts = Vec::with_capacity(3);
-    for line in text.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("vertex ") {
-            let mut it = rest.split_whitespace();
-            if let (Some(x), Some(y), Some(z)) = (it.next(), it.next(), it.next()) {
-                if let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
-                    verts.push(Vec3::new(x, y, z));
-                    if verts.len() == 3 {
-                        if let Some(tri) = make_tri(verts[0], verts[1], verts[2]) {
-                            tris.push(tri);
-                        }
-                        verts.clear();
-                    }
-                }
-            }
-        }
-    }
-    tris
 }
 
 fn quantize_key(x: f32, y: f32, z: f32) -> (i64, i64, i64) {
@@ -935,10 +893,8 @@ static LAST_STILL: Mutex<StillSlot> = Mutex::new(StillSlot { serial: 0, image: N
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartInput {
-    #[serde(default)]
-    stl_b64: String,
-    /// The name of a shape sent with this request or an earlier one, in place of an STL.
-    shape: Option<String>,
+    /// The name of a shape sent with this request or an earlier one.
+    shape: String,
     /// The base colour, `#rrggbb`.
     #[serde(default)]
     pub color: String,

@@ -2,17 +2,44 @@ use super::*;
 use crate::shapes::KEPT_FOR;
 use crate::tree::{build_tree, subdivide, update_node_bounds};
 use base64::engine::general_purpose::STANDARD;
+use std::sync::RwLock;
 
 fn triangle() -> Value {
-    let stl = b"solid face\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 -1 0\nvertex -1 1 0\nendloop\nendfacet\nendsolid face\n";
-    json!({ "stlB64": STANDARD.encode(stl) })
+    json!({ "mesh": "vertex -1 -1 0\nvertex 1 -1 0\nvertex -1 1 0" })
 }
 
-fn scene_of(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> { build_scene_data(parts, Shapes::find(parts, crease, &[], &[])?.expect("each part has its STL"), floor, fit) }
+/// The renderer holds one scene, the shapes go with the last of its pictures, and every picture makes them older. Tests of
+/// that have the renderer alone.
+static TURN: RwLock<()> = RwLock::new(());
+
+/// A part of a test holds its corners as text, "vertex x y z" a line. Here they become a shape, which has that text for its
+/// name, and its numbers beside the JSON.
+fn with_meshes(ask: &Value) -> (String, Vec<u8>) {
+    let (mut ask, mut shapes, mut bytes) = (ask.clone(), Vec::new(), Vec::new());
+    for part in ask["parts"].as_array_mut().unwrap() {
+        let mesh = part.as_object_mut().unwrap().remove("mesh").unwrap();
+        let numbers: Vec<f32> = mesh.as_str().unwrap().split_whitespace().filter_map(|word| word.parse().ok()).collect();
+        shapes.push(json!({ "name": mesh, "floats": numbers.len() }));
+        bytes.extend(numbers.iter().flat_map(|v| v.to_le_bytes()));
+        part["shape"] = mesh;
+    }
+    ask["shapes"] = json!(shapes);
+    (ask.to_string(), bytes)
+}
+
+fn render_alone(ask: &Value) -> Result<String, String> { let (json, meshes) = with_meshes(ask); render_oneshot_json(&json, &meshes) }
+
+fn render(ask: &Value) -> Result<String, String> { let _turn = TURN.read(); render_alone(ask) }
+
+fn scene_of(parts: &[Value], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> {
+    let _turn = TURN.read();
+    let (json, meshes) = with_meshes(&json!({ "parts": parts }));
+    let ask: OneShotRequest = serde_json::from_str(&json).unwrap();
+    build_scene_data(&ask.parts, Shapes::find(&ask.parts, crease, &ask.shapes, &meshes)?.expect("each part has its mesh"), floor, fit)
+}
 
 fn scene() -> SceneData {
-    let part = serde_json::from_value(triangle()).unwrap();
-    scene_of(&[part], "none", 0.0, None).unwrap()
+    scene_of(&[triangle()], "none", 0.0, None).unwrap()
 }
 
 #[test]
@@ -45,15 +72,12 @@ fn only_auto_falls_back_when_cuda_is_unavailable() {
     assert!(matches!(scene.gpu_for("gpu"), Err(e) if e.contains("CUDA")));
 }
 
-/// The renderer holds one scene, and the shapes go with the last of its pictures: tests of them take turns.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
 #[test]
 fn release_only_drops_the_matching_scene_and_is_idempotent() {
-    let _turn = ONE_AT_A_TIME.lock();
-    let upload = json!({ "parts": [triangle()], "device": "cpu" }).to_string();
+    let _turn = TURN.write();
+    let (upload, meshes) = with_meshes(&json!({ "parts": [triangle()], "device": "cpu" }));
     let create = || {
-        let reply = upload_scene_json(&upload, &[]).unwrap();
+        let reply = upload_scene_json(&upload, &meshes).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["cudaGpu"], false);
         reply["sceneId"].clone()
@@ -78,7 +102,7 @@ fn release_only_drops_the_matching_scene_and_is_idempotent() {
         let live = render_session_rgba(&ask.to_string()).unwrap().rgba;
         ask["parts"] = json!([triangle()]);
         ask["returnRgb"] = json!(true);
-        assert!(live == rgb_to_rgba(&raw_frame(&ask)), "at {denoise}");
+        assert!(live == rgb_to_rgba(&pixels(&ask, &render_alone(&ask).unwrap())), "at {denoise}");
     }
     let release = json!({ "sceneId": current }).to_string();
     for _ in 0..2 {
@@ -95,7 +119,7 @@ fn one_shot_respects_camera_roll_in_the_encoded_png() {
             "width": 64, "height": 64, "samples": 1, "bounces": 1,
             "eye": [0, 0, 4], "target": [0, 0, 0], "up": up, "envStrength": 0.0
         });
-        let reply = render_oneshot_json(&payload.to_string(), &[]).unwrap();
+        let reply = render(&payload).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["device"], "rust-cpu");
         let png = STANDARD.decode(reply["pngB64"].as_str().unwrap()).unwrap();
@@ -122,9 +146,10 @@ fn look(name: &str) -> Value {
     }
 }
 
-fn raw_frame(payload: &Value) -> Vec<u8> {
-    let reply: Value =
-        serde_json::from_str(&render_oneshot_json(&payload.to_string(), &[]).unwrap()).unwrap();
+fn raw_frame(payload: &Value) -> Vec<u8> { pixels(payload, &render(payload).unwrap()) }
+
+fn pixels(payload: &Value, reply: &str) -> Vec<u8> {
+    let reply: Value = serde_json::from_str(reply).unwrap();
     assert!(reply.get("pngB64").is_none());
     assert_eq!(reply["device"], if payload["device"] == "gpu" { "cuda-gpu" } else { "rust-cpu" });
     STANDARD.decode(reply["rgbB64"].as_str().unwrap()).unwrap()
@@ -134,7 +159,7 @@ fn check_glow(device: &str) {
     // The camera points down at a white surface. All of the red emitter
     // is outside its field of view. A vertical screen can block only the lamp.
     let part = |vertices: &str, color: &str| {
-        json!({ "stlB64": STANDARD.encode(vertices), "color": color })
+        json!({ "mesh": vertices, "color": color })
     };
     let receiver = part("vertex -4 -4 0\nvertex 4 -4 0\nvertex 0 4 0", "#ffffff");
     let lamp = part("vertex 1 -1 1\nvertex 1 1 1\nvertex 2 0 1", "#ff0000");
@@ -164,7 +189,7 @@ fn check_glow(device: &str) {
 /// A 5 mm lamp, bright, over a wide plate of `material`; the camera sees the plate alone, or with `mirror` the lamp in it.
 fn small_lamp(device: &str, material: &str, mirror: bool, samples: u32) -> Vec<u8> {
     let part = |vertices: &str, material: &str, glow: f32| {
-        json!({ "stlB64": STANDARD.encode(vertices), "color": "#ffffff", "look": look(material), "glow": glow })
+        json!({ "mesh": vertices, "color": "#ffffff", "look": look(material), "glow": glow })
     };
     let plate = part("vertex -400 -400 0\nvertex 400 -400 0\nvertex 0 400 0", material, 0.0);
     let lamp = part("vertex -2.5 57.5 60\nvertex 2.5 57.5 60\nvertex 0 62.5 60", "filament", 100.0);
@@ -271,7 +296,7 @@ fn check_hidden_frame(device: &str) {
         "width": 64, "height": 64, "samples": 1, "floor": "none", "lighting": "night",
         "eye": [0, -6, 3], "target": [0, 0, 0], "up": [0, 0, 1]
     });
-    assert!(render_oneshot_json(&payload.to_string(), &[]).is_err(), "empty stills need explicit bounds");
+    assert!(render(&payload).is_err(), "empty stills need explicit bounds");
     payload["fit"] = json!({ "min": [-1, -1, 0], "max": [1, 1, 1] });
     let sky = raw_frame(&payload);
     assert_ne!(&sky[..3], &sky[sky.len() - 3..], "retain the night gradient");
@@ -318,7 +343,7 @@ fn patterned_as(name: &str, device: &str, samples: u32, denoise: u8, turned: boo
     let wall = "vertex -20 -20 0\nvertex 20 -20 0\nvertex 20 20 0\nvertex -20 -20 0\nvertex 20 20 0\nvertex -20 20 0";
     let frame = if turned { json!([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0]) } else { json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]) };
     raw_frame(&json!({
-        "parts": [{ "stlB64": STANDARD.encode(wall), "color": "#806040", "look": { "roughness": 0.6, "coat": 0, "code": sample["code"], "reach": sample["reach"], "frame": frame } }],
+        "parts": [{ "mesh": wall, "color": "#806040", "look": { "roughness": 0.6, "coat": 0, "code": sample["code"], "reach": sample["reach"], "frame": frame } }],
         "engine": "cycles", "floor": "none", "device": device, "width": 128, "height": 128, "samples": samples, "bounces": 2, "returnRgb": true, "denoise": denoise,
         "eye": [0, 0, 60], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 34
     }))
@@ -366,7 +391,7 @@ fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
     for value in [json!(-1), json!(101), json!(2.5), json!(null), json!("50")] {
         assert!(frame(value.clone()).is_err());
         let request = json!({ "parts": [], "denoise": value, "denoiseId": "d0" });
-        assert!(render_oneshot_json(&request.to_string(), &[]).unwrap_err().contains("denoise"));
+        assert!(render(&request).unwrap_err().contains("denoise"));
         assert!(refinish_json(&request.to_string()).unwrap_err().contains("denoise"));
     }
 }
@@ -375,7 +400,7 @@ fn denoise_accepts_legacy_flags_and_only_integer_strengths_in_range() {
 /// the side lights them.
 fn boards(device: &str, samples: u32, denoise: u8, glass: bool) -> Vec<u8> {
     let part = |vertices: &str, color: &str, material: &str, glow: f32| {
-        json!({ "stlB64": STANDARD.encode(vertices), "color": color, "look": look(material), "glow": glow })
+        json!({ "mesh": vertices, "color": color, "look": look(material), "glow": glow })
     };
     let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
         [a, b, c, a, c, d].map(|[x, y, z]| format!("vertex {x} {y} {z}")).join("\n")
@@ -461,8 +486,8 @@ fn a_single_sample_still_loses_most_of_its_grain() {
 
 #[test]
 fn denoise_in_bands_is_the_same_as_in_one_piece() {
-    let ball = |x: f32| json!({ "stlB64": STANDARD.encode(format!("vertex {x} -9 0\nvertex 9 {x} 4\nvertex -9 9 {x}")), "color": "#c08040" });
-    let scene = scene_of(&[ball(-9.0), ball(2.0)].map(|part| serde_json::from_value(part).unwrap()), "bed", 0.0, None).unwrap();
+    let ball = |x: f32| json!({ "mesh": format!("vertex {x} -9 0\nvertex 9 {x} 4\nvertex -9 9 {x}"), "color": "#c08040" });
+    let scene = scene_of(&[ball(-9.0), ball(2.0)], "bed", 0.0, None).unwrap();
     let params = build_camera_params(&scene, 64, 400, 4, 3, "cycles", "iso", None, None, None, 40.0, 0.0, 1.0, 1.0);
     let pixels = render_cpu(&scene, &params);
     let whole = denoise::in_bands(&scene, &params, &pixels, 400);
@@ -471,14 +496,14 @@ fn denoise_in_bands_is_the_same_as_in_one_piece() {
 
 #[test]
 fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
-    let _turn = ONE_AT_A_TIME.lock();
+    let _turn = TURN.write();
     let render = |strength: Value, retain: bool, raw: bool| {
         let request = json!({
             "parts": [triangle()], "width": 80, "height": 64, "samples": 1, "bounces": 1,
             "floor": "studio", "device": "cpu", "engine": "cycles",
             "denoise": strength, "retainForDenoise": retain, "returnRgb": raw
         });
-        serde_json::from_str::<Value>(&render_oneshot_json(&request.to_string(), &[]).unwrap()).unwrap()
+        serde_json::from_str::<Value>(&render_alone(&request).unwrap()).unwrap()
     };
     let adjust = |id: &Value, strength: Value| {
         refinish_json(&json!({ "denoiseId": id, "denoise": strength }).to_string())
@@ -544,8 +569,8 @@ fn check_glowing_pattern(device: &str) {
     let quad = |z: f32, h: f32| format!("vertex -{h} -{h} {z}\nvertex {h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} {h} {z}");
     let frame = raw_frame(&json!({
         "parts": [
-            { "stlB64": STANDARD.encode(quad(16.0, 20.0)), "color": "#000000", "glow": 4, "look": { "roughness": 0.9, "code": red_and_green(), "reach": 0, "frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } },
-            { "stlB64": STANDARD.encode(quad(0.0, 20.0)), "color": "#ffffff", "look": { "roughness": 0.9 } }
+            { "mesh": quad(16.0, 20.0), "color": "#000000", "glow": 4, "look": { "roughness": 0.9, "code": red_and_green(), "reach": 0, "frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } },
+            { "mesh": quad(0.0, 20.0), "color": "#ffffff", "look": { "roughness": 0.9 } }
         ],
         "engine": "cycles", "lighting": "lamps", "floor": "none", "device": device, "width": 96, "height": 96, "samples": 256, "bounces": 1, "returnRgb": true, "denoise": 0,
         "eye": [0, -70, 8], "target": [0, 0, 8], "up": [0, 0, 1], "fov": 34
@@ -592,9 +617,8 @@ fn needle_disc(lean: f32) -> (String, Vec3) {
 #[test]
 fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
     for lean in [0.0, 0.4, 1.1] {
-        let (stl, up) = needle_disc(lean);
-        let parts: Vec<PartInput> = serde_json::from_value(json!([{ "stlB64": STANDARD.encode(stl), "color": "#808080", "look": { "roughness": 0.6 } }])).unwrap();
-        let scene = scene_of(&parts, "none", 38.0, None).unwrap();
+        let (disc, up) = needle_disc(lean);
+        let scene = scene_of(&[json!({ "mesh": disc })], "none", 38.0, None).unwrap();
         let eye = up.scale(1900.0).add(Vec3::new(900.0, -700.0, 300.0));
         let mut rng = 7u64;
         let (mut deepest, mut lost) = (0.0f32, 0);
@@ -647,7 +671,7 @@ fn sheet(x: f32, y: f32, w: f32, h: f32, z: f32) -> String {
 
 /// Seen from above, 96 x 96 pixels over 60 mm of a matt floor of one colour, lit only by what glows in `more`.
 fn from_above(device: &str, floor: &str, samples: u32, denoise: u8, more: Vec<Value>) -> Vec<u8> {
-    let mut parts = vec![json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 300.0, 300.0, 0.0)), "color": floor, "look": { "roughness": 1.0, "coat": 0.0 } })];
+    let mut parts = vec![json!({ "mesh": sheet(0.0, 0.0, 300.0, 300.0, 0.0), "color": floor, "look": { "roughness": 1.0, "coat": 0.0 } })];
     parts.extend(more);
     raw_frame(&json!({
         "parts": parts, "engine": "cycles", "floor": "none", "device": device, "lighting": "lamps", "exposure": 1.0, "width": 96, "height": 96,
@@ -671,8 +695,8 @@ fn lone(image: &[u8], by: i32) -> Vec<usize> {
 fn specks(image: &[u8], by: i32) -> usize { lone(image, by).len() }
 
 fn check_lamp_through_glass(device: &str) {
-    let lamp = || json!({ "stlB64": STANDARD.encode(sheet(70.0, 0.0, 10.0, 10.0, 60.0)), "color": "#ffffff", "glow": 30 });
-    let pane = |color: &str, clear: f32| json!({ "stlB64": STANDARD.encode(sheet(70.0, 0.0, 30.0, 30.0, 50.0)), "color": color, "look": { "roughness": 0.02, "coat": 0.0, "clear": clear } });
+    let lamp = || json!({ "mesh": sheet(70.0, 0.0, 10.0, 10.0, 60.0), "color": "#ffffff", "glow": 30 });
+    let pane = |color: &str, clear: f32| json!({ "mesh": sheet(70.0, 0.0, 30.0, 30.0, 50.0), "color": color, "look": { "roughness": 0.02, "coat": 0.0, "clear": clear } });
     let mean = |v: Vec<i32>| v.iter().sum::<i32>() / v.len() as i32;
     let lit = |more: Vec<Value>| mean(greens(&from_above(device, "#c0c0c0", 256, 0, more)));
     let (open, glass, solid) = (lit(vec![lamp()]), lit(vec![lamp(), pane("#ffffff", 1.0)]), lit(vec![lamp(), pane("#ffffff", 0.0)]));
@@ -694,8 +718,8 @@ fn gpu_a_lamp_shines_through_clear_glass() { check_lamp_through_glass("gpu"); }
 
 fn check_glass_without_specks(device: &str) {
     // A small bright lamp beside the picture lights the little in the glass that is not clear. Below it all is black.
-    let lamp = json!({ "stlB64": STANDARD.encode(sheet(60.0, 0.0, 4.0, 4.0, 40.0)), "color": "#ffffff", "glow": 300 });
-    let pane = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 40.0, 40.0, 10.0)), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.94 } });
+    let lamp = json!({ "mesh": sheet(60.0, 0.0, 4.0, 4.0, 40.0), "color": "#ffffff", "glow": 300 });
+    let pane = json!({ "mesh": sheet(0.0, 0.0, 40.0, 40.0, 10.0), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.94 } });
     let count = specks(&from_above(device, "#000000", 32, 0, vec![lamp, pane]), 40);
     assert!(count < 5, "{device}: {count} white specks of 8464 pixels");
 }
@@ -711,9 +735,9 @@ fn gpu_glass_that_is_not_wholly_clear_has_no_specks() { check_glass_without_spec
 fn denoise_leaves_no_black_dots() {
     // Most shadow rays go to a large lamp behind a board and come back empty. Many pixels never find the small lamp that
     // does light the floor: all their samples agree on black.
-    let hidden = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 60.0, 60.0, 190.0)), "color": "#ffffff", "glow": 40 });
-    let board = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 150.0, 150.0, 170.0)), "color": "#000000" });
-    let lamp = json!({ "stlB64": STANDARD.encode(sheet(60.0, 0.0, 6.0, 6.0, 60.0)), "color": "#ffffff", "glow": 60 });
+    let hidden = json!({ "mesh": sheet(0.0, 0.0, 60.0, 60.0, 190.0), "color": "#ffffff", "glow": 40 });
+    let board = json!({ "mesh": sheet(0.0, 0.0, 150.0, 150.0, 170.0), "color": "#000000" });
+    let lamp = json!({ "mesh": sheet(60.0, 0.0, 6.0, 6.0, 60.0), "color": "#ffffff", "glow": 60 });
     let of = |denoise| specks(&from_above("cpu", "#c0c0c0", 24, denoise, vec![hidden.clone(), board.clone(), lamp.clone()]), -20);
     let (before, after) = (of(0), of(50));
     assert!(before > 1000, "the raw picture has them: {before}");
@@ -723,8 +747,8 @@ fn denoise_leaves_no_black_dots() {
 #[test]
 fn denoise_keeps_what_a_metal_mirrors() {
     // Bright stripes overhead, 3 mm wide, in a polished plate. Neighbours differ all over it, and none of that is grain.
-    let plate = json!({ "stlB64": STANDARD.encode(sheet(0.0, 0.0, 60.0, 60.0, 1.0)), "color": "#d0d0d0", "look": { "roughness": 0.05, "metal": 1.0, "coat": 0.0 } });
-    let stripes = (-20..=20).map(|i| json!({ "stlB64": STANDARD.encode(sheet(i as f32 * 6.0, 0.0, 1.5, 120.0, 20.0)), "color": "#ffffff", "glow": 1 }));
+    let plate = json!({ "mesh": sheet(0.0, 0.0, 60.0, 60.0, 1.0), "color": "#d0d0d0", "look": { "roughness": 0.05, "metal": 1.0, "coat": 0.0 } });
+    let stripes = (-20..=20).map(|i| json!({ "mesh": sheet(i as f32 * 6.0, 0.0, 1.5, 120.0, 20.0), "color": "#ffffff", "glow": 1 }));
     let seen = |samples, denoise| {
         // From the side, under the stripes, so that they do not stand in the way.
         let mut parts = vec![plate.clone()];
@@ -751,8 +775,8 @@ fn the_rim_of_a_glass_has_no_specks() {
             tube.push(format!("vertex {} -50 {}\nvertex {} 50 {}\nvertex {} 50 {}\nvertex {} -50 {}\nvertex {} 50 {}\nvertex {} -50 {}", a.0, a.1, a.0, a.1, b.0, b.1, a.0, a.1, b.0, b.1, b.0, b.1));
         }
     }
-    let glass = json!({ "stlB64": STANDARD.encode(tube.join("\n")), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.96 } });
-    let lamps = [(70.0, 30.0, 90.0), (-60.0, -50.0, 60.0), (30.0, 80.0, 45.0)].map(|(x, y, z)| json!({ "stlB64": STANDARD.encode(sheet(x, y, 4.0, 4.0, z)), "color": "#ffffff", "glow": 400 }));
+    let glass = json!({ "mesh": tube.join("\n"), "color": "#ffffff", "look": { "roughness": 0.02, "coat": 0.0, "clear": 0.96 } });
+    let lamps = [(70.0, 30.0, 90.0), (-60.0, -50.0, 60.0), (30.0, 80.0, 45.0)].map(|(x, y, z)| json!({ "mesh": sheet(x, y, 4.0, 4.0, z), "color": "#ffffff", "glow": 400 }));
     let seen = |samples, denoise| { let mut parts = vec![glass.clone()]; parts.extend(lamps.clone()); from_above("cpu", "#808080", samples, denoise, parts) };
     // The glass draws fine lines of its own. Specks are the pixels that stand alone here and not in the clean picture.
     let clean = seen(1024, 0);
@@ -806,13 +830,13 @@ fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<[f64; 3]> {
     [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].iter().flat_map(|&[a, b, d, e]| [a, b, d, a, d, e].map(c)).collect()
 }
 
-fn stl(points: impl Iterator<Item = [f64; 3]>) -> String { STANDARD.encode(points.map(|[x, y, z]| format!("vertex {x} {y} {z}\n")).collect::<String>()) }
+fn text(points: impl Iterator<Item = [f64; 3]>) -> String { points.map(|[x, y, z]| format!("vertex {x} {y} {z}\n")).collect() }
 
 /// A lamp and a block of two colours and a glass block over a floor, each drawn in place or drawn elsewhere and placed.
 fn placed_parts(device: &str, by: [f64; 3], placed: bool) -> Vec<u8> {
     let pose = posed(by);
     let coloured = json!({ "roughness": 0.6, "code": red_and_green(), "reach": 0 });
-    let mut parts = vec![json!({ "stlB64": stl(block([-60.0, -60.0, -22.0], [60.0, 60.0, -20.0]).into_iter()), "color": "#c0c0c0", "look": { "roughness": 0.9, "coat": 0.0 } })];
+    let mut parts = vec![json!({ "mesh": text(block([-60.0, -60.0, -22.0], [60.0, 60.0, -20.0]).into_iter()), "color": "#c0c0c0", "look": { "roughness": 0.9, "coat": 0.0 } })];
     for (lo, hi, glow, mut look) in [
         ([-10.0, -6.0, -8.0], [2.0, 6.0, 4.0], 0.0, coloured.clone()),
         ([4.0, -5.0, -6.0], [9.0, 5.0, 5.0], 0.0, json!({ "roughness": 0.0, "coat": 0.0, "clear": 0.95, "ior": 1.5 })),
@@ -824,12 +848,12 @@ fn placed_parts(device: &str, by: [f64; 3], placed: bool) -> Vec<u8> {
         if placed {
             look["frame"] = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
             part["pose"] = json!(pose);
-            part["stlB64"] = json!(stl(solid.into_iter()));
+            part["mesh"] = json!(text(solid.into_iter()));
         } else {
             look["frame"] = json!(crate::tree::inverse(&pose).unwrap());
             // A mirrored box drawn in place keeps its sides facing out.
             let mirrored = by.iter().product::<f64>() < 0.0;
-            part["stlB64"] = json!(stl(solid.chunks(3).flat_map(|t| if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] }).map(|p| at(&pose, p))));
+            part["mesh"] = json!(text(solid.chunks(3).flat_map(|t| if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] }).map(|p| at(&pose, p))));
         }
         part["look"] = look;
         parts.push(part);
@@ -902,7 +926,7 @@ fn a_pose_that_flattens_a_part_is_refused() {
     let with = |pose: [f64; 12]| {
         let mut part = triangle();
         part["pose"] = json!(pose);
-        scene_of(&[serde_json::from_value(part).unwrap()], "none", 0.0, None).err()
+        scene_of(&[part], "none", 0.0, None).err()
     };
     assert_eq!(with(posed([1.0; 3])), None);
     assert!(with(posed([1.0, 0.0, 1.0])).unwrap().contains("pose"));
@@ -922,7 +946,7 @@ fn named(device: &str, name: &str, poses: &[[f64; 12]], mesh: Option<&[[f64; 3]]
 }
 
 fn check_kept_shapes(device: &str) {
-    let _turn = ONE_AT_A_TIME.lock();
+    let _turn = TURN.write();
     let (name, solid) = (format!("block on {device}"), block([-8.0, -6.0, -8.0], [6.0, 6.0, 4.0]));
     let (here, there) = (posed([1.0; 3]), posed([-1.0, 1.2, 1.0]));
     let ask = |poses: &[[f64; 12]], mesh: Option<&[[f64; 3]]>, change: Value| named(device, &name, poses, mesh, change);
@@ -938,9 +962,6 @@ fn check_kept_shapes(device: &str) {
     // The next picture names it, turned, mirrored and twice: as if it all came anew.
     let moved = picture(ask(&[here, there], None, json!({})).unwrap());
     assert!(moved != first && moved == picture(ask(&[here, there], Some(&solid), json!({})).unwrap()));
-    // And as if it had come as an STL.
-    let drawn = json!({ "parts": [{ "stlB64": stl(solid.iter().copied()), "pose": here, "color": "#9ec8b0" }] });
-    assert!(first == picture(ask(&[], None, drawn).unwrap()));
     assert_eq!(ask(&[here], None, json!({ "crease": 0 })).unwrap()["missing"], json!([name]), "its edges are not those of another angle");
     // Hidden for a while it is still there; then it is forgotten.
     let other = format!("{name}, another");
@@ -991,7 +1012,7 @@ fn live_frame(device: &str, scene: &Value, side: u32, samples: u32, live: Value)
 fn shifted(x: f64) -> [f64; 12] { [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
 
 fn check_a_moved_part(device: &str) {
-    let _turn = ONE_AT_A_TIME.lock();
+    let _turn = TURN.write();
     let first = stage(device, None, shifted(-8.0), false);
     let scene = &first["sceneId"];
     let rest = json!({ "start": false });
@@ -1023,7 +1044,7 @@ fn gpu_a_part_moves_in_the_same_live_scene() { check_a_moved_part("gpu"); }
 #[test]
 #[ignore = "needs the CUDA library built with OptiX, and an RTX card"]
 fn gpu_a_dragged_part_does_not_smear() {
-    let _turn = ONE_AT_A_TIME.lock();
+    let _turn = TURN.write();
     // A part far off that comes and goes: then nobody can say which part was which, as before poses were kept.
     let dragged = |lost: bool| {
         let first = stage("gpu", None, shifted(-9.0), false);

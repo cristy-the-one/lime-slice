@@ -5,8 +5,8 @@
  */
 import { fitOf, type Assembly, type FitKind } from "./assembly.ts";
 import { applyPose, posedBounds, type Affine } from "./model-space.ts";
+import type { Vec3 } from "./pivot.ts";
 import type { PoseAnimation, PoseKey } from "./pose-anim.ts";
-import { poseBetween } from "./raytrace-part.ts";
 import type { ApartAnswer, Dir } from "./take-apart.ts";
 import { roundTo } from "./values.ts";
 
@@ -84,6 +84,30 @@ export function meshMeasure(p: Float32Array): { area: number; volume: number } {
 
 /** Two of one shape, each turned its own way when it was made, have meshes this close in area and volume. */
 const ALIKE = 0.005;
+
+/** The turn, move and scale that took `source` to `posed`, read from its widest corner. Null when the two are not one mesh. */
+function poseBetween(source: ArrayLike<number>, posed: ArrayLike<number>): Affine | null {
+  if (source.length !== posed.length || source.length < 9) return null;
+  let best = 0, at = -1;
+  const corner = (mesh: ArrayLike<number>, i: number): Vec3[] => [0, 3, 6].map((k) => [mesh[i + k]!, mesh[i + k + 1]!, mesh[i + k + 2]!] as Vec3);
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  for (let i = 0; i + 8 < source.length; i += 9) {
+    const [a, b, c] = corner(source, i) as [Vec3, Vec3, Vec3], area = Math.hypot(...cross(minus(b, a), minus(c, a)));
+    if (area > best) [best, at] = [area, i];
+  }
+  if (at < 0) return null;
+  // Each side's own axes: along one edge, the normal, and across.
+  const axes = (mesh: ArrayLike<number>) => {
+    const [a, b, c] = corner(mesh, at) as [Vec3, Vec3, Vec3], along = minus(b, a), length = Math.hypot(...along), n = cross(along, minus(c, a)), l = Math.hypot(...n);
+    const x = along.map((v) => v / length) as Vec3, z = n.map((v) => v / l) as Vec3;
+    return { a, length, rows: [x, cross(z, x), z] };
+  };
+  const from = axes(source), to = axes(posed), scale = to.length / from.length;
+  const m = [0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => scale * [0, 1, 2].reduce((sum, k) => sum + to.rows[k]![row]! * from.rows[k]![col]!, 0))) as Affine["m"];
+  const moved = applyPose({ m, t: [0, 0, 0] }, from.a);
+  return { m, t: minus(to.a, moved) };
+}
 
 /** Two of one shape under two names have one mesh, moved: every corner of it, so a left hand is not a right one. */
 function sameShape(a: Float32Array, b: Float32Array): boolean {
