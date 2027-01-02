@@ -8,6 +8,7 @@ description = "High-speed Cycles & EEVEE raytracer for Lime Slice (CUDA RTX GPU 
 
 [dependencies]
 base64 = "0.22"
+lime-model-load = { path = "../lime-model-load" }
 png = "0.18"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

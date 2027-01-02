@@ -247,7 +247,7 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
     if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); const { width, height } = pictureSize(edge, aspect, Infinity); writeSync(gif, gifHead(width, height, headBackground)); }
     let i = 0;
     const stream = options.raytrace && rows
-      ? raytraceFrames(this.engine, job, rows, options.raytrace, meta?.signal)
+      ? raytraceFrames(this.engine, job, rows, options.smooth === false ? [] : await this.shownSolids(rows), options.raytrace, (text) => this.noteStage(text, 0), meta?.signal)
       : drawFrames(job, frameWorkers(job), meta?.signal);
     if (options.raytrace) this.noteStage(`Raytracing frame 1/${drawCount}`, 0);
     for await (const bytes of stream) {

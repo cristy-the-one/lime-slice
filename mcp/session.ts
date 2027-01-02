@@ -46,6 +46,8 @@ import { withBoxAnchor, isComposite } from "../src/modeling/compose.ts";
 import { newOriginRefusal } from "../src/modeling/placement.ts";
 import { roundedCornersAsLoops } from "../src/modeling/profile-corners.ts";
 import type { Provenance } from "../src/recipe/provenance.ts";
+import { exportRequest } from "../src/model-request.ts";
+import { type Solid, solidOf } from "../src/plate.ts";
 import { workplaneThroughOrigin } from "../src/model-set-origin.ts";
 import { expressionMentions, isPlainNumber } from "../src/modeling/params.ts";
 import type { Assembly } from "../src/assembly.ts";
@@ -210,6 +212,8 @@ export class Session {
   bridgeMeshBudget = BRIDGE_MESH_BUDGET;
   /** The mesh a part with uncommitted edits shows in the window, by the kernel solid it is made from. */
   readonly liveMeshes = new WeakMap<object, ShownMesh>();
+  /** The saved form of such a solid, null where the kernel has none. */
+  readonly liveSolids = new WeakMap<object, Uint8Array | null>();
   readonly meshHashes = new WeakMap<Uint8Array, string>();
   readonly meshKeys = new WeakMap<ArrayBufferView, string>();
   readonly stlCache = new WeakMap<Float32Array, Map<string, Uint8Array>>();
@@ -860,6 +864,18 @@ export class Session {
       this.liveMeshes.set(solid!, made);
     }
     return made;
+  }
+
+  /** The solid each of `rows` shows, for its exact normals. One with Model edits not committed has it from the kernel, asked once a step. */
+  async shownSolids(rows: readonly PlateObject[]): Promise<(Solid | undefined)[]> {
+    const solids: (Solid | undefined)[] = [];
+    for (const row of rows) {
+      const { tree, solid } = row;
+      if (!tree || !solid || solid.positions.length < 9 || (row.brep && row.platedNode === tree.current)) { solids.push(solidOf(row)); continue; }
+      if (!this.liveSolids.has(solid)) this.liveSolids.set(solid, this.stepBytes(await this.treeCall(exportRequest(tree.key, tree.current, "brep"), "export").catch(() => ({}))));
+      solids.push(solidOf({ ...row, brep: this.liveSolids.get(solid) ?? undefined, fileName: "" }));
+    }
+    return solids;
   }
 
   /** Whether the window on the bridge takes Model and assembly snapshots (`LIVE_PLATE_TOOLS`); false while unknown. */

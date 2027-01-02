@@ -536,7 +536,7 @@ export async function fakeRaytracer(page: Page, action: "scene" | "render", repl
     // Its JSON, after four bytes that say how long it is, and then the numbers of its shapes.
     const from = bytes ? 4 : 0, to = bytes ? 4 + body.readUInt32LE(0) : body.length, ask = JSON.parse(body.toString("utf8", from, to));
     let at = to;
-    for (const { name, floats } of ask.shapes) held.set(name, new Float32Array(Uint8Array.from(body.subarray(at, at += floats * 4)).buffer));
+    for (const { name, floats, solid = 0 } of ask.shapes) { held.set(name, new Float32Array(Uint8Array.from(body.subarray(at, at + floats * 4)).buffer)); at += floats * 4 + solid; }
     const missing = [...new Set<string>(ask.parts.map((part: { shape: string }) => part.shape))].filter((name) => !held.has(name));
     if (missing.length) return route.fulfill({ json: { ok: false, missing } });
     asked.push({ ...ask, sent: ask.shapes.map((shape: { name: string }) => shape.name) });

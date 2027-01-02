@@ -199,7 +199,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const views: { camera: string; path: string; width: number; height: number }[] = [];
   const pictures: InlineImage[] = [];
   let dimRows: Record<string, unknown>[] | undefined;
-  const tracedParts = raytrace && raytraceParts(rows, shown, chosen);
+  const tracedParts = raytrace && raytraceParts(rows, shown, looks.options.smooth === false ? [] : await this.shownSolids(rows), chosen);
   if (tracedParts?.length === 0) return refuse("no-mesh", "There are no visible parts to raytrace.");
   const dark = lampsRefusal(rows, raytrace);
   if (dark) return refuse("bad-view", dark);
@@ -211,7 +211,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
     if (raytrace && tracedParts && traceFit) {
       this.noteStage(`Raytracing view ${index + 1}/${cameras.length}`, index / cameras.length);
       try {
-        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, ...(aspect === undefined ? {} : { aspect }), smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, index + 1 < cameras.length, meta?.signal);
+        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, ...(aspect === undefined ? {} : { aspect }), smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, index + 1 < cameras.length, (text) => this.noteStage(text, index / cameras.length), meta?.signal);
         actual = result.raytrace;
         const { rgb, width, height } = result;
         drawn = { png: pngFromRgb(rgb, width, height), width, height };

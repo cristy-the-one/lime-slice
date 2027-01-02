@@ -951,6 +951,11 @@ fn check_kept_shapes(device: &str) {
     picture(ask(&[here], Some(&solid), json!({ "more": false })).unwrap());
     assert!(!on_card(), "nothing stays on the card after the last picture");
     assert!(ask(&[here], Some(&solid), json!({ "shapes": [{ "name": name, "floats": 9000 }] })).unwrap_err().contains("cut short"));
+    // What follows a mesh is its solid. One that is cut short is refused; one that the kernel cannot read leaves the mesh as it is.
+    let floats = solid.len() * 3;
+    assert!(ask(&[here], Some(&solid), json!({ "shapes": [{ "name": name, "floats": floats, "solid": 1 }] })).unwrap_err().contains("cut short"));
+    let (fewer, last) = (&solid[..solid.len() - 3], json!({ "shapes": [{ "name": name, "floats": floats - 9, "solid": 36, "chord": 0.05 }] }));
+    assert!(picture(ask(&[here], Some(&solid), last).unwrap()) == picture(ask(&[here], Some(fewer), json!({})).unwrap()));
 }
 
 #[test]
@@ -1038,4 +1043,25 @@ fn gpu_a_dragged_part_does_not_smear() {
     let (told, lost) = (dragged(false), dragged(true));
     println!("off by {told:.2}, and by {lost:.2} where the renderer cannot know");
     assert!(told < 0.6 * lost, "off by {told:.2}, and by {lost:.2} where the renderer cannot know");
+}
+
+/// A roof of two slopes 30° apart, as the kernel meshes it, and the same triangles with one more in the part, set down lower.
+#[test]
+fn an_edge_of_the_solid_stays_an_edge_at_any_angle() {
+    let (rise, run) = ((15.0 * PI / 180.0).sin() * 10.0, (15.0 * PI / 180.0).cos() * 10.0);
+    let slope = |side: f32| [[0.0, 0.0, 7.0 + rise], [side * run, 0.0, 7.0], [0.0, side * 10.0, 7.0 + rise]];
+    let (left, right) = (slope(-1.0), slope(1.0));
+    let normal = |t: [[f32; 3]; 3]| { let v = t.map(|p| Vec3::new(p[0], p[1], p[2])); v[1].sub(v[0]).cross(v[2].sub(v[0])).norm() };
+    let mesh: Vec<f32> = [left, right].into_iter().flatten().flatten().collect();
+    let normals: Vec<f32> = [left, right].into_iter().flat_map(|t| { let n = normal(t); [n.x, n.y, n.z].repeat(3) }).collect();
+    let lower = |t: [[f32; 3]; 3]| { let [a, b, c] = t.map(|p| Vec3::new(p[0], p[1], p[2] - 7.0)); make_tri(a, b, c).unwrap() };
+    let mended = [[run, 0.0, 7.0], [run, 9.0, 8.0], [0.0, 10.0, 7.0 + rise]];
+    let mut part = vec![lower(left), lower(right), lower([[0.0, 0.0, 7.0], [1.0, 0.0, 7.0], [0.0, 1.0, 7.0]]), lower(mended)];
+    compute_smooth_normals(&mut part, 38.0);
+    let ridge = |t: &GpuTriangle| Vec3::new(t.n0x, t.n0y, t.n0z);
+    assert!(ridge(&part[0]).dot(normal(left)) < 0.999, "by angle alone the ridge is blended");
+    let guessed = [part[3].n0x, part[3].n0y, part[3].n0z];
+    exact::lay(&mut part, &mesh, &normals);
+    for (t, side) in part.iter().zip([left, right]) { assert!(ridge(t).dot(normal(side)) > 0.999_999); }
+    assert_eq!([part[3].n0x, part[3].n0y, part[3].n0z], guessed, "a triangle the kernel does not know keeps its own");
 }

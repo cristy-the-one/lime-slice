@@ -24,28 +24,7 @@ impl Store {
                 self.kept.forget();
                 Ok(Answer::Plain(json!({ "ok": true }).to_string()))
             }
-            Request::MeshStep { data_b64, chord_mm } => {
-                if !chord_mm.is_finite() || !(0.01..=2.0).contains(&chord_mm) {
-                    return Err(Failure::Message(
-                        "STEP chord tolerance must be from 0.01 to 2 mm".into(),
-                    ));
-                }
-                let mut shape = root_shape(Some(data_b64), None, None, None, None)?;
-                // Asked as the view asks (`meshQuality: "display"`), the reply carries the plate mesh's corner normals:
-                // Prepare and Pose shade a stored solid's plate mesh with them. The mesh itself is the same either way.
-                let plate_normals = self.display;
-                // meshStep keeps no document, so the kernel record notes the box before the shape is dropped.
-                #[cfg(lime_occt_test_hooks)]
-                let mesh_bounds = if std::env::var_os("LIME_OCCT_AB").is_some() {
-                    shape.bounds()
-                } else {
-                    None
-                };
-                let made = shape.reply_with(ROOT, chord_mm, false, plate_normals)?;
-                #[cfg(lime_occt_test_hooks)]
-                super::ab::note_bounds(mesh_bounds);
-                Ok(Answer::Object(made))
-            }
+            Request::MeshStep { .. } => unreachable!("answered before the store is taken"),
             Request::SewMesh { positions_b64, tolerance_mm } => Ok(Answer::Plain(
                 super::sew_mesh::sew_mesh_reply(&positions_b64, tolerance_mm).map_err(Failure::Message)?,
             )),
