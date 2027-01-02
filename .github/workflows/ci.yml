@@ -38,9 +38,13 @@ jobs:
   # needs this one and is skipped then; a skipped required check counts as passed.
   # A version bump alone (tools/ci/bump-only.mjs says so, strictly) skips them the same way and runs only
   # "version check" below: it changes no code, and the heavy jobs take 11+ minutes and scarce macOS runners.
+  # A merge to main of exactly the files its pull request was tested with skips them too (alreadyTested in
+  # tools/ci/what-changed.mjs); the reason is in this job's summary. A manual run on main runs everything.
   changes:
     name: what changed
     runs-on: ubuntu-24.04
+    # actions: read, to look up the pull request's own run.
+    permissions: { contents: read, actions: read }
     outputs:
       code: ${{ steps.diff.outputs.code }}
       rust: ${{ steps.diff.outputs.rust }}
@@ -67,6 +71,7 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           CHANGED: ${{ inputs.changed }}
           PLATFORMS: ${{ inputs.platforms }}
+          GH_TOKEN: ${{ github.token }}
           # `cargo metadata` gives the OCCT jobs' crate graph. The image's stable cargo reads the manifests without
           # installing rust-toolchain.toml's toolchain first; if it fails, the OCCT jobs run (what-changed.mjs).
           RUSTUP_TOOLCHAIN: stable
