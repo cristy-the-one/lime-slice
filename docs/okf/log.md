@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2027-01-02
+
+* **Update**: Checked the bundle against `8d053b26` (Lime Slice 10.7.0) and rewrote every concept file, shorter, with sources pinned to that commit. Corrected among others: five stages instead of four; Pose with joints, couplings, and closed loops (the old text said there was no mate solver and described only the tree); the MCP engine runs in child processes; four tools listed by default and newer protocol versions; the live bridge can be turned on from the window; auto-slice runs only in Preview; the CI jobs and required checks; the crate list. The [Tool catalog](mcp/tools.md) now lists names only, without copied descriptions.
+* **Creation**: [Raytracing and materials](rendering/raytracing-and-materials.md) and [Recipes and plugins](recipes/recipes-and-plugins.md).
+
 ## 2026-11-24
 
 * **Update**: [Sketching and features](modeler/sketching.md) and [Tool catalog](mcp/tools.md) point their organic-surfaces sources at `main`. Sketching says S6 is in 7.2.0, that a project with the new steps or an open sheet is version 5 (refused by 7.1.2), and that Patch is G0 or G1.

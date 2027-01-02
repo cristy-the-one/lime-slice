@@ -1,58 +1,60 @@
 ---
 type: Component
 title: MCP server
-description: One Node process speaks MCP on stdio and loads the slicer in-process. It does not send a job to a printer.
+description: A Node server speaks MCP on stdio and runs the engine in child processes. It does not send a job to a printer.
 tags: [architecture, mcp]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: server
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/mcp/server.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/server.ts
     title: mcp/server.ts
+  - id: engine
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/engine.ts
+    title: mcp/engine.ts
   - id: protocol
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/mcp/protocol.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/protocol.ts
     title: mcp/protocol.ts
-  - id: version
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/mcp/version.ts
-    title: mcp/version.ts
-  - id: schema
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/mcp/schema.ts
-    title: mcp/schema.ts
-  - id: readme
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/README.md
-    title: README.md
-  - id: bridge-client
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/mcp/bridge-client.ts
+  - id: sessions
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/client-sessions.ts
+    title: mcp/client-sessions.ts
+  - id: client
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/bridge-client.ts
     title: mcp/bridge-client.ts
-  - id: pkg
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/package.json
-    title: package.json
+  - id: readme
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/README.md
+    title: README.md
+  - id: doc
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/docs/mcp-server.md
+    title: docs/mcp-server.md
+  - id: setup
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/docs/mcp-setup.md
+    title: docs/mcp-setup.md
 ---
 
 # Process
 
-`mcp/server.ts` is one process, stdio, with the slicer linked in-process. stdout is the protocol. Diagnostics go to stderr. `LIME_MCP_FAKE=1` uses a fake engine. Otherwise it loads the engine worker and constructs a `Session`.[^server]
+`mcp/server.ts` holds the project and the plate. stdout is the protocol and diagnostics go to stderr. `LIME_MCP_FAKE=1` uses a fake engine.[^server] The engine (`lime-mcp-engine`) is loaded in child processes, one each for slicing, modelling, preview, and raytracing, so a long or oversized kernel call can be stopped while the server keeps the plate.[^engine] An agent that shares a connection can have a private session with a server process and workspace of its own.[^sessions]
 
-`mcp/protocol.ts` is MCP over stdio, one JSON-RPC message per line. Logs stay off stdout. `initialize` answers `serverInfo` `{ name: "lime-slice", version: appVersion() }`. Protocol versions it accepts are `2024-11-05`, `2025-03-26`, and `2025-06-18`. An unrecognised request gets `2024-11-05`.[^protocol] `appVersion()` reads the bundled version or `package.json`, which is 4.2.0.[^version] [^pkg]
+# Protocol
 
-The tool list is `TOOLS` in `mcp/schema.ts`. See [Tool catalog](../mcp/tools.md). Prompts, which are not tools, are `slice-for-machine`, `hole-on-face`, `split-fillet-export`, `paint-supports`, `calibrate-pa`, and `explain-slice-failure`. The slice prompt says "Do not send it to a printer."[^protocol]
+One JSON-RPC message per line. Accepted versions are `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and `2026-07-28`. The stateless 2026-07-28 revision also offers long calls as tasks. Besides tools there are prompts and `lime://guide/...` resources.[^protocol] Other clients get a job and poll it with `slice_wait`.[^readme]
 
-# What it will not do
+# Limits
 
-`session_info`'s description ends with "Nothing is sent to a printer."[^schema] The README says the same: an LLM can import or build a part, edit it in Model, place it, change settings, slice, and write G-code, and there is no send-to-printer tool. The desktop window can upload G-code to a host. The server cannot.[^readme]
+There is no send-to-printer tool. Files are written inside the client's workspace folder, and autosaves are kept there per project.[^doc] [^readme] See [Tool catalog](../mcp/tools.md).
 
-The server writes projects, STEP, and G-code only inside the workspace folder the client configures.[^readme]
+# The window
 
-# Engine and desktop
+With the live bridge on, an agent's changes appear in the window as they happen, each one undoable.[^readme] The client accepts only loopback bridge URLs.[^client] See [Desktop shell](desktop.md).
 
-The first engine implementation loads `lime-mcp-engine` in-process. See [Engine](engine.md). `package.json` has `build:mcp` (`node tools/mcp/bundle.mjs`) and no script that starts the server. A checkout runs `node` on `mcp/server.ts` after `cargo build -p lime-mcp-engine --release`. The installed app uses `server.mjs`.[^pkg] [^readme]
-
-The live desktop bridge is separate. The MCP client refuses a bridge URL whose host is not `127.0.0.1`, `localhost`, `::1`, or `[::1]`.[^bridge-client] See [Desktop shell](desktop.md).
+The installed app carries the server. Running it from a checkout is described in `docs/mcp-setup.md`.[^setup]
 
 [^server]: mcp/server.ts
+[^engine]: mcp/engine.ts
 [^protocol]: mcp/protocol.ts
-[^version]: mcp/version.ts
-[^schema]: mcp/schema.ts
+[^sessions]: mcp/client-sessions.ts
+[^client]: mcp/bridge-client.ts
 [^readme]: README.md
-[^bridge-client]: mcp/bridge-client.ts
-[^pkg]: package.json
+[^doc]: docs/mcp-server.md
+[^setup]: docs/mcp-setup.md

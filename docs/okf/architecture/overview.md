@@ -1,41 +1,50 @@
 ---
 type: System
 title: Overview
-description: Lime Slice 4.2.0 is a filament slicer and a solid modeler in one window, with a Rust planner, a Tauri 2 shell, a browser UI, and an MCP server.
+description: Lime Slice is a solid modeler, an assembly tool, and a filament slicer in one window, with a Rust planner, a Tauri 2 shell, a browser UI, and an MCP server.
 tags: [architecture, overview]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: readme
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/README.md
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/README.md
     title: README.md
   - id: cargo
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/Cargo.toml
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/Cargo.toml
     title: Cargo.toml
   - id: claude
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/CLAUDE.md
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/CLAUDE.md
     title: CLAUDE.md
 ---
 
 # What it is
 
-Lime Slice 4.2.0 is a filament slicer and a solid modeler in one window. A Rust planner builds the toolpaths. Model edits go through Open CASCADE when its bridge is installed. The window is a Tauri 2 desktop app, and the same pages run in a browser against a local engine.[^readme]
+Lime Slice 10.7.0 brings solid modelling, assemblies, and filament slicing into one window. A Rust planner builds the toolpaths for a flat bed or a 45° belt. Model edits go through Open CASCADE. The window is a Tauri 2 desktop app, and the same web UI runs in a browser against a local engine.[^readme] The workspace licence is MIT and the Rust version is 1.88.0.[^cargo] The owner tags releases and publishes them.[^claude]
 
-The workspace version is 4.2.0, the licence field is MIT, and the Rust version is 1.88.0. Members are `lime-slice-core`, `lime-slice`, `lime-model`, `lime-model-occt`, `lime-model-load`, `lime-mcp-engine`, `lime-preview`, `lime-shell`, `lime-sim`, `lime-sim-bridge`, and `src-tauri`.[^cargo]
+# Stages
 
-The notes for agents describe the same product as a filament slicer and a solid modeler in one Tauri 2 window, with an MCP server. The owner tags releases and publishes them.[^claude]
+The work goes design first, then print. Each stage has one job.[^claude]
 
-# How the pieces sit
+| Stage | Job |
+| --- | --- |
+| Model | shape one part |
+| Pose | put parts together, and own design space |
+| Prepare | lay parts out to print |
+| Preview | check the slice |
+| G-code | read and send the print |
 
-| Piece | Where it lives | Role |
-| --- | --- | --- |
-| FDM planner | [Engine](engine.md) | Mesh in, toolpaths and G-code out |
-| Solid modeler | [Engine](engine.md) | STEP history through a dynamically loaded Open CASCADE bridge |
-| Stress solver | [Simulation](../stress/simulation.md) | In-house linear static estimate, linked to the slicer only in `lime-sim-bridge` |
-| Window | [UI](ui.md) and [Desktop shell](desktop.md) | Prepare, Preview, G-code, and Model |
-| Agent API | [MCP server](mcp-server.md) | Stdio MCP, slicer in-process, files only inside a workspace folder |
+Files, export, printers, settings, and undo belong to the app.[^claude]
 
-There is no separate "Architecture" heading in the README. The component map is the Layout section.[^readme]
+# Where to read next
+
+| Area | Concept |
+| --- | --- |
+| Crates | [Engine](engine.md) |
+| Window | [UI](ui.md), [Desktop shell](desktop.md) |
+| Modeler and assemblies | [Sketching and features](../modeler/sketching.md), [Assemblies and Pose](../modeler/assemblies.md) |
+| Rendering | [Raytracing and materials](../rendering/raytracing-and-materials.md) |
+| Recipes | [Recipes and plugins](../recipes/recipes-and-plugins.md) |
+| Agent API | [MCP server](mcp-server.md) |
 
 [^readme]: README.md
 [^cargo]: Cargo.toml

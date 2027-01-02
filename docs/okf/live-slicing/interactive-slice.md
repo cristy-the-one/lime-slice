@@ -1,60 +1,56 @@
 ---
 type: Pipeline
 title: Interactive slice
-description: The engine keeps slice stages in memory, can draw toolpaths before the tour finishes, and the UI can slice again after an edit.
+description: The engine keeps slice stages in memory and can draw toolpaths before the tour finishes; the UI slices again after edits.
 tags: [slicing, live, cache]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: kept
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/crates/lime-slice-core/src/slice/kept.rs
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/crates/lime-slice-core/src/slice/kept.rs
     title: crates/lime-slice-core/src/slice/kept.rs
   - id: progress
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/crates/lime-slice-core/src/progress.rs
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/crates/lime-slice-core/src/progress.rs
     title: crates/lime-slice-core/src/progress.rs
   - id: tauri
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src-tauri/src/lib.rs
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src-tauri/src/lib.rs
     title: src-tauri/src/lib.rs
   - id: serve
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/crates/lime-slice/src/main.rs
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/crates/lime-slice/src/main.rs
     title: crates/lime-slice/src/main.rs
   - id: run
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/app/slice-run.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/app/slice-run.ts
     title: src/app/slice-run.ts
-  - id: pref
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/auto-slice-pref.ts
-    title: src/auto-slice-pref.ts
+  - id: action
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/slice-action.ts
+    title: src/slice-action.ts
+  - id: prefs
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/prefs.ts
+    title: src/prefs.ts
   - id: plan
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/docs/plan-gpu-slicing.md
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/docs/plan-gpu-slicing.md
     title: docs/plan-gpu-slicing.md
 ---
 
-# There is no symbol named live slice
-
-The tree has no `live_slice` string. What people mean by a slice that updates while you edit is three mechanisms below, plus the milestone notes in `docs/plan-gpu-slicing.md`.
-
 # Kept stages
 
-`keep_support_bases` keeps the stages of the last interactive slices in memory, so a support edit or a settings change recomputes only what changed. The shelves it clears when turned off are contours, toolpaths, tours, travels, supports, and joins. The function says it is off by default, and turning it off forgets them. It is for long-running shells.[^kept]
-
-The desktop `run()` calls `keep_support_bases(true)`.[^tauri] `lime-slice serve` does too.[^serve] `crates/lime-mcp-engine` does not call it, so an MCP slice does not turn the shelf on by itself.
+`keep_support_bases` keeps contours, toolpaths, tours, travels, supports, and joins of the last interactive slices, so a support edit or a settings change recomputes only what it changed. It is off by default.[^kept] The desktop app and `lime-slice serve` turn it on.[^tauri] [^serve]
 
 # Early preview
 
-`Watch::ask_early` asks for an early preview: the toolpaths, drawn before the tour orders them. Only a live watch can carry one.[^progress] The UI sets `request.earlyPreview = true` when a slice result is already on screen.[^run]
+A watched slice can ask for the toolpaths before the tour orders them.[^progress] The UI asks for this when a result is already on screen.[^run]
 
-# Auto-slice
+# When the UI slices by itself
 
-`scheduleAuto` re-slices after a change when auto-slice is on and the plate has been quick to slice. A change made while the Model tab is open is deferred until the user leaves that tab.[^run] `loadAutoSlice` returns true unless `localStorage` key `lime-slice-auto-slice` is `"0"`. Storage failures also return true. The gear switch is the user's preference and outlives a restart.[^pref] Playwright's default storage state sets that key to `"0"` so specs start with auto-slice off.
+Auto-slice is on by default (`lime-slice-auto-slice`).[^prefs] It runs only in Preview; edits made in other stages wait until Preview is opened. It also holds back when the last slice took over 20 s, or, before any slice, when the mesh is very large.[^action] "Slice at once after each change" is a separate switch, off by default, that slices in Prepare, Preview, and G-code.[^action] [^prefs]
 
-# Milestones C0–C5
-
-`docs/plan-gpu-slicing.md` section 10 describes CPU work that landed under those names. The plan's own summary is: C0 uses mimalloc in the long-running engines; C1 guesses tours; C2 orders infill with the same output; C3 draws toolpaths before the tour (`earlyPreview`); C4 keys part stages per layer so a mesh edit replans only the layers it reaches; C5 keeps a single belt part's place out of the plan so a move reuses every stage. Section 10.6 says C5 changes G-code for a belt part off the bed's centre across the belt, and that a centred part is unchanged.[^plan] See [Belt printers](../printers/belt.md) and [Project rules](../conventions/project-rules.md).
+`docs/plan-gpu-slicing.md` records the CPU work behind the speed, and why slicing stays off the GPU.[^plan]
 
 [^kept]: crates/lime-slice-core/src/slice/kept.rs
 [^progress]: crates/lime-slice-core/src/progress.rs
 [^tauri]: src-tauri/src/lib.rs
 [^serve]: crates/lime-slice/src/main.rs
 [^run]: src/app/slice-run.ts
-[^pref]: src/auto-slice-pref.ts
+[^action]: src/slice-action.ts
+[^prefs]: src/prefs.ts
 [^plan]: docs/plan-gpu-slicing.md
