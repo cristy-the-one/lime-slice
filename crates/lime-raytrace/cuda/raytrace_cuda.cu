@@ -29,11 +29,18 @@ struct GpuTriangle {
     float v0x, v0y, v0z;
     float v1x, v1y, v1z;
     float v2x, v2y, v2z;
+    float gnx, gny, gnz;
     float n0x, n0y, n0z;
     float n1x, n1y, n1z;
     float n2x, n2y, n2z;
-    float gnx, gny, gnz;
-    uint32_t mat_id;
+};
+
+// A placed part: its shape in this memory, and the ways from there to the scene and back.
+struct GpuPart {
+    const GpuBvhNode* nodes;
+    const GpuTriangle* tris;
+    float out[12], back[12];
+    uint32_t one_sided;
 };
 
 struct GpuMaterial {
@@ -60,6 +67,7 @@ struct GpuLight {
     float intensity;
     float radius;
     uint32_t first, count;
+    uint32_t part;
 };
 
 struct GpuEmitterFace {
@@ -67,12 +75,15 @@ struct GpuEmitterFace {
     float cumulative_area;
 };
 
-struct LightSet {
+// What a ray needs: the tree over the placed parts, and what they are made of. A part's material has the part's place.
+struct Scene {
+    const GpuBvhNode* top;
+    const GpuPart* parts;
+    const GpuMaterial* mats;
     const GpuLight* lights;
-    uint32_t count;
     const GpuEmitterFace* faces;
-    // The patterns' steps, which the same places need.
     const float* steps;
+    uint32_t top_count, light_count;
 };
 
 struct GpuRenderParams {
@@ -207,8 +218,7 @@ struct Ray {
 
 __device__ __forceinline__ float axis3(f3 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : v.z; }
 
-__device__ __forceinline__ Ray make_ray(f3 orig, f3 dir) {
-    f3 d = norm3(dir);
+__device__ __forceinline__ Ray ray_along(f3 orig, f3 d) {
     f3 inv = {
         fabsf(d.x) > 1e-8f ? 1.0f / d.x : 1e8f,
         fabsf(d.y) > 1e-8f ? 1.0f / d.y : 1e8f,
@@ -219,27 +229,35 @@ __device__ __forceinline__ Ray make_ray(f3 orig, f3 dir) {
     return {orig, d, inv, far, axis3(d, (far + 1) % 3) / deep, axis3(d, (far + 2) % 3) / deep};
 }
 
-// What a box is grown by along the ray: see lib.rs.
+__device__ __forceinline__ Ray make_ray(f3 orig, f3 dir) { return ray_along(orig, norm3(dir)); }
+
+__device__ __forceinline__ f3 turn3(const float* m, f3 d) {
+    return mk3(m[0] * d.x + m[1] * d.y + m[2] * d.z, m[4] * d.x + m[5] * d.y + m[6] * d.z, m[8] * d.x + m[9] * d.y + m[10] * d.z);
+}
+__device__ __forceinline__ f3 carry3(const float* m, f3 p) { return add3(turn3(m, p), mk3(m[3], m[7], m[11])); }
+
+// The same ray in a part's own millimetres; a distance along it is the same number there.
+__device__ __forceinline__ Ray ray_into(const GpuPart& part, const Ray& r) { return ray_along(carry3(part.back, r.orig), turn3(part.back, r.dir)); }
+
+// Which way a side faces in the scene, also on a stretched or mirrored part.
+__device__ __forceinline__ f3 facing3(const GpuPart& part, f3 n) {
+    const float* m = part.back;
+    return norm3(mk3(m[0] * n.x + m[4] * n.y + m[8] * n.z, m[1] * n.x + m[5] * n.y + m[9] * n.z, m[2] * n.x + m[6] * n.y + m[10] * n.z));
+}
+
+// What a box is grown by along the ray: see tree.rs.
 constexpr float GROW = 1.0000004f;
 
-__device__ __forceinline__ bool hit_aabb(const GpuBvhNode& n, const Ray& r, float t_min, float t_max) {
-    float tx0 = (n.lo_x - r.orig.x) * r.inv_dir.x;
-    float tx1 = (n.hi_x - r.orig.x) * r.inv_dir.x;
-    float tmin = fmaxf(t_min, fminf(tx0, tx1));
-    float tmax = fminf(t_max, fmaxf(tx0, tx1) * GROW);
-    if (tmax < tmin) return false;
+constexpr float MISSED = 3e38f;
 
-    float ty0 = (n.lo_y - r.orig.y) * r.inv_dir.y;
-    float ty1 = (n.hi_y - r.orig.y) * r.inv_dir.y;
-    tmin = fmaxf(tmin, fminf(ty0, ty1));
-    tmax = fminf(tmax, fmaxf(ty0, ty1) * GROW);
-    if (tmax < tmin) return false;
-
-    float tz0 = (n.lo_z - r.orig.z) * r.inv_dir.z;
-    float tz1 = (n.hi_z - r.orig.z) * r.inv_dir.z;
-    tmin = fmaxf(tmin, fminf(tz0, tz1));
-    tmax = fminf(tmax, fmaxf(tz0, tz1) * GROW);
-    return tmax >= tmin;
+// How far along the ray a box begins.
+__device__ __forceinline__ float enters(const GpuBvhNode& n, const Ray& r, float t_min, float t_max) {
+    float x0 = (n.lo_x - r.orig.x) * r.inv_dir.x, x1 = (n.hi_x - r.orig.x) * r.inv_dir.x;
+    float y0 = (n.lo_y - r.orig.y) * r.inv_dir.y, y1 = (n.hi_y - r.orig.y) * r.inv_dir.y;
+    float z0 = (n.lo_z - r.orig.z) * r.inv_dir.z, z1 = (n.hi_z - r.orig.z) * r.inv_dir.z;
+    float near = fmaxf(fmaxf(t_min, fminf(x0, x1)), fmaxf(fminf(y0, y1), fminf(z0, z1)));
+    float far = fminf(fminf(t_max, fmaxf(x0, x1) * GROW), fminf(fmaxf(y0, y1) * GROW, fmaxf(z0, z1) * GROW));
+    return far >= near ? near : MISSED;
 }
 
 struct Hit {
@@ -248,7 +266,7 @@ struct Hit {
     f3 normal;
     f3 geo_normal;
     bool front_face;
-    uint32_t mat_id;
+    uint32_t part;
 };
 
 // A corner as the ray sees it, and one side of a triangle between two of them. The rounded products are written out, or the
@@ -261,130 +279,111 @@ __device__ __forceinline__ Flat flat_of(const Ray& r, float x, float y, float z)
 }
 __device__ __forceinline__ float side_of(Flat p, Flat q) { return __fsub_rn(__fmul_rn(p.u, q.v), __fmul_rn(p.v, q.u)); }
 
-__device__ __forceinline__ bool hit_tri(
-    const GpuTriangle& tri,
-    const GpuMaterial* mats,
-    const Ray& r,
-    float t_min,
-    float t_max,
-    Hit& out
-) {
+// Where along a ray a triangle lies, and its corners' shares of that place.
+struct Touch {
+    float t, w, u, v;
+};
+
+__device__ __forceinline__ bool touch(const GpuTriangle& tri, bool one_sided, const Ray& r, float t_min, float t_max, Touch& out) {
     f3 gn = mk3(tri.gnx, tri.gny, tri.gnz);
     float dir_dot_gn = dot3(r.dir, gn);
-    // Floor surfaces (is_bed_grid != 0) are one-sided so viewing from below the floor is transparent.
-    if (mats[tri.mat_id].is_bed_grid != 0 && dir_dot_gn >= 0.0f) return false;
+    if (one_sided && dir_dot_gn >= 0.0f) return false;
 
-    f3 v0 = mk3(tri.v0x, tri.v0y, tri.v0z);
-    // Two triangles that share a side agree on it, so no ray falls through between them: see lib.rs.
+    // Two triangles that share a side agree on it, so no ray falls through between them: see tree.rs.
     Flat a = flat_of(r, tri.v0x, tri.v0y, tri.v0z), b = flat_of(r, tri.v1x, tri.v1y, tri.v1z), c = flat_of(r, tri.v2x, tri.v2y, tri.v2z);
     float wa = side_of(c, b), wb = side_of(a, c), wc = side_of(b, a);
     if ((wa < 0.0f || wb < 0.0f || wc < 0.0f) && (wa > 0.0f || wb > 0.0f || wc > 0.0f)) return false;
     float whole = wa + wb + wc;
     if (whole == 0.0f) return false;
 
-    // From the plane, not from the sides: see hit_tri in lib.rs.
-    float t = dot3(sub3(v0, r.orig), gn) / dir_dot_gn;
+    // From the plane, not from the sides: see touch in tree.rs.
+    float t = dot3(sub3(mk3(tri.v0x, tri.v0y, tri.v0z), r.orig), gn) / dir_dot_gn;
     if (!(t >= t_min && t <= t_max)) return false;
-    f3 along = add3(r.orig, scale3(r.dir, t));
-
-    float w = wa / whole, u = wb / whole, v = wc / whole;
-    f3 n0 = mk3(tri.n0x, tri.n0y, tri.n0z);
-    f3 n1 = mk3(tri.n1x, tri.n1y, tri.n1z);
-    f3 n2 = mk3(tri.n2x, tri.n2y, tri.n2z);
-    f3 interp = norm3(add3(add3(scale3(n0, w), scale3(n1, u)), scale3(n2, v)));
-    bool front = dir_dot_gn < 0.0f;
-    f3 geo_n = front ? gn : neg3(gn);
-    f3 shade_n = dot3(interp, geo_n) < 0.0f ? neg3(interp) : interp;
-
-    out.t = t;
-    out.point = sub3(along, scale3(gn, dot3(sub3(along, v0), gn)));
-    out.normal = shade_n;
-    out.geo_normal = geo_n;
-    out.front_face = front;
-    out.mat_id = tri.mat_id;
+    out = {t, wa / whole, wb / whole, wc / whole};
     return true;
 }
 
-__device__ bool bvh_intersect(
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats, const Ray& r, float t_min, float t_max, Hit& best
-) {
-    if (node_count == 0 || !hit_aabb(nodes[0], r, t_min, t_max)) return false;
-    uint32_t stack[64];
-    int sp = 1;
-    stack[0] = 0;
-    bool found = false;
-    float closest = t_max;
+__device__ __forceinline__ Hit met(const Scene& s, const Ray& world, uint32_t id, uint32_t i, const Touch& at) {
+    const GpuPart& part = s.parts[id];
+    const GpuTriangle& tri = part.tris[i];
+    Ray r = ray_into(part, world);
+    f3 gn = mk3(tri.gnx, tri.gny, tri.gnz);
+    f3 along = add3(r.orig, scale3(r.dir, at.t));
+    Hit out;
+    out.t = at.t;
+    out.point = carry3(part.out, sub3(along, scale3(gn, dot3(sub3(along, mk3(tri.v0x, tri.v0y, tri.v0z)), gn))));
+    out.front_face = dot3(r.dir, gn) < 0.0f;
+    f3 geo = facing3(part, gn);
+    out.geo_normal = out.front_face ? geo : neg3(geo);
+    f3 smooth = facing3(part, add3(add3(scale3(mk3(tri.n0x, tri.n0y, tri.n0z), at.w), scale3(mk3(tri.n1x, tri.n1y, tri.n1z), at.u)), scale3(mk3(tri.n2x, tri.n2y, tri.n2z), at.v)));
+    out.normal = dot3(smooth, out.geo_normal) < 0.0f ? neg3(smooth) : smooth;
+    out.part = id;
+    return out;
+}
 
-    while (sp > 0) {
-        uint32_t idx = stack[--sp];
-        const GpuBvhNode& node = nodes[idx];
-        if (!hit_aabb(node, r, t_min, closest)) continue;
-        if (node.count > 0) {
-            uint32_t end = node.first + node.count;
-            for (uint32_t i = node.first; i < end; ++i) {
-                Hit cand;
-                if (hit_tri(tris[i], mats, r, t_min, closest, cand)) {
-                    closest = cand.t;
-                    best = cand;
-                    found = true;
-                }
-            }
+// The deepest both trees go together: STACK in tree.rs.
+#define STACK 96
+
+// Shows `see` the triangles a ray may meet up to `far`, near boxes first. It may bring `far` closer, and ends the walk with
+// true. World::walk in tree.rs, step for step.
+template <class See>
+__device__ __forceinline__ void walk(const Scene& s, const Ray& world, float t_min, float& far, See see) {
+    if (s.top_count == 0 || enters(s.top[0], world, t_min, far) == MISSED) return;
+    const GpuBvhNode* nodes = s.top;
+    const GpuPart* part = nullptr;
+    Ray r = world;
+    uint32_t at = 0, id = 0, stack[STACK];
+    float begins[STACK];
+    int sp = 0, before = 0;
+    for (;;) {
+        const GpuBvhNode& node = nodes[at];
+        uint32_t first = node.first, count = node.count;
+        if (count == 0) {
+            float a = enters(nodes[first], r, t_min, far), b = enters(nodes[first + 1], r, t_min, far);
+            uint32_t near = b < a ? first + 1 : first, away = b < a ? first : first + 1;
+            float further = fmaxf(a, b);
+            if (further < MISSED && sp < STACK) { stack[sp] = away; begins[sp++] = further; }
+            if (fminf(a, b) < MISSED) { at = near; continue; }
+        } else if (part) {
+            for (uint32_t i = first; i < first + count; ++i) if (see(id, *part, i, r)) return;
         } else {
-            uint32_t left = node.first;
-            uint32_t right = left + 1;
-            bool hl = hit_aabb(nodes[left], r, t_min, closest);
-            bool hr = hit_aabb(nodes[right], r, t_min, closest);
-            if (hl && hr) {
-                f3 cl = mk3(0.5f * (nodes[left].lo_x + nodes[left].hi_x),
-                            0.5f * (nodes[left].lo_y + nodes[left].hi_y),
-                            0.5f * (nodes[left].lo_z + nodes[left].hi_z));
-                f3 cr = mk3(0.5f * (nodes[right].lo_x + nodes[right].hi_x),
-                            0.5f * (nodes[right].lo_y + nodes[right].hi_y),
-                            0.5f * (nodes[right].lo_z + nodes[right].hi_z));
-                float dl = len_sq3(sub3(cl, r.orig));
-                float dr = len_sq3(sub3(cr, r.orig));
-                if (dl <= dr) {
-                    if (sp + 2 <= 64) { stack[sp++] = right; stack[sp++] = left; }
-                } else {
-                    if (sp + 2 <= 64) { stack[sp++] = left; stack[sp++] = right; }
-                }
-            } else if (hl) {
-                if (sp < 64) stack[sp++] = left;
-            } else if (hr) {
-                if (sp < 64) stack[sp++] = right;
+            const GpuPart& next = s.parts[first];
+            Ray own = ray_into(next, world);
+            if (enters(next.nodes[0], own, t_min, far) < MISSED) {
+                part = &next; id = first; before = sp; nodes = next.nodes; r = own; at = 0;
+                continue;
             }
         }
+        do {
+            if (part && sp == before) { part = nullptr; nodes = s.top; r = world; }
+            if (sp == 0) return;
+            --sp;
+        } while (begins[sp] > far);
+        at = stack[sp];
     }
+}
+
+// The first surface a ray meets.
+__device__ bool scene_hit(const Scene& s, const Ray& ray, float t_min, float t_max, Hit& out) {
+    Touch best;
+    uint32_t id = 0, tri = 0;
+    bool found = false;
+    float far = t_max;
+    walk(s, ray, t_min, far, [&](uint32_t part, const GpuPart& placed, uint32_t i, const Ray& r) {
+        if (touch(placed.tris[i], placed.one_sided != 0, r, t_min, far, best)) { far = best.t; id = part; tri = i; found = true; }
+        return false;
+    });
+    if (found) out = met(s, ray, id, tri, best);
     return found;
 }
 
-__device__ bool bvh_occluded(
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats, const Ray& r, float t_min, float t_max
-) {
-    if (node_count == 0 || !hit_aabb(nodes[0], r, t_min, t_max)) return false;
-    uint32_t stack[64];
-    int sp = 1;
-    stack[0] = 0;
-    while (sp > 0) {
-        uint32_t idx = stack[--sp];
-        const GpuBvhNode& node = nodes[idx];
-        if (!hit_aabb(node, r, t_min, t_max)) continue;
-        if (node.count > 0) {
-            uint32_t end = node.first + node.count;
-            for (uint32_t i = node.first; i < end; ++i) {
-                Hit dummy;
-                if (hit_tri(tris[i], mats, r, t_min, t_max, dummy)) return true;
-            }
-        } else {
-            uint32_t left = node.first;
-            uint32_t right = left + 1;
-            if (hit_aabb(nodes[right], r, t_min, t_max) && sp < 64) stack[sp++] = right;
-            if (hit_aabb(nodes[left], r, t_min, t_max) && sp < 64) stack[sp++] = left;
-        }
-    }
-    return false;
+__device__ bool scene_blocked(const Scene& s, const Ray& ray, float t_min, float t_max) {
+    bool found = false;
+    walk(s, ray, t_min, t_max, [&](uint32_t, const GpuPart& placed, uint32_t i, const Ray& r) {
+        Touch any;
+        return found = touch(placed.tris[i], placed.one_sided != 0, r, t_min, t_max, any);
+    });
+    return found;
 }
 
 // ---------------- Principled BSDF & Environment ----------------
@@ -625,10 +624,10 @@ __device__ f3 pattern_light(const GpuMaterial& m, const float* steps, f3 point) 
 }
 
 // The material at a hit, with what its pattern says there, and the hit turned by its bump.
-__device__ GpuMaterial surface_at(const GpuMaterial* mats, const float* steps, Hit& hit) {
-    GpuMaterial m = mats[hit.mat_id];
+__device__ GpuMaterial surface_at(const Scene& s, Hit& hit) {
+    GpuMaterial m = s.mats[hit.part];
     if (m.steps == 0) return m;
-    const float* code = steps + m.first_step * STEP_SIZE;
+    const float* code = s.steps + m.first_step * STEP_SIZE;
     f3 own = mk3(m.own_r, m.own_g, m.own_b), at = in_part(m, hit.point);
     Said said = pattern_run(code, m.steps, at, own);
     if (said.has & 1u) {
@@ -747,40 +746,24 @@ __device__ __forceinline__ float lamp_weight(const GpuLight& lt, f3 orig) {
     return lt.intensity * fmaxf(lt.cr, fmaxf(lt.cg, lt.cb)) / (len_sq3(d) + lt.radius * lt.radius);
 }
 
-__device__ float lamp_total(LightSet set, f3 orig) {
+__device__ float lamp_total(const Scene& s, f3 orig) {
     float total = 0.0f;
-    for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) total += lamp_weight(set.lights[i], orig);
+    for (uint32_t i = STUDIO_LIGHTS; i < s.light_count; ++i) total += lamp_weight(s.lights[i], orig);
     return total;
 }
 
 // How much of a lamp's light comes straight through: none past anything solid, tinted by every clear surface on the way.
-__device__ f3 let_through(
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats, const Ray& r, float t_min, float t_max
-) {
+__device__ f3 let_through(const Scene& s, const Ray& ray, float t_min, float t_max) {
     f3 light = splat3(1.0f);
-    if (node_count == 0 || !hit_aabb(nodes[0], r, t_min, t_max)) return light;
-    uint32_t stack[64];
-    int sp = 1;
-    stack[0] = 0;
-    while (sp > 0) {
-        const GpuBvhNode& node = nodes[stack[--sp]];
-        if (node.count > 0) {
-            uint32_t end = node.first + node.count;
-            for (uint32_t i = node.first; i < end; ++i) {
-                Hit hit;
-                if (!hit_tri(tris[i], mats, r, t_min, t_max, hit)) continue;
-                const GpuMaterial& mat = mats[hit.mat_id];
-                if (mat.transmission < CLEAR) return splat3(0.0f);
-                float share = mat.transmission * (1.0f - fresnel_dielectric(fabsf(dot3(hit.normal, r.dir)), mat.ior));
-                light = mul3(light, scale3(mk3(mat.base_r, mat.base_g, mat.base_b), share));
-            }
-        } else {
-            for (uint32_t child = node.first; child < node.first + 2; ++child) {
-                if (sp < 64 && hit_aabb(nodes[child], r, t_min, t_max)) stack[sp++] = child;
-            }
-        }
-    }
+    walk(s, ray, t_min, t_max, [&](uint32_t id, const GpuPart& placed, uint32_t i, const Ray& r) {
+        Touch at;
+        if (!touch(placed.tris[i], placed.one_sided != 0, r, t_min, t_max, at)) return false;
+        const GpuMaterial& mat = s.mats[id];
+        if (mat.transmission < CLEAR) { light = splat3(0.0f); return true; }
+        float share = mat.transmission * (1.0f - fresnel_dielectric(fabsf(dot3(met(s, ray, id, i, at).normal, ray.dir)), mat.ior));
+        light = mul3(light, scale3(mk3(mat.base_r, mat.base_g, mat.base_b), share));
+        return false;
+    });
     return light;
 }
 
@@ -792,53 +775,53 @@ struct Lamp {
 };
 
 __device__ bool mesh_light(
-    const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
-    LightSet set, const Hit& hit, f3 orig, uint64_t& rng, Lamp& out
+    const Scene& s, const Hit& hit, f3 orig, uint64_t& rng, Lamp& out
 ) {
-    float total = lamp_total(set, orig);
+    float total = lamp_total(s, orig);
     if (total <= 0.0f) return false;
     float pick = total * rng_next(rng);
     uint32_t selected = STUDIO_LIGHTS;
-    for (; selected + 1 < set.count; ++selected) {
-        pick -= lamp_weight(set.lights[selected], orig);
+    for (; selected + 1 < s.light_count; ++selected) {
+        pick -= lamp_weight(s.lights[selected], orig);
         if (pick <= 0.0f) break;
     }
-    const GpuLight& lt = set.lights[selected];
+    const GpuLight& lt = s.lights[selected];
     float area = rng_next(rng) * lt.intensity;
     uint32_t lo = lt.first, hi = lo + lt.count - 1;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (set.faces[mid].cumulative_area < area) lo = mid + 1;
+        if (s.faces[mid].cumulative_area < area) lo = mid + 1;
         else hi = mid;
     }
-    const GpuTriangle& t = tris[set.faces[lo].triangle];
+    const GpuPart& part = s.parts[lt.part];
+    const GpuTriangle& t = part.tris[s.faces[lo].triangle];
     float u = sqrtf(rng_next(rng));
     float v = u * rng_next(rng);
-    f3 point = add3(add3(scale3(mk3(t.v0x, t.v0y, t.v0z), 1.0f - u),
-                         scale3(mk3(t.v1x, t.v1y, t.v1z), u - v)),
-                    scale3(mk3(t.v2x, t.v2y, t.v2z), v));
+    f3 point = carry3(part.out, add3(add3(scale3(mk3(t.v0x, t.v0y, t.v0z), 1.0f - u),
+                                          scale3(mk3(t.v1x, t.v1y, t.v1z), u - v)),
+                                     scale3(mk3(t.v2x, t.v2y, t.v2z), v)));
     f3 delta = sub3(point, orig);
     float d2 = len_sq3(delta);
     if (d2 <= 1e-6f) return false;
     Ray ray = make_ray(orig, delta);
-    float facing = fabsf(dot3(mk3(t.gnx, t.gny, t.gnz), ray.dir));
+    float facing = fabsf(dot3(facing3(part, mk3(t.gnx, t.gny, t.gnz)), ray.dir));
     if (dot3(hit.normal, ray.dir) <= 0.0f || facing <= 0.0f) return false;
-    f3 through = let_through(nodes, node_count, tris, mats, ray, 1e-3f, sqrtf(d2) - 2e-3f);
+    f3 through = let_through(s, ray, 1e-3f, sqrtf(d2) - 2e-3f);
     if (max_comp3(through) <= 0.0f) return false;
     out.dir = ray.dir;
-    const GpuMaterial& glows = mats[t.mat_id];
-    out.light = mul3(glows.steps > 0 ? pattern_light(glows, set.steps, point) : mk3(lt.cr, lt.cg, lt.cb), through);
+    const GpuMaterial& glows = s.mats[lt.part];
+    out.light = mul3(glows.steps > 0 ? pattern_light(glows, s.steps, point) : mk3(lt.cr, lt.cg, lt.cb), through);
     out.pdf = lamp_weight(lt, orig) * d2 / (total * lt.intensity * facing);
     return true;
 }
 
 // How likely mesh_light was to pick the way a ray took from `orig` to the lamp it hit.
-__device__ float lamp_pdf(const GpuTriangle* tris, LightSet set, f3 orig, f3 dir, const Hit& hit) {
-    for (uint32_t i = STUDIO_LIGHTS; i < set.count; ++i) {
-        const GpuLight& lt = set.lights[i];
-        if (tris[set.faces[lt.first].triangle].mat_id != hit.mat_id) continue;
+__device__ float lamp_pdf(const Scene& s, f3 orig, f3 dir, const Hit& hit) {
+    for (uint32_t i = STUDIO_LIGHTS; i < s.light_count; ++i) {
+        const GpuLight& lt = s.lights[i];
+        if (lt.part != hit.part) continue;
         float facing = fmaxf(1e-6f, fabsf(dot3(hit.geo_normal, dir)));
-        return lamp_weight(lt, orig) * len_sq3(sub3(hit.point, orig)) / (lamp_total(set, orig) * lt.intensity * facing);
+        return lamp_weight(lt, orig) * len_sq3(sub3(hit.point, orig)) / (lamp_total(s, orig) * lt.intensity * facing);
     }
     return 0.0f;
 }
@@ -888,8 +871,7 @@ constexpr float BRIGHTEST = 12.0f;
 
 // With `gloss`, also the lamps' highlights on the glossy layers; without, a mirror ray has to find those.
 __device__ f3 direct_lighting(
-    const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats,
-    LightSet set, const GpuRenderParams& p,
+    const Scene& s, const GpuRenderParams& p,
     const Hit& hit, const GpuMaterial& mat, f3 albedo, f3 v, const Gloss* gloss, uint64_t& rng
 ) {
     f3 total = splat3(0.0f);
@@ -897,8 +879,8 @@ __device__ f3 direct_lighting(
 
     // In clear glass the sky shows the studio's lights already.
     uint32_t studio = mat.transmission < CLEAR ? STUDIO_LIGHTS : 0;
-    for (uint32_t i = 0; i < studio && i < set.count; ++i) {
-        const GpuLight& lt = set.lights[i];
+    for (uint32_t i = 0; i < studio && i < s.light_count; ++i) {
+        const GpuLight& lt = s.lights[i];
         f3 lp = mk3(lt.px, lt.py, lt.pz);
         Onb lb = make_onb(norm3(sub3(lp, orig)));
         float dx, dy;
@@ -912,7 +894,7 @@ __device__ f3 direct_lighting(
         if (dot3(hit.normal, l) <= 0.0f) continue;
 
         Ray sray = make_ray(orig, l);
-        if (!bvh_occluded(nodes, node_count, tris, mats, sray, 1e-3f, dist - 2e-3f)) {
+        if (!scene_blocked(s, sray, 1e-3f, dist - 2e-3f)) {
             f3 bsdf = eval_direct_bsdf(mat, albedo, hit.normal, v, l);
             f3 rad = scale3(mk3(lt.cr, lt.cg, lt.cb), lt.intensity / d2);
             total = add3(total, mul3(bsdf, rad));
@@ -921,7 +903,7 @@ __device__ f3 direct_lighting(
     total = mul3(total, light_tint(p));
     f3 shine = splat3(0.0f);
     Lamp lamp;
-    if (set.count > STUDIO_LIGHTS && mesh_light(nodes, node_count, tris, mats, set, hit, orig, rng, lamp)) {
+    if (s.light_count > STUDIO_LIGHTS && mesh_light(s, hit, orig, rng, lamp)) {
         float matt = (1.0f - mat.metallic) * (1.0f - mat.transmission) / PI_F;
         total = add3(total, scale3(mul3(lamp.light, albedo), matt * dot3(hit.normal, lamp.dir) / lamp.pdf));
         if (gloss) shine = highlight(*gloss, mat, hit.normal, v, lamp);
@@ -930,10 +912,7 @@ __device__ f3 direct_lighting(
 }
 
 __device__ f3 trace_cycles(
-    const GpuRenderParams& p,
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats,
-    LightSet set,
+    const GpuRenderParams& p, const Scene& s,
     Ray ray, uint64_t& rng
 ) {
     f3 radiance = splat3(0.0f);
@@ -949,16 +928,16 @@ __device__ f3 trace_cycles(
 
     for (uint32_t bounce = 0; bounce <= p.max_bounces; ++bounce) {
         Hit hit;
-        if (!bvh_intersect(nodes, node_count, tris, mats, ray, 1e-3f, 1e18f, hit)) {
+        if (!scene_hit(s, ray, 1e-3f, 1e18f, hit)) {
             radiance = add3(radiance, seen_light(mul3(throughput, sample_env(ray.dir, p, bounce == 0)), bounce));
             break;
         }
-        const GpuMaterial mat = surface_at(mats, set.steps, hit);
+        const GpuMaterial mat = surface_at(s, hit);
         f3 albedo = surface_albedo(mat, hit.point);
         f3 v = neg3(ray.dir);
         f3 emit = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
         if (!sampled_diffuse && max_comp3(emit) > 0.0f) {
-            float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(tris, set, from.orig, from.dir, hit));
+            float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(s, from.orig, from.dir, hit));
             f3 seen = scale3(mul3(throughput, emit), share);
             radiance = add3(radiance, seen_light(scattered ? clamp_max3(seen, BRIGHTEST) : seen, bounce));
         }
@@ -975,7 +954,7 @@ __device__ f3 trace_cycles(
         // What is not clear in glass asks the lamps too, or each one it finds by chance leaves a white speck.
         bool direct = mat.transmission < 0.9995f;
         if (direct) {
-            f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, &gloss, rng);
+            f3 dir_l = direct_lighting(s, p, hit, mat, albedo, v, &gloss, rng);
             radiance = add3(radiance, seen_light(mul3(throughput, scattered ? clamp_max3(dir_l, BRIGHTEST) : dir_l), bounce));
         }
         if (bounce >= p.max_bounces) break;
@@ -1042,31 +1021,28 @@ __device__ f3 trace_cycles(
 }
 
 __device__ f3 trace_eevee(
-    const GpuRenderParams& p,
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats,
-    LightSet set,
+    const GpuRenderParams& p, const Scene& s,
     Ray primary, uint64_t& rng
 ) {
     Hit hit;
-    if (!bvh_intersect(nodes, node_count, tris, mats, primary, 1e-3f, 1e18f, hit)) {
+    if (!scene_hit(s, primary, 1e-3f, 1e18f, hit)) {
         return sample_env(primary.dir, p, true);
     }
-    const GpuMaterial mat = surface_at(mats, set.steps, hit);
+    const GpuMaterial mat = surface_at(s, hit);
     f3 albedo = surface_albedo(mat, hit.point);
     f3 v = neg3(primary.dir);
     f3 orig = add3(hit.point, scale3(hit.geo_normal, 1e-3f));
 
     f3 color = add3(
         mk3(mat.emit_r, mat.emit_g, mat.emit_b),
-        direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, nullptr, rng)
+        direct_lighting(s, p, hit, mat, albedo, v, nullptr, rng)
     );
 
     Onb basis = make_onb(hit.normal);
     float ao_open = 0.0f;
     for (int k = 0; k < 4; ++k) {
         f3 d = norm3(onb_world(basis, sample_cosine_hemi(rng)));
-        if (!bvh_occluded(nodes, node_count, tris, mats, make_ray(orig, d), 1e-3f, p.ao_radius)) {
+        if (!scene_blocked(s, make_ray(orig, d), 1e-3f, p.ao_radius)) {
             ao_open += 0.25f;
         }
     }
@@ -1080,10 +1056,10 @@ __device__ f3 trace_eevee(
         Ray rray = make_ray(orig, rdir);
         Hit rh;
         f3 rcol;
-        if (bvh_intersect(nodes, node_count, tris, mats, rray, 1e-3f, 1e18f, rh)) {
-            const GpuMaterial rmat = surface_at(mats, set.steps, rh);
+        if (scene_hit(s, rray, 1e-3f, 1e18f, rh)) {
+            const GpuMaterial rmat = surface_at(s, rh);
             f3 ralb = surface_albedo(rmat, rh.point);
-            f3 rd = direct_lighting(nodes, node_count, tris, mats, set, p, rh, rmat, ralb, neg3(rray.dir), nullptr, rng);
+            f3 rd = direct_lighting(s, p, rh, rmat, ralb, neg3(rray.dir), nullptr, rng);
             f3 ra = scale3(mul3(ralb, sample_env(rh.normal, p)), 0.35f);
             rcol = add3(mk3(rmat.emit_r, rmat.emit_g, rmat.emit_b), add3(rd, ra));
         } else {
@@ -1103,10 +1079,10 @@ __device__ f3 trace_eevee(
         Ray tray = make_ray(sub3(hit.point, scale3(hit.geo_normal, 1e-3f)), tdir);
         Hit th;
         f3 behind;
-        if (bvh_intersect(nodes, node_count, tris, mats, tray, 1e-3f, 1e18f, th)) {
-            const GpuMaterial tmat = surface_at(mats, set.steps, th);
+        if (scene_hit(s, tray, 1e-3f, 1e18f, th)) {
+            const GpuMaterial tmat = surface_at(s, th);
             f3 talb = surface_albedo(tmat, th.point);
-            f3 td = direct_lighting(nodes, node_count, tris, mats, set, p, th, tmat, talb, neg3(tray.dir), nullptr, rng);
+            f3 td = direct_lighting(s, p, th, tmat, talb, neg3(tray.dir), nullptr, rng);
             f3 ta = scale3(mul3(talb, sample_env(th.normal, p)), 0.45f);
             behind = add3(mk3(tmat.emit_r, tmat.emit_g, tmat.emit_b), add3(td, ta));
         } else {
@@ -1150,15 +1126,14 @@ __device__ Ray camera_ray(const GpuRenderParams& p, float px, float py) {
 
 // The samples of one pixel, added up, with the squares of their brightness.
 __device__ f3 sample_pixel(
-    const GpuRenderParams& p, const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris, const GpuMaterial* mats, LightSet set, uint32_t x, uint32_t y, float& squares
+    const GpuRenderParams& p, const Scene& s, uint32_t x, uint32_t y, float& squares
 ) {
     uint64_t rng = rng_seed(pixel_seed(x, y) ^ ((uint64_t)p.first * 0x9E3779B97F4A7C15ULL));
     uint32_t samples = p.samples > 0 ? p.samples : 1;
     bool soft = (samples > 1 || p.first > 0) && !p.centred;
     f3 acc = splat3(0.0f);
     squares = 0.0f;
-    for (uint32_t s = 0; s < samples; ++s) {
+    for (uint32_t n = 0; n < samples; ++n) {
         float jx = soft ? soft_offset(rng) : 0.5f;
         float jy = soft ? soft_offset(rng) : 0.5f;
         Ray ray = camera_ray(p, (float)x + jx, (float)y + jy);
@@ -1170,8 +1145,8 @@ __device__ f3 sample_pixel(
             ray = make_ray(orig, sub3(focus_pt, orig));
         }
         f3 col = (p.engine == 0)
-            ? trace_cycles(p, nodes, node_count, tris, mats, set, ray, rng)
-            : trace_eevee(p, nodes, node_count, tris, mats, set, ray, rng);
+            ? trace_cycles(p, s, ray, rng)
+            : trace_eevee(p, s, ray, rng);
         acc = add3(acc, col);
         float bright = brightness(col);
         squares += bright * bright;
@@ -1180,11 +1155,7 @@ __device__ f3 sample_pixel(
 }
 
 __global__ void render_kernel(
-    GpuRenderParams p,
-    const GpuBvhNode* nodes, uint32_t node_count,
-    const GpuTriangle* tris,
-    const GpuMaterial* mats,
-    LightSet set,
+    GpuRenderParams p, Scene s,
     uint8_t* out_rgb, // one of the two: finished pixels,
     float* out_linear // or linear light and its grain, for Denoise
 ) {
@@ -1195,7 +1166,7 @@ __global__ void render_kernel(
     uint64_t seed = pixel_seed(x, y);
     uint32_t samples = p.samples > 0 ? p.samples : 1;
     float squares;
-    f3 acc = sample_pixel(p, nodes, node_count, tris, mats, set, x, y, squares);
+    f3 acc = sample_pixel(p, s, x, y, squares);
 
     f3 exposed = scale3(acc, p.exposure / (float)samples);
     size_t pixel = (size_t)y * (size_t)p.width + (size_t)x;
@@ -1227,17 +1198,22 @@ LIME_EXPORT int32_t lime_cuda_available(void) {
 // The Rust one-shot and Live paths both use this resident-scene API.
 // Version the changed signatures so an old app cannot upload incompatible structs.
 
+// A scene's lists as Rust hands them over, and here as it was given them.
+template <class T> struct List {
+    const T* at;
+    uint64_t len;
+};
+struct SceneLists {
+    List<GpuBvhNode> top;
+    List<GpuPart> parts;
+    List<GpuMaterial> mats;
+    List<GpuLight> lights;
+    List<GpuEmitterFace> faces;
+    List<float> steps;
+};
+
 struct ResidentCudaScene {
-    GpuBvhNode* d_nodes;
-    uint32_t node_count;
-    GpuTriangle* d_tris;
-    uint32_t tri_count;
-    GpuMaterial* d_mats;
-    uint32_t mat_count;
-    GpuLight* d_lights;
-    uint32_t light_count;
-    GpuEmitterFace* d_faces;
-    float* d_steps;
+    Scene scene;
     void* d_out;
     size_t out_cap;
     // Live: at rest, and while the camera moves.
@@ -1246,56 +1222,43 @@ struct ResidentCudaScene {
 
 static void drop_live(ResidentCudaScene* s);
 
-LIME_EXPORT void* lime_cuda_scene_create_v4(
-    const GpuBvhNode* nodes, uint64_t node_count,
-    const GpuTriangle* tris, uint64_t tri_count,
-    const GpuMaterial* mats, uint64_t mat_count,
-    const GpuLight* lights, uint64_t light_count,
-    const GpuEmitterFace* faces, uint64_t face_count,
-    const float* steps, uint64_t step_floats
-) {
+// A shape's nodes and then its triangles, in one piece of the card's memory. Its parts come with the scene.
+LIME_EXPORT void* lime_cuda_shape_create(const GpuBvhNode* nodes, uint64_t node_count, const GpuTriangle* tris, uint64_t tri_count) {
+    size_t over = (size_t)node_count * sizeof(GpuBvhNode), under = (size_t)tri_count * sizeof(GpuTriangle);
+    char* shape = nullptr;
+    if (cudaMalloc((void**)&shape, over + under) != cudaSuccess) return nullptr;
+    if (cudaMemcpy(shape, nodes, over, cudaMemcpyHostToDevice) == cudaSuccess && cudaMemcpy(shape + over, tris, under, cudaMemcpyHostToDevice) == cudaSuccess) return shape;
+    cudaFree(shape);
+    return nullptr;
+}
+
+LIME_EXPORT void lime_cuda_shape_destroy(void* shape) { cudaFree(shape); }
+
+template <class T>
+static bool put(const T*& to, const List<T>& from) {
+    if (from.len == 0) return true;
+    size_t size = (size_t)from.len * sizeof(T);
+    return cudaMalloc((void**)&to, size) == cudaSuccess && cudaMemcpy((void*)to, from.at, size, cudaMemcpyHostToDevice) == cudaSuccess;
+}
+
+LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
+    if (!handle) return;
+    ResidentCudaScene* s = (ResidentCudaScene*)handle;
+    const void* held[] = {s->scene.top, s->scene.parts, s->scene.mats, s->scene.lights, s->scene.faces, s->scene.steps, s->d_out};
+    for (const void* one : held) if (one) cudaFree((void*)one);
+    drop_live(s);
+    delete s;
+}
+
+LIME_EXPORT void* lime_cuda_scene_create_v5(const SceneLists* given) {
     if (lime_cuda_available() == 0) return nullptr;
     ResidentCudaScene* s = new ResidentCudaScene();
-    s->d_nodes = nullptr;
-    s->node_count = (uint32_t)node_count;
-    s->d_tris = nullptr;
-    s->tri_count = (uint32_t)tri_count;
-    s->d_mats = nullptr;
-    s->mat_count = (uint32_t)mat_count;
-    s->d_lights = nullptr;
-    s->light_count = (uint32_t)light_count;
-    s->d_faces = nullptr;
-    s->d_steps = nullptr;
-    s->d_out = nullptr;
-    s->out_cap = 0;
-    s->live[0] = s->live[1] = nullptr;
-
-    size_t nodes_sz = (size_t)node_count * sizeof(GpuBvhNode);
-    size_t tris_sz = (size_t)tri_count * sizeof(GpuTriangle);
-    size_t mats_sz = (size_t)mat_count * sizeof(GpuMaterial);
-    size_t lights_sz = (size_t)light_count * sizeof(GpuLight);
-    size_t faces_sz = (size_t)face_count * sizeof(GpuEmitterFace);
-    size_t steps_sz = (size_t)step_floats * sizeof(float);
-
-    bool ok = true;
-    if (nodes_sz > 0) ok = ok && (cudaMalloc(&s->d_nodes, nodes_sz) == cudaSuccess) && (cudaMemcpy(s->d_nodes, nodes, nodes_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-    if (tris_sz > 0) ok = ok && (cudaMalloc(&s->d_tris, tris_sz) == cudaSuccess) && (cudaMemcpy(s->d_tris, tris, tris_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-    if (mats_sz > 0) ok = ok && (cudaMalloc(&s->d_mats, mats_sz) == cudaSuccess) && (cudaMemcpy(s->d_mats, mats, mats_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-    if (lights_sz > 0) ok = ok && (cudaMalloc(&s->d_lights, lights_sz) == cudaSuccess) && (cudaMemcpy(s->d_lights, lights, lights_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-    if (faces_sz > 0) ok = ok && (cudaMalloc(&s->d_faces, faces_sz) == cudaSuccess) && (cudaMemcpy(s->d_faces, faces, faces_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-    if (steps_sz > 0) ok = ok && (cudaMalloc(&s->d_steps, steps_sz) == cudaSuccess) && (cudaMemcpy(s->d_steps, steps, steps_sz, cudaMemcpyHostToDevice) == cudaSuccess);
-
-    if (!ok) {
-        if (s->d_nodes) cudaFree(s->d_nodes);
-        if (s->d_tris) cudaFree(s->d_tris);
-        if (s->d_mats) cudaFree(s->d_mats);
-        if (s->d_lights) cudaFree(s->d_lights);
-        if (s->d_faces) cudaFree(s->d_faces);
-        if (s->d_steps) cudaFree(s->d_steps);
-        delete s;
-        return nullptr;
-    }
-    return (void*)s;
+    s->scene.top_count = (uint32_t)given->top.len;
+    s->scene.light_count = (uint32_t)given->lights.len;
+    if (put(s->scene.top, given->top) && put(s->scene.parts, given->parts) && put(s->scene.mats, given->mats)
+        && put(s->scene.lights, given->lights) && put(s->scene.faces, given->faces) && put(s->scene.steps, given->steps)) return s;
+    lime_cuda_scene_destroy(s);
+    return nullptr;
 }
 
 static int32_t render_scene(void* handle, const GpuRenderParams* params, void* out, size_t pixel_size, bool linear) {
@@ -1312,8 +1275,7 @@ static int32_t render_scene(void* handle, const GpuRenderParams* params, void* o
     dim3 block(16, 16);
     dim3 grid((params->width + block.x - 1) / block.x, (params->height + block.y - 1) / block.y);
     render_kernel<<<grid, block>>>(
-        *params, s->d_nodes, s->node_count, s->d_tris, s->d_mats,
-        LightSet{s->d_lights, s->light_count, s->d_faces, s->d_steps},
+        *params, s->scene,
         linear ? nullptr : (uint8_t*)s->d_out, linear ? (float*)s->d_out : nullptr
     );
     if (cudaGetLastError() != cudaSuccess) return -12;
@@ -1329,20 +1291,6 @@ LIME_EXPORT int32_t lime_cuda_scene_render_v3(void* handle, const GpuRenderParam
 // Four floats a pixel: exposed linear light, and the variance of its brightness.
 LIME_EXPORT int32_t lime_cuda_scene_linear_v2(void* handle, const GpuRenderParams* params, float* out_linear) {
     return render_scene(handle, params, out_linear, 4 * sizeof(float), true);
-}
-
-LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
-    if (!handle) return;
-    ResidentCudaScene* s = (ResidentCudaScene*)handle;
-    if (s->d_nodes) cudaFree(s->d_nodes);
-    if (s->d_tris) cudaFree(s->d_tris);
-    if (s->d_mats) cudaFree(s->d_mats);
-    if (s->d_lights) cudaFree(s->d_lights);
-    if (s->d_faces) cudaFree(s->d_faces);
-    if (s->d_steps) cudaFree(s->d_steps);
-    if (s->d_out) cudaFree(s->d_out);
-    drop_live(s);
-    delete s;
 }
 
 #include "live_optix.cuh"

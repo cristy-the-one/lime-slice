@@ -57,12 +57,12 @@ impl Look {
         let (mut key, mut way, mut glass) = (0u32, 0.0, false);
         let mut look = Self::SKY;
         for _ in 0..6 {
-            let Some(hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else { return Self { key, glass, ..Self::SKY } };
-            let mat = &scene.mats[hit.mat_id as usize];
+            let Some(hit) = scene.hit(&ray) else { return Self { key, glass, ..Self::SKY } };
+            let mat = &scene.mats[hit.part as usize];
             way += hit.t;
             // The bed's grid is drawn by its colour.
             let drawn = if mat.is_bed_grid == 1 { surface_albedo(mat, hit.point).x.to_bits() } else { 0 };
-            key = (key ^ hit.mat_id.wrapping_add(1) ^ drawn).wrapping_mul(0x9E37_79B1).rotate_left(13);
+            key = (key ^ hit.part.wrapping_add(1) ^ drawn).wrapping_mul(0x9E37_79B1).rotate_left(13);
             let width = way * 2.0 * p.half_h / p.height as f32;
             look = Self { normal: hit.normal, at: hit.point, key: key.max(1), width, drawn: scene.drawn(&hit, width), glass };
             if mat.transmission < CLEAR { break; }

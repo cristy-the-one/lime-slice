@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
 use crate::denoise::Pixel;
+use crate::tree::{Shape, Way};
 use crate::SceneData;
 
 #[repr(C)]
@@ -25,11 +26,20 @@ pub struct GpuTriangle {
     pub v0x: f32, pub v0y: f32, pub v0z: f32,
     pub v1x: f32, pub v1y: f32, pub v1z: f32,
     pub v2x: f32, pub v2y: f32, pub v2z: f32,
+    pub gnx: f32, pub gny: f32, pub gnz: f32,
     pub n0x: f32, pub n0y: f32, pub n0z: f32,
     pub n1x: f32, pub n1y: f32, pub n1z: f32,
     pub n2x: f32, pub n2y: f32, pub n2z: f32,
-    pub gnx: f32, pub gny: f32, pub gnz: f32,
-    pub mat_id: u32,
+}
+
+/// A placed part: its shape on the card, and the ways from there to the scene and back.
+#[repr(C)]
+pub(crate) struct GpuPart {
+    nodes: *const c_void,
+    tris: *const c_void,
+    out: Way,
+    back: Way,
+    one_sided: u32,
 }
 
 #[repr(C)]
@@ -63,11 +73,14 @@ pub struct GpuLight {
     // A nonempty face range makes this a mesh light. Its intensity is its area.
     pub first: u32,
     pub count: u32,
+    /// The part that glows.
+    pub part: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GpuEmitterFace {
+    /// A triangle of the lamp's shape.
     pub triangle: u32,
     pub cumulative_area: f32,
 }
@@ -114,14 +127,31 @@ pub(crate) struct LiveFrame {
 }
 
 type FnAvailable = unsafe extern "C" fn() -> i32;
-type FnSceneCreate = unsafe extern "C" fn(
-    *const GpuBvhNode, u64,
-    *const GpuTriangle, u64,
-    *const GpuMaterial, u64,
-    *const GpuLight, u64,
-    *const GpuEmitterFace, u64,
-    *const f32, u64,
-) -> *mut c_void;
+/// A list, as the library takes it.
+#[repr(C)]
+struct List<T> {
+    at: *const T,
+    len: u64,
+}
+
+impl<T> From<&Vec<T>> for List<T> {
+    fn from(all: &Vec<T>) -> Self { Self { at: all.as_ptr(), len: all.len() as u64 } }
+}
+
+/// All of a scene but its shapes, which are on the card already.
+#[repr(C)]
+struct SceneLists {
+    top: List<GpuBvhNode>,
+    parts: List<GpuPart>,
+    mats: List<GpuMaterial>,
+    lights: List<GpuLight>,
+    faces: List<GpuEmitterFace>,
+    steps: List<f32>,
+}
+
+type FnShapeCreate = unsafe extern "C" fn(*const GpuBvhNode, u64, *const GpuTriangle, u64) -> *mut c_void;
+type FnShapeDestroy = unsafe extern "C" fn(*mut c_void);
+type FnSceneCreate = unsafe extern "C" fn(*const SceneLists) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
 type FnSceneLinear = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut Pixel) -> i32;
 type FnSceneLive = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut LiveFrame, *mut u8, u64) -> i32;
@@ -129,6 +159,8 @@ type FnSceneDestroy = unsafe extern "C" fn(*mut c_void);
 
 struct CudaApi {
     available: FnAvailable,
+    shape_create: FnShapeCreate,
+    shape_destroy: FnShapeDestroy,
     scene_create: FnSceneCreate,
     scene_render: FnSceneRender,
     scene_linear: FnSceneLinear,
@@ -180,8 +212,9 @@ fn api() -> Option<&'static CudaApi> {
         unsafe {
             let module = win_dl::load()?;
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
-            // v3 takes the patterns of the materials.
-            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v4")?);
+            let shape_create: FnShapeCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_shape_create")?);
+            let shape_destroy: FnShapeDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_shape_destroy")?);
+            let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v5")?);
             let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v3")?);
             let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear_v2")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
@@ -189,6 +222,8 @@ fn api() -> Option<&'static CudaApi> {
             let optix: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_optix")?);
             Some(CudaApi {
                 available,
+                shape_create,
+                shape_destroy,
                 scene_create,
                 scene_render,
                 scene_linear,
@@ -224,9 +259,33 @@ struct SceneHandle(*mut c_void);
 // shared concurrently: each render may reallocate the scene's output buffer.
 unsafe impl Send for SceneHandle {}
 
+/// A shape in the card's memory: its nodes, then its triangles.
+struct ShapeHandle(*mut c_void);
+
+// SAFETY: an address on the card, which only the library reads.
+unsafe impl Send for ShapeHandle {}
+unsafe impl Sync for ShapeHandle {}
+
+impl ShapeHandle {
+    fn upload(a: &CudaApi, shape: &Shape) -> Option<Self> {
+        let at = unsafe { (a.shape_create)(shape.nodes.as_ptr(), shape.nodes.len() as u64, shape.tris.as_ptr(), shape.tris.len() as u64) };
+        (!at.is_null()).then_some(Self(at))
+    }
+}
+
+impl Drop for ShapeHandle {
+    fn drop(&mut self) {
+        if let Some(a) = api() {
+            unsafe { (a.shape_destroy)(self.0) };
+        }
+    }
+}
+
 /// Keep the native handle locked through the device-to-host copy.
 pub struct ResidentGpuScene {
     handle: Mutex<SceneHandle>,
+    /// The scene points at them: they go after it.
+    _shapes: Vec<Option<ShapeHandle>>,
 }
 
 fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
@@ -238,32 +297,23 @@ fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
 
 impl ResidentGpuScene {
     pub(crate) fn upload(scene: &SceneData) -> Option<Self> {
-        let SceneData { nodes, tris, mats, lights, faces, steps, .. } = scene;
+        let SceneData { world, mats, lights, faces, steps, .. } = scene;
         let a = api()?;
         if unsafe { (a.available)() == 0 } {
             return None;
         }
-        let handle = unsafe {
-            (a.scene_create)(
-                nodes.as_ptr(),
-                nodes.len() as u64,
-                tris.as_ptr(),
-                tris.len() as u64,
-                mats.as_ptr(),
-                mats.len() as u64,
-                lights.as_ptr(),
-                lights.len() as u64,
-                faces.as_ptr(),
-                faces.len() as u64,
-                steps.as_ptr(),
-                steps.len() as u64,
-            )
-        };
-        if handle.is_null() {
-            None
-        } else {
-            Some(Self { handle: Mutex::new(SceneHandle(handle)) })
+        let (mut shapes, mut parts) = (Vec::with_capacity(world.parts.len()), Vec::with_capacity(world.parts.len()));
+        for part in &world.parts {
+            // A hidden part has no triangles, and the tree no place for it.
+            let shape = if part.shape.nodes.is_empty() { None } else { Some(ShapeHandle::upload(a, &part.shape)?) };
+            let nodes: *const c_void = shape.as_ref().map_or(std::ptr::null(), |s| s.0);
+            let tris = nodes.wrapping_byte_add(std::mem::size_of_val(&part.shape.nodes[..]));
+            parts.push(GpuPart { nodes, tris, out: part.out, back: part.back, one_sided: part.one_sided.into() });
+            shapes.push(shape);
         }
+        let lists = SceneLists { top: (&world.top).into(), parts: (&parts).into(), mats: mats.into(), lights: lights.into(), faces: faces.into(), steps: steps.into() };
+        let handle = unsafe { (a.scene_create)(&lists) };
+        (!handle.is_null()).then(|| Self { handle: Mutex::new(SceneHandle(handle)), _shapes: shapes })
     }
 
     pub fn render(&self, params: &GpuRenderParams, out_rgb: &mut [u8]) -> bool {

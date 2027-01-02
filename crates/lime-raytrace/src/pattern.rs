@@ -202,7 +202,7 @@ impl SceneData {
 
     /// The material at a hit, with what its pattern says there, and the hit turned by its bump.
     pub(crate) fn surface(&self, hit: &mut Hit) -> GpuMaterial {
-        let mut m = self.mats[hit.mat_id as usize];
+        let mut m = self.mats[hit.part as usize];
         if m.steps == 0 { return m; }
         let (code, own, at) = (code_of(&m, &self.steps), Vec3::new(m.own_r, m.own_g, m.own_b), in_part(&m, hit.point));
         let said = run(code, at, own);
@@ -226,7 +226,7 @@ impl SceneData {
 
     /// The pattern's colour about a place, `width` wide and seen along `normal`: what Denoise sets aside.
     pub(crate) fn drawn(&self, hit: &Hit, width: f32) -> Vec3 {
-        let m = &self.mats[hit.mat_id as usize];
+        let m = &self.mats[hit.part as usize];
         if m.steps == 0 { return Vec3::splat(1.0); }
         let (code, own, basis) = (code_of(m, &self.steps), Vec3::new(m.own_r, m.own_g, m.own_b), Onb::from_normal(hit.normal));
         let plain = Vec3::new(m.base_r, m.base_g, m.base_b);

@@ -43,14 +43,14 @@ __device__ __forceinline__ float2 place_in(const GpuRenderParams& p, f3 d) {
 }
 
 __global__ void live_trace(
-    GpuRenderParams p, const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats, LightSet set,
+    GpuRenderParams p, Scene s,
     bool start, uint32_t taken, float4* sum, float4* color
 ) {
     uint32_t x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= p.width || y >= p.height) return;
     size_t i = (size_t)y * p.width + x;
     float squares;
-    f3 acc = sample_pixel(p, nodes, node_count, tris, mats, set, x, y, squares);
+    f3 acc = sample_pixel(p, s, x, y, squares);
     float4 all = start ? make_float4(0.0f, 0.0f, 0.0f, 0.0f) : sum[i];
     all.x += acc.x; all.y += acc.y; all.z += acc.z;
     sum[i] = all;
@@ -60,7 +60,7 @@ __global__ void live_trace(
 
 // What the denoiser goes by: the colour and direction of the surface seen, and how far it moved since the frame before.
 __global__ void live_guides(
-    GpuRenderParams p, GpuRenderParams before, const GpuBvhNode* nodes, uint32_t node_count, const GpuTriangle* tris, const GpuMaterial* mats, LightSet set,
+    GpuRenderParams p, GpuRenderParams before, Scene s,
     float4* albedo, float4* normal, float2* flow
 ) {
     uint32_t x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -69,8 +69,8 @@ __global__ void live_guides(
     Ray ray = camera_ray(p, (float)x + 0.5f, (float)y + 0.5f);
     Hit hit;
     f3 base = splat3(0.0f), facing = splat3(0.0f), point = scale3(ray.dir, 1e6f);
-    if (bvh_intersect(nodes, node_count, tris, mats, ray, 1e-3f, 1e18f, hit)) {
-        const GpuMaterial mat = surface_at(mats, set.steps, hit);
+    if (scene_hit(s, ray, 1e-3f, 1e18f, hit)) {
+        const GpuMaterial mat = surface_at(s, hit);
         f3 glow = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
         base = max_comp3(glow) > 0.0f ? clamp_max3(glow, 1.0f) : lerp3(surface_albedo(mat, hit.point), splat3(1.0f), mat.transmission);
         facing = hit.normal;
@@ -179,12 +179,11 @@ LIME_EXPORT int32_t lime_cuda_scene_live(void* handle, const GpuRenderParams* pa
     uint32_t big = moving ? 2 : 1, w = p.width * big, h = p.height * big;
     if (!frame->quiet && (uint64_t)w * h * 4 > capacity) return -3;
     v->samples = (start ? 0 : v->samples) + (p.samples > 0 ? p.samples : 1);
-    LightSet set{s->d_lights, s->light_count, s->d_faces, s->d_steps};
     dim3 block(16, 16);
     auto grid = [&](uint32_t gw, uint32_t gh) { return dim3((gw + block.x - 1) / block.x, (gh + block.y - 1) / block.y); };
-    live_trace<<<grid(p.width, p.height), block>>>(p, s->d_nodes, s->node_count, s->d_tris, s->d_mats, set, start, v->samples, v->sum, v->color);
+    live_trace<<<grid(p.width, p.height), block>>>(p, s->scene, start, v->samples, v->sum, v->color);
     if (start) {
-        live_guides<<<grid(p.width, p.height), block>>>(p, v->has_before ? v->before : p, s->d_nodes, s->node_count, s->d_tris, s->d_mats, set, v->albedo, v->normal, v->flow);
+        live_guides<<<grid(p.width, p.height), block>>>(p, v->has_before ? v->before : p, s->scene, v->albedo, v->normal, v->flow);
     }
     if (cudaGetLastError() != cudaSuccess) return -12;
     if (frame->quiet) {
