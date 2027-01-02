@@ -56,7 +56,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the OptiX headers' }
 $dll = (Resolve-Path -LiteralPath "$out\lime_raytrace_cuda.dll").Path
 $module = [System.Runtime.InteropServices.NativeLibrary]::Load($dll)
 try {
-    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_scene_create_v4', 'lime_cuda_scene_render_v3', 'lime_cuda_scene_linear_v2', 'lime_cuda_optix', 'lime_cuda_scene_live', 'lime_cuda_scene_destroy') {
+    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_shape_create', 'lime_cuda_shape_destroy', 'lime_cuda_scene_create_v5', 'lime_cuda_scene_render_v3', 'lime_cuda_scene_linear_v2', 'lime_cuda_optix', 'lime_cuda_scene_live', 'lime_cuda_scene_destroy') {
         [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($module, $symbol)
     }
 } finally {

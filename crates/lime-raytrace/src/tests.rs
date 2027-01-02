@@ -1,4 +1,5 @@
 use super::*;
+use crate::tree::{build_tree, subdivide, update_node_bounds};
 use base64::engine::general_purpose::STANDARD;
 
 fn triangle() -> Value {
@@ -521,18 +522,21 @@ fn late_render_cannot_replace_or_reopen_a_newer_still() {
     assert!(slot.image.is_none());
 }
 
+/// A pattern: the place, how far it is from the plane x = 0, and one colour or the other.
+fn red_and_green() -> Value {
+    json!([
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 17, 2, 0, 1, 0, 0, 0, 0, 4, 0, 3, 0, 0, 0, 0.9, 0.02, 0.02, 0, 0, 4, 0, 0, 0, 0.02, 0.9, 0.02, 0,
+        11, 5, 2, 3, 4, 0, 0, 0, 0, 15, 0, 5, 0, 0, 0, 0, 0, 0
+    ])
+}
+
 /// A glowing ceiling, red on the left and green on the right, over a white floor: it is seen in both colours, and the floor
 /// takes each of them on its own side. Until 10.4.0 a glowing part gave the light of its plain colour.
 fn check_glowing_pattern(device: &str) {
     let quad = |z: f32, h: f32| format!("vertex -{h} -{h} {z}\nvertex {h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} -{h} {z}\nvertex {h} {h} {z}\nvertex -{h} {h} {z}");
-    // The place, how far it is from the plane x = 0, and one colour or the other.
-    let code = json!([
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 17, 2, 0, 1, 0, 0, 0, 0, 4, 0, 3, 0, 0, 0, 0.9, 0.02, 0.02, 0, 0, 4, 0, 0, 0, 0.02, 0.9, 0.02, 0,
-        11, 5, 2, 3, 4, 0, 0, 0, 0, 15, 0, 5, 0, 0, 0, 0, 0, 0
-    ]);
     let frame = raw_frame(&json!({
         "parts": [
-            { "stlB64": STANDARD.encode(quad(16.0, 20.0)), "color": "#000000", "glow": 4, "look": { "roughness": 0.9, "code": code, "reach": 0, "frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } },
+            { "stlB64": STANDARD.encode(quad(16.0, 20.0)), "color": "#000000", "glow": 4, "look": { "roughness": 0.9, "code": red_and_green(), "reach": 0, "frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } },
             { "stlB64": STANDARD.encode(quad(0.0, 20.0)), "color": "#ffffff", "look": { "roughness": 0.9 } }
         ],
         "engine": "cycles", "lighting": "lamps", "floor": "none", "device": device, "width": 96, "height": 96, "samples": 256, "bounces": 1, "returnRgb": true, "denoise": 0,
@@ -586,8 +590,8 @@ fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
         let eye = up.scale(1900.0).add(Vec3::new(900.0, -700.0, 300.0));
         let mut rng = 7u64;
         let (mut deepest, mut lost) = (0.0f32, 0);
-        for t in &scene.tris {
-            let corner = [Vec3::new(t.v0x, t.v0y, t.v0z), Vec3::new(t.v1x, t.v1y, t.v1z), Vec3::new(t.v2x, t.v2y, t.v2z)];
+        for t in &scene.world.parts[0].shape.tris {
+            let corner = t.corners();
             for n in 0..60 {
                 // Twenty points inside each needle, and twenty on each of two edges it shares with its neighbours.
                 let (u, v) = (rng_next(&mut rng), rng_next(&mut rng));
@@ -596,7 +600,7 @@ fn a_ray_ends_on_a_large_flat_face_and_not_under_it() {
                     k => corner[k - 1].lerp(corner[k], 0.05 + 0.9 * u),
                 };
                 if to.len_sq() > 470.0 * 470.0 { continue; }
-                match bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &Ray::new(eye, to.sub(eye)), 1e-3, 1e18) {
+                match scene.hit(&Ray::new(eye, to.sub(eye))) {
                     None => lost += 1,
                     Some(hit) => deepest = deepest.max(-hit.point.dot(up)),
                 }
@@ -614,13 +618,13 @@ fn the_tree_is_the_same_on_one_thread_and_on_many() {
     let mut next = || { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 8) as f32 / 16_777_216.0 };
     let cloud: Vec<GpuTriangle> = (0..20_000).filter_map(|i| {
         let at = if i % 5 == 0 { Vec3::new(3.0, 4.0, 5.0) } else { Vec3::new(next() * 200.0, next() * next() * 90.0, (i % 40) as f32) };
-        make_tri(at, at.add(Vec3::new(next(), 0.2, 0.0)), at.add(Vec3::new(0.0, next(), 0.7)), i % 9)
+        make_tri(at, at.add(Vec3::new(next(), 0.2, 0.0)), at.add(Vec3::new(0.0, next(), 0.7)))
     }).collect();
     let (mut one, mut many) = (cloud.clone(), cloud);
-    let mut nodes = vec![GpuBvhNode { lo_x: 0.0, lo_y: 0.0, lo_z: 0.0, hi_x: 0.0, hi_y: 0.0, hi_z: 0.0, first: 0, count: one.len() as u32 }];
+    let mut nodes = vec![GpuBvhNode::over(0, one.len() as u32)];
     update_node_bounds(&mut nodes, &one, 0);
     subdivide(&mut nodes, &mut one, 0, 0);
-    let grown = build_bvh(&mut many);
+    let grown = build_tree(&mut many);
     let words = |n: &GpuBvhNode| ([n.lo_x, n.lo_y, n.lo_z, n.hi_x, n.hi_y, n.hi_z].map(f32::to_bits), n.first, n.count);
     assert_eq!(grown.len(), nodes.len());
     assert!(grown.iter().zip(&nodes).all(|(a, b)| words(a) == words(b)), "the nodes differ");
@@ -757,10 +761,10 @@ fn slivers_do_not_bend_a_smooth_corner() {
     let corner = |cuts: usize| {
         let o = Vec3::new(0.0, 0.0, 0.0);
         let flat = |a: f32| Vec3::new(a.cos(), a.sin(), 0.0);
-        let mut tris = vec![make_tri(o, Vec3::new(-cos, 0.0, -sin), Vec3::new(0.0, -1.0, 0.0), 0).unwrap(), make_tri(o, Vec3::new(0.0, 1.0, 0.0), Vec3::new(-cos, 0.0, -sin), 0).unwrap()];
+        let mut tris = vec![make_tri(o, Vec3::new(-cos, 0.0, -sin), Vec3::new(0.0, -1.0, 0.0)).unwrap(), make_tri(o, Vec3::new(0.0, 1.0, 0.0), Vec3::new(-cos, 0.0, -sin)).unwrap()];
         for i in 0..cuts {
             let at = |k: usize| PI * (k as f32 / cuts as f32 - 0.5);
-            tris.push(make_tri(o, flat(at(i)), flat(at(i + 1)), 0).unwrap());
+            tris.push(make_tri(o, flat(at(i)), flat(at(i + 1))).unwrap());
         }
         compute_smooth_normals(&mut tris, 60.0);
         Vec3::new(tris[2].n0x, tris[2].n0y, tris[2].n0z)
@@ -777,4 +781,121 @@ fn a_pixel_takes_in_a_little_of_its_neighbours() {
     let outside = all.iter().filter(|v| **v < 0.0 || **v > 1.0).count();
     assert!((mean - 0.5).abs() < 0.01 && all.iter().all(|v| (-0.25..=1.25).contains(v)), "about the middle: {mean}");
     assert!(outside > 50 && outside < 2_000, "{outside} of 20,000 lie outside the pixel");
+}
+
+/// A turned and moved pose, its axes stretched by `by` first; a minus mirrors.
+fn posed(by: [f64; 3]) -> [f64; 12] {
+    let ((s, c), (t, d)) = (0.7f64.sin_cos(), 0.4f64.sin_cos());
+    let turn = [c, -s * d, s * t, s, c * d, -c * t, 0.0, t, d];
+    std::array::from_fn(|i| if i % 4 == 3 { [6.0, -4.0, 9.0][i / 4] } else { turn[i / 4 * 3 + i % 4] * by[i % 4] })
+}
+
+fn at(pose: &[f64; 12], p: [f64; 3]) -> [f64; 3] { std::array::from_fn(|r| (0..3).map(|k| pose[r * 4 + k] * p[k]).sum::<f64>() + pose[r * 4 + 3]) }
+
+/// A box between two corners, its top pushed aside so that two sides slope.
+fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<[f64; 3]> {
+    let c = |i: usize| [if i & 1 == 0 { lo[0] } else { hi[0] } + if i & 4 == 0 { 0.0 } else { 0.5 * (hi[2] - lo[2]) }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }];
+    [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].iter().flat_map(|&[a, b, d, e]| [a, b, d, a, d, e].map(c)).collect()
+}
+
+fn stl(points: impl Iterator<Item = [f64; 3]>) -> String { STANDARD.encode(points.map(|[x, y, z]| format!("vertex {x} {y} {z}\n")).collect::<String>()) }
+
+/// A lamp and a block of two colours and a glass block over a floor, each drawn in place or drawn elsewhere and placed.
+fn placed_parts(device: &str, by: [f64; 3], placed: bool) -> Vec<u8> {
+    let pose = posed(by);
+    let coloured = json!({ "roughness": 0.6, "code": red_and_green(), "reach": 0 });
+    let mut parts = vec![json!({ "stlB64": stl(block([-60.0, -60.0, -22.0], [60.0, 60.0, -20.0]).into_iter()), "color": "#c0c0c0", "look": { "roughness": 0.9, "coat": 0.0 } })];
+    for (lo, hi, glow, mut look) in [
+        ([-10.0, -6.0, -8.0], [2.0, 6.0, 4.0], 0.0, coloured.clone()),
+        ([4.0, -5.0, -6.0], [9.0, 5.0, 5.0], 0.0, json!({ "roughness": 0.0, "coat": 0.0, "clear": 0.95, "ior": 1.5 })),
+        ([-4.0, -4.0, 8.0], [4.0, 4.0, 9.0], 6.0, coloured),
+    ] {
+        let solid = block(lo, hi);
+        let mut part = json!({ "color": "#9ec8b0", "glow": glow });
+        // Its pattern lies in the block's own millimetres.
+        if placed {
+            look["frame"] = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+            part["pose"] = json!(pose);
+            part["stlB64"] = json!(stl(solid.into_iter()));
+        } else {
+            look["frame"] = json!(crate::tree::inverse(&pose).unwrap());
+            // A mirrored box drawn in place keeps its sides facing out.
+            let mirrored = by.iter().product::<f64>() < 0.0;
+            part["stlB64"] = json!(stl(solid.chunks(3).flat_map(|t| if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] }).map(|p| at(&pose, p))));
+        }
+        part["look"] = look;
+        parts.push(part);
+    }
+    raw_frame(&json!({
+        "parts": parts, "engine": "cycles", "floor": "none", "crease": 0, "device": device, "width": 96, "height": 96, "samples": 64, "bounces": 6, "returnRgb": true, "denoise": 0,
+        "eye": [70, -80, 60], "target": [4, -4, 4], "up": [0, 0, 1], "fov": 30
+    }))
+}
+
+fn check_placed(device: &str) {
+    for by in [[1.0; 3], [1.5; 3], [-1.0, 1.0, 1.0], [1.3, 0.7, 1.0]] {
+        let (drawn, placed) = (greens(&placed_parts(device, by, false)), greens(&placed_parts(device, by, true)));
+        // The same samples fall in both, so they differ only where a path went another way by a rounding.
+        let off: Vec<i32> = drawn.iter().zip(&placed).map(|(a, b)| (a - b).abs()).collect();
+        let (mean, sum) = (off.iter().sum::<i32>() as f32 / off.len() as f32, |v: &[i32]| v.iter().sum::<i32>() as f32 / v.len() as f32);
+        assert!(mean < 1.5, "{device} {by:?}: a pixel is off by {mean}");
+        assert!((sum(&drawn) - sum(&placed)).abs() < 0.3, "{device} {by:?}: {} became {}", sum(&drawn), sum(&placed));
+    }
+}
+
+#[test]
+fn a_placed_part_looks_as_if_drawn_there() { check_placed("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_placed_part_looks_as_if_drawn_there() { check_placed("gpu"); }
+
+#[test]
+fn both_trees_find_what_a_look_at_every_triangle_finds() {
+    let mut rng = 11u64;
+    let mut next = |most: f32| (rng_next(&mut rng) * 2.0 - 1.0) * most;
+    let shapes: Vec<Arc<Shape>> = (0..5).map(|n| Arc::new(Shape::new((0..n * 90).filter_map(|_| {
+        let at = Vec3::new(next(9.0), next(9.0), next(9.0));
+        make_tri(at, at.add(Vec3::new(next(3.0), next(3.0), next(3.0))), at.add(Vec3::new(next(3.0), next(3.0), next(3.0))))
+    }).collect()))).collect();
+    // Sixty parts of five shapes, one of them empty; a dozen stand in the same place.
+    let parts: Vec<Placed> = (0..60).map(|i| {
+        let mut pose = posed([1.0 + (i % 3) as f64 * 0.4, 1.0, if i % 4 == 0 { -1.0 } else { 1.0 }]);
+        if i % 5 != 4 { for k in 0..3 { pose[k * 4 + 3] = f64::from(next(50.0)); } }
+        Placed::new(shapes[i % 5].clone(), Some(&pose), false).unwrap()
+    }).collect();
+    for part in parts.iter().filter(|p| !p.shape.tris.is_empty()) {
+        let exact = part.shape.tris.iter().flat_map(GpuTriangle::corners).fold(Aabb::empty(), |b, p| b.grow_pt(part.at(p)));
+        assert!(part.bounds.lo.sub(exact.lo).len() < 1e-4 && part.bounds.hi.sub(exact.hi).len() < 1e-4, "a box is as tight as its corners");
+    }
+    let world = World::new(parts);
+    let (mut found, mut nothing) = (0, 0);
+    for _ in 0..4000 {
+        let ray = Ray::new(Vec3::new(next(70.0), next(70.0), next(70.0)), Vec3::new(next(1.0), next(1.0), next(1.0)));
+        let nearest = world.parts.iter().flat_map(|p| p.shape.tris.iter().map(move |t| (p, t))).filter_map(|(p, t)| {
+            let [a, b, c] = t.corners().map(|q| p.at(q));
+            let n = b.sub(a).cross(c.sub(a));
+            let far = a.sub(ray.orig).dot(n) / ray.dir.dot(n);
+            let on = ray.orig.add(ray.dir.scale(far));
+            let inside = [(a, b), (b, c), (c, a)].iter().all(|(u, v)| v.sub(*u).cross(on.sub(*u)).dot(n) >= 0.0);
+            (far > 1e-3 && inside).then_some(far)
+        }).fold(f32::INFINITY, f32::min);
+        let hit = world.hit(&ray, 1e-3, 1e18);
+        if nearest.is_finite() { found += 1 } else { nothing += 1 }
+        assert!(hit.map_or(f32::INFINITY, |h| h.t) == nearest || (hit.unwrap().t - nearest).abs() < 2e-3, "{:?} and {nearest}", hit.map(|h| h.t));
+        assert_eq!(world.blocked(&ray, 1e-3, 1e18), nearest.is_finite());
+        if let Some(h) = hit { assert!(h.point.sub(ray.orig.add(ray.dir.scale(h.t))).len() < 1e-2 && h.geo_normal.dot(ray.dir) < 0.0); }
+    }
+    assert!(found > 500 && nothing > 500, "{found} rays hit, {nothing} did not");
+}
+
+#[test]
+fn a_pose_that_flattens_a_part_is_refused() {
+    let with = |pose: [f64; 12]| {
+        let mut part = triangle();
+        part["pose"] = json!(pose);
+        build_scene_data(&[serde_json::from_value(part).unwrap()], "none", 0.0, None).err()
+    };
+    assert_eq!(with(posed([1.0; 3])), None);
+    assert!(with(posed([1.0, 0.0, 1.0])).unwrap().contains("pose"));
 }
