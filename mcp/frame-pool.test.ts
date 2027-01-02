@@ -88,6 +88,9 @@ for (const workers of ["1", "3", "7"]) {
     gifParts.push(gif({ rgb, background: frameBackground(scene, frame), delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
     apngParts.push(...await apng(rgb));
   }
+  // smooth: false leaves every facet flat, as a still of cut glass has it (the anneal findings, 3).
+  const flat = drawFrame({ ...scene, smooth: false }, 0, sampled.frames[0]!).rgb!, soft = drawFrame(scene, 0, sampled.frames[0]!).rgb!;
+  check("a film can show flat facets", flat.length === soft.length && flat.some((v, i) => v !== soft[i]));
   check("the GIF is the streaming encoder's", readFileSync(join(folder, "alone", "film.gif")).equals(Buffer.concat([...gifParts, GIF_END])));
   check("the Animated PNG is the streaming encoder's", readFileSync(join(folder, "alone", "film.apng")).equals(Buffer.concat(apngParts)));
 }

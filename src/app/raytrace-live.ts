@@ -1,15 +1,14 @@
 /**
- * Live RT renders one resident scene while the Pose camera moves. A scene change
- * retires the old frames and uploads new geometry before rendering again.
+ * Live RT renders one resident scene while the Pose camera moves: coarse frames at once, and samples that add up when it
+ * rests (crates/lime-raytrace/src/live.rs). A scene change retires the old frames and uploads new geometry first.
  */
-import { base64ToBytes } from "../base64.ts";
 import { isTauri } from "../platform.ts";
 import type { PoseCameraState } from "../pose-view.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { fx } from "./fx.ts";
-import { currentPoseCamera, onPoseCameraChange } from "./pose.ts";
-import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, releaseRaytraceScene, saveRaytracePrefs } from "./raytrace-dialog.ts";
-import { frameSize, raytraceFrames } from "./raytrace-frames.ts";
+import { coverPose, currentPoseCamera, onPoseCameraChange } from "./pose.ts";
+import { collectPlateParts, loadRaytracePrefs, openRaytraceDialog, queryInfo, releaseRaytraceScene, saveRaytracePrefs } from "./raytrace-dialog.ts";
+import { type FramePass, framePacer, frameSize, raytraceFrames } from "./raytrace-frames.ts";
 import { state } from "./state.ts";
 import { make } from "../ui/dom.ts";
 
@@ -19,6 +18,7 @@ interface LiveView {
   hud: HTMLDivElement;
   status: HTMLSpanElement;
   engine: HTMLSelectElement;
+  denoiser: HTMLSelectElement;
   disconnect?: () => void;
   redraw?: () => void;
 }
@@ -104,12 +104,14 @@ async function uploadScene(): Promise<string> {
   return reply.sceneId;
 }
 
-async function renderFrame(sceneId: string, cam: PoseCameraState, width: number, height: number, refine: boolean) {
+interface Frame { rgba: Uint8ClampedArray<ArrayBuffer>; width: number; height: number; elapsedMs: number; samples: number; device: string | null; denoiser: string | null }
+
+async function renderFrame(sceneId: string, cam: PoseCameraState, width: number, height: number, pass: FramePass, optix: boolean): Promise<Frame> {
   const saved = loadRaytracePrefs();
-  const engine = refine ? saved.engine : "eevee";
-  const samples = refine ? saved.samples : 1;
+  // One path a pixel says too little without OptiX: a moving camera is followed in EEVEE, which has no grain.
+  const plain = pass.moving && !optix;
   const payload = JSON.stringify({
-    sceneId, engine, samples, width, height,
+    sceneId, engine: plain ? "eevee" : saved.engine, samples: pass.samples, width, height,
     device: saved.device,
     bounces: saved.bounces,
     camera: "iso",
@@ -120,35 +122,28 @@ async function renderFrame(sceneId: string, cam: PoseCameraState, width: number,
     exposure: saved.exposure,
     lighting: saved.lighting,
     backdrop: saved.backdrop,
-    denoise: refine && saved.denoise ? saved.denoiseStrength : 0,
+    // Live is always cleaned: its first samples say little. The settings say how strongly.
+    denoise: plain ? 0 : saved.denoise ? saved.denoiseStrength : 50,
     envStrength: 0.76,
+    live: { moving: pass.moving, start: pass.start, quiet: pass.quiet, optix },
   });
-  const tag = refine ? `${engine} ${samples} spp` : "interactive";
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_render_frame", { payload });
-    const parsed = JSON.parse(raw) as {
-      ok: boolean; rgbaB64?: string; width: number; height: number; elapsedMs: number; device: string; error?: string;
-    };
-    const bytes = parsed.ok && parsed.rgbaB64 ? base64ToBytes(parsed.rgbaB64) : null;
-    if (!bytes) throw new Error(parsed.error || "Could not decode the rendered frame.");
-    return {
-      rgba: new Uint8ClampedArray(bytes),
-      width: parsed.width,
-      height: parsed.height,
-      elapsedMs: parsed.elapsedMs,
-      device: parsed.device,
-      tag,
-    };
+    // Six numbers, then the pixels (src-tauri/src/raytrace.rs).
+    const raw = await invoke<ArrayBuffer>("raytrace_render_frame", { payload });
+    const [w, h, ms, samples, gpu, by] = new Uint32Array(raw, 0, 6) as unknown as [number, number, number, number, number, number];
+    return { rgba: new Uint8ClampedArray(raw, 24), width: w, height: h, elapsedMs: ms, samples, device: gpu ? "cuda-gpu" : "rust-cpu", denoiser: ["none", "lime", "optix"][by] ?? null };
   }
   const res = await post("frame", payload);
+  const told = (name: string, plain: number) => Number(res.headers.get(`X-Render-${name}`)) || plain;
   return {
     rgba: new Uint8ClampedArray(await res.arrayBuffer()),
-    width: Number(res.headers.get("X-Render-Width")) || width,
-    height: Number(res.headers.get("X-Render-Height")) || height,
-    elapsedMs: Number(res.headers.get("X-Render-Ms")) || 0,
+    width: told("Width", width),
+    height: told("Height", height),
+    elapsedMs: told("Ms", 0),
+    samples: told("Samples", pass.samples),
     device: res.headers.get("X-Render-Device"),
-    tag,
+    denoiser: res.headers.get("X-Render-Denoiser"),
   };
 }
 
@@ -159,35 +154,37 @@ function failed(error: unknown): void {
 
 function attachScene(view: LiveView, sceneId: string, ticket: number): void {
   const { canvas, pose, status } = view;
-  let latest: PoseCameraState;
-  let refining = false;
-  const frames = raytraceFrames(async (camera, refine) => {
-    const { width, height } = frameSize(pose.clientWidth, pose.clientHeight, refine);
-    if (!width || !height) return;
-    refining = refine;
-    const frame = await renderFrame(sceneId, camera, width, height, refine);
-    refining = false;
-    if (ticket !== generation || (refine && camera !== latest)) return;
+  const pace = framePacer();
+  const goal = () => loadRaytracePrefs().samples;
+  const frames = raytraceFrames(async (camera, pass) => {
+    const saved = loadRaytracePrefs(), optix = view.denoiser.value === "optix" && saved.device !== "cpu";
+    const { width, height } = frameSize(pose.clientWidth, pose.clientHeight, pass.moving ? pace.scale : 0.95);
+    if (!width || !height) return 0;
+    const began = performance.now();
+    const frame = await renderFrame(sceneId, camera, width, height, pass, optix);
+    const took = performance.now() - began;
+    if (pass.moving) pace.took(frame.elapsedMs);
+    if (ticket !== generation || pass.quiet) return took;
     if (canvas.width !== frame.width) canvas.width = frame.width;
     if (canvas.height !== frame.height) canvas.height = frame.height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("The viewport cannot display the rendered frame.");
     ctx.putImageData(new ImageData(frame.rgba, frame.width, frame.height), 0, 0);
     canvas.hidden = false;
-    const dev = frame.device === "cuda-gpu" ? "CUDA GPU" : "Rust CPU";
-    status.textContent = `${frame.tag} · ${frame.width}×${frame.height} · ${frame.elapsedMs} ms · ${dev}`;
-  }, failed);
+    coverPose(true);
+    const how = pass.moving ? "moving" : `${frame.samples}/${goal()} spp`;
+    status.textContent = `${pass.moving && !optix ? "eevee" : saved.engine} ${how} · ${frame.width}×${frame.height} · ${frame.elapsedMs} ms · ${frame.device === "cuda-gpu" ? "CUDA GPU" : "Rust CPU"}${frame.denoiser === "optix" ? " · OptiX" : ""}`;
+    return took;
+  }, failed, goal);
 
   function update(camera: PoseCameraState) {
     if (ticket !== generation) return;
-    latest = camera;
-    // Keep orbit responsive even when a slow CPU refinement is still rendering.
-    if (refining) canvas.hidden = true;
     frames.update(camera);
   }
   view.redraw = () => {
     const camera = currentPoseCamera();
-    if (camera) update(camera);
+    // Another look at the same place: the size or a setting changed.
+    if (camera) update({ ...camera });
   };
   const observer = new ResizeObserver(view.redraw);
   view.disconnect = () => {
@@ -196,9 +193,9 @@ function attachScene(view: LiveView, sceneId: string, ticket: number): void {
     frames.stop();
     void releaseRaytraceScene(sceneId);
   };
-  status.textContent = "Rendering preview…";
+  status.textContent = "Rendering…";
   onPoseCameraChange(update);
-  // The initial resize starts a quick preview, then the same refinement as an orbit.
+  // The initial resize draws a coarse frame, then samples add up, as after an orbit.
   observer.observe(pose);
 }
 
@@ -216,6 +213,7 @@ function retireScene(view: LiveView): void {
   view.disconnect = undefined;
   view.redraw = undefined;
   view.canvas.hidden = true;
+  coverPose(false);
 }
 
 /** Show Pose itself during a drag or animation. Upload only when the geometry settles. */
@@ -279,6 +277,10 @@ export async function startLiveRaytrace(): Promise<void> {
       <option value="cycles">Cycles</option>
       <option value="eevee">EEVEE</option>
     </select>
+    <select id="rtLiveDenoiser" aria-label="Live raytrace denoiser" title="What cleans the first samples">
+      <option value="lime">Lime denoise</option>
+      <option value="optix">OptiX AI (RTX)</option>
+    </select>
     <span id="rtLiveStatus">Preparing Pose…</span>
     <button type="button" id="rtLiveRefresh" title="Reload the Pose scene">Sync</button>
     <button type="button" id="rtLiveSettings" title="Open Raytrace Studio settings">Settings…</button>
@@ -291,11 +293,24 @@ export async function startLiveRaytrace(): Promise<void> {
     saveRaytracePrefs({ ...loadRaytracePrefs(), engine: engine.value === "eevee" ? "eevee" : "cycles" });
     live?.redraw?.();
   });
+  const denoiser = hud.querySelector<HTMLSelectElement>("#rtLiveDenoiser")!;
+  // Opt in: OptiX is offered where the card and its driver have it, and only used when chosen.
+  void queryInfo().then(({ optix }) => {
+    const option = denoiser.options[1]!;
+    option.disabled = !optix;
+    if (!optix) denoiser.title = "OptiX needs an NVIDIA RTX card with a current driver.";
+    denoiser.value = optix ? loadRaytracePrefs().liveDenoiser : "lime";
+    live?.redraw?.();
+  });
+  denoiser.addEventListener("change", () => {
+    saveRaytracePrefs({ ...loadRaytracePrefs(), liveDenoiser: denoiser.value === "optix" ? "optix" : "lime" });
+    live?.redraw?.();
+  });
   hud.querySelector("#rtLiveRefresh")?.addEventListener("click", () => void refreshLiveRaytraceScene());
   hud.querySelector("#rtLiveSettings")?.addEventListener("click", () => openRaytraceDialog());
   hud.querySelector("#rtLiveExit")?.addEventListener("click", stopLiveRaytrace);
   host.append(canvas, hud);
-  live = { pose, canvas, hud, status, engine };
+  live = { pose, canvas, hud, status, engine, denoiser };
   syncToggleButton();
   window.addEventListener("pagehide", stopLiveRaytrace);
   const ticket = generation;

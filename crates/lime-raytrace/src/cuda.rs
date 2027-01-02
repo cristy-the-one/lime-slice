@@ -93,6 +93,24 @@ pub struct GpuRenderParams {
     pub focus_dist: f32,
     pub light_tint: [f32; 3],
     pub backdrop: [f32; 3],
+    /// Live: which samples these are, whether they go through the middle of the pixel, and what keeps bright specks out
+    /// of the first ones (the most light after a bounce, the least roughness once it has scattered). All 0 for a still.
+    pub first: u32,
+    pub centred: u32,
+    pub clamp_bounced: f32,
+    pub blur_glossy: f32,
+}
+
+/// One frame of Live for the card's own denoiser (`cuda/live_optix.cuh`).
+#[repr(C)]
+pub(crate) struct LiveFrame {
+    pub start: u32,
+    pub moving: u32,
+    pub quiet: u32,
+    pub blend: f32,
+    /// Out: the picture's size.
+    pub width: u32,
+    pub height: u32,
 }
 
 type FnAvailable = unsafe extern "C" fn() -> i32;
@@ -106,6 +124,7 @@ type FnSceneCreate = unsafe extern "C" fn(
 ) -> *mut c_void;
 type FnSceneRender = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut u8) -> i32;
 type FnSceneLinear = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut Pixel) -> i32;
+type FnSceneLive = unsafe extern "C" fn(*mut c_void, *const GpuRenderParams, *mut LiveFrame, *mut u8, u64) -> i32;
 type FnSceneDestroy = unsafe extern "C" fn(*mut c_void);
 
 struct CudaApi {
@@ -113,6 +132,8 @@ struct CudaApi {
     scene_create: FnSceneCreate,
     scene_render: FnSceneRender,
     scene_linear: FnSceneLinear,
+    scene_live: FnSceneLive,
+    optix: FnAvailable,
     scene_destroy: FnSceneDestroy,
 }
 
@@ -161,14 +182,18 @@ fn api() -> Option<&'static CudaApi> {
             let available: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_available")?);
             // v3 takes the patterns of the materials.
             let scene_create: FnSceneCreate = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_create_v4")?);
-            let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v2")?);
-            let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear")?);
+            let scene_render: FnSceneRender = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_render_v3")?);
+            let scene_linear: FnSceneLinear = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_linear_v2")?);
             let scene_destroy: FnSceneDestroy = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_destroy")?);
+            let scene_live: FnSceneLive = std::mem::transmute(win_dl::sym(module, "lime_cuda_scene_live")?);
+            let optix: FnAvailable = std::mem::transmute(win_dl::sym(module, "lime_cuda_optix")?);
             Some(CudaApi {
                 available,
                 scene_create,
                 scene_render,
                 scene_linear,
+                scene_live,
+                optix,
                 scene_destroy,
             })
         }
@@ -185,6 +210,12 @@ pub fn cuda_available() -> bool {
         Some(a) => unsafe { (a.available)() != 0 },
         None => false,
     }
+}
+
+/// Whether the card and its driver have OptiX, and the library was built for it.
+pub fn optix_available() -> bool {
+    static HAS: OnceLock<bool> = OnceLock::new();
+    *HAS.get_or_init(|| api().is_some_and(|a| unsafe { (a.available)() != 0 && (a.optix)() != 0 }))
 }
 
 struct SceneHandle(*mut c_void);
@@ -251,6 +282,16 @@ impl ResidentGpuScene {
         let handle = self.handle.lock().ok()?;
         let rc = unsafe { (api()?.scene_linear)(handle.0, params, pixels.as_mut_ptr()) };
         (rc == 0).then_some(pixels)
+    }
+
+    /// One frame of Live, cleaned by OptiX: its pixels, RGBA, with its size in `frame`.
+    pub(crate) fn render_live(&self, params: &GpuRenderParams, frame: &mut LiveFrame) -> Option<Vec<u8>> {
+        let grown = if frame.moving != 0 { 4 } else { usize::from(frame.quiet == 0) };
+        let mut rgba = vec![0; params.width as usize * params.height as usize * 4 * grown];
+        let handle = self.handle.lock().ok()?;
+        let rc = unsafe { (api()?.scene_live)(handle.0, params, frame, rgba.as_mut_ptr(), rgba.len() as u64) };
+        if frame.quiet != 0 { rgba.clear(); }
+        (rc == 0).then_some(rgba)
     }
 }
 

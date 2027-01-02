@@ -1,7 +1,9 @@
 # Optional Windows backend. Keep the DLL, import library and linker files together.
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\target\raytrace-cuda'),
-    [ValidateSet('native', 'all-major')][string]$Architecture = 'native'
+    [ValidateSet('native', 'all-major')][string]$Architecture = 'native',
+    # NVIDIA's OptiX headers (github.com/NVIDIA/optix-dev, its `include`). With them Live RT offers the driver's denoiser.
+    [string]$OptixInclude = $env:OPTIX_INCLUDE
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +24,8 @@ $source = Join-Path $PSScriptRoot 'cuda\raytrace_cuda.cu'
 $dir = New-Item -ItemType Directory -Force -Path $OutputDirectory
 Push-Location -LiteralPath $dir.FullName
 try {
-    & $nvcc.Source --compiler-bindir (Split-Path -Parent $compiler) --shared --cudart static `
+    $optix = if ($OptixInclude) { @('-DLIME_OPTIX', '-DNOMINMAX', '-I', $OptixInclude, '-ladvapi32', '-lcfgmgr32') } else { @() }
+    & $nvcc.Source @optix --std c++17 --compiler-bindir (Split-Path -Parent $compiler) --shared --cudart static `
         -O3 "-arch=$Architecture" $source -o lime_raytrace_cuda.dll
     if ($LASTEXITCODE -ne 0) { throw "nvcc failed with exit code $LASTEXITCODE." }
     Write-Output (Join-Path $dir.FullName 'lime_raytrace_cuda.dll')

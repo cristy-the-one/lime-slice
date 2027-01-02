@@ -23,7 +23,7 @@ import { FILAMENT, type PartMaterial } from "../part-material.ts";
 import { placementOthers, placementRefusal, type RunParts, withPartsNamed } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells } from "../modeling/composite-apply.ts";
-import { firstFeatureRefusal, firstOp, firstPrimitive } from "../modeling/first-feature.ts";
+import { firstFeatureRefusal, firstOp, firstPrimitive, firstLabel } from "../modeling/first-feature.ts";
 import { cleanOp, isComposite, primitiveFrom, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
 import { exactFrom } from "../model-reply.ts";
@@ -530,7 +530,7 @@ export class AppRecipeCalls {
       const refused = firstFeatureRefusal(args);
       if (refused) return { ok: false, reason: refused.reason };
       const first = firstPrimitive(feature);
-      if (first) return "reason" in first ? { ok: false, reason: first.reason } : this.solidNew({ ...rest, ...first });
+      if (first) return "reason" in first ? { ok: false, reason: first.reason } : this.solidNew({ ...rest, ...first, label: feature.label });
       const baked = firstOp(feature);
       if ("reason" in baked) return { ok: false, reason: baked.reason };
       return this.firstPart(args, { kind: "feature", op: baked.op }, baked.op.kind, featureObjectName(this.all.map((row) => row.name), baked.op.kind), false);
@@ -563,7 +563,7 @@ export class AppRecipeCalls {
       id: named.id,
       name,
       origin: "made",
-      tree: newTree(named.key, root, root.kind === "feature" ? name : kind, null, args.description),
+      tree: newTree(named.key, root, firstLabel(args.feature ?? args, root.kind === "feature" ? name : kind), null, args.description),
       solid,
       body: reply,
       modelPose: IDENTITY_POSE,

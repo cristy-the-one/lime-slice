@@ -2,6 +2,7 @@
 
 pub mod cuda;
 mod denoise;
+mod live;
 mod pattern;
 
 #[cfg(test)]
@@ -991,9 +992,11 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
     let mut scattered = false;
     // The ray as it left the last surface that was not passed straight through: the shadow rays to the lamps began there.
     let mut from = ray;
+    // Light that reached the eye over a bounce is held to a limit in Live: early samples have no others to hide a speck in.
+    let seen_light = |light: Vec3, bounce: u32| if bounce > 0 && p.clamp_bounced > 0.0 { light.clamp_max(p.clamp_bounced) } else { light };
     for bounce in 0..=p.max_bounces {
         let Some(mut hit) = bvh_intersect(&scene.nodes, &scene.tris, &scene.mats, &ray, 1e-3, 1e18) else {
-            radiance = radiance.add(throughput.mul(sample_env(ray.dir, p, bounce == 0)));
+            radiance = radiance.add(seen_light(throughput.mul(sample_env(ray.dir, p, bounce == 0)), bounce));
             break;
         };
         let mat = &scene.surface(&mut hit);
@@ -1003,17 +1006,21 @@ fn trace_cpu_cycles(scene: &SceneData, p: &GpuRenderParams, mut ray: Ray, rng: &
         if !sampled_diffuse && emit.max_comp() > 0.0 {
             let share = glossy.map_or(1.0, |pdf| pdf / (pdf + lamp_pdf(scene, from.orig, from.dir, &hit)));
             let seen = throughput.mul(emit).scale(share);
-            radiance = radiance.add(if scattered { seen.clamp_max(BRIGHTEST) } else { seen });
+            radiance = radiance.add(seen_light(if scattered { seen.clamp_max(BRIGHTEST) } else { seen }, bounce));
         }
         let asked = (glossy.take(), std::mem::take(&mut sampled_diffuse));
         let ndv = hit.normal.dot(v).clamp(1e-5, 1.0);
-        let gloss = Gloss::of(mat, albedo, ndv);
+        let mut gloss = Gloss::of(mat, albedo, ndv);
+        if scattered {
+            gloss.roughness = gloss.roughness.max(p.blur_glossy);
+            gloss.coat_roughness = gloss.coat_roughness.max(p.blur_glossy);
+        }
         // Glass is hardly ever wholly clear. What is left of it asks the lamps too: by chance alone it finds them rarely,
         // and each time leaves a white speck.
         let direct = mat.transmission < 0.9995;
         if direct {
             let light = direct_lighting(scene, p, &Surface { hit: &hit, mat, albedo, v }, Some(&gloss), rng);
-            radiance = radiance.add(throughput.mul(if scattered { light.clamp_max(BRIGHTEST) } else { light }));
+            radiance = radiance.add(seen_light(throughput.mul(if scattered { light.clamp_max(BRIGHTEST) } else { light }), bounce));
         }
         if bounce >= p.max_bounces { break; }
 
@@ -1155,10 +1162,11 @@ fn render_cpu(scene: &SceneData, p: &GpuRenderParams) -> Vec<Pixel> {
     let n = p.samples.max(1) as f32;
     (0..w * p.height as usize).into_par_iter().map(|i| {
         let (x, y) = (i % w, i / w);
-        let mut rng = rng_seed(pixel_seed(x, y));
+        let mut rng = rng_seed(pixel_seed(x, y) ^ u64::from(p.first).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let soft = (n > 1.0 || p.first > 0) && p.centred == 0;
         let (mut acc, mut squares) = (Vec3::default(), 0.0);
         for _ in 0..p.samples.max(1) {
-            let (jx, jy) = if n > 1.0 { (soft_offset(&mut rng), soft_offset(&mut rng)) } else { (0.5, 0.5) };
+            let (jx, jy) = if soft { (soft_offset(&mut rng), soft_offset(&mut rng)) } else { (0.5, 0.5) };
             let ray = camera_ray(p, x as f32 + jx, y as f32 + jy);
             let col = if p.engine == 0 { trace_cpu_cycles(scene, p, ray, &mut rng) } else { trace_cpu_eevee(scene, p, ray, &mut rng) };
             acc = acc.add(col);
@@ -1224,6 +1232,7 @@ impl SceneData {
 struct SessionStore {
     id: String,
     scene: Arc<SceneData>,
+    live: Arc<Mutex<live::Live>>,
 }
 
 static ACTIVE_SESSION: LazyLock<Mutex<Option<SessionStore>>> = LazyLock::new(|| Mutex::new(None));
@@ -1389,6 +1398,8 @@ pub struct FrameRequest {
     pub exposure: f32,
     #[serde(default = "def_env")]
     pub env_strength: f32,
+    /// A frame of Live, which goes on from the last; without it the picture stands alone.
+    live: Option<live::Pass>,
     #[serde(flatten)]
     finish: Finish,
 }
@@ -1718,6 +1729,10 @@ fn build_camera_params(
         focus_dist,
         light_tint: [1.0; 3],
         backdrop: [-1.0; 3],
+        first: 0,
+        centred: 0,
+        clamp_bounced: 0.0,
+        blur_glossy: 0.0,
     }
 }
 
@@ -1773,6 +1788,7 @@ pub fn info_json() -> Value {
         "available": true,
         "backend": "rust",
         "cudaDll": cuda,
+        "optix": cuda && cuda::optix_available(),
         "realtime": true,
     })
 }
@@ -1788,7 +1804,7 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let id = format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed));
     let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
-    *guard = Some(SessionStore { id: id.clone(), scene: Arc::new(scene) });
+    *guard = Some(SessionStore { id: id.clone(), scene: Arc::new(scene), live: Arc::default() });
 
     Ok(json!({
         "ok": true,
@@ -1830,15 +1846,18 @@ pub struct RenderedFrame {
     pub height: u32,
     pub elapsed_ms: u64,
     pub device: &'static str,
+    /// How many samples a pixel the picture holds, and what cleaned it: `lime`, `optix` or `none`.
+    pub samples: u32,
+    pub denoiser: &'static str,
 }
 
 pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
     let req: FrameRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid frame request: {e}"))?;
-    let scene = {
+    let (scene, live) = {
         let guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
         match guard.as_ref() {
-            Some(s) if s.id == req.scene_id => Arc::clone(&s.scene),
+            Some(s) if s.id == req.scene_id => (Arc::clone(&s.scene), Arc::clone(&s.live)),
             _ => return Err("Scene session expired or not found. Re-upload scene.".to_string()),
         }
     };
@@ -1850,6 +1869,10 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
         &req.camera, req.eye, req.target, req.up, req.fov, req.aperture, req.exposure, req.env_strength,
     );
     req.finish.apply(&mut params)?;
+    if let Some(pass) = &req.live {
+        let mut live = live.lock().unwrap_or_else(|e| e.into_inner());
+        return live.frame(&scene, params, &req.device, req.finish.denoise, pass, started);
+    }
     let (rgb, device) = if req.finish.denoise == 0 {
         render_rgb(&scene, &params, &req.device)?
     } else {
@@ -1863,6 +1886,8 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
         height: h,
         elapsed_ms: started.elapsed().as_millis() as u64,
         device,
+        samples: params.samples,
+        denoiser: if req.finish.denoise == 0 { "none" } else { "lime" },
     })
 }
 

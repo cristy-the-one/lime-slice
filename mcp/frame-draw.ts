@@ -27,6 +27,8 @@ export interface FrameScene {
   /** The picture's long side in pixels, as the call gave it, and its width to its height. */
   edge: number;
   aspect?: number;
+  /** false: every facet flat, as cut glass is. */
+  smooth?: boolean;
   /** The call chose the camera, so the keys' own is not followed. */
   still?: true;
   fit: Bounds;
@@ -100,7 +102,7 @@ export function drawFrame(scene: FrameScene, index: number, frame: DrawFrame): {
   const { meshes, tints, smoothSpans, glass } = framePieces(scene.parts, frame, scene.partColours);
   const positions = joinedPositions(meshes);
   const { camera, lens } = frameView(scene, frame);
-  const options = { fit: scene.fit, ...(lens ? { lens } : {}), ...(scene.aspect === undefined ? {} : { aspect: scene.aspect }), partTints: tints, background: frameBackground(scene, frame), ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
+  const options = { fit: scene.fit, ...(lens ? { lens } : {}), ...(scene.aspect === undefined ? {} : { aspect: scene.aspect }), ...(scene.smooth === false ? { smooth: false } : {}), partTints: tints, background: frameBackground(scene, frame), ...(smoothSpans.length ? { smoothSpans } : {}), ...(glass.length ? { glass } : {}) };
   if (!scene.png) return { rgb: renderRgb(positions, camera, scene.edge, options) };
   const drawn = renderMesh(positions, camera, scene.edge, undefined, { ...options, pixels: isAnimated(scene, index) });
   return { png: drawn.png, ...(drawn.rgb ? { rgb: drawn.rgb } : {}) };

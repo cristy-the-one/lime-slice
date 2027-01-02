@@ -53,3 +53,9 @@ export function firstOp(feature: Body): (Baked & { op: FeatureOp }) | { reason: 
   if ("reason" in baked) return baked;
   return isFeatureOp(baked.op) ? { ...baked, op: baked.op } : { reason: FIRST_FEATURES };
 }
+
+/** The label a first feature was given, which its step is found by; else what the step is called without one. */
+export function firstLabel(feature: unknown, plain: string): string {
+  const label = (feature as { label?: unknown } | undefined)?.label;
+  return typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : plain;
+}

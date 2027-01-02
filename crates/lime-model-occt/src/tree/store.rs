@@ -216,7 +216,10 @@ impl Store {
                 None => {
                     self.ensure(key, node)?;
                     let doc = doc_in(&mut self.docs, key)?;
-                    let made = doc.shape(node).created_edges();
+                    // The first step made every edge it has.
+                    let first = node == ROOT;
+                    let shape = doc.shape(node);
+                    let made = if first { shape.all_edges() } else { shape.created_edges() };
                     if let Some(at) = doc.nodes.get_mut(&node) {
                         at.created = Some(made.clone());
                     }

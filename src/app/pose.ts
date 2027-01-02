@@ -242,6 +242,9 @@ export function onPoseCameraChange(cb: ((cam: PoseCameraState) => void) | null):
   view?.onCameraChange(cb);
 }
 
+/** Live RT's picture stands over Pose's own (`on`), or no longer does. */
+export const coverPose = (on: boolean): void => view?.setCovered(on);
+
 function showScene(next: PoseScene) {
   const previous = shownScene;
   // The Three.js scene omits both fields. Keep a small snapshot across animation frames.

@@ -145,15 +145,47 @@ function insidePoint(face: FaceRow, mid: Vec3, mesh?: FaceMesh): Vec3 {
   return best;
 }
 
+type Facet = { corners: Vec3[]; normal: Vec3 };
+
+/** The triangles of `face` with their normals, and the one beside the edge's middle. */
+function facetBeside(mesh: FaceMesh, face: number, mid: Vec3): { facet: Facet; turn: number } | null {
+  const facets = (trianglesByFace(mesh).get(face) ?? []).flatMap((tri): Facet[] => {
+    const corners = [0, 1, 2].map((k) => [0, 1, 2].map((axis) => mesh.positions[tri * 9 + k * 3 + axis]!) as Vec3);
+    const normal = unit(cross(sub(corners[1]!, corners[0]!), sub(corners[2]!, corners[0]!)));
+    return normal ? [{ corners, normal }] : [];
+  });
+  // The one with a side along the edge: a triangle that only touches the middle with a corner is not beside it.
+  const gap = (facet: Facet) => Math.min(...[0, 1, 2].map((k) => pointTriangleDistance(mid, facet.corners[k]!, facet.corners[(k + 1) % 3]!, facet.corners[(k + 1) % 3]!)));
+  const facet = facets.reduce<[Facet, number] | null>((best, one) => { const mm = gap(one); return !best || mm < best[1] - 1e-9 ? [one, mm] : best; }, null)?.[0];
+  if (!facet) return null;
+  // A strip of a curved face is two flat triangles, so the next strip may only meet this one at a corner.
+  const meets = (a: Facet) => a.corners.some((p) => facet.corners.some((q) => Math.hypot(...sub(p, q)) < 1e-3));
+  return { facet, turn: Math.max(0, ...facets.filter(meets).map((one) => directedDeg(one.normal, facet.normal))) };
+}
+
+/**
+ * `convexEdge` where a face is curved: the two faces' triangles beside the edge's middle. Facets meet at an angle on a
+ * smooth seam too, about half of what each face turns from one facet to the next, so only a fold well over that is an edge.
+ */
+function foldAt(edge: EdgeRow, faces: readonly FaceRow[], mesh: FaceMesh): boolean | null {
+  const touching = faces.filter((face) => edgeOnFace(edge, face, mesh) && onRim(edge, rimOf(mesh, face.index)));
+  if (touching.length !== 2) return null;
+  const [a, b] = touching.map((face) => facetBeside(mesh, face.index, edge.mid));
+  if (!a || !b || directedDeg(a.facet.normal, b.facet.normal) < 2 + 0.7 * (a.turn + b.turn)) return null;
+  const over = Math.max(...b.facet.corners.map((p) => dot(a.facet.normal, sub(p, a.facet.corners[0]!))));
+  const under = Math.min(...b.facet.corners.map((p) => dot(a.facet.normal, sub(p, a.facet.corners[0]!))));
+  return -under > over;
+}
+
 /**
  * Whether the edge is convex (true), concave (false), or neither (null: smooth, a seam between coplanar faces, one
  * face, or a curved face). It reads the two flat faces that meet at the edge: walking from the edge into the second
  * face, a convex edge falls behind the first face's plane and a concave one rises in front of it. Only those two
- * faces are read, so the rest of the part does not matter.
+ * faces are read, so the rest of the part does not matter. Where a face is curved its mesh beside the edge is read (`foldAt`).
  */
 function convexEdge(edge: EdgeRow, faces: readonly FaceRow[], mesh?: FaceMesh): boolean | null {
   const touching = faces.filter((face) => face.kind === "plane" && face.normal && edgeOnFace(edge, face));
-  if (touching.length < 2) return null;
+  if (touching.length < 2) return mesh ? foldAt(edge, faces, mesh) : null;
   const along = unit(sub(edge.end, edge.start)) ?? (edge.dir ? unit(edge.dir) : null);
   if (!along) return null;
   let verdict: boolean | null = null;

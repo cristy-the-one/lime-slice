@@ -445,6 +445,7 @@ jobs:
           node --experimental-strip-types mcp/gear-train-occt.test.ts
           # A shape that stands apart from the part (separate: true), by every step that adds, over MCP and in a run in the window.
           node --experimental-strip-types mcp/separate-piece-occt.test.ts
+          node --experimental-strip-types mcp/edge-picks-occt.test.ts
           # Contact in poses with exact: the kernel's word at the answer and past it, on a flat pallet and a round pin.
           node --experimental-strip-types mcp/contact-occt.test.ts
           node --experimental-strip-types mcp/assembly-friction-occt.test.ts

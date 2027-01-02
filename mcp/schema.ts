@@ -2477,7 +2477,7 @@ export const TOOLS: ToolSpec[] = [
         minWallMm: { type: "number", minimum: 0.1, maximum: 20, description: "Thinnest wall to accept. Default twice the nozzle." },
         surfaces: { type: "boolean", description: "Also continuity counts (g0, g1, g2, gaps), surface health, and sharp vertices. detail: true lists every sampled edge, the worst first, up to 256. When surfaces cannot be read, surfaces says why." },
         detail: { type: "boolean", description: "With surfaces: list every sampled edge. With assembly: every part of a group. Without it, only the counts." },
-        interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the nearest gap given as gapMm (as measure {object, to} gives it), or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
+        interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. crossingsOnly: true lists only the crossings. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the nearest gap given as gapMm (as measure {object, to} gives it), or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
         exact: { type: "boolean", description: "With interference: each pair the mesh pass did not clear, touches included, measured by the kernel's common volume; under 0.01 mm³ is a touch." },
         crossingsOnly: { type: "boolean", description: "With interference: omit touches; unmeasured pairs stay." },
         shadow: {
@@ -2803,6 +2803,7 @@ export const TOOLS: ToolSpec[] = [
       camera: { description: "Camera name or direction and optional up." },
       longEdge: { type: "integer", minimum: 32, maximum: 3840, description: "Long side, pixels. To 1920 without raytrace." },
       aspect,
+      smooth: { type: "boolean", description: "Smooth shading on curves (default true); false for cut glass." },
       raytrace,
       background: { type: "string", description: "#rrggbb. Overrides the script." },
       colours: { type: "object", description: "Step label to #rrggbb. A label on one part tints that part; any other is skipped, with a warning. Without out, nothing is drawn and the reply warns." },
