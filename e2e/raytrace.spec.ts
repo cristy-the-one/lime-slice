@@ -199,7 +199,7 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
   expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", engine: "eevee", denoise: 0, samples: 1, live: { moving: true, optix: false } });
   // At rest samples add up to the saved count.
-  const rest = () => frames.slice(frames.findLastIndex((frame) => frame.live.start)).reduce((sum, frame) => sum + frame.samples, 0);
+  const rest = () => frames.slice(frames.map((frame) => frame.live.start).lastIndexOf(true)).reduce((sum, frame) => sum + frame.samples, 0);
   await expect.poll(rest).toBe(64);
   expect(frames.at(-1)).toMatchObject({ lighting: "night", denoise: 72, live: { moving: false } });
   await page.locator("#rtLiveSettings").click();
