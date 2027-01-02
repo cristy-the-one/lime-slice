@@ -1,9 +1,10 @@
 //! Shapes, and where they stand. A shape keeps its triangles and their tree in its own millimetres, wherever its parts
 //! stand; a small tree on top holds the placed parts. So a part that moves costs its place, never its triangles.
 //! `cuda/raytrace_cuda.cu` walks the same two trees: change both.
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use super::*;
+use crate::cuda::ShapeHandle;
 
 /// The way from one place to another: three rows of four.
 pub(crate) type Way = [f32; 12];
@@ -267,10 +268,12 @@ pub(crate) fn subdivide<T: Item>(nodes: &mut Vec<GpuBvhNode>, items: &mut [T], i
 pub(crate) struct Shape {
     pub(crate) nodes: Vec<GpuBvhNode>,
     pub(crate) tris: Vec<GpuTriangle>,
+    /// The same on the card, for as long as a scene there needs it.
+    pub(crate) on_card: Mutex<Weak<ShapeHandle>>,
 }
 
 impl Shape {
-    pub(crate) fn new(mut tris: Vec<GpuTriangle>) -> Self { Self { nodes: build_tree(&mut tris), tris } }
+    pub(crate) fn new(mut tris: Vec<GpuTriangle>) -> Self { Self { nodes: build_tree(&mut tris), tris, on_card: Mutex::default() } }
 
     /// How far the shape reaches along `way`, by its corners: the box of a turned box would be too large.
     fn reach(&self, way: Vec3) -> f32 {

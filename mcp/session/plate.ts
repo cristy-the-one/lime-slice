@@ -13,7 +13,7 @@ import { ID_MATRIX, offBed, placeMesh, type Bounds, type Mat3 } from "../../src/
 import { refreshLinks, removedMember, saneChains, type ChainObject } from "../../src/chain.ts";
 import { page } from "../../src/modeling/model-calls.ts";
 import { placeOnPlate, placedBounds } from "../../src/modeling/placing.ts";
-import { copyPose, IDENTITY_POSE } from "../../src/model-space.ts";
+import { bedPose, copyPose, IDENTITY_POSE } from "../../src/model-space.ts";
 import { pathTo, toolKeys } from "../../src/model-tree.ts";
 import { ARRANGE_GAP_MM, arrangedObjects, printedObjects, prints, type PlateObject as SliceObject } from "../../src/plate.ts";
 import { sequentialClearance } from "../../src/settings-rules.ts";
@@ -339,8 +339,10 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean, f
  */
 function placed(this: Session, obj: PlateObject) {
   const printer = this.printer();
-  const shown = obj.bytes.byteLength === 0 ? this.shownMesh(obj) : null;
-  return placeMesh(shown?.source ?? obj.source, obj.orient, obj.scale, printer.bedX, printer.bedY, obj.centered, obj.offset);
+  const { source, seatMm } = (obj.bytes.byteLength === 0 ? this.shownMesh(obj) : null) ?? obj;
+  const placement = placeMesh(source, obj.orient, obj.scale, printer.bedX, printer.bedY, obj.centered, obj.offset);
+  // The mesh before it was placed, and its way there: what the raytracer draws.
+  return Object.assign(placement, { shown: { mesh: source, pose: bedPose(placement.pose, obj.scale), seat: seatMm } });
 }
 
 function overlaps(this: Session, obj: PlateObject): boolean {

@@ -4,6 +4,7 @@ pub mod cuda;
 mod denoise;
 mod live;
 mod pattern;
+mod shapes;
 mod tree;
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::denoise::{clean, Clean, Pixel};
 use crate::cuda::{GpuBvhNode, GpuEmitterFace, GpuLight, GpuMaterial, GpuRenderParams, GpuTriangle, ResidentGpuScene};
+use crate::shapes::{NewShape, Shapes, SHAPES};
 use crate::tree::{Hit, Placed, Ray, Shape, Way, World};
 
 // ---------------- Fast f32 Vec3 & Math ----------------
@@ -932,7 +934,10 @@ static LAST_STILL: Mutex<StillSlot> = Mutex::new(StillSlot { serial: 0, image: N
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartInput {
-    pub stl_b64: String,
+    #[serde(default)]
+    stl_b64: String,
+    /// The name of a shape sent with this request or an earlier one, in place of an STL.
+    shape: Option<String>,
     /// The base colour, `#rrggbb`.
     #[serde(default)]
     pub color: String,
@@ -1042,6 +1047,12 @@ pub struct FrameRequest {
 #[serde(rename_all = "camelCase")]
 pub struct OneShotRequest {
     pub parts: Vec<PartInput>,
+    /// The shapes that come with this request, in the order their numbers follow each other.
+    #[serde(default)]
+    shapes: Vec<NewShape>,
+    /// Another picture of these parts comes next: they stay on the card until then.
+    #[serde(default)]
+    more: bool,
     #[serde(default = "def_engine")]
     pub engine: String,
     #[serde(default = "def_device")]
@@ -1202,7 +1213,8 @@ fn default_lights(bounds: Aabb) -> Vec<GpuLight> {
     ]
 }
 
-fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> {
+/// The scene of the parts, whose shapes come in the same order.
+fn build_scene_data(parts: &[PartInput], shapes: Vec<Arc<Shape>>, floor: &str, fit: Option<Fit>) -> Result<SceneData, String> {
     // A film may hide every part for a frame. Its fixed bounds still place the camera and floor.
     if parts.is_empty() && fit.is_none() {
         return Err("No parts on the plate to render.".to_string());
@@ -1219,19 +1231,7 @@ fn build_scene_data(parts: &[PartInput], floor: &str, crease: f32, fit: Option<F
         mats.push(m);
     }
 
-    // Every shape at the same time: read, smoothed, and its tree grown.
-    let mut placed = parts
-        .par_iter()
-        .enumerate()
-        .map(|(idx, p)| {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(p.stl_b64.as_bytes())
-                .map_err(|e| format!("Invalid STL base64 on part {idx}: {e}"))?;
-            let mut tris = parse_stl_bytes(&bytes);
-            compute_smooth_normals(&mut tris, crease);
-            Placed::new(Arc::new(Shape::new(tris)), p.pose.as_ref(), false)
-        })
-        .collect::<Result<Vec<Placed>, String>>()?;
+    let mut placed = parts.par_iter().zip(shapes).map(|(p, shape)| Placed::new(shape, p.pose.as_ref(), false)).collect::<Result<Vec<Placed>, String>>()?;
     for ((m, at), p) in mats.iter_mut().zip(&placed).zip(parts) { m.frame = at.pattern_frame(&p.look.frame, p.pose.as_ref()); }
 
     let mut subject_bounds = placed.iter().fold(Aabb::empty(), |all, p| all.grow_box(p.bounds));
@@ -1406,7 +1406,7 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
     let req: UploadSceneRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid scene upload request: {e}"))?;
     let started = Instant::now();
-    let scene = build_scene_data(&req.parts, &req.floor, req.crease, None)?;
+    let scene = build_scene_data(&req.parts, shapes::drawn(&req.parts, req.crease)?, &req.floor, None)?;
     let tri_count = scene.triangles();
     let has_gpu = scene.gpu_for(&req.device)?.is_some();
 
@@ -1500,13 +1500,19 @@ pub fn render_session_rgba(payload: &str) -> Result<RenderedFrame, String> {
     })
 }
 
-pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
+/// One picture. `meshes` holds the corners of the shapes that come with the request, nine 32-bit floats a triangle. Where a
+/// part names a shape that is not here, the reply is only `missing`, and nothing is drawn.
+pub fn render_oneshot_json(payload: &str, meshes: &[u8]) -> Result<String, String> {
     static NEXT_STILL: AtomicU64 = AtomicU64::new(1);
     let serial = NEXT_STILL.fetch_add(1, Ordering::Relaxed);
     let req: OneShotRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid render request: {e}"))?;
     let started = Instant::now();
-    let scene = build_scene_data(&req.parts, &req.floor, req.crease, req.fit)?;
+    let shapes = match Shapes::find(&req.parts, req.crease, &req.shapes, meshes)? {
+        Ok(shapes) => shapes,
+        Err(missing) => return Ok(json!({ "ok": false, "missing": missing }).to_string()),
+    };
+    let scene = build_scene_data(&req.parts, shapes, &req.floor, req.fit)?;
     let w = req.width.clamp(64, 3840);
     let h = req.height.clamp(64, 3840);
     let mut params = build_camera_params(
@@ -1515,6 +1521,7 @@ pub fn render_oneshot_json(payload: &str) -> Result<String, String> {
     );
     req.finish.apply(&mut params)?;
     let (pixels, device) = render_pixels(&scene, &params, &req.device)?;
+    SHAPES.lock().unwrap_or_else(|e| e.into_inner()).on_card = scene.gpu.get().and_then(Option::as_ref).filter(|_| req.more).map_or_else(Vec::new, ResidentGpuScene::shapes);
     let still = Still::new(scene, params, pixels);
     let (field, encoded) = if req.return_rgb {
         ("rgbB64", base64::engine::general_purpose::STANDARD.encode(still.at(req.finish.denoise)))

@@ -1,7 +1,7 @@
 //! Dynamic FFI loader for `lime_raytrace_cuda.dll` with resident-VRAM scene handles.
 
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::denoise::Pixel;
 use crate::tree::{Shape, Way};
@@ -260,16 +260,23 @@ struct SceneHandle(*mut c_void);
 unsafe impl Send for SceneHandle {}
 
 /// A shape in the card's memory: its nodes, then its triangles.
-struct ShapeHandle(*mut c_void);
+pub(crate) struct ShapeHandle(*mut c_void);
 
 // SAFETY: an address on the card, which only the library reads.
 unsafe impl Send for ShapeHandle {}
 unsafe impl Sync for ShapeHandle {}
 
 impl ShapeHandle {
-    fn upload(a: &CudaApi, shape: &Shape) -> Option<Self> {
-        let at = unsafe { (a.shape_create)(shape.nodes.as_ptr(), shape.nodes.len() as u64, shape.tris.as_ptr(), shape.tris.len() as u64) };
-        (!at.is_null()).then_some(Self(at))
+    /// The shape on the card: put there once, however many parts and scenes show it.
+    fn of(a: &CudaApi, shape: &Shape) -> Option<Arc<Self>> {
+        let mut on_card = shape.on_card.lock().unwrap_or_else(|e| e.into_inner());
+        on_card.upgrade().or_else(|| {
+            let at = unsafe { (a.shape_create)(shape.nodes.as_ptr(), shape.nodes.len() as u64, shape.tris.as_ptr(), shape.tris.len() as u64) };
+            if at.is_null() { return None; }
+            let held = Arc::new(Self(at));
+            *on_card = Arc::downgrade(&held);
+            Some(held)
+        })
     }
 }
 
@@ -285,7 +292,7 @@ impl Drop for ShapeHandle {
 pub struct ResidentGpuScene {
     handle: Mutex<SceneHandle>,
     /// The scene points at them: they go after it.
-    _shapes: Vec<Option<ShapeHandle>>,
+    shapes: Vec<Arc<ShapeHandle>>,
 }
 
 fn rgb_buffer_fits(width: u32, height: u32, len: usize) -> bool {
@@ -302,19 +309,21 @@ impl ResidentGpuScene {
         if unsafe { (a.available)() == 0 } {
             return None;
         }
-        let (mut shapes, mut parts) = (Vec::with_capacity(world.parts.len()), Vec::with_capacity(world.parts.len()));
+        let (mut shapes, mut parts) = (Vec::new(), Vec::with_capacity(world.parts.len()));
         for part in &world.parts {
             // A hidden part has no triangles, and the tree no place for it.
-            let shape = if part.shape.nodes.is_empty() { None } else { Some(ShapeHandle::upload(a, &part.shape)?) };
+            let shape = if part.shape.nodes.is_empty() { None } else { Some(ShapeHandle::of(a, &part.shape)?) };
             let nodes: *const c_void = shape.as_ref().map_or(std::ptr::null(), |s| s.0);
             let tris = nodes.wrapping_byte_add(std::mem::size_of_val(&part.shape.nodes[..]));
             parts.push(GpuPart { nodes, tris, out: part.out, back: part.back, one_sided: part.one_sided.into() });
-            shapes.push(shape);
+            shapes.extend(shape);
         }
         let lists = SceneLists { top: (&world.top).into(), parts: (&parts).into(), mats: mats.into(), lights: lights.into(), faces: faces.into(), steps: steps.into() };
         let handle = unsafe { (a.scene_create)(&lists) };
-        (!handle.is_null()).then(|| Self { handle: Mutex::new(SceneHandle(handle)), _shapes: shapes })
+        (!handle.is_null()).then(|| Self { handle: Mutex::new(SceneHandle(handle)), shapes })
     }
+
+    pub(crate) fn shapes(&self) -> Vec<Arc<ShapeHandle>> { self.shapes.clone() }
 
     pub fn render(&self, params: &GpuRenderParams, out_rgb: &mut [u8]) -> bool {
         if !rgb_buffer_fits(params.width, params.height, out_rgb.len()) {

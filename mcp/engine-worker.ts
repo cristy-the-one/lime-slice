@@ -72,7 +72,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
   if (traceHop) hopTrace("worker-recv");
   try {
     let result: string | boolean;
-    const mesh = msg.bytes ? withMesh(msg.arg, msg.bytes) : msg.arg;
+    const mesh = () => withMesh(msg.arg, msg.bytes);
     switch (msg.method) {
       case "version":
         result = engine.version() as string;
@@ -84,7 +84,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         result = JSON.stringify({ path: engine.path, installed: engine.installed });
         break;
       case "meshPreview":
-        result = engine.meshPreview(mesh) as string;
+        result = engine.meshPreview(mesh()) as string;
         break;
       case "modelTree":
         hopTrace("native-start");
@@ -92,7 +92,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         hopTrace("native-end");
         break;
       case "sliceStart":
-        result = engine.sliceStart(mesh) as string;
+        result = engine.sliceStart(mesh()) as string;
         break;
       case "slicePoll":
         result = engine.slicePoll(msg.arg) as string;
@@ -117,7 +117,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         break;
       case "raytrace":
         if (!engine.raytrace) throw new Error(NO_RAYTRACER);
-        result = engine.raytrace(msg.arg) as string;
+        result = engine.raytrace(msg.arg, msg.bytes) as string;
         break;
       case "ribPlanStart":
         result = engine.ribPlanStart!(msg.arg) as string;
@@ -129,7 +129,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         result = engine.ribPlanCancel!(msg.arg) as string;
         break;
       case "skpStart":
-        result = engine.skpStart!(mesh) as string;
+        result = engine.skpStart!(mesh()) as string;
         break;
       case "skpPoll":
         result = engine.skpPoll!(msg.arg) as string;

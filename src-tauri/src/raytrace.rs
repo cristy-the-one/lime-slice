@@ -41,7 +41,7 @@ pub async fn raytrace_render_frame(payload: String) -> Result<tauri::ipc::Respon
 
 #[tauri::command]
 pub async fn raytrace_render(payload: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || lime_raytrace::render_oneshot_json(&payload))
+    tauri::async_runtime::spawn_blocking(move || lime_raytrace::render_oneshot_json(&payload, &[]))
         .await
         .map_err(|e| e.to_string())?
 }

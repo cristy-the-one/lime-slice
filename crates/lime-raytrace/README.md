@@ -42,6 +42,8 @@ A shape's triangles and the tree over them are in its own millimetres (`src/tree
 
 A part of a request may carry `pose`, three rows of four from its mesh to the scene. Stretched and mirrored poses work; one that leaves a part flat is refused. Without a pose the mesh stands where it was drawn.
 
+MCP sends each shape once (`mcp/raytrace.ts`, `src/shapes.rs`). A part goes over as the name of its shape, a hash of the mesh, and its pose. Where the renderer does not hold a shape, it draws nothing and replies with `missing`; the same request then comes again with those meshes, as 32-bit floats beside the JSON. So nobody has to keep count of what the other side holds, also after the renderer was stopped. A shape is forgotten after 16 pictures without it. While `more` says that another picture follows, the shapes also stay on the card.
+
 ### Glass and edges
 
 - A lamp shines through clear glass (more than 85 % clear): its shadow ray passes, tinted by every surface. A path that then finds the same lamp straight through the glass does not count it again.

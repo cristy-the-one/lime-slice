@@ -5,8 +5,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
-import { applyPose, inversePose, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
-import { boundsOf } from "../../src/mesh-place.ts";
+import { applyPose, IDENTITY_POSE, inversePose, posedBounds, seatLift, thenPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { unionBox } from "../../src/export-facts.ts";
 import { lookOf, ownColour, seeThrough } from "../../src/looks.ts";
 import { linearColour } from "../../src/material-nodes.ts";
@@ -18,7 +17,7 @@ import { ProtocolError } from "../engine.ts";
 import { layerPaths, pathsPng, type LayerStress, pathsSvg } from "../layer-out.ts";
 import { replyOffset } from "../../src/bed-offset.ts";
 import { pngFromRgb, renderMesh, readAspect, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
-import { lampsRefusal, pictured, RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions } from "../raytrace.ts";
+import { lampsRefusal, RaytraceError, raytraceParts, raytraceRgb, type RaytraceOptions, type Shown } from "../raytrace.ts";
 import type { DimSpec } from "../render-dims.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
@@ -99,12 +98,9 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const spans = parts && !raytrace ? viewSpans(parts) : null;
   const multi = input.view === "assembly" || input.view === "print";
   const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
-  const meshes = parts?.map((part) => part.positions) ?? [
-    fit ? posedPositions(solidMesh ? obj.solid!.positions : obj.source, solidMesh ? obj.modelPose : thenPose(seatLift(obj.seatMm), obj.modelPose))
-      : solidMesh ? obj.solid!.positions : this.placed(obj).positions,
-  ];
+  const shown = parts ?? [fit ? asModelled(obj) : solidMesh ? viewPart(obj.id, { mesh: obj.solid!.positions, pose: IDENTITY_POSE }) : onBed(this, obj)];
   // The raytracer needs separate materials. Avoid copying the entire assembly into another triangle buffer.
-  const mesh = raytrace ? null : parts ? joinedPositions(meshes) : meshes[0]!;
+  const mesh = raytrace ? null : parts ? joinedPositions(parts.map((part) => part.positions)) : shown[0]!.positions;
   const looks = this.renderLooks(obj, multi ? { ...input, colours: undefined } : input, solidMesh);
   if ("reason" in looks) return refuse("bad-view", looks.reason);
   // A seated spring at its length is a smooth tube: no edge lines along its wire's facets.
@@ -160,10 +156,9 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const own = new Map(rows.filter((row) => ownColour(row) && !chosen.has(row.id)).map((row) => [row.id, colourRgb(ownColour(row)!)] as const));
   /** A part's pattern where the picture has the part. */
   const patternOf = (id: string) => {
-    const at = rows.findIndex((row) => row.id === id), row = rows[at]!, program = colourProgram(lookOf(row).look), placed = meshes[at];
-    if (!program || !placed) return {};
-    const pose = pictured(row, placed);
-    return pose ? { pattern: { program, own: linearColour(ownColour(row) ?? "#b8c0cc"), toPart: inversePose(pose) } } : {};
+    const at = rows.findIndex((row) => row.id === id), row = rows[at]!, program = colourProgram(lookOf(row).look), one = shown[at];
+    if (!program || !one || one.spring) return {};
+    return { pattern: { program, own: linearColour(ownColour(row) ?? "#b8c0cc"), toPart: inversePose(thenPose(seatLift(-(one.seat ?? 0)), one.pose)) } };
   };
   if (mesh && (chosen.size > 0 || own.size > 0)) {
     looks.options.partTints = [];
@@ -203,11 +198,11 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
   const views: { camera: string; path: string; width: number; height: number }[] = [];
   const pictures: InlineImage[] = [];
   let dimRows: Record<string, unknown>[] | undefined;
-  const tracedParts = raytrace && raytraceParts(rows, meshes, chosen);
+  const tracedParts = raytrace && raytraceParts(rows, shown, chosen);
   if (tracedParts?.length === 0) return refuse("no-mesh", "There are no visible parts to raytrace.");
   const dark = lampsRefusal(rows, raytrace);
   if (dark) return refuse("bad-view", dark);
-  const traceFit = raytrace && (fit ?? unionBox(meshes.map((part, i) => visibleInRender(rows[i]!) && part.length >= 9 ? boundsOf(part) : null)));
+  const traceFit = raytrace && (fit ?? unionBox(shown.map(({ mesh, pose }, i) => visibleInRender(rows[i]!) && mesh.length >= 9 ? posedBounds(mesh, pose) : null)));
   const pending: { path: string; png: Uint8Array }[] = [];
   for (const [index, { label, camera }] of cameras.entries()) {
     let drawn: ReturnType<typeof renderMesh>;
@@ -215,7 +210,7 @@ async function renderView(this: Session, input: Record<string, unknown>, meta?: 
     if (raytrace && tracedParts && traceFit) {
       this.noteStage(`Raytracing view ${index + 1}/${cameras.length}`, index / cameras.length);
       try {
-        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, ...(aspect === undefined ? {} : { aspect }), smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, meta?.signal);
+        const result = await raytraceRgb(this.engine, tracedParts, { camera, fit: traceFit, edge, ...(aspect === undefined ? {} : { aspect }), smooth: looks.options.smooth }, { backdrop: input.background as string | undefined, ...raytrace }, index + 1 < cameras.length, meta?.signal);
         actual = result.raytrace;
         const { rgb, width, height } = result;
         drawn = { png: pngFromRgb(rgb, width, height), width, height };
@@ -340,24 +335,41 @@ function viewMesh(this: Session, obj: PlateObject, view: "assembly" | "print"): 
 }
 
 /**
- * Each part of a view's joined mesh, in its order: its triangles there, and whether it is a seated spring drawn at its
+ * A part of a view: its mesh and where that stands, its triangles there, and whether it is a seated spring drawn at its
  * length (its own mesh, which part tints count and the renderer draws smooth, `RenderOptions.smoothSpans`).
  */
-function viewParts(session: Session, obj: PlateObject, view: "assembly" | "print"): { id: string; positions: Float32Array; spring: boolean }[] {
+interface ViewPart extends Shown { id: string; readonly positions: Float32Array; spring: boolean }
+
+function viewPart(id: string, shown: Shown, spring = false): ViewPart {
+  let positions: Float32Array | undefined;
+  return { id, ...shown, spring, get positions() { return positions ??= shown.pose === IDENTITY_POSE ? shown.mesh : posedPositions(shown.mesh, shown.pose); } };
+}
+
+function onBed(session: Session, row: PlateObject): ViewPart {
+  const placed = session.placed(row);
+  return { id: row.id, ...placed.shown, spring: false, get positions() { return placed.positions; } };
+}
+
+/** A part at its pose in model space. */
+function asModelled(row: PlateObject): ViewPart {
+  const solid = row.solid && row.solid.positions.length >= 9;
+  return viewPart(row.id, solid ? { mesh: row.solid!.positions, pose: row.modelPose } : { mesh: row.source, pose: thenPose(seatLift(row.seatMm), row.modelPose), seat: row.seatMm });
+}
+
+/** Each part of a view's joined mesh, in its order. */
+function viewParts(session: Session, obj: PlateObject, view: "assembly" | "print"): ViewPart[] {
   const shown = viewRows(session, obj, view);
-  if (view === "print") return shown.map((row) => ({ id: row.id, positions: session.placed(row).positions, spring: false }));
+  if (view === "print") return shown.map((row) => onBed(session, row));
   // A seated spring is drawn at the length its seats give it there, not at its print length (docs/plan-spring.md §4).
   const springs = springsAtLength(session, assemblyOf(session.liveAssemblies(), obj.id));
   return shown.map((row) => {
     const spring = springs.get(row.id);
-    if (spring?.mesh) return { id: row.id, positions: posedPositions(spring.mesh, spring.solved.worldPose), spring: true };
-    const solid = row.solid && row.solid.positions.length >= 9;
-    return { id: row.id, positions: posedPositions(solid ? row.solid!.positions : row.source, solid ? row.modelPose : thenPose(seatLift(row.seatMm), row.modelPose)), spring: false };
+    return spring?.mesh ? viewPart(row.id, { mesh: spring.mesh, pose: spring.solved.worldPose }, true) : asModelled(row);
   });
 }
 
 /** Triangle spans of a joined view mesh, one per part in order, with whether each is a spring drawn at its length. */
-function viewSpans(parts: readonly { id: string; positions: Float32Array; spring: boolean }[]): { id: string; start: number; end: number; spring: boolean }[] {
+function viewSpans(parts: readonly ViewPart[]): { id: string; start: number; end: number; spring: boolean }[] {
   let start = 0;
   return parts.map((part) => {
     const end = start + part.positions.length / 9;

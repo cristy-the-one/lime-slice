@@ -108,8 +108,11 @@ export interface Engine {
   pareto(body: string): string | Promise<string>;
   /** One sliced stress study: the same JSON `lime_sim_bridge::study_json` reads. */
   simStudy(body: string): string | Promise<string>;
-  /** One raytraced still or animation frame, optional on older engines. */
-  raytrace?(body: string, signal?: AbortSignal): string | Promise<string>;
+  /**
+   * One raytraced still or animation frame, optional on older engines. `meshes`: the corners of the shapes the body lists,
+   * 32-bit floats. The reply is only `missing` where a part names a shape the renderer does not hold.
+   */
+  raytrace?(body: string, meshes?: Uint8Array, signal?: AbortSignal): string | Promise<string>;
   /**
    * Auto ribs (`lime_sim_bridge::ribs`): start a plan as a job from `ribWall`'s request plus rules, goal and options
    * (`{id}` or `{error}`); poll it for its stage, fraction, the progress events since the last poll and, once done, the
@@ -148,7 +151,7 @@ type NativeExports = {
   calibrate?: (body: string) => string;
   pareto?: (body: string) => string;
   simStudy?: (body: string) => string;
-  raytrace?: (body: string) => string;
+  raytrace?: (body: string, meshes?: Uint8Array) => string;
   ribPlanStart?: (body: string) => string;
   ribPlanPoll?: (id: string) => string;
   ribPlanCancel?: (id: string) => string;
@@ -519,14 +522,14 @@ export function loadEngineWorker(root: string): Engine {
     calibrate: (body) => slice.call("calibrate", body) as Promise<string>,
     pareto: (body) => slice.call("pareto", body) as Promise<string>,
     simStudy: (body) => slice.call("simStudy", body) as Promise<string>,
-    async raytrace(body, signal) {
+    async raytrace(body, meshes, signal) {
       // Queue in the parent, so killing a running native call never drops another request waiting in the same worker.
       signal?.throwIfAborted();
       let active = false;
       const task = renderQueue.then(() => {
         signal?.throwIfAborted();
         active = true;
-        return renderer.call("raytrace", body) as Promise<string>;
+        return renderer.call("raytrace", body, meshes) as Promise<string>;
       });
       const finish = () => { active = false; };
       renderQueue = task.then(finish, finish);
