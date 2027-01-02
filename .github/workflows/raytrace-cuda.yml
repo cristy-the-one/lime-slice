@@ -17,7 +17,7 @@ jobs:
   cuda:
     name: Build and load the Windows raytracer DLL
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       # Use the release script on the release runner. This check is strict even

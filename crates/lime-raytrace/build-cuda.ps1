@@ -26,7 +26,7 @@ Push-Location -LiteralPath $dir.FullName
 try {
     $optix = if ($OptixInclude) { @('-DLIME_OPTIX', '-DNOMINMAX', '-I', $OptixInclude, '-ladvapi32', '-lcfgmgr32') } else { @() }
     & $nvcc.Source @optix --std c++17 --compiler-bindir (Split-Path -Parent $compiler) --shared --cudart static `
-        -O3 "-arch=$Architecture" $source -o lime_raytrace_cuda.dll
+        -O3 --threads 0 "-arch=$Architecture" $source -o lime_raytrace_cuda.dll
     if ($LASTEXITCODE -ne 0) { throw "nvcc failed with exit code $LASTEXITCODE." }
     Write-Output (Join-Path $dir.FullName 'lime_raytrace_cuda.dll')
 } finally {
