@@ -7,7 +7,7 @@ import type { Box } from "../modeling/anchors.ts";
 import { parseUnread, reportedColumn, unreadKeys, type RecipeCallSite, type RecipeReply } from "./host.ts";
 import type { ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
-import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, replayNote, type QueueKind, type QueuePort } from "./queue.ts";
+import { groupSkipsMesh, guardReadsBefore, liteSolid, planGroups, queuedGuard, queueSummary, RecipeQueue, readsAssembly, replayNote, type QueueKind, type QueuePort } from "./queue.ts";
 import { runInOne, type StepsPort } from "../modeling/run-steps.ts";
 import { done, eq } from "../test-kit.ts";
 
@@ -277,5 +277,8 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   eq("two pins that lose the part are refused, and taken back", await run(50), [false, "step-guard", true, 1]);
   eq("two pins that fit stay", await run(3110), [true, undefined, false, 2]);
 }
+
+// A check of the assembly reads parts the call does not name: theirs must be built first (the anneal findings, 2).
+eq("what reads the assembly", [readsAssembly("model_check", { object: "a", interference: true }), readsAssembly("model_place", { object: "a", until: { dir: 1 } }), readsAssembly("model_check", { object: "a" }), readsAssembly("model_check", { interference: false }), readsAssembly("model_apply", { sweep: 1 })], [true, true, false, false, false]);
 
 done("queue: all passed");

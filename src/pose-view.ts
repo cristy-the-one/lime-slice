@@ -148,6 +148,8 @@ export interface PoseView {
   reveal(id: string, left: number): void;
   getCameraState(): PoseCameraState;
   onCameraChange(cb: ((cam: PoseCameraState) => void) | null): void;
+  /** A raytraced picture covers the view, so its own is not drawn. */
+  setCovered(on: boolean): void;
   /** Frame every part, from the front right and above, as Model frames its solid. */
   frameAll(): void;
   resize(): void;
@@ -856,6 +858,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   }
   controls.addEventListener("change", () => emitCameraChange());
 
+  let covered = false;
   let running = false;
   let still = 0;
   function kick() {
@@ -883,7 +886,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       // The rings and the slide arrow draw last, over the selection and hover outlines (drawOnTop).
       const handles = gizmos.visible && gizmos.children.length > 0;
       if (handles) gizmos.visible = false;
-      renderer.render(scene, camera);
+      // Under a raytraced picture the parts are not drawn: nobody sees them, and a big scene takes the card's time.
+      if (covered) scene.updateMatrixWorld();
+      else renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
       if (pairOutline && (pair.length || meeting.length)) {
@@ -1738,6 +1743,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     getCameraState,
     onCameraChange(cb) {
       cameraChangeCb = cb;
+    },
+    setCovered(on) {
+      if (covered === on) return;
+      covered = on;
+      if (!on) kick();
     },
   };
 }

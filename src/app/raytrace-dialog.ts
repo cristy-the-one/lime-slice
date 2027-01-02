@@ -61,6 +61,8 @@ interface RaytraceReply {
 interface RaytraceInfo {
   available: boolean;
   cudaDll?: boolean;
+  /** An RTX card whose driver brings OptiX. */
+  optix?: boolean;
   reason?: string;
 }
 
@@ -81,6 +83,8 @@ interface SavedRaytracePrefs extends Lighting {
   clay: boolean;
   fov: number;
   exposure: number;
+  /** What cleans Live's frames: our own filter, or OptiX on an RTX card. */
+  liveDenoiser: "lime" | "optix";
 }
 
 const DEFAULT_PREFS: SavedRaytracePrefs = {
@@ -98,6 +102,7 @@ const DEFAULT_PREFS: SavedRaytracePrefs = {
   lighting: "day",
   denoise: false,
   denoiseStrength: 50,
+  liveDenoiser: "lime",
 };
 
 export function loadRaytracePrefs(): SavedRaytracePrefs {
@@ -121,6 +126,7 @@ export function loadRaytracePrefs(): SavedRaytracePrefs {
     backdrop: typeof parsed.backdrop === "string" && /^#[\da-f]{6}$/i.test(parsed.backdrop) ? parsed.backdrop : undefined,
     denoise: parsed.denoise === true,
     denoiseStrength: Math.round(number(parsed.denoiseStrength, 1, 100, 50)),
+    liveDenoiser: parsed.liveDenoiser === "optix" ? "optix" : "lime",
   };
 }
 
@@ -315,7 +321,7 @@ function ensureStyles(): void {
   document.head.append(style);
 }
 
-async function queryInfo(): Promise<RaytraceInfo> {
+export async function queryInfo(): Promise<RaytraceInfo> {
   try {
     if (isTauri()) {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -642,6 +648,7 @@ export function openRaytraceDialog(): void {
       clay: clayInput.checked,
       fov: Math.max(15, Math.min(90, Number(fovInput.value) || 40)),
       exposure: Math.max(0.2, Math.min(64, Number(expInput.value) || 1.05)),
+      liveDenoiser: loadRaytracePrefs().liveDenoiser,
     };
   }
   // Only process a full still. Coalesce edits while the backend filters the original pixels.

@@ -102,6 +102,12 @@ const TOOL_KINDS = new Set(["boolean", "extrude", "revolve", "loft"]);
 /** Fields that read the part's faces or edges as it stands: such an op is built in its place, never queued. */
 const READS_PART = new Set(["face", "faceIndex", "faces", "upTo", "onFace", "nearPoint", "edges", "fromNode", "select", "anchor"]);
 
+/** Whether a call looks at parts beside those it names: a check of the assembly, a contact sought, gears that mesh. */
+export function readsAssembly(tool: string, args: Record<string, unknown>): boolean {
+  const asks = tool === "model_check" ? ["interference", "sweep", "assembly"] : tool === "model_place" ? ["until", "gears"] : [];
+  return asks.some((key) => args[key] !== undefined && args[key] !== false);
+}
+
 /** Whether a typed op could be a queued tool: a boolean, extrude, revolve or loft that names no face, edge or anchor. */
 export function queueableOp(raw: Record<string, unknown>): boolean {
   // One boolean of many tools could not say which of them may stand apart.
@@ -354,7 +360,8 @@ export class RecipeQueue {
     const own = ["solid_new", "log", "data", "footprint", "native_geometry", "text_outline", "mesh_at_end"].includes(site.tool);
     const named = this.named(site.args, !own);
     const addressed = typeof site.args.object === "string" || Array.isArray(site.args.objects) || this.selected() !== null;
-    const parts = named.length > 0 || addressed ? named : own ? [] : [...this.queues.keys()];
+    // A check of the assembly reads its other parts too, which the call does not name.
+    const parts = readsAssembly(site.tool, site.args) ? [...this.queues.keys()] : named.length > 0 || addressed ? named : own ? [] : [...this.queues.keys()];
     if (parts.length > 0 && this.asideOf(site, parts)) {
       // The part's box in the reply would be that of the part without what is queued, so it is left out.
       const reply = await inner(site);

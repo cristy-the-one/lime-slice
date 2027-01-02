@@ -156,7 +156,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   if (typed) { this.animations.set(name, record); this.autosaveDirty = true; }
   if (!out) return finish({ ...summary, ...(await keepNow()), rig: rig.map(({ name, parent, joint, aligned }) => ({ name, parent, joint, ...(aligned === undefined ? {} : { aligned }) })) });
   const trace = raytrace && { ...raytrace, backdrop: (backdrop ?? result.background) as string | undefined };
-  const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, still: input.camera !== undefined, longEdge: input.longEdge, aspect: input.aspect, background, raytrace: trace, ...looks }, meta);
+  const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, still: input.camera !== undefined, longEdge: input.longEdge, aspect: input.aspect, smooth: input.smooth !== false, background, raytrace: trace, ...looks }, meta);
   if ("ok" in written) return written;
   const kept = await keepNow();
   const keptAs = "kept" in kept ? kept.kept as { id: string } : undefined;
@@ -197,7 +197,7 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
  * drawn at a time on worker threads (mcp/frame-pool.ts); this thread writes them, in order.
  * Shared by pose_animate and motion_run. `background` is that of a frame with none of its own.
  */
-async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; still?: boolean; longEdge?: unknown; aspect?: unknown; background: [number, number, number]; raytrace?: RaytraceOptions } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
+async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; still?: boolean; longEdge?: unknown; aspect?: unknown; smooth?: boolean; background: [number, number, number]; raytrace?: RaytraceOptions } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
   const out = options.out;
   if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   if (!sampled.bounds) return refuse("no-mesh", "The assembly has no renderable geometry.");
@@ -231,7 +231,7 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   const headBackground = frameBackground(options, sampled.frames[0]!);
   const drawCount = files.length ? sampled.frames.length : loopCount;
   const job: FrameJob = {
-    scene: { parts, camera: read.camera, ...(options.still ? { still: true as const } : {}), edge, ...(aspect === undefined ? {} : { aspect }), fit, fps: sampled.fps, background: options.background, headBackground, loopCount, png: files.length > 0, gif: !!gifPath, apng: !!apngPath, ...(options.partColours ? { partColours: options.partColours } : {}) },
+    scene: { parts, camera: read.camera, ...(options.still ? { still: true as const } : {}), edge, ...(aspect === undefined ? {} : { aspect }), ...(options.smooth === false ? { smooth: false } : {}), fit, fps: sampled.fps, background: options.background, headBackground, loopCount, png: files.length > 0, gif: !!gifPath, apng: !!apngPath, ...(options.partColours ? { partColours: options.partColours } : {}) },
     frames: sampled.frames, count: drawCount,
   };
   const written: string[] = [];

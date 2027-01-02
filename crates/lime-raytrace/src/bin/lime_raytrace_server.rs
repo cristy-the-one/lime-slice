@@ -178,6 +178,8 @@ fn handle_client(mut stream: TcpStream) {
                 let headers = [
                     ("X-Render-Ms", frame.elapsed_ms.to_string()),
                     ("X-Render-Device", frame.device.to_string()),
+                    ("X-Render-Samples", frame.samples.to_string()),
+                    ("X-Render-Denoiser", frame.denoiser.to_string()),
                     ("X-Render-Width", frame.width.to_string()),
                     ("X-Render-Height", frame.height.to_string()),
                 ];

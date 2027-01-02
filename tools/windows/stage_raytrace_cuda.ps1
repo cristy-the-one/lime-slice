@@ -43,13 +43,20 @@ foreach ($package in $packages) {
 $env:CUDA_PATH = $root.FullName
 $env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
 $out = Join-Path $PSScriptRoot '..\..\target\raytrace-cuda'
-& "$PSScriptRoot\..\..\crates\lime-raytrace\build-cuda.ps1" -OutputDirectory $out -Architecture all-major
+# NVIDIA's OptiX headers, for the denoiser Live RT offers on RTX cards. The denoiser itself comes with the graphics
+# driver; the headers are NVIDIA's, under its OptiX licence, and only this build reads them.
+$optix = Join-Path $root.FullName 'optix'
+git init -q $optix
+git -C $optix fetch -q --depth 1 https://github.com/NVIDIA/optix-dev f1f6dd803f3159992d248178f6e09421c6eb8b6d
+git -C $optix checkout -q FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the OptiX headers' }
+& "$PSScriptRoot\..\..\crates\lime-raytrace\build-cuda.ps1" -OutputDirectory $out -Architecture all-major -OptixInclude "$optix\include"
 
 # Check the same entry points as the runtime loader without requiring a GPU.
 $dll = (Resolve-Path -LiteralPath "$out\lime_raytrace_cuda.dll").Path
 $module = [System.Runtime.InteropServices.NativeLibrary]::Load($dll)
 try {
-    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_scene_create_v4', 'lime_cuda_scene_render_v2', 'lime_cuda_scene_linear', 'lime_cuda_scene_destroy') {
+    foreach ($symbol in 'lime_cuda_available', 'lime_cuda_scene_create_v4', 'lime_cuda_scene_render_v3', 'lime_cuda_scene_linear_v2', 'lime_cuda_optix', 'lime_cuda_scene_live', 'lime_cuda_scene_destroy') {
         [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($module, $symbol)
     }
 } finally {

@@ -163,7 +163,7 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
     pngB64,
   } }));
   await page.route("**/api/raytrace/scene", (route) => route.fulfill({ json: { ok: true, sceneId: "lit" } }));
-  const frames: { samples: number; denoise: number; lighting: string; backdrop: string }[] = [];
+  const frames: { engine: string; samples: number; denoise: number; lighting: string; backdrop: string; live: { moving: boolean; start: boolean; optix: boolean } }[] = [];
   await page.route("**/api/raytrace/frame", (route) => {
     frames.push(route.request().postDataJSON());
     return route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" } });
@@ -197,15 +197,20 @@ test("lights, a square finish and denoising follow the saved camera into Live RT
   expect((await full).postDataJSON()).toMatchObject({ width: 3840, height: 2160 });
   await page.locator("#rtLiveBtn").click();
   await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
-  expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: 0, samples: 1 });
-  expect(frames.at(-1)).toMatchObject({ lighting: "night", backdrop: "#121b32", denoise: 72, samples: 64 });
+  expect(frames[0]).toMatchObject({ lighting: "night", backdrop: "#121b32", engine: "eevee", denoise: 0, samples: 1, live: { moving: true, optix: false } });
+  // At rest samples add up to the saved count.
+  const rest = () => frames.slice(frames.map((frame) => frame.live.start).lastIndexOf(true)).reduce((sum, frame) => sum + frame.samples, 0);
+  await expect.poll(rest).toBe(64);
+  expect(frames.at(-1)).toMatchObject({ lighting: "night", denoise: 72, live: { moving: false } });
   await page.locator("#rtLiveSettings").click();
   await page.locator("#rtEngine").selectOption("eevee");
   await page.locator("#rtLighting").selectOption("evening");
   await page.keyboard.press("Escape");
   await expect(page.locator("#rtLiveEngine")).toHaveValue("eevee");
-  await expect(page.locator("#rtLiveStatus")).toContainText("eevee 4 spp");
-  expect(frames.at(-1)).toMatchObject({ lighting: "evening", samples: 4 });
+  await expect(page.locator("#rtLiveStatus")).toContainText("eevee");
+  await expect.poll(rest).toBe(4);
+  expect(frames.at(-1)).toMatchObject({ lighting: "evening" });
+  await expect(page.locator("#rtLiveDenoiser option[value=optix]")).toBeDisabled();
   await page.locator("#rtLiveExit").click();
   await page.keyboard.press("Control+z");
   await expect(lamp).toHaveValue("0");
@@ -256,4 +261,28 @@ test("Denoise adjusts the original still, remembers the strength and never retra
   const release = page.waitForRequest("**/api/raytrace/release");
   await page.locator("#rtClose").click();
   expect((await release).postDataJSON()).toEqual({ sceneId: "still-1" });
+});
+
+test("OptiX is offered in Live RT on an RTX card, used once chosen, and remembered", async ({ page }) => {
+  await page.route("**/api/raytrace/info", (route) => route.fulfill({ json: { available: true, cudaDll: true, optix: true } }));
+  await page.route("**/api/raytrace/scene", (route) => route.fulfill({ json: { ok: true, sceneId: "rtx" } }));
+  await page.route("**/api/raytrace/release", (route) => route.fulfill({ json: { ok: true } }));
+  const asked: boolean[] = [];
+  await page.route("**/api/raytrace/frame", (route) => {
+    const { live } = route.request().postDataJSON();
+    asked.push(live.optix);
+    return route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1", "X-Render-Device": "cuda-gpu", "X-Render-Denoiser": live.optix ? "optix" : "lime" } });
+  });
+  await page.locator("#tabPose").click();
+  await page.locator("#liveRaytraceBtn").click();
+  const denoiser = page.locator("#rtLiveDenoiser");
+  await expect(page.locator("#rtLiveStatus")).toContainText("64 spp");
+  await expect(denoiser).toHaveValue("lime");
+  expect(asked).not.toContain(true);
+  await denoiser.selectOption("optix");
+  await expect(page.locator("#rtLiveStatus")).toContainText("OptiX");
+  await page.locator("#rtLiveExit").click();
+  await page.locator("#liveRaytraceBtn").click();
+  await expect(denoiser).toHaveValue("optix");
+  await expect(page.locator("#rtLiveStatus")).toContainText("OptiX");
 });

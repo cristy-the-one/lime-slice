@@ -30,6 +30,12 @@ For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.
 }
 ```
 
+### Live RT
+
+A moving camera is followed at once by a coarse frame, whose size follows what the card or processor manages. At rest samples add up, and the picture is shown at 1, 2, 4, 8 of them and so on (`src/live.rs`, `src/app/raytrace-frames.ts`). Indirect light is held to 10 and glossy surfaces are blurred once light has scattered, as in Blender's viewport, so the first samples have no fireflies. Stills do neither.
+
+**OptiX AI (RTX)**, in the bar of Live RT, is NVIDIA's denoiser, which the graphics driver brings (`cuda/live_optix.cuh`). It makes a whole picture of one sample a pixel. While the camera moves only one pixel in four is traced: it doubles each side and steadies the frames by where each point was before. It is off until chosen, and shut where there is no RTX card. Without it a moving camera is followed in EEVEE, and Lime's own filter cleans the samples at rest.
+
 ### Glass and edges
 
 - A lamp shines through clear glass (more than 85 % clear): its shadow ray passes, tinted by every surface. A path that then finds the same lamp straight through the glass does not count it again.
@@ -76,7 +82,9 @@ Use an NVIDIA GPU with a compatible driver, the CUDA Toolkit with `nvcc.exe` on 
 $env:LIME_RAYTRACE_CUDA_DLL = (Resolve-Path .\target\raytrace-cuda\lime_raytrace_cuda.dll).Path
 ```
 
-Rebuild the DLL when upgrading from v10.4.0 or earlier: glowing patterns and the newer nodes need `lime_cuda_scene_create_v4`. An older DLL will leave Auto on CPU.
+For OptiX, check out NVIDIA's headers (`git clone --depth 1 -b v9.1.0 https://github.com/NVIDIA/optix-dev`, under NVIDIA's own licence; they are not part of this repository) and pass `-OptixInclude <folder>\include`, or set `OPTIX_INCLUDE`. Without them the library builds as before and Live RT offers Lime's filter alone.
+
+Rebuild the DLL when upgrading from v10.6.2 or earlier: Live RT needs `lime_cuda_scene_live`. An older DLL will leave Auto on CPU.
 
 Start the desktop app or helper from that shell. The loader reads the absolute DLL path once per process. If the variable is unset, it looks for `lime_raytrace_cuda.dll` beside the executable. Use only a trusted build from the matching source revision.
 

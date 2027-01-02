@@ -87,7 +87,6 @@ export function resolveEdges(spec: Record<string, unknown>, ctx: BakeContext): E
     const { fromNode, filter } = raw as { fromNode?: unknown; filter?: unknown };
     const node = ctx.nodeOf(fromNode);
     if (node === null || !ctx.hasNode(node)) return { reason: "That step is not in the history." };
-    if (node === 0) return { reason: "Pick a step after the first solid. Its edges are not a step's own." };
     return [stepEdges(node, filter === "convex" || filter === "concave" ? filter : "all")];
   }
   if (Array.isArray(raw)) {

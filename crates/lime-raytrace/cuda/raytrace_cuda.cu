@@ -94,6 +94,12 @@ struct GpuRenderParams {
     float focus_dist;
     float light_tint[3];
     float backdrop[3];
+    // Live: which samples these are, whether they go through the middle of the pixel, and what keeps bright specks out of
+    // the first ones (the most light after a bounce, the least roughness once the light has scattered). All 0 for a still.
+    uint32_t first;
+    uint32_t centred;
+    float clamp_bounced;
+    float blur_glossy;
 };
 
 // ---------------- Device vector math ----------------
@@ -938,11 +944,13 @@ __device__ f3 trace_cycles(
     bool scattered = false;
     // The ray as it left the last surface that was not passed straight through: the shadow rays to the lamps began there.
     Ray from = ray;
+    // Light that reached the eye over a bounce is held to a limit in Live: early samples have no others to hide a speck in.
+    auto seen_light = [&p](f3 light, uint32_t bounce) { return bounce > 0 && p.clamp_bounced > 0.0f ? clamp_max3(light, p.clamp_bounced) : light; };
 
     for (uint32_t bounce = 0; bounce <= p.max_bounces; ++bounce) {
         Hit hit;
         if (!bvh_intersect(nodes, node_count, tris, mats, ray, 1e-3f, 1e18f, hit)) {
-            radiance = add3(radiance, mul3(throughput, sample_env(ray.dir, p, bounce == 0)));
+            radiance = add3(radiance, seen_light(mul3(throughput, sample_env(ray.dir, p, bounce == 0)), bounce));
             break;
         }
         const GpuMaterial mat = surface_at(mats, set.steps, hit);
@@ -952,7 +960,7 @@ __device__ f3 trace_cycles(
         if (!sampled_diffuse && max_comp3(emit) > 0.0f) {
             float share = glossy < 0.0f ? 1.0f : glossy / (glossy + lamp_pdf(tris, set, from.orig, from.dir, hit));
             f3 seen = scale3(mul3(throughput, emit), share);
-            radiance = add3(radiance, scattered ? clamp_max3(seen, BRIGHTEST) : seen);
+            radiance = add3(radiance, seen_light(scattered ? clamp_max3(seen, BRIGHTEST) : seen, bounce));
         }
         float asked_glossy = glossy;
         bool asked_diffuse = sampled_diffuse;
@@ -960,11 +968,15 @@ __device__ f3 trace_cycles(
         sampled_diffuse = false;
         float ndv = clampf(dot3(hit.normal, v), 1e-5f, 1.0f);
         Gloss gloss = gloss_of(mat, albedo, ndv);
+        if (scattered) {
+            gloss.roughness = fmaxf(gloss.roughness, p.blur_glossy);
+            gloss.coat_roughness = fmaxf(gloss.coat_roughness, p.blur_glossy);
+        }
         // What is not clear in glass asks the lamps too, or each one it finds by chance leaves a white speck.
         bool direct = mat.transmission < 0.9995f;
         if (direct) {
             f3 dir_l = direct_lighting(nodes, node_count, tris, mats, set, p, hit, mat, albedo, v, &gloss, rng);
-            radiance = add3(radiance, mul3(throughput, scattered ? clamp_max3(dir_l, BRIGHTEST) : dir_l));
+            radiance = add3(radiance, seen_light(mul3(throughput, scattered ? clamp_max3(dir_l, BRIGHTEST) : dir_l), bounce));
         }
         if (bounce >= p.max_bounces) break;
 
@@ -1125,6 +1137,48 @@ __device__ float soft_offset(uint64_t& rng) {
     return 0.5f;
 }
 
+__device__ __forceinline__ uint64_t pixel_seed(uint32_t x, uint32_t y) {
+    return ((uint64_t)y * 1973ULL + (uint64_t)x * 9277ULL + 26699ULL) * 6364136223846793005ULL + 1ULL;
+}
+
+__device__ Ray camera_ray(const GpuRenderParams& p, float px, float py) {
+    float sx = (2.0f * px * (1.0f / (float)p.width) - 1.0f) * p.half_w;
+    float sy = (1.0f - 2.0f * py * (1.0f / (float)p.height)) * p.half_h;
+    f3 dir = add3(mk3(p.fwd_x, p.fwd_y, p.fwd_z), add3(scale3(mk3(p.right_x, p.right_y, p.right_z), sx), scale3(mk3(p.up_x, p.up_y, p.up_z), sy)));
+    return make_ray(mk3(p.eye_x, p.eye_y, p.eye_z), norm3(dir));
+}
+
+// The samples of one pixel, added up, with the squares of their brightness.
+__device__ f3 sample_pixel(
+    const GpuRenderParams& p, const GpuBvhNode* nodes, uint32_t node_count,
+    const GpuTriangle* tris, const GpuMaterial* mats, LightSet set, uint32_t x, uint32_t y, float& squares
+) {
+    uint64_t rng = rng_seed(pixel_seed(x, y) ^ ((uint64_t)p.first * 0x9E3779B97F4A7C15ULL));
+    uint32_t samples = p.samples > 0 ? p.samples : 1;
+    bool soft = (samples > 1 || p.first > 0) && !p.centred;
+    f3 acc = splat3(0.0f);
+    squares = 0.0f;
+    for (uint32_t s = 0; s < samples; ++s) {
+        float jx = soft ? soft_offset(rng) : 0.5f;
+        float jy = soft ? soft_offset(rng) : 0.5f;
+        Ray ray = camera_ray(p, (float)x + jx, (float)y + jy);
+        if (p.lens_radius > 1e-6f) {
+            f3 focus_pt = add3(ray.orig, scale3(ray.dir, p.focus_dist));
+            float dx, dy;
+            sample_disk(rng, dx, dy);
+            f3 orig = add3(ray.orig, add3(scale3(mk3(p.right_x, p.right_y, p.right_z), dx * p.lens_radius), scale3(mk3(p.up_x, p.up_y, p.up_z), dy * p.lens_radius)));
+            ray = make_ray(orig, sub3(focus_pt, orig));
+        }
+        f3 col = (p.engine == 0)
+            ? trace_cycles(p, nodes, node_count, tris, mats, set, ray, rng)
+            : trace_eevee(p, nodes, node_count, tris, mats, set, ray, rng);
+        acc = add3(acc, col);
+        float bright = brightness(col);
+        squares += bright * bright;
+    }
+    return acc;
+}
+
 __global__ void render_kernel(
     GpuRenderParams p,
     const GpuBvhNode* nodes, uint32_t node_count,
@@ -1138,46 +1192,10 @@ __global__ void render_kernel(
     uint32_t y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= p.width || y >= p.height) return;
 
-    uint64_t seed = ((uint64_t)y * 1973ULL + (uint64_t)x * 9277ULL + 26699ULL) * 6364136223846793005ULL + 1ULL;
-    uint64_t rng = rng_seed(seed);
-
+    uint64_t seed = pixel_seed(x, y);
     uint32_t samples = p.samples > 0 ? p.samples : 1;
-    float inv_w = 1.0f / (float)p.width;
-    float inv_h = 1.0f / (float)p.height;
-    f3 eye = mk3(p.eye_x, p.eye_y, p.eye_z);
-    f3 right = mk3(p.right_x, p.right_y, p.right_z);
-    f3 up = mk3(p.up_x, p.up_y, p.up_z);
-    f3 fwd = mk3(p.fwd_x, p.fwd_y, p.fwd_z);
-
-    f3 acc = splat3(0.0f);
-    float squares = 0.0f;
-    for (uint32_t s = 0; s < samples; ++s) {
-        float jx = samples > 1 ? soft_offset(rng) : 0.5f;
-        float jy = samples > 1 ? soft_offset(rng) : 0.5f;
-        float u = ((float)x + jx) * inv_w;
-        float v = ((float)y + jy) * inv_h;
-        float sx = (2.0f * u - 1.0f) * p.half_w;
-        float sy = (1.0f - 2.0f * v) * p.half_h;
-        f3 dir = norm3(add3(fwd, add3(scale3(right, sx), scale3(up, sy))));
-
-        Ray ray;
-        if (p.lens_radius > 1e-6f) {
-            f3 focus_pt = add3(eye, scale3(dir, p.focus_dist));
-            float dx, dy;
-            sample_disk(rng, dx, dy);
-            f3 orig = add3(eye, add3(scale3(right, dx * p.lens_radius), scale3(up, dy * p.lens_radius)));
-            ray = make_ray(orig, sub3(focus_pt, orig));
-        } else {
-            ray = make_ray(eye, dir);
-        }
-
-        f3 col = (p.engine == 0)
-            ? trace_cycles(p, nodes, node_count, tris, mats, set, ray, rng)
-            : trace_eevee(p, nodes, node_count, tris, mats, set, ray, rng);
-        acc = add3(acc, col);
-        float bright = brightness(col);
-        squares += bright * bright;
-    }
+    float squares;
+    f3 acc = sample_pixel(p, nodes, node_count, tris, mats, set, x, y, squares);
 
     f3 exposed = scale3(acc, p.exposure / (float)samples);
     size_t pixel = (size_t)y * (size_t)p.width + (size_t)x;
@@ -1222,7 +1240,11 @@ struct ResidentCudaScene {
     float* d_steps;
     void* d_out;
     size_t out_cap;
+    // Live: at rest, and while the camera moves.
+    struct LiveView* live[2];
 };
+
+static void drop_live(ResidentCudaScene* s);
 
 LIME_EXPORT void* lime_cuda_scene_create_v4(
     const GpuBvhNode* nodes, uint64_t node_count,
@@ -1246,6 +1268,7 @@ LIME_EXPORT void* lime_cuda_scene_create_v4(
     s->d_steps = nullptr;
     s->d_out = nullptr;
     s->out_cap = 0;
+    s->live[0] = s->live[1] = nullptr;
 
     size_t nodes_sz = (size_t)node_count * sizeof(GpuBvhNode);
     size_t tris_sz = (size_t)tri_count * sizeof(GpuTriangle);
@@ -1299,12 +1322,12 @@ static int32_t render_scene(void* handle, const GpuRenderParams* params, void* o
     return 0;
 }
 
-LIME_EXPORT int32_t lime_cuda_scene_render_v2(void* handle, const GpuRenderParams* params, uint8_t* out_rgb) {
+LIME_EXPORT int32_t lime_cuda_scene_render_v3(void* handle, const GpuRenderParams* params, uint8_t* out_rgb) {
     return render_scene(handle, params, out_rgb, 3, false);
 }
 
 // Four floats a pixel: exposed linear light, and the variance of its brightness.
-LIME_EXPORT int32_t lime_cuda_scene_linear(void* handle, const GpuRenderParams* params, float* out_linear) {
+LIME_EXPORT int32_t lime_cuda_scene_linear_v2(void* handle, const GpuRenderParams* params, float* out_linear) {
     return render_scene(handle, params, out_linear, 4 * sizeof(float), true);
 }
 
@@ -1318,5 +1341,8 @@ LIME_EXPORT void lime_cuda_scene_destroy(void* handle) {
     if (s->d_faces) cudaFree(s->d_faces);
     if (s->d_steps) cudaFree(s->d_steps);
     if (s->d_out) cudaFree(s->d_out);
+    drop_live(s);
     delete s;
 }
+
+#include "live_optix.cuh"

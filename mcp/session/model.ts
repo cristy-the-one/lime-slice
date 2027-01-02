@@ -40,7 +40,7 @@ import { EngineStopped, occtHint, ProtocolError } from "../engine.ts";
 import { recipeDataFile, recipeDataMissing, writeRecipeData } from "../recipe.ts";
 import { probeMetrics, solidMetrics, surfaceAt as surfaceAtSolid, toolMesh, type SolidMetrics } from "../inspect.ts";
 import { primitiveFrom } from "../../src/modeling/compose.ts";
-import { firstFeatureRefusal, firstOp, firstPrimitive } from "../../src/modeling/first-feature.ts";
+import { firstFeatureRefusal, firstOp, firstPrimitive, firstLabel } from "../../src/modeling/first-feature.ts";
 import { gearRefusal } from "../../src/model-gear.ts";
 import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.ts";
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
@@ -159,6 +159,8 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
   // mesh pass did not clear, touches included.
   const cheap = this.meshInterference(obj, MESH_TOLERANCE_MM);
   if (cheap.ok !== true) return cheap;
+  const touches = (cheap.pairs as Record<string, unknown>[]).filter((row) => row.verdict === "touch" && !row.nested).length;
+  if (!crossingsOnly && touches > 20) cheap.note = `${String(cheap.note)} crossingsOnly: true leaves the ${touches} touches out.`;
   if (!exact) return crossingsOnly ? { ...cheap, pairs: (cheap.pairs as Record<string, unknown>[]).filter((row) => row.verdict !== "touch" || row.nested) } : cheap;
   // --- Assemblies M7. Each pair the mesh pass did not clear is measured: the common volume of the two solids. A seated
   // spring is measured as the solid at its length where its seats stand, built once for the call and closed after.
@@ -1479,7 +1481,7 @@ async function featureSolidNew(this: Session, input: Record<string, unknown>): P
   const feature = input.feature as Record<string, unknown>;
   const first = firstPrimitive(feature);
   if (first && "reason" in first) return refuse("bad-op", String(first.reason));
-  if (first) return this.solidNew({ ...(input.name !== undefined ? { name: input.name } : {}), ...first });
+  if (first) return this.solidNew({ ...(input.name !== undefined ? { name: input.name } : {}), ...first }, feature.label);
   const problem = organicFirstProblem(feature, "feature") ?? validate(OP_SCHEMA, feature, "feature") ?? organicProblem(feature, "feature") ?? nurbsSurfaceProblem(feature, "feature");
   if (problem) return refuse("bad-op", problem);
   const baked = firstOp(feature);
@@ -1507,7 +1509,7 @@ async function featureSolidNew(this: Session, input: Record<string, unknown>): P
     stepTolerance: STEP,
     modelPose: IDENTITY_POSE,
     workplane: GLOBAL_WORKPLANE,
-    tree: newTree(key, root, name, null),
+    tree: newTree(key, root, firstLabel(feature, name), null),
     solid: solidView(reply),
     probes: new Map(),
     ...noPaint(),
@@ -1529,7 +1531,7 @@ async function featureSolidNew(this: Session, input: Record<string, unknown>): P
   };
 }
 
-async function solidNew(this: Session, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function solidNew(this: Session, input: Record<string, unknown>, label?: unknown): Promise<Record<string, unknown>> {
   if (input.feature !== undefined) return this.featureSolidNew(input);
   // A gear: the gear op's fields (guide {kind:"gear"}), its base on Z = 0, centred on its axis.
   const gear = input.gear && typeof input.gear === "object" ? (input.gear as Record<string, unknown>) : null;
@@ -1579,7 +1581,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
     stepTolerance: kind === "part" ? 0.01 : STEP,
     modelPose: IDENTITY_POSE,
     workplane: GLOBAL_WORKPLANE,
-    tree: newTree(key, { kind: "primitive", solid: spec }, kind, null, input.description),
+    tree: newTree(key, { kind: "primitive", solid: spec }, firstLabel({ label }, kind), null, input.description),
     solid: solidView(reply),
     probes: new Map(),
     ...noPaint(),

@@ -353,7 +353,7 @@ jobs:
         if: matrix.label == 'windows'
         id: cuda
         continue-on-error: ${{ !inputs.dry_run }}
-        timeout-minutes: 10
+        timeout-minutes: 20
         shell: pwsh
         run: ./tools/windows/stage_raytrace_cuda.ps1 -ToolchainDirectory "$env:RUNNER_TEMP/lime-cuda"
 
