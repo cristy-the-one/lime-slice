@@ -6,7 +6,7 @@ import { ID_MATRIX, placeMesh, rotAbout } from "../src/mesh-place.ts";
 import { bedPose, IDENTITY_POSE, movedPose, posedPositions } from "../src/model-space.ts";
 import { resolveSpring, type SpringParams } from "../src/model-spring.ts";
 import type { AnimationResult } from "../src/pose-anim.ts";
-import { ownPose, poseBetween, raytraceAppearance } from "../src/raytrace-part.ts";
+import { raytraceAppearance } from "../src/raytrace-part.ts";
 import { readGif } from "../tools/gif-read.ts";
 import { fakeEngine } from "./engine.ts";
 import { imagesOf } from "./inline.ts";
@@ -83,14 +83,10 @@ helper.glow = 8;
 const lit = raytraceAppearance(helper, 1, { clay: true });
 assert.deepEqual([lit.color, lit.glow, lit.look.clear], ["#ff0000", 8, 0], "a lamp keeps its colour in clay, and one of nothing is not glass");
 assert.deepEqual([raytraceAppearance({ material: "steel" }, 1, { clay: true }).color, raytraceAppearance({ material: "steel" }, 1).look.metal, raytraceAppearance({ material: "glass" }, 1, { clay: true }).look.clear], ["#c9c5bd", 0.92, 0.92]);
-// A pattern goes with its steps and the way into the part, read from the mesh before and after.
-const corner = [0, 0, 0, 30, 0, 0, 0, 20, 10], turned = Float32Array.from([0, 1, 2].flatMap((i) => [5 - corner[i * 3 + 1]!, 7 + corner[i * 3]!, corner[i * 3 + 2]! - 3]));
-const walnut = raytraceAppearance({ look: "walnut" }, 1, { pose: poseBetween(corner, turned)! }).look;
-assert.ok(walnut.code!.length > 50);
-assert.deepEqual(walnut.frame!.map((v) => Math.round(v * 1e4) / 1e4 + 0), [0, 1, 0, -7, -1, 0, 0, 5, 0, 0, 1, 3]);
-// A mesh is held lowered onto Z = 0. Its pattern still starts at the part's own zero, 2.5 under the mesh's here.
-const raised = raytraceAppearance({ look: "walnut" }, 1, { pose: ownPose(corner, 2.5, turned) }).look;
-assert.deepEqual(raised.frame!.map((v) => Math.round(v * 1e4) / 1e4 + 0), [0, 1, 0, -7, -1, 0, 0, 5, 0, 0, 1, 5.5]);
+// A pattern goes with its steps. A mesh is held lowered onto Z = 0, and its pattern still starts at the part's own zero, 2.5 under the mesh's here.
+const { code, frame } = raytraceAppearance({ look: "walnut" }, 1, { seat: 2.5 }).look;
+assert.ok(code!.length > 50);
+assert.deepEqual(frame, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 2.5]);
 const fit = { min: [-8, -8, -8], max: [12, 12, 12] } as const;
 const views = await s.call("render_view", { ...view, raytrace: { ...raytrace, denoise: 25 }, fit, views: ["top", "front"], partColours: { Lamp: "#113355" } });
 assert.equal(imagesOf(views).length, 2);

@@ -524,3 +524,28 @@ export function boxEdges(c: (x: number, y: number, z: number) => V) {
     return { id, lengthMm: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), points: [...pa, ...pb] };
   });
 }
+
+/** What the raytracer is asked for: a part is its shape's name and its pose, and `sent` names the shapes that came along. */
+export interface RaytraceAsk { sceneId?: string; target: V; parts: { shape: string; pose: number[]; look: { clear: number; frame?: number[] } }[]; sent: string[]; [key: string]: unknown }
+
+/** A raytracer that holds the shapes it was sent, as the real one does, and draws nothing. */
+export async function fakeRaytracer(page: Page, action: "scene" | "render", reply: object): Promise<{ asked: RaytraceAsk[]; corners: (part: RaytraceAsk["parts"][number]) => V[] }> {
+  const asked: RaytraceAsk[] = [], held = new Map<string, Float32Array>();
+  await page.route(`**/api/raytrace/${action}`, (route) => {
+    const body = route.request().postDataBuffer()!, bytes = route.request().headers()["content-type"] === "application/octet-stream";
+    // Its JSON, after four bytes that say how long it is, and then the numbers of its shapes.
+    const from = bytes ? 4 : 0, to = bytes ? 4 + body.readUInt32LE(0) : body.length, ask = JSON.parse(body.toString("utf8", from, to));
+    let at = to;
+    for (const { name, floats } of ask.shapes) held.set(name, new Float32Array(Uint8Array.from(body.subarray(at, at += floats * 4)).buffer));
+    const missing = [...new Set<string>(ask.parts.map((part: { shape: string }) => part.shape))].filter((name) => !held.has(name));
+    if (missing.length) return route.fulfill({ json: { ok: false, missing } });
+    asked.push({ ...ask, sent: ask.shapes.map((shape: { name: string }) => shape.name) });
+    return route.fulfill({ json: { ok: true, ...reply } });
+  });
+  /** Where the corners of a part stand in the scene. */
+  const corners = ({ shape, pose }: RaytraceAsk["parts"][number]) => {
+    const mesh = held.get(shape)!;
+    return Array.from({ length: mesh.length / 3 }, (_, i) => [0, 4, 8].map((row) => pose[row]! * mesh[i * 3]! + pose[row + 1]! * mesh[i * 3 + 1]! + pose[row + 2]! * mesh[i * 3 + 2]! + pose[row + 3]!) as V);
+  };
+  return { asked, corners };
+}

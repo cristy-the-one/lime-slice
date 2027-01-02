@@ -3,24 +3,21 @@
  * (with RTX CUDA GPU acceleration and Rayon multi-core CPU fallback) directly
  * from the active lime-slice plate.
  */
-import { base64ToBytes, bytesToBase64 } from "../base64.ts";
-import { encodeStl } from "../mesh-place.ts";
+import { base64ToBytes } from "../base64.ts";
 import { isHidden } from "../model-hidden.ts";
-import { posedPositions, seatLift, thenPose } from "../model-space.ts";
-import { anyLamp, ownPose, raytraceAppearance, visibleInRender, type Appearance } from "../raytrace-part.ts";
-import type { Affine } from "../model-space.ts";
-import { meshSeat, type PlateObject } from "../plate.ts";
+import { bedPose } from "../model-space.ts";
+import { anyLamp, tracedPart, visibleInRender, type TracedPart } from "../raytrace-part.ts";
+import { meshSeat } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { fx } from "./fx.ts";
 import { livePlate, objectPlacement, printFileStem } from "./files.ts";
 import { currentPoseCamera, currentPoseScene } from "./pose.ts";
+import { ask, askOfParts, native, served } from "./raytrace-call.ts";
 import { saveBytes } from "./save-bytes.ts";
 import { state } from "./state.ts";
 import { make } from "../ui/dom.ts";
-
-type RaytracePartPayload = Appearance & { stlB64: string };
 
 interface Lighting {
   lighting: "day" | "evening" | "night" | "lamps";
@@ -30,7 +27,6 @@ interface Lighting {
 interface RaytraceRequestPayload extends Lighting {
   denoise: number;
   retainForDenoise: boolean;
-  parts: RaytracePartPayload[];
   engine: "cycles" | "eevee";
   device: "auto" | "gpu" | "cpu";
   width: number;
@@ -323,76 +319,22 @@ function ensureStyles(): void {
 
 export async function queryInfo(): Promise<RaytraceInfo> {
   try {
-    if (isTauri()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<RaytraceInfo>("raytrace_info");
-    }
-    const res = await fetch("/api/raytrace/info");
-    if (!res.ok) return { available: false, reason: `HTTP ${res.status}` };
-    return (await res.json()) as RaytraceInfo;
+    return isTauri() ? await native<RaytraceInfo>("info") : await (await served("info")).json();
   } catch (e) {
     return { available: false, reason: String(e) };
   }
 }
 
-export async function releaseRaytraceScene(sceneId: string): Promise<void> {
-  const payload = JSON.stringify({ sceneId });
-  try {
-    if (isTauri()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("raytrace_release_scene", { payload });
-    } else {
-      await fetch("/api/raytrace/release", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true,
-      });
-    }
-  } catch {
-    // The local server may already have shut down.
-  }
-}
-
-async function invokeRaytrace(payload: RaytraceRequestPayload | { denoiseId: string; denoise: number }): Promise<RaytraceReply> {
-  const action = "denoiseId" in payload ? "finish" : "render";
-  if (isTauri()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const raw = await invoke<string>("raytrace_" + action, { payload: JSON.stringify(payload) });
-    return JSON.parse(raw) as RaytraceReply;
-  }
-  const res = await fetch("/api/raytrace/" + action, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  return (await res.json()) as RaytraceReply;
-}
+/** Lets a scene or a still go. The local server may already have shut down. */
+export const releaseRaytrace = (sceneId: string): Promise<void> => ask("release", { sceneId }).then(() => {}, () => {});
 
 type SceneLayoutMode = "pose" | "bed" | "selected";
 
-function buildPartPayload(
-  obj: PlateObject,
-  positions: Float32Array,
-  index: number,
-  clay: boolean,
-  pose?: Affine,
-  animation?: string,
-): RaytracePartPayload {
-  const stlBuf = encodeStl(positions, obj.name || `part-${index + 1}`);
-  return {
-    stlB64: bytesToBase64(new Uint8Array(stlBuf)),
-    ...raytraceAppearance(obj, index, { animation, clay, pose }),
-  };
-}
-
-const layFlat = (obj: PlateObject, index: number, clay: boolean): RaytracePartPayload => {
-  const { positions } = objectPlacement(obj);
-  return buildPartPayload(obj, positions, index, clay, ownPose(obj.sourcePos, meshSeat(obj.bytes) ?? 0, positions));
-};
-
-export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): RaytracePartPayload[] {
+export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): TracedPart[] {
   const objects = livePlate();
   if (layout === "bed") {
     return objects.flatMap((obj, index) => isHidden(obj.id) || !visibleInRender(obj) || obj.sourcePos.length < 9
-      ? [] : [layFlat(obj, index, clay)]);
+      ? [] : [tracedPart(obj, index, { mesh: obj.sourcePos, pose: bedPose(objectPlacement(obj).pose, obj.partScale), seat: meshSeat(obj.bytes) ?? 0 }, { clay })]);
   }
 
   const scene = currentPoseScene();
@@ -401,7 +343,7 @@ export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): Raytr
     if (layout === "selected" && part.id !== state.plate.selectedId) return [];
     const obj = byId.get(part.id);
     if (!obj || !visibleInRender(obj) || part.positions.length < 9) return [];
-    return [buildPartPayload(obj, posedPositions(part.positions, part.matrix), index, clay, thenPose(seatLift(-(part.seat ?? 0)), part.matrix), scene.colors?.get(part.id))];
+    return [tracedPart(obj, index, { mesh: part.positions, pose: part.matrix, seat: part.seat }, { clay, animation: scene.colors?.get(part.id) })];
   });
 }
 
@@ -661,7 +603,7 @@ export function openRaytraceDialog(): void {
       while (dlg.open && still.applied !== strength.valueAsNumber) {
         const denoise = strength.valueAsNumber;
         statusEl.textContent = denoise ? "Reducing grain…" : "Restoring original…";
-        const reply = await invokeRaytrace({ denoiseId: still.denoiseId, denoise });
+        const reply = await ask<RaytraceReply>("finish", { denoiseId: still.denoiseId, denoise });
         if (!dlg.open) return;
         if (!reply.ok || !reply.pngB64) throw new Error(reply.error || "Could not update the image.");
         if (denoise !== strength.valueAsNumber) continue;
@@ -711,16 +653,17 @@ export function openRaytraceDialog(): void {
         return;
       }
       statusEl.textContent = `Rendering ${width}×${height} (${engine}, ${samples} spp, ${parts.length} part${parts.length === 1 ? "" : "s"})…`;
-      const reply = await invokeRaytrace({
-        parts, engine, device, width, height, samples, bounces, floor, exposure,
+      const request: RaytraceRequestPayload = {
+        engine, device, width, height, samples, bounces, floor, exposure,
         lighting, backdrop, denoise: quick || !prefs.denoise ? 0 : prefs.denoiseStrength,
         retainForDenoise: !quick,
         camera: prefs.camera === "pose-live" ? "iso" : prefs.camera,
         fov: prefs.fov,
         ...camera,
-      });
+      };
+      const reply = await askOfParts<RaytraceReply>("render", request, parts);
       if (!dlg.open) {
-        if (reply.denoiseId) void releaseRaytraceScene(reply.denoiseId);
+        void releaseRaytrace(reply.denoiseId ?? "");
         return;
       }
       if (!reply.ok || !reply.pngB64) {
@@ -741,8 +684,9 @@ export function openRaytraceDialog(): void {
         : `Done in ${secs}s · ${reply.width}×${reply.height} · ${reply.engine} · ${devLabel}`;
     } catch (e) {
       if (!dlg.open) return;
-      statusEl.textContent = `Error: ${String(e)}`;
-      pushToast(`Raytrace error: ${String(e)}`);
+      const why = e instanceof Error ? e.message : String(e);
+      statusEl.textContent = why;
+      pushToast(`Raytrace error: ${why}`);
     } finally {
       rendering = false;
       updateControls(false);
@@ -774,13 +718,14 @@ export function openRaytraceDialog(): void {
 
   closeBtn.addEventListener("click", () => dlg.close());
   dlg.addEventListener("close", () => {
-    if (lastRender?.denoiseId) void releaseRaytraceScene(lastRender.denoiseId);
+    // The renderer holds the shapes of what it drew, also of a preview, until nothing shows them.
+    if (lastRender || previewing) void releaseRaytrace(lastRender?.denoiseId ?? "");
     dlg.remove();
     // Live RT keeps a resident scene. Apply all edits together, including on Escape.
     if (fx.refreshLiveRaytraceScene) {
       const current = loadRaytracePrefs();
       const liveFields = ["engine", "device", "samples", "bounces", "floor", "clay", "exposure", "lighting", "backdrop", "denoise", "denoiseStrength"] as const;
-      if (liveFields.some(key => saved[key] !== current[key])) void fx.refreshLiveRaytraceScene();
+      if (liveFields.some(key => saved[key] !== current[key])) fx.refreshLiveRaytraceScene();
     } else if (dlg.returnValue === "live") {
       void import("./raytrace-live.ts").then(({ startLiveRaytrace }) => startLiveRaytrace());
     }

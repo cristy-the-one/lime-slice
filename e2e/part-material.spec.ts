@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { idleEngine, openApp } from "./auto-slice";
-import { openPose, setMaterial } from "./kit";
+import { fakeRaytracer, openPose, setMaterial } from "./kit";
 
 /** What a part is made of (docs/plan-materials.md): chosen in Pose, where it shows, and made in the material designer. */
 
@@ -267,15 +267,13 @@ test("a pattern is measured from the part's own zero, in Pose and in Live RT", a
   }, [...await page.locator("#pose").screenshot({ path: path.join(shots, "own-zero.png") })]);
   await expect.poll(green, "its top 4 mm are green").toBeGreaterThan(3000);
 
-  let sent: { parts: { stlB64: string; look: { frame?: number[] } }[] } | undefined;
-  await page.route("**/api/raytrace/scene", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ json: { ok: true, sceneId: "1" } }); });
+  const { asked, corners } = await fakeRaytracer(page, "scene", { sceneId: "1" });
   await page.route("**/api/raytrace/frame", (route) => route.fulfill({ body: Buffer.alloc(4), headers: { "X-Render-Width": "1", "X-Render-Height": "1" } }));
   await page.route("**/api/raytrace/release", (route) => route.fulfill({ json: { ok: true } }));
   await page.locator("#liveRaytraceBtn").click();
-  await expect.poll(() => !!sent).toBe(true);
-  const part = sent!.parts.find((one) => one.look.frame)!, mesh = Buffer.from(part.stlB64, "base64"), heights: number[] = [];
-  const [a, b, c, d] = part.look.frame!.slice(8) as [number, number, number, number];
-  for (let at = 84; at < mesh.length; at += 50) for (const v of [12, 24, 36]) heights.push(a * mesh.readFloatLE(at + v) + b * mesh.readFloatLE(at + v + 4) + c * mesh.readFloatLE(at + v + 8) + d);
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  // The pattern is placed in the part's own millimetres, from its own zero.
+  const part = asked[0]!.parts.find((one) => one.look.frame)!, heights = corners({ ...part, pose: part.look.frame! }).map((corner) => corner[2]);
   expect(Math.min(...heights)).toBeCloseTo(7, 3);
   expect(Math.max(...heights)).toBeCloseTo(27, 3);
 });

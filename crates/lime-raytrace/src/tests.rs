@@ -8,7 +8,7 @@ fn triangle() -> Value {
     json!({ "stlB64": STANDARD.encode(stl) })
 }
 
-fn scene_of(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> { build_scene_data(parts, shapes::drawn(parts, crease)?, floor, fit) }
+fn scene_of(parts: &[PartInput], floor: &str, crease: f32, fit: Option<Fit>) -> Result<SceneData, String> { build_scene_data(parts, Shapes::find(parts, crease, &[], &[])?.expect("each part has its STL"), floor, fit) }
 
 fn scene() -> SceneData {
     let part = serde_json::from_value(triangle()).unwrap();
@@ -45,11 +45,15 @@ fn only_auto_falls_back_when_cuda_is_unavailable() {
     assert!(matches!(scene.gpu_for("gpu"), Err(e) if e.contains("CUDA")));
 }
 
+/// The renderer holds one scene, and the shapes go with the last of its pictures: tests of them take turns.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 #[test]
 fn release_only_drops_the_matching_scene_and_is_idempotent() {
+    let _turn = ONE_AT_A_TIME.lock();
     let upload = json!({ "parts": [triangle()], "device": "cpu" }).to_string();
     let create = || {
-        let reply = upload_scene_json(&upload).unwrap();
+        let reply = upload_scene_json(&upload, &[]).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["cudaGpu"], false);
         reply["sceneId"].clone()
@@ -467,6 +471,7 @@ fn denoise_in_bands_is_the_same_as_in_one_piece() {
 
 #[test]
 fn retained_stills_refinish_from_raw_and_release_only_by_matching_id() {
+    let _turn = ONE_AT_A_TIME.lock();
     let render = |strength: Value, retain: bool, raw: bool| {
         let request = json!({
             "parts": [triangle()], "width": 80, "height": 64, "samples": 1, "bounces": 1,
@@ -917,7 +922,6 @@ fn named(device: &str, name: &str, poses: &[[f64; 12]], mesh: Option<&[[f64; 3]]
 }
 
 fn check_kept_shapes(device: &str) {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock();
     let (name, solid) = (format!("block on {device}"), block([-8.0, -6.0, -8.0], [6.0, 6.0, 4.0]));
     let (here, there) = (posed([1.0; 3]), posed([-1.0, 1.2, 1.0]));
@@ -955,3 +959,83 @@ fn a_shape_comes_once_and_stays_for_the_next_pictures() { check_kept_shapes("cpu
 #[test]
 #[ignore = "needs the CUDA library and a card"]
 fn gpu_a_shape_comes_once_and_stays_for_the_next_pictures() { check_kept_shapes("gpu"); }
+
+/// Live RT's scene: a block that stands or moves, in front of a wall, and perhaps one far off. The mesh comes with the first.
+fn stage(device: &str, scene: Option<&Value>, pose: [f64; 12], third: bool) -> Value {
+    let meshes = [block([-4.0, -4.0, -4.0], [4.0, 4.0, 4.0]), block([-40.0, 20.0, -40.0], [40.0, 22.0, 40.0])];
+    let numbers = |mesh: &Vec<[f64; 3]>| mesh.iter().flatten().flat_map(|v| (*v as f32).to_le_bytes()).collect::<Vec<u8>>();
+    let still = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let mut ask = json!({ "device": device, "floor": "none", "sceneId": scene, "parts": [
+        { "shape": "stage block", "pose": pose, "color": "#e0a030" }, { "shape": "stage wall", "pose": still, "color": "#3060a0" },
+    ] });
+    if third { ask["parts"].as_array_mut().unwrap().push(json!({ "shape": "stage block", "pose": shifted(9000.0), "color": "#e0a030" })); }
+    let reply: Value = serde_json::from_str(&upload_scene_json(&ask.to_string(), &[]).unwrap()).unwrap();
+    if reply["ok"] == true { return reply; }
+    assert!(scene.is_none(), "a scene that goes on sends nothing twice: {reply}");
+    ask["shapes"] = json!([{ "name": "stage block", "floats": meshes[0].len() * 3 }, { "name": "stage wall", "floats": meshes[1].len() * 3 }]);
+    serde_json::from_str(&upload_scene_json(&ask.to_string(), &meshes.iter().flat_map(numbers).collect::<Vec<u8>>()).unwrap()).unwrap()
+}
+
+fn live_frame(device: &str, scene: &Value, side: u32, samples: u32, live: Value) -> RenderedFrame {
+    render_session_rgba(&json!({
+        "sceneId": scene, "device": device, "engine": "cycles", "width": side, "height": side, "samples": samples, "denoise": 50, "live": live,
+        "eye": [0, -60, 0], "target": [0, 0, 0], "up": [0, 0, 1], "fov": 30,
+    }).to_string()).unwrap()
+}
+
+fn shifted(x: f64) -> [f64; 12] { [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
+
+fn check_a_moved_part(device: &str) {
+    let _turn = ONE_AT_A_TIME.lock();
+    let first = stage(device, None, shifted(-8.0), false);
+    let scene = &first["sceneId"];
+    let rest = json!({ "start": false });
+    live_frame(device, scene, 64, 4, json!({ "start": true }));
+    assert_eq!(live_frame(device, scene, 64, 4, rest.clone()).samples, 8, "samples add up at rest");
+    let second = stage(device, Some(scene), shifted(8.0), false);
+    assert_eq!(second["sceneId"], *scene, "it is the same scene");
+    let moved = live_frame(device, scene, 64, 4, rest);
+    assert_eq!(moved.samples, 4, "the samples of the scene before do not count");
+    let bright = |frame: &RenderedFrame, x: usize| i32::from(frame.rgba[(32 * 64 + x) * 4]);
+    assert!(bright(&moved, 48) > bright(&moved, 16) + 40, "the block is on the right now");
+    // Another window's scene is a new one.
+    assert_ne!(stage(device, None, shifted(0.0), false)["sceneId"], *scene);
+    release_scene_json(&json!({ "sceneId": scene }).to_string()).unwrap();
+    assert!(!SHAPES.lock().unwrap().all.is_empty(), "a picture still shows them");
+    let last = stage(device, None, shifted(0.0), false);
+    release_scene_json(&json!({ "sceneId": last["sceneId"] }).to_string()).unwrap();
+    assert!(SHAPES.lock().unwrap().all.is_empty(), "the shapes go with the last picture");
+}
+
+#[test]
+fn a_part_moves_in_the_same_live_scene() { check_a_moved_part("cpu"); }
+
+#[test]
+#[ignore = "needs the CUDA library and a card"]
+fn gpu_a_part_moves_in_the_same_live_scene() { check_a_moved_part("gpu"); }
+
+/// OptiX holds the frames together by how far each point moved. Unless it is told that the part moved, the part smears.
+#[test]
+#[ignore = "needs the CUDA library built with OptiX, and an RTX card"]
+fn gpu_a_dragged_part_does_not_smear() {
+    let _turn = ONE_AT_A_TIME.lock();
+    // A part far off that comes and goes: then nobody can say which part was which, as before poses were kept.
+    let dragged = |lost: bool| {
+        let first = stage("gpu", None, shifted(-9.0), false);
+        let scene = &first["sceneId"];
+        let drag = json!({ "moving": true, "start": true, "optix": true });
+        let mut frame = live_frame("gpu", scene, 128, 1, drag.clone());
+        for step in 1..=12 {
+            stage("gpu", Some(scene), shifted(-9.0 + 1.5 * f64::from(step)), lost && step % 2 == 1);
+            frame = live_frame("gpu", scene, 128, 1, drag.clone());
+        }
+        assert_eq!((frame.denoiser, frame.width), ("optix", 256));
+        let truth = live_frame("gpu", scene, 256, 512, json!({ "start": true }));
+        // The rows the block is in.
+        let rows = 256 * 4 * 96..256 * 4 * 160;
+        frame.rgba[rows.clone()].iter().zip(&truth.rgba[rows]).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / f64::from(256 * 4 * 64)
+    };
+    let (told, lost) = (dragged(false), dragged(true));
+    println!("off by {told:.2}, and by {lost:.2} where the renderer cannot know");
+    assert!(told < 0.6 * lost, "off by {told:.2}, and by {lost:.2} where the renderer cannot know");
+}

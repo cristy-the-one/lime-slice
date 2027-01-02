@@ -41,7 +41,7 @@ export function ownFootprint(part: PlacedPart): Footprint {
 const solids = new WeakMap<Float32Array, { key: string; rel: Footprint }>();
 
 /**
- * The open solid's footprint in model space, where `pose` puts it. The outline is held for the pose's turn, since a
+ * A part's footprint in model space, where `pose` puts it. The outline is held for the pose's turn, since a
  * move changes nothing else, so a drag that only moves a part reads it once.
  */
 export function solidFootprint(positions: Float32Array, pose: Affine): Footprint {

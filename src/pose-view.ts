@@ -178,7 +178,7 @@ const CLICK_PX = 4;
 const STILL_FRAMES = 3;
 
 export function createPoseView(canvas: HTMLCanvasElement): PoseView {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 5000);
@@ -205,6 +205,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let colors: ThemeColors = themeColors();
   let background: string | null = null;
   const clearColor = () => hexToThree(background ?? colors.stage);
+  let covered = false;
+  const setClear = () => renderer.setClearColor(clearColor(), covered ? 0 : 1);
 
   // Model's solid look (src/model-view/mesh.ts), opaque and depth-written, one material per look.
   const solid = (color: string, emissive = 0) =>
@@ -485,7 +487,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (!next.keep?.size) for (const positions of [...springHeld.keys()]) dropSpring(positions);
     canvas.dataset.springGeometries = `${springHeld.size}:${springBytes}`;
     background = next.background ?? null;
-    renderer.setClearColor(clearColor(), 1);
+    setClear();
     bedRef.setVisible(!background);
     if (background) canvas.dataset.animationBackground = background;
     else delete canvas.dataset.animationBackground;
@@ -858,7 +860,6 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   }
   controls.addEventListener("change", () => emitCameraChange());
 
-  let covered = false;
   let running = false;
   let still = 0;
   function kick() {
@@ -886,11 +887,16 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       // The rings and the slide arrow draw last, over the selection and hover outlines (drawOnTop).
       const handles = gizmos.visible && gizmos.children.length > 0;
       if (handles) gizmos.visible = false;
-      // Under a raytraced picture the parts are not drawn: nobody sees them, and a big scene takes the card's time.
-      if (covered) scene.updateMatrixWorld();
-      else renderer.render(scene, camera);
-      selection.paint(renderer, camera);
-      outline.paint(renderer, camera);
+      // A raytraced picture shows the parts, and Pose only its handles and guides over it.
+      if (covered) {
+        scene.updateMatrixWorld();
+        renderer.clear();
+        drawOnTop(renderer, guides.group, camera);
+      } else {
+        renderer.render(scene, camera);
+        selection.paint(renderer, camera);
+        outline.paint(renderer, camera);
+      }
       if (pairOutline && (pair.length || meeting.length)) {
         for (const hit of [...pair, ...meeting]) {
           pairOutline.show(hit);
@@ -1631,7 +1637,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
 
   function setTheme() {
     colors = themeColors();
-    renderer.setClearColor(clearColor(), 1);
+    setClear();
     bedRef.setColors(hexToThree(colors.bed), hexToThree(colors.bedMinor), hexToThree(colors.line), hexToThree(colors.teal));
     const paint = (material: THREE.MeshStandardMaterial, color: string) => {
       material.color.setHex(hexToThree(color));
@@ -1747,7 +1753,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     setCovered(on) {
       if (covered === on) return;
       covered = on;
-      if (!on) kick();
+      setClear();
+      kick();
     },
   };
 }

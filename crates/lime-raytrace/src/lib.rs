@@ -997,6 +997,11 @@ impl Look {
 #[serde(rename_all = "camelCase")]
 pub struct UploadSceneRequest {
     pub parts: Vec<PartInput>,
+    /// The shapes that come with this request, in the order their numbers follow each other.
+    #[serde(default)]
+    shapes: Vec<NewShape>,
+    /// The scene that this one goes on from, under the same name.
+    scene_id: Option<String>,
     #[serde(default = "def_device")]
     pub device: String,
     #[serde(default = "def_floor")]
@@ -1402,18 +1407,38 @@ pub fn info_json() -> Value {
     })
 }
 
-pub fn upload_scene_json(payload: &str) -> Result<String, String> {
+/// A request with its shapes: how long its JSON is (four bytes, the lowest first), the JSON, and the numbers.
+pub fn with_shapes(request: &[u8]) -> Result<(&str, &[u8]), String> {
+    request.split_first_chunk().and_then(|(length, rest)| rest.split_at_checked(u32::from_le_bytes(*length) as usize))
+        .and_then(|(json, meshes)| Some((std::str::from_utf8(json).ok()?, meshes))).ok_or_else(|| "The request is cut short.".into())
+}
+
+/// The scene of Live RT. One that names the scene before keeps its name and its picture, so a part that moves costs no more
+/// than a frame. Where a part names a shape that is not here, the reply is only `missing`.
+pub fn upload_scene_json(payload: &str, meshes: &[u8]) -> Result<String, String> {
     let req: UploadSceneRequest =
         serde_json::from_str(payload).map_err(|e| format!("Invalid scene upload request: {e}"))?;
     let started = Instant::now();
-    let scene = build_scene_data(&req.parts, shapes::drawn(&req.parts, req.crease)?, &req.floor, None)?;
+    let shapes = match Shapes::find(&req.parts, req.crease, &req.shapes, meshes)? {
+        Ok(shapes) => shapes,
+        Err(missing) => return Ok(missed(&missing)),
+    };
+    let scene = build_scene_data(&req.parts, shapes, &req.floor, None)?;
     let tri_count = scene.triangles();
-    let has_gpu = scene.gpu_for(&req.device)?.is_some();
+    let gpu = scene.gpu_for(&req.device)?;
+    let has_gpu = gpu.is_some();
 
     static SEQ: AtomicU64 = AtomicU64::new(1);
-    let id = format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed));
     let mut guard = ACTIVE_SESSION.lock().map_err(|e| e.to_string())?;
-    *guard = Some(SessionStore { id: id.clone(), scene: Arc::new(scene), live: Arc::default() });
+    let (id, live) = match guard.take().filter(|before| Some(&before.id) == req.scene_id.as_ref()) {
+        Some(before) => {
+            before.live.lock().unwrap_or_else(|e| e.into_inner()).start_over();
+            if let (Some(gpu), Some(Some(held))) = (gpu, before.scene.gpu.get()) { gpu.go_on(held); }
+            (before.id, before.live)
+        }
+        None => (format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed)), Arc::default()),
+    };
+    *guard = Some(SessionStore { id: id.clone(), scene: Arc::new(scene), live });
 
     Ok(json!({
         "ok": true,
@@ -1426,7 +1451,9 @@ pub fn upload_scene_json(payload: &str) -> Result<String, String> {
     .to_string())
 }
 
-/// A late release from a previous viewport must not evict its replacement.
+fn missed(shapes: &[String]) -> String { json!({ "ok": false, "missing": shapes }).to_string() }
+
+/// A late release from a previous viewport must not evict its replacement. With the last picture the shapes go too.
 pub fn release_scene_json(payload: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -1445,6 +1472,9 @@ pub fn release_scene_json(payload: &str) -> Result<String, String> {
         if guard.as_ref().is_some_and(|s| s.id == req.scene_id) {
             *guard = None;
         }
+    }
+    if ACTIVE_SESSION.lock().map_err(|e| e.to_string())?.is_none() && LAST_STILL.lock().map_err(|e| e.to_string())?.image.is_none() {
+        *SHAPES.lock().unwrap_or_else(|e| e.into_inner()) = Shapes::default();
     }
     Ok(json!({ "ok": true }).to_string())
 }
@@ -1510,7 +1540,7 @@ pub fn render_oneshot_json(payload: &str, meshes: &[u8]) -> Result<String, Strin
     let started = Instant::now();
     let shapes = match Shapes::find(&req.parts, req.crease, &req.shapes, meshes)? {
         Ok(shapes) => shapes,
-        Err(missing) => return Ok(json!({ "ok": false, "missing": missing }).to_string()),
+        Err(missing) => return Ok(missed(&missing)),
     };
     let scene = build_scene_data(&req.parts, shapes, &req.floor, req.fit)?;
     let w = req.width.clamp(64, 3840);

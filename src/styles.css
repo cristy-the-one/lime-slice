@@ -306,6 +306,7 @@ select option, select optgroup { background: var(--surface-1); color: var(--text
 .stage-chip .btn { height: 24px; font-size: var(--fs-2); background: var(--stage-chip); border-color: var(--stage-chip-line); color: var(--on-stage-dim); }
 .stage-chip .btn:hover:not(:disabled) { background: var(--stage-chip-on); color: var(--on-stage); border-color: var(--stage-chip-line); }
 .stage-chip.modes .btn { border: 0; background: transparent; }
+.stage-chip.modes .btn.primary { background: var(--accent); }
 .view-presets { top: var(--space-2); right: var(--space-2); }
 .view-presets .btn { height: 22px; padding: 0 var(--space-2); }
 /* Print layout or assembly view: under the camera chip, shown only when the plate has an assembly. */

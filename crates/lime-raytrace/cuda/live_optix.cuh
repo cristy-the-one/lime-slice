@@ -1,6 +1,6 @@
 // Live RT on an RTX card: samples add up on the card, and NVIDIA's OptiX denoiser, which the graphics driver brings, makes
 // a picture of them. While the camera moves it also doubles each side (one pixel in four is traced) and holds the frames
-// together by where each point was before. Built only with LIME_OPTIX and NVIDIA's OptiX headers; nothing of NVIDIA's is
+// together by where each point was before, on a part that moved too. Built only with LIME_OPTIX and NVIDIA's OptiX headers; nothing of NVIDIA's is
 // shipped. Without it, and on other cards, src/live.rs adds the samples up and Lime's own filter cleans them.
 
 #ifdef LIME_OPTIX
@@ -27,6 +27,9 @@ struct LiveView {
     uint32_t current;
     bool has_before;
     GpuRenderParams before;
+    // The parts as they stood in the frame before.
+    GpuPart* was;
+    uint32_t was_count;
 #ifdef LIME_OPTIX
     OptixDenoiser denoiser;
     void *state, *scratch;
@@ -60,7 +63,7 @@ __global__ void live_trace(
 
 // What the denoiser goes by: the colour and direction of the surface seen, and how far it moved since the frame before.
 __global__ void live_guides(
-    GpuRenderParams p, GpuRenderParams before, Scene s,
+    GpuRenderParams p, GpuRenderParams before, Scene s, const GpuPart* was,
     float4* albedo, float4* normal, float2* flow
 ) {
     uint32_t x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -74,12 +77,13 @@ __global__ void live_guides(
         f3 glow = mk3(mat.emit_r, mat.emit_g, mat.emit_b);
         base = max_comp3(glow) > 0.0f ? clamp_max3(glow, 1.0f) : lerp3(surface_albedo(mat, hit.point), splat3(1.0f), mat.transmission);
         facing = hit.normal;
-        point = sub3(hit.point, mk3(before.eye_x, before.eye_y, before.eye_z));
+        point = was ? carry3(was[hit.part].out, carry3(s.parts[hit.part].back, hit.point)) : hit.point;
+        point = sub3(point, mk3(before.eye_x, before.eye_y, before.eye_z));
     }
     albedo[i] = make_float4(base.x, base.y, base.z, 1.0f);
     normal[i] = make_float4(facing.x, facing.y, facing.z, 0.0f);
-    float2 was = place_in(before, point);
-    flow[i] = make_float2((float)x + 0.5f - was.x, (float)y + 0.5f - was.y);
+    float2 seen = place_in(before, point);
+    flow[i] = make_float2((float)x + 0.5f - seen.x, (float)y + 0.5f - seen.y);
 }
 
 __global__ void live_develop(const float4* linear, uchar4* out, uint32_t width, uint32_t height) {
@@ -91,7 +95,7 @@ __global__ void live_develop(const float4* linear, uchar4* out, uint32_t width, 
 }
 
 static void free_view(LiveView* v) {
-    void* held[] = {v->sum, v->color, v->albedo, v->normal, v->flow, v->shown[0], v->shown[1], v->rgba, v->guide[0], v->guide[1]};
+    void* held[] = {v->sum, v->color, v->albedo, v->normal, v->flow, v->shown[0], v->shown[1], v->rgba, v->guide[0], v->guide[1], v->was};
     for (void* one : held) if (one) cudaFree(one);
 #ifdef LIME_OPTIX
     if (v->denoiser) optixDenoiserDestroy(v->denoiser);
@@ -110,7 +114,27 @@ static void drop_live(ResidentCudaScene* s) {
     }
 }
 
+// A scene that changed goes on with the picture of the one before.
+LIME_EXPORT void lime_cuda_scene_go_on(void* next, void* before) {
+    for (int i = 0; i < 2; i++) {
+        LiveView* view = ((ResidentCudaScene*)before)->live[i];
+        ((ResidentCudaScene*)before)->live[i] = ((ResidentCudaScene*)next)->live[i];
+        ((ResidentCudaScene*)next)->live[i] = view;
+    }
+}
+
 #ifdef LIME_OPTIX
+// Where the parts stand now, for the frame after this one. Without the memory for it a part that moves smears.
+static void remember(LiveView* v, const ResidentCudaScene* s) {
+    size_t size = s->part_count * sizeof(GpuPart);
+    if (v->was_count != s->part_count) {
+        if (v->was) cudaFree(v->was);
+        v->was = nullptr;
+        v->was_count = cudaMalloc((void**)&v->was, size) == cudaSuccess ? s->part_count : 0;
+    }
+    if (v->was_count) cudaMemcpy(v->was, s->scene.parts, size, cudaMemcpyDeviceToDevice);
+}
+
 // The one context of the process, or null where the card or its driver has no OptiX for these headers.
 static OptixDeviceContext optix_context() {
     static OptixDeviceContext context = []() -> OptixDeviceContext {
@@ -183,7 +207,7 @@ LIME_EXPORT int32_t lime_cuda_scene_live(void* handle, const GpuRenderParams* pa
     auto grid = [&](uint32_t gw, uint32_t gh) { return dim3((gw + block.x - 1) / block.x, (gh + block.y - 1) / block.y); };
     live_trace<<<grid(p.width, p.height), block>>>(p, s->scene, start, v->samples, v->sum, v->color);
     if (start) {
-        live_guides<<<grid(p.width, p.height), block>>>(p, v->has_before ? v->before : p, s->scene, v->albedo, v->normal, v->flow);
+        live_guides<<<grid(p.width, p.height), block>>>(p, v->has_before ? v->before : p, s->scene, v->was_count == s->part_count ? v->was : nullptr, v->albedo, v->normal, v->flow);
     }
     if (cudaGetLastError() != cudaSuccess) return -12;
     if (frame->quiet) {
@@ -216,6 +240,7 @@ LIME_EXPORT int32_t lime_cuda_scene_live(void* handle, const GpuRenderParams* pa
     if (cudaMemcpy(out, v->rgba, (size_t)w * h * 4, cudaMemcpyDeviceToHost) != cudaSuccess) return -14;
     v->current = next;
     v->before = p;
+    if (moving) remember(v, s);
     v->has_before = true;
     frame->width = w;
     frame->height = h;

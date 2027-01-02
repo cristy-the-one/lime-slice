@@ -71,8 +71,7 @@ export interface Fx {
   poseReady?: Promise<void>;
   // Live RT is loaded on demand, so switching stages never needs to load the renderer.
   stopLiveRaytrace?: () => void;
-  invalidateLiveRaytraceScene?: () => void;
-  refreshLiveRaytraceScene?: () => Promise<void>;
+  refreshLiveRaytraceScene?: () => void;
   /** pose-parts.ts: the field that finds a part by name takes the focus. */
   findPosePart?: () => void;
   // sketch/revolve.ts: the open revolve's Angle ring was dragged. Set once a revolve has been opened.

@@ -615,9 +615,9 @@ pub fn run() {
             fonts::font_library_add,
             fonts::font_library_remove,
             raytrace::raytrace_info,
-            raytrace::raytrace_upload_scene,
-            raytrace::raytrace_release_scene,
-            raytrace::raytrace_render_frame,
+            raytrace::raytrace_scene,
+            raytrace::raytrace_release,
+            raytrace::raytrace_frame,
             raytrace::raytrace_render,
             raytrace::raytrace_finish
         ])

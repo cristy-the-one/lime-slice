@@ -34,7 +34,9 @@ For MCP, use `model_place` with `glow` or recipe API 1.33 with `s.glow(&lamp, 3.
 
 A moving camera is followed at once by a coarse frame, whose size follows what the card or processor manages. At rest samples add up, and the picture is shown at 1, 2, 4, 8 of them and so on (`src/live.rs`, `src/app/raytrace-frames.ts`). Indirect light is held to 10 and glossy surfaces are blurred once light has scattered, as in Blender's viewport, so the first samples have no fireflies. Stills do neither.
 
-**OptiX AI (RTX)**, in the bar of Live RT, is NVIDIA's denoiser, which the graphics driver brings (`cuda/live_optix.cuh`). It makes a whole picture of one sample a pixel. While the camera moves only one pixel in four is traced: it doubles each side and steadies the frames by where each point was before. It is off until chosen, and shut where there is no RTX card. Without it a moving camera is followed in EEVEE, and Lime's own filter cleans the samples at rest.
+A part that is dragged, turned or played is followed in the same way, under Pose's handles. Each change sends the scene again under the same name, which costs the parts' poses and looks (`upload_scene_json`); the picture so far goes on with it. Colours, materials and lamps change like that too.
+
+**OptiX AI (RTX)**, in the bar of Live RT, is NVIDIA's denoiser, which the graphics driver brings (`cuda/live_optix.cuh`). It makes a whole picture of one sample a pixel. While the camera moves only one pixel in four is traced: it doubles each side and steadies the frames by where each point was before, on a part that moved too: the card keeps where the parts stood in the last frame. It is off until chosen, and shut where there is no RTX card. Without it a moving camera is followed in EEVEE, and Lime's own filter cleans the samples at rest.
 
 ### Shapes and where they stand
 
@@ -42,7 +44,7 @@ A shape's triangles and the tree over them are in its own millimetres (`src/tree
 
 A part of a request may carry `pose`, three rows of four from its mesh to the scene. Stretched and mirrored poses work; one that leaves a part flat is refused. Without a pose the mesh stands where it was drawn.
 
-MCP sends each shape once (`mcp/raytrace.ts`, `src/shapes.rs`). A part goes over as the name of its shape, a hash of the mesh, and its pose. Where the renderer does not hold a shape, it draws nothing and replies with `missing`; the same request then comes again with those meshes, as 32-bit floats beside the JSON. So nobody has to keep count of what the other side holds, also after the renderer was stopped. A shape is forgotten after 16 pictures without it. While `more` says that another picture follows, the shapes also stay on the card.
+Studio, Live RT and MCP send each shape once (`askWithShapes` in `src/raytrace-part.ts`, `src/shapes.rs`). A part goes over as the name of its shape and its pose. MCP names a shape by a hash of its mesh, the window by the array that holds it. Where the renderer does not hold a shape, it draws nothing and replies with `missing`; the same request then comes again with those meshes, as 32-bit floats beside the JSON (`with_shapes`). So nobody has to keep count of what the other side holds, also after the renderer was stopped. A shape is forgotten after 16 pictures without it, and in the window with the last picture that shows it. While `more` says that another picture follows, the shapes also stay on the card.
 
 ### Glass and edges
 
