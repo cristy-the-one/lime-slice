@@ -1,52 +1,56 @@
 ---
 type: Component
 title: UI
-description: The window is a web UI with four stages — Prepare, Preview, G-code, and Model. Stress is a section of the Model dock.
+description: The window is a web UI with five stages: Model, Pose, Prepare, Preview, and G-code.
 tags: [architecture, ui]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: readme
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/README.md
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/README.md
     title: README.md
-  - id: main
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/main.ts
-    title: src/main.ts
   - id: chrome
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/ui/chrome.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/ui/chrome.ts
     title: src/ui/chrome.ts
-  - id: platform
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/platform.ts
-    title: src/platform.ts
-  - id: stress
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/ui/stress.ts
-    title: src/ui/stress.ts
   - id: commands
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/ui/commands.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/ui/commands.ts
     title: src/ui/commands.ts
+  - id: platform
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/platform.ts
+    title: src/platform.ts
+  - id: plan
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/docs/plan-interaction-model.md
+    title: docs/plan-interaction-model.md
+  - id: claude
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/CLAUDE.md
+    title: CLAUDE.md
 ---
 
 # Shell
 
-The shell is the landscape layout: a tool rail on the left, a dock on each side, and a status line. Prepare and Preview use the left dock for settings and the right dock for results. Model uses the left dock for the open tool, the sketch, History, and Parameters, and the right dock for Inspect.[^readme]
-
-`src/main.ts` boots the theme, mounts the views, and wires the app. `engineMode()` in `src/platform.ts` returns `"invoke"` inside Tauri and `"http"` in the browser.[^main] [^platform]
+A tool rail on the left, a dock on each side, and a status line. The rail's tools follow the stage; Preview and G-code share a set. The docks are named Model and Inspect in Model, Pose and Results in Pose, and Settings and Results elsewhere.[^chrome] `engineMode()` is `"invoke"` inside Tauri and `"http"` in a browser.[^platform]
 
 # Stages
 
-The stage type is `"prepare" | "preview" | "gcode" | "model"`.[^chrome] Palette commands for those tabs are `tab-prepare`, `tab-preview`, `tab-gcode`, and `tab-model`.[^commands]
+The tabs are Model (key 1), Pose (2), Prepare (3), Preview (4), and G-code (5).[^commands]
 
-Prepare puts the model on the plate: move, turn, scale, and a strategy. Preview draws the toolpaths. A G-code tab shows the file. The stage defaults to Split: 2D toolpaths on the left and a 3D view on the right.[^readme] See [Pipeline](../slicing/pipeline.md) and [Profiles](../settings/profiles.md).
+- Model edits a STEP solid or starts one from a primitive, gear, part, or sketch.[^readme] See [Sketching and features](../modeler/sketching.md).
+- Pose joins parts into assemblies and moves them.[^readme] See [Assemblies and Pose](../modeler/assemblies.md).
+- Prepare places parts on the plate, paints supports, seams, and reinforcement, and picks a strategy. Preview draws the toolpaths in 2D, 3D, or both. G-code shows the file.[^readme]
 
-Model edits a STEP solid or starts one from a primitive or a sketch. Without the Open CASCADE bridge, Model stays off; an unedited STEP can still be sliced.[^readme] See [Sketching and features](../modeler/sketching.md).
+Stress and Auto ribs are tools in Model, not stages.[^commands] See [Simulation](../stress/simulation.md). Raytrace and Live RT are covered in [Raytracing and materials](../rendering/raytracing-and-materials.md).
 
-Stress is not a stage. The stress module comment says it lives in the Model dock: a hold, a load, and a material card.[^stress] The command is `model-stress`.[^commands] See [Simulation](../stress/simulation.md).
+# Commands and undo
 
-Phone layout is `?layout=compact`, or Interface layout set to Compact. Auto uses it when the window is 600 px wide or less. It is the same web UI.[^readme]
+`src/ui/commands.ts` is the one list of commands: the palette, the shortcut sheet, tooltips, and the key dispatcher read it. Ctrl+Z in Model reads the open part's history; Pose, Prepare, Preview, and G-code read the plate history; an open sketch keeps its own.[^commands] The rules for where a new feature goes are in [Project rules](../conventions/project-rules.md).[^plan] [^claude]
+
+# Phone layout
+
+`?layout=compact`, or Interface layout set to Compact, draws a phone-sized shell. Auto uses it at 600 px wide or less. It is the same web UI, not an iOS app.[^readme] Pose, G-code, and Raytrace are desktop-layout commands.[^commands]
 
 [^readme]: README.md
-[^main]: src/main.ts
 [^chrome]: src/ui/chrome.ts
-[^platform]: src/platform.ts
-[^stress]: src/ui/stress.ts
 [^commands]: src/ui/commands.ts
+[^platform]: src/platform.ts
+[^plan]: docs/plan-interaction-model.md
+[^claude]: CLAUDE.md

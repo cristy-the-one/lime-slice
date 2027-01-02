@@ -1,50 +1,74 @@
 ---
 type: Feature
-title: Assemblies
-description: An assembly is a tree of plate objects posed relative to each other. There is no mate solver.
-tags: [modeler, assemblies]
+title: Assemblies and Pose
+description: An assembly is a tree of parts with joints, couplings, and closed loops that Pose moves, animates, checks, and runs in time.
+tags: [modeler, assemblies, pose, motion]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: assembly
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/assembly.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/assembly.ts
     title: src/assembly.ts
-  - id: app
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/app/assemblies.ts
-    title: src/app/assemblies.ts
-  - id: space
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/model-space.ts
-    title: src/model-space.ts
-  - id: project
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/project.ts
-    title: src/project.ts
-  - id: plan
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/docs/plan-assemblies.md
-    title: docs/plan-assemblies.md
+  - id: loops
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/pose-loops.ts
+    title: src/pose-loops.ts
+  - id: apart
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/take-apart.ts
+    title: src/take-apart.ts
+  - id: build
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/build-steps.ts
+    title: src/build-steps.ts
+  - id: motion
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/motion.ts
+    title: src/motion.ts
+  - id: dynamics
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/dynamics.ts
+    title: src/dynamics.ts
+  - id: commands
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/ui/commands.ts
+    title: src/ui/commands.ts
+  - id: schema
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/mcp/schema.ts
+    title: mcp/schema.ts
+  - id: readme
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/README.md
+    title: README.md
 ---
 
 # The model
 
-An assembly is a tree of members. One member is the root (`parent: null`): its pose is its own `modelPose`, and only the user moves it. Every other member sits at its parent's pose times its own `offset` and `turn`. The numbers are in the parent's own part frame: turned by Rx, then Ry, then Rz, then moved by the offset. Each number may carry expression text over the project's parameters. Solving walks the tree and writes each member's `modelPose`. That pose is what Model, joins, Explode, and the MCP read.[^assembly]
+One member is the root. Every other member sits at its parent's pose times its own offset and turn, which can be expressions. Solving walks the tree and writes each part's model pose.[^assembly] This is design space; it does not move the print layout.[^schema]
 
-`ObjectFrame` is `"part"` or `"model"`. `"model"` is the default. Typed Model numbers are read in the part's own CAD frame when `frame` is `"part"`, otherwise in model space.[^space]
+A joint is a hinge, a slide, or a ball, with optional limits. A part with no joint is fixed, and one can be held on purpose.[^assembly]
 
-The project file comment lists `assemblies` as plate objects at poses relative to each other, and says an older app ignores the field. The current file shape described there is version 4.[^project]
+# What ties parts together
 
-# What the window does
+- Couplings: meshing gears (and rack and pinion), a ratio, a winch, a ratchet, or a clutch.[^assembly]
+- Closed loops: a pin or a line between two members, solved after the tree by damped least squares.[^assembly] [^loops]
+- Seated compression springs and bearings.[^assembly]
 
-`src/app/assemblies.ts` says the session's assemblies sit against the plate, a hand move carries a root's members or re-seats a member, Attach and Ungroup come from the object list, and the assembly view draws every object at its pose in model space on Prepare's viewport.[^app]
+There is no general mate-constraint solver: parts are placed by the tree, joints, couplings, and loops.[^assembly]
 
-A part-frame member of an assembly that stands moved or turned opens in Model in its own frame: the inverse of its pose, so it stands as it was modelled and the other objects move around it. Anything else opens in model space. The comment marks that behaviour Assemblies M10.[^space]
+# In the window
 
-# What it is not
+Pose's tools include Select, Move, Turn joint, Reach (inverse kinematics), Joint, and Link.[^commands] Collisions lists overlapping pairs; a pair can be marked pressed, glued, threaded, or snapped so it is left out.[^assembly] [^readme] Each part has a material, see [Raytracing and materials](../rendering/raytracing-and-materials.md).
 
-`docs/plan-assemblies.md` is still marked "Status: plan, for review", written 2026-10-27 against main at v4.0.0. Its non-goals include no change to the G-code writer. The header of `src/assembly.ts` describes poses, not mates, and the file has no mate or degree-of-freedom solver.[^plan] [^assembly]
+# Building it
 
-Interference between members is a separate check in the app module (`interference`, `exactVerdict`), not a constraint that moves parts.[^app]
+"Can it go together?" takes the assembly apart one straight pull at a time; what no pull frees is reported locked.[^apart] Build steps is that order reversed and said in words, playable and exportable as a page.[^build] [^readme]
+
+# Animation and motion runs
+
+An animation is a plugin script that sets joint values over time. It exports as GIF, animated PNG, or PNG frames.[^readme] A motion run is different: it integrates the assembly in time under gravity, a drive, and friction, including a Graham escapement, and reports whether it starts, swings, and keeps going.[^motion] [^dynamics]
+
+A posed assembly exports as STEP, glTF, 3MF, STL, OBJ, or a pose sheet.[^schema]
 
 [^assembly]: src/assembly.ts
-[^app]: src/app/assemblies.ts
-[^space]: src/model-space.ts
-[^project]: src/project.ts
-[^plan]: docs/plan-assemblies.md
+[^loops]: src/pose-loops.ts
+[^apart]: src/take-apart.ts
+[^build]: src/build-steps.ts
+[^motion]: src/motion.ts
+[^dynamics]: src/dynamics.ts
+[^commands]: src/ui/commands.ts
+[^schema]: mcp/schema.ts
+[^readme]: README.md

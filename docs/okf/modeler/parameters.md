@@ -1,36 +1,38 @@
 ---
 type: Feature
 title: Parameters
-description: A project can store named parameters. Expressions on steps and sketch sizes evaluate before the engine sees numbers.
+description: A project can store named parameters. Expressions evaluate before the engine sees numbers.
 tags: [modeler, parameters]
 status: draft
-generated: { by: cursor-cloud-agent/grok-4.7, at: 2026-10-28T07:01:46Z }
+generated: { by: claude/sonnet-5.6, at: 2027-01-02T09:40:00Z }
 sources:
   - id: project
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/project.ts
-    title: src/project.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/project-envelope.ts
+    title: src/project-envelope.ts
   - id: params
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/src/modeling/params.ts
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/modeling/params.ts
     title: src/modeling/params.ts
+  - id: expr
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/src/modeling/expr.ts
+    title: src/modeling/expr.ts
   - id: readme
-    resource: https://github.com/cristy-the-one/lime-slice/blob/f7647943a2eb198144c9fcc4e499b5e4178e7ea5/README.md
+    resource: https://github.com/cristy-the-one/lime-slice/blob/8d053b260f52e105cc73a3bbe5118d43da0c64b8/README.md
     title: README.md
 ---
 
-# Where they live
+# Storage
 
-A `.lime` project may carry `parameters`: named parameters, in evaluation order, each a number or an expression such as `"wallH / 2"`. The field is omitted when there are none. Older files keep the numbers under `mcpModel.params`. The MCP still reads that, and writes `parameters`.[^project]
-
-`mcpModel` is what the MCP server builds from, kept as it wrote it: named parameters, stored parts, and each object's `model_build` recipe. The app writes it back on save. History reads a recipe to show "Built by a recipe".[^project]
+A `.lime` file may carry `parameters`: names in evaluation order, each a number or an expression such as `wallH / 2`. It is omitted when there are none. `mcpModel` keeps what the MCP server builds from, and the app writes it back on save.[^project]
 
 # Evaluation
 
-`src/modeling/params.ts` says parameters evaluate in order: a later name may use an earlier one. A bad row keeps its sentence and does not enter the table the later rows see. Expression text is stored beside a Model op and stripped to numbers before the engine sees the op.[^params] The unknown-name sentence the app shows is "Add it in Parameters, or type a number." The comment says the MCP tool is never named in the app.[^params]
+A later name may use an earlier one. A bad row keeps its error sentence and later rows do not see it.[^params] Expressions support arithmetic, powers, brackets, names, `pi`, and a few functions with angles in degrees. Nothing is run as code.[^expr] Expression text is stored beside a Model step and replaced by numbers before the engine sees it.[^params]
 
-The README says Parameters sit under History. A size field shows the evaluated number with an ƒ mark and keeps the expression. Rebuild replays the steps that use a changed parameter. A part an MCP recipe built shows "Built by a recipe", and that line stays read-only: changing the recipe's parameters and rebuilding from them is not in the window yet.[^readme]
+# Where they apply
 
-Sketch driving dimensions can name a parameter. See [Sketching and features](sketching.md). Assembly member offsets and turns can carry expression text too. See [Assemblies](assemblies.md).
+Sketch dimensions, Model panel fields, and assembly member offsets and turns can name a parameter.[^readme] See [Sketching and features](sketching.md) and [Assemblies and Pose](assemblies.md).
 
-[^project]: src/project.ts
+[^project]: src/project-envelope.ts
 [^params]: src/modeling/params.ts
+[^expr]: src/modeling/expr.ts
 [^readme]: README.md

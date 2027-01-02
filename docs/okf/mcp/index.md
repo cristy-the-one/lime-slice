@@ -1,4 +1,4 @@
 # MCP
 
-* [Tool catalog](tools.md) - The server advertises 91 tools from mcp/schema.ts, in a core list plus eight groups.
-* [GUI parity](gui-parity.md) - Model tools and MCP ops share src/modeling. The parity plan is still marked as a plan written at v2.8.1.
+* [Tool catalog](tools.md) - The MCP server lists four tools by default and reaches all others through guide and call. They are core tools and named groups.
+* [GUI parity](gui-parity.md) - The window and MCP share the modelling code; a few things exist on one side only.
