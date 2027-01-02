@@ -7,7 +7,7 @@ import { base64ToBytes } from "../base64.ts";
 import { isHidden } from "../model-hidden.ts";
 import { bedPose } from "../model-space.ts";
 import { anyLamp, tracedPart, visibleInRender, type TracedPart } from "../raytrace-part.ts";
-import { meshSeat } from "../plate.ts";
+import { meshSeat, solidOf } from "../plate.ts";
 import { isTauri } from "../platform.ts";
 import { prefs } from "../prefs.ts";
 import { pushToast } from "../ui/toasts.ts";
@@ -334,7 +334,7 @@ export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): Trace
   const objects = livePlate();
   if (layout === "bed") {
     return objects.flatMap((obj, index) => isHidden(obj.id) || !visibleInRender(obj) || obj.sourcePos.length < 9
-      ? [] : [tracedPart(obj, index, { mesh: obj.sourcePos, pose: bedPose(objectPlacement(obj).pose, obj.partScale), seat: meshSeat(obj.bytes) ?? 0 }, { clay })]);
+      ? [] : [tracedPart(obj, index, { mesh: obj.sourcePos, pose: bedPose(objectPlacement(obj).pose, obj.partScale), seat: meshSeat(obj.bytes) ?? 0 }, { clay, solid: solidOf(obj) })]);
   }
 
   const scene = currentPoseScene();
@@ -343,7 +343,7 @@ export function collectPlateParts(clay: boolean, layout: SceneLayoutMode): Trace
     if (layout === "selected" && part.id !== state.plate.selectedId) return [];
     const obj = byId.get(part.id);
     if (!obj || !visibleInRender(obj) || part.positions.length < 9) return [];
-    return [tracedPart(obj, index, { mesh: part.positions, pose: part.matrix, seat: part.seat }, { clay, animation: scene.colors?.get(part.id) })];
+    return [tracedPart(obj, index, { mesh: part.positions, pose: part.matrix, seat: part.seat }, { clay, animation: scene.colors?.get(part.id), ...(part.positions === obj.sourcePos ? { solid: solidOf(obj) } : {}) })];
   });
 }
 
@@ -661,7 +661,7 @@ export function openRaytraceDialog(): void {
         fov: prefs.fov,
         ...camera,
       };
-      const reply = await askOfParts<RaytraceReply>("render", request, parts);
+      const reply = await askOfParts<RaytraceReply>("render", request, parts, (text) => { statusEl.textContent = text; });
       if (!dlg.open) {
         void releaseRaytrace(reply.denoiseId ?? "");
         return;

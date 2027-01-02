@@ -338,6 +338,16 @@ export function withFrame(plate: PlateState, id: string, frame: ObjectFrame): Pl
   });
 }
 
+/** A solid as the kernel reads it, and how near the mesh made from it is to it, millimetres. */
+export interface Solid { bytes: Uint8Array<ArrayBuffer>; chord: number }
+
+/** The solid a part's mesh was made from: the one Model saved for it, or the STEP file it was added as. Nothing for an STL or a 3MF. */
+export function solidOf(obj: { brep?: ArrayBuffer | Uint8Array; bytes: ArrayBuffer | Uint8Array; fileName: string; stepTolerance: number }): Solid | undefined {
+  const from = obj.brep?.byteLength ? obj.brep : /\.(step|stp)$/i.test(obj.fileName) ? obj.bytes : undefined;
+  // The kernel meshes from 0.01 to 2 mm.
+  return from?.byteLength ? { bytes: (from instanceof Uint8Array ? from : new Uint8Array(from)) as Uint8Array<ArrayBuffer>, chord: Math.min(2, Math.max(0.01, obj.stepTolerance || 0.1)) } : undefined;
+}
+
 /** Every object whose mesh is `token` gets `brep`. Undefined removes it. */
 export function withBrepFor(plate: PlateState, token: string, brep: ArrayBuffer | undefined): PlateState {
   let changed = false;

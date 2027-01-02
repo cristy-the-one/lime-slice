@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 const MAX_HEADERS: u64 = 32 * 1024;
-// Only scene uploads and renders carry base64 STL data. The other routes take settings and an id.
+// Only scene uploads and renders carry shapes. The other routes take settings and an id.
 const MAX_SCENE: u64 = 256 * 1024 * 1024;
 const MAX_SETTINGS: u64 = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);

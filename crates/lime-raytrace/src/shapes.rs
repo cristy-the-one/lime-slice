@@ -12,6 +12,11 @@ pub(crate) struct NewShape {
     name: String,
     /// How many of the numbers are its own.
     floats: usize,
+    /// How many bytes after them are the solid that the mesh was made from, and how near the mesh is to it, millimetres.
+    #[serde(default)]
+    solid: usize,
+    #[serde(default)]
+    chord: f64,
 }
 
 pub(crate) struct Kept {
@@ -36,45 +41,37 @@ impl Shapes {
     pub(crate) fn find(parts: &[PartInput], crease: f32, new: &[NewShape], meshes: &[u8]) -> Result<Result<Vec<Arc<Shape>>, Vec<String>>, String> {
         let mut rest = meshes;
         let mut sent = Vec::with_capacity(new.len());
-        for NewShape { name, floats } in new {
-            let own = floats.checked_mul(4).filter(|own| floats % 9 == 0 && *own <= rest.len()).ok_or("The numbers of a shape are cut short.")?;
-            let (mesh, after) = rest.split_at(own);
-            sent.push((name, mesh));
+        for NewShape { name, floats, solid, chord } in new {
+            let cut = || "The numbers of a shape are cut short.";
+            let (mesh, after) = floats.checked_mul(4).filter(|_| floats % 9 == 0).and_then(|own| rest.split_at_checked(own)).ok_or_else(cut)?;
+            let (solid, after) = after.split_at_checked(*solid).ok_or_else(cut)?;
+            sent.push((name, mesh, solid, *chord));
             rest = after;
         }
-        let grown: Vec<_> = sent.into_par_iter().map(|(name, mesh)| ((name.clone(), crease.to_bits()), Arc::new(smooth_shape(corners(mesh), crease)))).collect();
+        let grown: Vec<_> = sent.into_par_iter().map(|(name, mesh, solid, chord)| ((name.clone(), crease.to_bits()), Arc::new(smooth_shape(corners(mesh), crease, (solid, chord))))).collect();
 
         let mut held = SHAPES.lock().unwrap_or_else(|e| e.into_inner());
-        // A picture of parts that bring their own STL makes nothing older.
-        let now = held.pictures + u64::from(parts.iter().any(|part| part.shape.is_some()));
+        // A picture of nothing, such as a frame with every part hidden, makes nothing older.
+        let now = held.pictures + u64::from(!parts.is_empty());
         held.all.extend(grown.into_iter().map(|(name, shape)| (name, Kept { shape, last: now })));
         let mut missing: Vec<String> = Vec::new();
         let mut named = Vec::with_capacity(parts.len());
-        for part in parts {
-            named.push(match &part.shape {
-                None => None,
-                Some(name) => {
-                    let kept = held.all.get_mut(&(name.clone(), crease.to_bits()));
-                    if kept.is_none() && !missing.contains(name) { missing.push(name.clone()); }
-                    kept.map(|kept| { kept.last = now; Arc::clone(&kept.shape) })
-                }
-            });
+        for PartInput { shape: name, .. } in parts {
+            if let Some(kept) = held.all.get_mut(&(name.clone(), crease.to_bits())) {
+                kept.last = now;
+                named.push(Arc::clone(&kept.shape));
+            } else if !missing.contains(name) { missing.push(name.clone()); }
         }
         if !missing.is_empty() { return Ok(Err(missing)); }
         held.pictures = now;
         held.all.retain(|_, kept| kept.last + KEPT_FOR > now);
-        drop(held);
-        parts.par_iter().zip(named).enumerate().map(|(i, (part, shape))| shape.map_or_else(|| read_stl(part, i, crease), Ok)).collect::<Result<_, _>>().map(Ok)
+        Ok(Ok(named))
     }
 }
 
-fn read_stl(part: &PartInput, i: usize, crease: f32) -> Result<Arc<Shape>, String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(part.stl_b64.as_bytes()).map_err(|e| format!("Invalid STL base64 on part {i}: {e}"))?;
-    Ok(Arc::new(smooth_shape(parse_stl_bytes(&bytes), crease)))
-}
-
-fn smooth_shape(mut tris: Vec<GpuTriangle>, crease: f32) -> Shape {
+fn smooth_shape(mut tris: Vec<GpuTriangle>, crease: f32, (solid, chord): (&[u8], f64)) -> Shape {
     compute_smooth_normals(&mut tris, crease);
+    if crease > 0.0 && !solid.is_empty() { exact::sharpen(&mut tris, solid, chord); }
     Shape::new(tris)
 }
 
