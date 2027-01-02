@@ -23,7 +23,8 @@
  *
  * Safety rule: if in doubt, run. Unknown paths, failed diffs, Cargo/toolchain/CI/tools-ci
  * edits, and pushes to `main` (for any code change) run everything. If `cargo metadata` fails,
- * the OCCT jobs run whenever the Rust jobs do.
+ * the OCCT jobs run whenever the Rust jobs do. The one push to `main` that runs nothing more is a merge of exactly
+ * the files its pull request was tested with (`alreadyTested`).
  *
  * Usage:
  *   node tools/ci/what-changed.mjs --base <sha> --head <sha> [--event pull_request|push|workflow_dispatch] [--github-output <path>] [--json]
@@ -480,6 +481,38 @@ export function classifyChanges({
   };
 }
 
+/** Files that fill the caches: pull requests read main's, so a change to one of these has to run on main. */
+const fillsCaches = (p) =>
+  p.startsWith("tools/occt/") || p.startsWith("tools/lust/") || p === "rust-toolchain.toml" || p === ".github/workflows/ci.yml";
+
+/**
+ * Whether a push to main only merges files that its pull request was tested with, and why (not). Any doubt is a no.
+ * @param {object} facts
+ * @param {string} facts.eventName
+ * @param {string} facts.before - Where main was before the push (`github.event.before`).
+ * @param {string[]} facts.parents - The parents of the pushed commit.
+ * @param {string} facts.tree - The pushed commit's files, as git's hash of them.
+ * @param {string} facts.testedTree - The same of its second parent, the pull request's last commit.
+ * @param {object[] | null} facts.runs - ci.yml's pull_request runs for that commit, as GitHub lists them; null: no answer.
+ * @param {string[] | null} facts.files - Paths changed since `before`; null: the diff failed.
+ * @param {string} facts.lockDiff - `git diff` of Cargo.lock since `before`.
+ */
+export function alreadyTested({ eventName, before, parents, tree, testedTree, runs, files, lockDiff }) {
+  const no = (reason) => ({ yes: false, reason });
+  if (eventName !== "push") return no("not a push");
+  if (parents?.length !== 2) return no("not a merge of one pull request");
+  if (!before || parents[0] !== before) return no("the push brought more than this merge");
+  if (!tree || tree !== testedTree) return no("main had moved since the pull request was tested");
+  const own = runs?.filter((run) => run.head_sha === parents[1] && run.event === "pull_request");
+  if (!own?.length) return no("no run of the pull request was found");
+  const last = own.reduce((a, b) => (b.run_number > a.run_number ? b : a));
+  if (last.status !== "completed" || last.conclusion !== "success") return no(`run ${last.id} of the pull request is ${last.conclusion || last.status}`);
+  if (!files) return no("the diff failed");
+  const cache = files.find(fillsCaches) ?? (/^[+-]checksum = /m.test(lockDiff) ? "Cargo.lock, an outside dependency" : undefined);
+  if (cache) return no(`main's caches need a run: ${cache}`);
+  return { yes: true, reason: `same files as ${parents[1].slice(0, 8)}, tested in run ${last.id}` };
+}
+
 /**
  * Predict which CI jobs would be skipped for a PR given a classification result.
  * Used by the C2 report script on historical PRs.
@@ -539,6 +572,25 @@ function readOcctDirs() {
     windows: occtCrateDirs(metadata, OCCT_TESTED_PACKAGES.windows),
     macos: occtCrateDirs(metadata, OCCT_TESTED_PACKAGES.macos),
   };
+}
+
+/** `alreadyTested` with the facts from git and GitHub. */
+function askAlreadyTested({ eventName, before, head, files }) {
+  const run = (program, ...args) => execFileSync(program, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] }).trim();
+  try {
+    const [, ...parents] = run("git", "rev-list", "--parents", "-n", "1", head).split(" ");
+    const facts = { eventName, before, parents, files, runs: null };
+    if (parents.length === 2 && files) {
+      facts.tree = run("git", "rev-parse", `${head}^{tree}`);
+      facts.testedTree = run("git", "rev-parse", `${head}^2^{tree}`);
+      facts.lockDiff = run("git", "diff", "-U0", before, head, "--", "Cargo.lock");
+      const list = `repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${parents[1]}&event=pull_request`;
+      facts.runs = JSON.parse(run("gh", "api", list)).workflow_runs;
+    }
+    return alreadyTested(facts);
+  } catch (err) {
+    return { yes: false, reason: `the lookup failed (${err.message.split("\n")[0]})` };
+  }
 }
 
 function runCli() {
@@ -603,7 +655,15 @@ function runCli() {
   }
 
   const occtDirs = full || diffFailed ? null : readOcctDirs();
-  const result = classifyChanges({ files, eventName, diffFailed, bumpOnly, occtDirs, full });
+  const tested = !full && !given && eventName === "push" ? askAlreadyTested({ eventName, before: base, head, files: diffFailed ? null : files }) : null;
+  const result = tested?.yes
+    ? { ...classifyChanges({ files: [] }), reasons: ["already-tested"] }
+    : classifyChanges({ files, eventName, diffFailed, bumpOnly, occtDirs, full });
+  if (tested) {
+    const line = tested.yes ? `Skipped: ${tested.reason}` : `Not skipped as already tested: ${tested.reason}`;
+    process.stderr.write(`${line}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`, "utf8");
+  }
 
   if (githubOutput) {
     const lines = [

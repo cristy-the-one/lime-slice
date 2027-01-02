@@ -52,7 +52,7 @@ Read the log before touching code. `gh run view <run> --log-failed` works only o
 
 ## After the merge
 
-- Check that main's own CI run on the merge commit is green. A failed job there gets the same triage as above.
+- Check that main's own CI run on the merge commit is green. A failed job there gets the same triage as above. A short run with only `what changed` counts as green when its summary says "Skipped: same files as …, tested in run …": main got exactly what the PR was tested with. Actions > CI > Run workflow forces a full run.
 - If `dev/stress-sim` or another long-lived branch should follow main, fast-forward it when it is an ancestor; otherwise merge.
 - Report to the owner:
   - what landed, in user terms;
