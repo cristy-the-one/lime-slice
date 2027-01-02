@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyChanges, expandChangedPaths, OCCT_TESTED_PACKAGES, occtCrateDirs, skippedJobsFor } from "./what-changed.mjs";
+import { alreadyTested, classifyChanges, expandChangedPaths, OCCT_TESTED_PACKAGES, occtCrateDirs, skippedJobsFor } from "./what-changed.mjs";
 
 let failed = 0;
 function ok(name, cond, detail = "") {
@@ -514,6 +514,53 @@ const ciYml = readFileSync(join(repoRoot, ".github", "workflows", "ci.yml"), "ut
 for (const flag of ["occt_windows", "occt_macos", "mcp_windows", "mcp_macos", "mcp_full", "full"]) {
   ok(`ci.yml's what changed job outputs ${flag}`, ciYml.includes(`${flag}: \${{ steps.diff.outputs.${flag} }}`));
   ok(`ci.yml reads needs.changes.outputs.${flag}`, ciYml.includes(`needs.changes.outputs.${flag}`));
+}
+
+ok("the what changed job may read the pull request's run", /  changes:\n(?: .*\n)*?    permissions: \{ contents: read, actions: read \}\n(?: .*\n|\n)*?      - id: diff\n        env:\n(?: .*\n)*?          GH_TOKEN: /.test(ciYml.replace(/\r/g, "")));
+
+// 19. A merge to main of exactly what its pull request was tested with runs nothing again. Any doubt runs everything.
+const PR_HEAD = "8d053b260f52e105cc73a3bbe5118d43da0c64b8";
+const prRun = { id: 53275915779, run_number: 41, head_sha: PR_HEAD, event: "pull_request", status: "completed", conclusion: "success" };
+const merge = {
+  eventName: "push",
+  before: "8a37ba7a",
+  parents: ["8a37ba7a", PR_HEAD],
+  tree: "22877ce9",
+  testedTree: "22877ce9",
+  runs: [prRun],
+  files: ["crates/lime-raytrace/src/lib.rs", "src/app/pose.ts"],
+  lockDiff: "",
+};
+const verdict = (change = {}) => alreadyTested({ ...merge, ...change });
+ok("identical and green is skipped", verdict().yes, JSON.stringify(verdict()));
+ok("the reason names the commit and the run", verdict().reason === "same files as 8d053b26, tested in run 53275915779", verdict().reason);
+const bumpedLock = '@@ -3262 +3262 @@ name = "lime-raytrace"\n-version = "10.6.2"\n+version = "10.7.0"';
+ok("a version bump alone in Cargo.lock is skipped", verdict({ files: ["Cargo.lock", "package.json"], lockDiff: bumpedLock }).yes);
+ok("a run that failed and was green when run again is skipped", verdict({ runs: [prRun, { ...prRun, id: 1, run_number: 40, conclusion: "failure" }] }).yes);
+for (const [name, change] of Object.entries({
+  "main had moved": { tree: "aaaaaaaa" },
+  "the pull request's run failed": { runs: [{ ...prRun, conclusion: "failure" }] },
+  "the pull request's run was cancelled": { runs: [{ ...prRun, conclusion: "cancelled" }] },
+  "the pull request's run is still going": { runs: [{ ...prRun, status: "in_progress", conclusion: null }] },
+  "an older run was green, the latest failed": { runs: [prRun, { ...prRun, run_number: 42, conclusion: "failure" }] },
+  "the only run is of another commit": { runs: [{ ...prRun, head_sha: "8a37ba7a" }] },
+  "the only run is a push": { runs: [{ ...prRun, event: "push" }] },
+  "there is no run": { runs: [] },
+  "a squash merge or a direct push": { parents: ["8a37ba7a"] },
+  "two merges in one push": { before: "7fc7e1d5" },
+  "a first push, with nothing before it": { before: "" },
+  "the lookup failed": { runs: null },
+  "the diff failed": { files: null },
+  "tools/occt changed": { files: ["tools/occt/install.py"] },
+  "tools/lust changed": { files: ["tools/lust/LUST_VERSION"] },
+  "the toolchain changed": { files: ["rust-toolchain.toml"] },
+  "ci.yml changed": { files: ["src/main.ts", ".github/workflows/ci.yml"] },
+  "a Cargo.lock checksum changed": { files: ["Cargo.lock"], lockDiff: `${bumpedLock}\n-checksum = "aa"\n+checksum = "bb"` },
+  "a dependency left Cargo.lock": { files: ["Cargo.lock"], lockDiff: '@@ -9,4 +8,0 @@\n-[[package]]\n-name = "x"\n-checksum = "aa"' },
+  "a pull request": { eventName: "pull_request" },
+  "a manual run": { eventName: "workflow_dispatch" },
+})) {
+  ok(`${name}: everything runs`, !verdict(change).yes, JSON.stringify(verdict(change)));
 }
 
 if (failed > 0) {

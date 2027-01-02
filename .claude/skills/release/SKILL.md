@@ -31,13 +31,13 @@ Then:
 - `git grep -n 'OLD.VERSION' -- ':!docs/plan-*'` should show only historical mentions.
 - Leave `src-tauri/Cargo.toml` alone if it shows only a line-ending change: `git checkout -- src-tauri/Cargo.toml`.
 
-`node tools/ci/bump-only.mjs origin/main HEAD` should print `true` for a standalone bump. CI's `what changed` job runs the same script: a bump-only PR (and its merge to main) runs only `what changed` and `version check`, and every other job, macOS included, is skipped. That fast lane is for a standalone bump PR. When the bump rides on the last feature PR, as the owner usually wants, the PR has code changes and runs the full CI as before. Any extra edit beyond the version lines (a dependency version, another README line) makes it `false` and the full CI runs.
+`node tools/ci/bump-only.mjs origin/main HEAD` should print `true` for a standalone bump. CI's `what changed` job runs the same script: a bump-only PR runs only `what changed` and `version check` (its merge to main at most those two), and every other job, macOS included, is skipped. That fast lane is for a standalone bump PR. When the bump rides on the last feature PR, as the owner usually wants, the PR has code changes and runs the full CI as before. Any extra edit beyond the version lines (a dependency version, another README line) makes it `false` and the full CI runs.
 
 Commit "Bump the app to X.Y.Z". Open a PR titled "Lime Slice X.Y.Z". Its body lists the PRs since the last tag, one line each in user terms. Then land it with the **land-pr** skill.
 
 ## 2. Tag, once the bump PR is on main and the owner asked for it
 
-1. Wait until **every** check on the bump PR has passed, smoke shards included. Merging does not wait for them, because main requires only three checks.
+1. Wait until **every** check on the bump PR has passed, smoke shards included. Merging does not wait for them, because main requires only four checks. On main itself a short run with only `what changed` is green too: its summary names the PR's run that tested the same files.
 2. Read the merge commit's versions: `git show <sha>:package.json`, `src-tauri/tauri.conf.json`, and `Cargo.toml` must all say X.Y.Z. Also confirm `git ls-remote --tags origin vX.Y.Z` is empty.
 3. `git tag -a vX.Y.Z <merge-sha> -m "lime-slice X.Y.Z"`, then `git push origin vX.Y.Z`. Annotated, on the merge commit, never on a branch tip.
 4. The push starts `release.yml`. Find the run with `gh run list --workflow release.yml`, and watch it in the background with `gh run watch <id> --exit-status`; don't poll by hand.
