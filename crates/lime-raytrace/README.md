@@ -36,6 +36,12 @@ A moving camera is followed at once by a coarse frame, whose size follows what t
 
 **OptiX AI (RTX)**, in the bar of Live RT, is NVIDIA's denoiser, which the graphics driver brings (`cuda/live_optix.cuh`). It makes a whole picture of one sample a pixel. While the camera moves only one pixel in four is traced: it doubles each side and steadies the frames by where each point was before. It is off until chosen, and shut where there is no RTX card. Without it a moving camera is followed in EEVEE, and Lime's own filter cleans the samples at rest.
 
+### Shapes and where they stand
+
+A shape's triangles and the tree over them are in its own millimetres (`src/tree.rs`). A small tree on top holds the placed parts, each with its pose, and a ray is carried into a part's millimetres when it enters the part's box. So a part that moves costs its pose, and lamps, patterns and normals go with it. Distances along the ray are kept in the scene's millimetres, so the nearest hit is the same in both trees.
+
+A part of a request may carry `pose`, three rows of four from its mesh to the scene. Stretched and mirrored poses work; one that leaves a part flat is refused. Without a pose the mesh stands where it was drawn.
+
 ### Glass and edges
 
 - A lamp shines through clear glass (more than 85 % clear): its shadow ray passes, tinted by every surface. A path that then finds the same lamp straight through the glass does not count it again.
@@ -43,7 +49,7 @@ A moving camera is followed at once by a coarse frame, whose size follows what t
 - A smooth normal weighs the faces round a corner by their angle there, so that slivers do not bend it. Glass looked wavy from that.
 - A sample falls in a Blackman-Harris window 1.5 pixels wide, as in Cycles. Edges are soft, not stepped.
 
-`trace_cpu_cycles` in `src/lib.rs` and `trace_cycles` in `cuda/raytrace_cuda.cu` say the same things. Change both.
+`trace_cpu_cycles` in `src/lib.rs` and `trace_cycles` in `cuda/raytrace_cuda.cu` say the same things, and so do `World::walk` in `src/tree.rs` and `walk` there. Change both.
 
 ### How Denoise works
 
@@ -84,7 +90,7 @@ $env:LIME_RAYTRACE_CUDA_DLL = (Resolve-Path .\target\raytrace-cuda\lime_raytrace
 
 For OptiX, check out NVIDIA's headers (`git clone --depth 1 -b v9.1.0 https://github.com/NVIDIA/optix-dev`, under NVIDIA's own licence; they are not part of this repository) and pass `-OptixInclude <folder>\include`, or set `OPTIX_INCLUDE`. Without them the library builds as before and Live RT offers Lime's filter alone.
 
-Rebuild the DLL when upgrading from v10.6.2 or earlier: Live RT needs `lime_cuda_scene_live`. An older DLL will leave Auto on CPU.
+Rebuild the DLL with the app: an older one lacks the entry points this version asks for and leaves Auto on CPU.
 
 Start the desktop app or helper from that shell. The loader reads the absolute DLL path once per process. If the variable is unset, it looks for `lime_raytrace_cuda.dll` beside the executable. Use only a trusted build from the matching source revision.
 
